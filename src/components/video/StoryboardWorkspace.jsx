@@ -26,6 +26,9 @@ export default function StoryboardWorkspace({ video, caps, storyboard, result, d
   // 镜头被删除后同步清理勾选。
   const sceneIds = useMemo(() => composition.scenes.map(scene => scene.id).filter(id => selection.has(id)), [composition.scenes, selection]);
   const { run, active, states } = storyboard;
+  // 镜头时长只能取视频模型支持的档位；未指定通道时用第一个可用模型。
+  const videoModels = caps?.videoModels || [];
+  const activeModel = videoModels.find(model => model.id === caps?.videoProvider) || videoModels[0];
   const done = run?.steps.filter(step => step.status === "succeeded").length || 0;
   const failed = run && ["failed", "awaiting_input", "awaiting_budget"].includes(run.status);
   const generated = composition.scenes.some(scene => scene.status === "ready");
@@ -47,7 +50,7 @@ export default function StoryboardWorkspace({ video, caps, storyboard, result, d
       <div className="sb-result-actions"><a className="sb-primary" href={`/api/assets/${result.assetId}?download=1`} download><Download size={16} />{text("下载 MP4", "Download MP4")}</a><button type="button" className="sb-ghost" onClick={() => onView("table")}><Table2 size={14} />{text("回到分镜继续修改", "Back to storyboard")}</button></div>
     </div> : view === "preview" ? <MotionPreview composition={composition} media={video.media} tracks={tracks} time={time} onTime={onTime} selected={selected} onSelect={onSelect} editing={false} generating={active} zh={zh} />
       : <StoryboardTable composition={composition} media={video.media} onChange={onChange} disabled={disabled || active} states={states} selection={selection} onSelection={setSelection}
-        voiceModels={caps?.voiceModels || []} tracks={tracks} onUploadMusic={onUploadMusic} onRefine={onRefine} onGenerate={() => setConfirming(true)}
+        voiceModels={caps?.voiceModels || []} tracks={tracks} durations={activeModel?.durations || []} onUploadMusic={onUploadMusic} onRefine={onRefine} onGenerate={() => setConfirming(true)}
         generateLabel={generated ? text("重新生成选中镜头", "Regenerate selected") : text("生成视频", "Generate video")} zh={zh} />}
     <GenerationConfirm open={confirming} onClose={() => setConfirming(false)} sceneIds={sceneIds} quote={storyboard.quote} start={storyboard.start} busy={storyboard.busy}
       videoModels={caps?.videoModels || []} defaultProvider={caps?.videoProvider} zh={zh} />

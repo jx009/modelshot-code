@@ -10,7 +10,13 @@ import time
 from fastapi import HTTPException
 from PIL import Image, ImageDraw, ImageFont
 
-SIZES = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (720, 720), "4:5": (720, 900)}
+# 成片尺寸跟随本次生成选择的清晰度档位，缺省 720p。每档都是偶数边长，libx264 才接受。
+SIZES = {
+    "16:9": {"480p": (854, 480), "720p": (1280, 720), "1080p": (1920, 1080), "4K": (3840, 2160)},
+    "9:16": {"480p": (480, 854), "720p": (720, 1280), "1080p": (1080, 1920), "4K": (2160, 3840)},
+    "1:1": {"480p": (480, 480), "720p": (720, 720), "1080p": (1080, 1080), "4K": (2160, 2160)},
+    "4:5": {"480p": (480, 600), "720p": (720, 900), "1080p": (1080, 1350), "4K": (2160, 2700)},
+}
 FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
 
 def run(args, timeout=60):
@@ -260,7 +266,8 @@ def join_scenes(outputs, scenes, durations, directory, deadline):
 
 
 def render(composition, media, directory):
-    size = SIZES.get(composition.get("ratio")); scenes = composition.get("scenes")
+    sizes = SIZES.get(composition.get("ratio")) or {}
+    size = sizes.get(composition.get("resolution") or "720p"); scenes = composition.get("scenes")
     if not size or not isinstance(scenes, list) or not 1 <= len(scenes) <= 40 or not all(isinstance(scene, dict) for scene in scenes): raise HTTPException(422, "Invalid composition")
     durations = [number(s.get("duration"), 1, 30) for s in scenes]
     if sum(durations) > 180: raise HTTPException(422, "Video exceeds 180 seconds")

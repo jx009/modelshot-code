@@ -40,6 +40,8 @@ export function parseMotionResult(text, media = [], previous = null, scenario = 
       ...((scene.narration ?? "") === old.narration && old.narrationAssetId ? { narrationAssetId: old.narrationAssetId } : {}) };
   });
   const parsed = motionSchema.safeParse({ ...pick(value, COMPOSITION_KEYS), scenes, subtitles: previous?.subtitles ?? true, voice: previous?.voice ?? null, scenario: previous?.scenario ?? scenario ?? null,
+    // 成片档位由用户选择，模型改分镜时不能把它重置回默认。
+    ...(previous?.resolution ? { resolution: previous.resolution } : {}),
     ...(previous?.audio?.libraryTrackId ? { audio: previous.audio } : {}) });
   if (!parsed.success) throw new AppError("MOTION_RESULT_INVALID", 422);
   assertMotionMedia(parsed.data, media);

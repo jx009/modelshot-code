@@ -80,6 +80,40 @@ export async function compensateInTransaction(tx, userId, outputId, reason) {
       cycleId: reservation.cycleId, sourceTransactionId: reservation.sourceTransactionId, businessKey, reason } });
 }
 
+// 按实际产出结算：在已捕获的预留上做差额调整。delta > 0 表示退回给用户，delta < 0 表示补扣。
+// 只在同一任务的已捕获预留上生效，重复调用由 businessKey 幂等。
+export async function adjustOutputCharge(tx, userId, outputId, delta, reason) {
+  if (!delta) return null;
+  const reservation = await tx.creditReservation.findFirst({ where: { tryOnId: outputId, userId } });
+  if (!reservation || reservation.state !== "captured") return null;
+  const businessKey = `adjust:${reservation.id}:${delta}`;
+  const old = await tx.creditTransaction.findUnique({ where: { businessKey } });
+  if (old) return old;
+  const amount = Math.abs(delta);
+  if (reservation.channel === "credits") {
+    if (delta > 0) await tx.user.update({ where: { id: userId }, data: { credits: { increment: amount } } });
+    else {
+      // 余额不足时不产生负余额：差额留给运营处理，避免结算出一笔还不上的账。
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { credits: true } });
+      if (!user || user.credits < amount) return null;
+      await tx.user.update({ where: { id: userId }, data: { credits: { decrement: amount } } });
+    }
+  } else if (reservation.channel === "subscription") {
+    await tx.billingCycle.update({ where: { id: reservation.cycleId }, data: { used: { increment: delta > 0 ? -amount : amount } } });
+  }
+  // 批次余额同步：退回按分配逆序归还，补扣按原顺序消耗。
+  const allocations = [...(reservation.allocations || [])];
+  let left = amount;
+  for (const allocation of delta > 0 ? allocations.reverse() : allocations) {
+    if (left <= 0) break;
+    const part = Math.min(left, allocation.amount);
+    await tx.creditLot.update({ where: { id: allocation.lotId }, data: { remaining: { [delta > 0 ? "increment" : "decrement"]: part } } });
+    left -= part;
+  }
+  return tx.creditTransaction.create({ data: { userId, tryOnId: outputId, type: delta > 0 ? "refund" : "consume", channel: reservation.channel,
+    amount: delta > 0 ? amount : -amount, cycleId: reservation.cycleId, businessKey, reason } });
+}
+
 export async function reserveCreditLots(tx, user, amount) {
   if (!amount) return [];
   const lots = await tx.creditLot.findMany({ where: { userId: user.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });

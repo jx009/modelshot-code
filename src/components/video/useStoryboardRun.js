@@ -51,16 +51,16 @@ export default function useStoryboardRun(project, { onFinished } = {}) {
     onFinished?.(run);
   }, [run, onFinished]);
 
-  const quote = useCallback(async (sceneIds, provider) => {
+  const quote = useCallback(async (sceneIds, provider, resolution) => {
     const saved = await project.save();
-    return { ...await api("/api/video/storyboards/quote", { method: "POST", body: { documentId: saved.id, sceneIds, ...(provider ? { provider } : {}) }, timeoutMs: 30000 }), documentId: saved.id };
+    return { ...await api("/api/video/storyboards/quote", { method: "POST", body: { documentId: saved.id, sceneIds, ...(provider ? { provider } : {}), ...(resolution ? { resolution } : {}) }, timeoutMs: 30000 }), documentId: saved.id };
   }, [project]);
 
-  const start = useCallback(async ({ sceneIds, provider, quoted }) => {
+  const start = useCallback(async ({ sceneIds, provider, resolution, quoted }) => {
     if (busy) return null;
     setBusy(true); setError("");
     try {
-      const body = { documentId: quoted.documentId, documentVersion: quoted.documentVersion, sceneIds, ...(provider ? { provider } : {}), maxCredits: quoted.total, expectedTotal: quoted.total };
+      const body = { documentId: quoted.documentId, documentVersion: quoted.documentVersion, sceneIds, ...(provider ? { provider } : {}), ...(resolution ? { resolution } : {}), maxCredits: quoted.total, expectedTotal: quoted.total };
       // 同一请求重试沿用同一幂等键，网络中断后不会重复扣费。
       if (!pending.current || JSON.stringify(pending.current.body) !== JSON.stringify(body)) pending.current = { key: requestKey(), body };
       try { sessionStorage.setItem(storageKey, JSON.stringify(pending.current)); } catch { /* In-memory key still protects this tab. */ }

@@ -44,6 +44,8 @@ export const motionSchema = z.object({
   subtitles: z.boolean().default(true),
   voice: z.object({ provider: id, voice: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/) }).strict().nullable().default(null),
   scenario: z.enum(MOTION_SCENARIOS).nullable().default(null),
+  // 成片输出档位：跟随本次生成所选的清晰度，缺省 720p。
+  resolution: z.enum(["480p", "720p", "1080p", "4K"]).default("720p"),
 }).strict().superRefine((value, ctx) => {
   if (new Set(value.scenes.map(scene => scene.id)).size !== value.scenes.length) ctx.addIssue({ code: "custom", message: "DUPLICATE_SCENE" });
   if (value.scenes.reduce((sum, scene) => sum + scene.duration, 0) > 180) ctx.addIssue({ code: "custom", message: "VIDEO_TOO_LONG" });

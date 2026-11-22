@@ -36,7 +36,7 @@ function StateChip({ state, zh }) {
   return <span className={`sb-state is-${state.state}`}><Icon size={12} className={["done", "failed"].includes(state.state) ? "" : "vm-spin"} />{zh ? cn : en}</span>;
 }
 
-export default function StoryboardTable({ composition, media, onChange, disabled, states, selection, onSelection, voiceModels = [], tracks = [], onUploadMusic, onRefine, onGenerate, generateLabel, zh }) {
+export default function StoryboardTable({ composition, media, onChange, disabled, states, selection, onSelection, voiceModels = [], tracks = [], durations = [], onUploadMusic, onRefine, onGenerate, generateLabel, zh }) {
   const text = (cn, en) => zh ? cn : en;
   const scenes = composition.scenes, total = timelineDuration(composition);
   const userMedia = media.filter(item => !/_studio_(?:\d+|video|voice)$/.test(item.id));
@@ -95,7 +95,8 @@ export default function StoryboardTable({ composition, media, onChange, disabled
         <div className="sb-side">
           <label className="sb-field"><span>{text("来源", "Source")}</span><select value={scene.source} disabled={disabled} onChange={event => patch(scene.id, { source: event.target.value, ...(event.target.value !== "media" && media.find(item => item.id === scene.assetId && !/_studio_/.test(item.id)) ? { assetId: null } : {}) })}>{SOURCE_OPTIONS.map(([id, cn, en]) => <option key={id} value={id}>{zh ? cn : en}</option>)}</select></label>
           {scene.source === "media" && <label className="sb-field"><span>{text("素材", "Media")}</span><select value={scene.assetId || ""} disabled={disabled} onChange={event => patch(scene.id, { assetId: event.target.value || null, trimStart: 0 })}><option value="">{text("选择素材", "Choose")}</option>{userMedia.filter(item => item.type !== "audio").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-          <label className="sb-field"><span>{text("时长", "Length")}</span><input type="number" min={1} max={30} step={.5} value={scene.duration} disabled={disabled} onChange={event => { const value = Math.min(30, Math.max(1, Number(event.target.value) || 1)); if (total - scene.duration + value <= 180) patch(scene.id, { duration: value }); }} /><i>s</i></label>
+          {/* 时长只能取视频模型支持的档位：自由数字会被上游吸到别处，造成报价与实际产出不符。 */}
+          <label className="sb-field"><span>{text("时长", "Length")}</span>{durations.length ? <select value={durations.includes(scene.duration) ? scene.duration : ""} disabled={disabled} className={durations.includes(scene.duration) ? "" : "is-warn"} onChange={event => { const value = Number(event.target.value); if (value && total - scene.duration + value <= 180) patch(scene.id, { duration: value }); }}><option value="">{text("选择时长", "Choose")}</option>{durations.map(duration => <option key={duration} value={duration}>{duration} {text("秒", "s")}</option>)}</select> : <input type="number" min={1} max={30} step={.5} value={scene.duration} disabled={disabled} onChange={event => { const value = Math.min(30, Math.max(1, Number(event.target.value) || 1)); if (total - scene.duration + value <= 180) patch(scene.id, { duration: value }); }} />}<i>s</i></label>
           <label className="sb-field"><span>{text("转场", "Transition")}</span><select value={scene.transition} disabled={disabled || index === scenes.length - 1} onChange={event => patch(scene.id, { transition: event.target.value })}><option value="cut">{text("硬切", "Cut")}</option><option value="fade">{text("淡入淡出", "Fade")}</option></select></label>
           <div className="sb-actions">
             <button type="button" aria-label={text("上移", "Move up")} disabled={disabled || index === 0} onClick={() => onChange(moveScene(composition, index, index - 1))}><ArrowUp size={14} /></button>

@@ -30,7 +30,8 @@ export async function accountRecords(userId, { page = 1, tab = "all" } = {}, db)
     transactions: transactions.map(({ tryOnId, ...row }) => {
       const task = tasksById.get(tryOnId), snapshot = task?.snapshot || {};
       const operation = task ? snapshot.tool || (snapshot.kind === "language" ? snapshot.purpose : !snapshot.kind ? "generate" : null) : null;
-      const resolution = ["1K", "2K", "4K"].includes(snapshot.pricing?.resolution) ? snapshot.pricing.resolution : null;
+      // 图像按 1K/2K/4K 记，视频按 480p/720p/1080p/4K 记；两套都要能显示到扣费记录里。
+      const resolution = ["1K", "2K", "4K", "480p", "720p", "1080p"].includes(snapshot.pricing?.resolution) ? snapshot.pricing.resolution : null;
       return { ...row, operation, resolution };
     }),
     pagination: { orders: { hasMore: orderRows.length > orderSize }, usage: { hasMore: transactionRows.length > usageSize } },

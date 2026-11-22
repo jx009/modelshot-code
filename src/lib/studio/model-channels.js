@@ -88,6 +88,7 @@ export function validChannel(kind, config) {
     && (kind !== "gptbest" || Boolean(gptBestApi(config.videoApi)) && (!config.videoParameters || validVideoParameters(config.videoParameters)))
     && (kind !== "openai" || Boolean(config.baseURL?.trim()))
     && (!config.videoInputMode || ["text", "image", "both"].includes(config.videoInputMode))
+    && (!config.videoParamMode || ["text", "body"].includes(config.videoParamMode))
     && (!config.videoReferenceMode || kind === "zzshu" && ["first_frame", "reference_images"].includes(config.videoReferenceMode))
     && (!config.videoDurations || Array.isArray(config.videoDurations) && config.videoDurations.length > 0 && config.videoDurations.length <= VIDEO_DURATIONS.length
       && new Set(config.videoDurations).size === config.videoDurations.length && config.videoDurations.every(value => (kind === "openai" ? VIDEO_PROTOCOLS.openai.durations : VIDEO_DURATIONS).includes(value)));

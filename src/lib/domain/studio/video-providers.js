@@ -106,9 +106,13 @@ export async function videoRequest(config, { image, imageUrl, references = [], m
   // 图生视频（首帧 / 首尾帧）时方舟不接受 --ratio：输出比例跟随首帧图，
   // 传了会返回 InvalidParameter.TaskTypeConstraint 并整条拒绝。
   const command = `${prompt} --duration ${duration} --watermark false${image ? "" : ` --ratio ${ratio}`}${resolution ? ` --resolution ${resolution}` : ""}`;
-  const content = [{ type: "text", text: command }, ...(image ? [{ type: "image_url", image_url: { url: `data:image/png;base64,${image.toString("base64")}` }, role: "first_frame" }] : [])];
+  // 部分兼容网关不解析文字命令，参数会被当成普通文案忽略掉。通道选了 body 时
+  // 改成请求体字段下发：命令行后缀整段去掉，避免同一个值以两种口径出现。
+  const bodyMode = config.videoOptions?.paramMode === "body";
+  const content = [{ type: "text", text: bodyMode ? prompt : command }, ...(image ? [{ type: "image_url", image_url: { url: `data:image/png;base64,${image.toString("base64")}` }, role: "first_frame" }] : [])];
+  const payload = { model: config.videoModel, content, ...(bodyMode ? { duration, ...(image ? {} : { ratio }), ...(resolution ? { resolution } : {}) } : {}) };
   const data = await request(config, `/contents/generations/tasks${requestId ? `/${encodedId}` : ""}`, { signal, headers: { "Content-Type": "application/json" },
-    ...(!requestId ? { body: JSON.stringify({ model: config.videoModel, content }) } : {}) });
+    ...(!requestId ? { body: JSON.stringify(payload) } : {}) });
   if (!requestId) return { state: "pending", requestId: taskId(data.id) };
   if (["failed", "cancelled", "expired"].includes(data.status)) return { state: "failed" };
   if (data.status !== "succeeded") {

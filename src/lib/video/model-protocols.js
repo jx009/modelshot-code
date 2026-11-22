@@ -18,6 +18,9 @@ export function videoModelOptions(kind = "volcengine", config = {}) {
   const api = kind === "gptbest" ? gptBestApi(config.videoApi) : null;
   const options = { durations: config.videoDurations?.length ? config.videoDurations : api?.durations || protocol.durations,
     ratios: api?.ratios || protocol.ratios, inputMode: config.videoInputMode || protocol.inputMode,
+    // 方舟兼容通道有两种参数下发方式：文字命令（后缀，方舟原生）或请求体字段。
+    // 只有明确选 body 才切换，旧通道保持原行为。
+    paramMode: config.videoParamMode === "body" ? "body" : "text",
     ...(kind === "gptbest" ? { api: api?.id, mediaLimits: api?.mediaLimits, fields: api?.fields || [], parameters: config.videoParameters || {}, ...(config.videoVariants?.length ? { variants: config.videoVariants } : {}), ...(config.videoFieldChoices ? { fieldChoices: config.videoFieldChoices } : {}) } : {}),
     ...(kind === "zzshu" ? { referenceMode: config.videoReferenceMode || protocol.referenceMode,
       promptOptional: true, mediaLimits: config.videoReferenceMode === "first_frame" ? { image: 2, video: 0, audio: 0 } : { image: 30, video: 10, audio: 10 } } : {}) };

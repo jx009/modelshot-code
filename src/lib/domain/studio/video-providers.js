@@ -114,7 +114,8 @@ export async function videoRequest(config, { image, imageUrl, references = [], m
   const data = await request(config, `/contents/generations/tasks${requestId ? `/${encodedId}` : ""}`, { signal, headers: { "Content-Type": "application/json" },
     ...(!requestId ? { body: JSON.stringify(payload) } : {}) });
   if (!requestId) return { state: "pending", requestId: taskId(data.id) };
-  if (["failed", "cancelled", "expired"].includes(data.status)) return { state: "failed" };
+  // 失败原因要带回调用方：网关会用同一个码表示不同问题，只有 message 能区分审核与其它失败。
+  if (["failed", "cancelled", "expired"].includes(data.status)) return { state: "failed", code: data.error?.code, message: data.error?.message };
   if (data.status !== "succeeded") {
     if (!["queued", "running"].includes(data.status)) throw new AppError("INVALID_PROVIDER_TASK", 502);
     return { state: "pending", requestId };

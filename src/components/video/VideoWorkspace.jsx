@@ -74,6 +74,8 @@ const errorCopy = {
   DOCUMENT_VERSION_CONFLICT: "另一窗口已经保存了更新。当前修改保留在本机，请刷新后选择恢复草稿。",
   PRICE_CHANGED: "积分价格已更新，请刷新费用后重新提交。",
   VIDEO_PROVIDER_FAILED: "视频模型生成失败，任务已结束，请调整提示词后重试。",
+  VIDEO_OUTPUT_AUDIT_FAILED: "生成的画面未通过内容审核（常被判定为版权或违规内容），请调整画面描述后重试。",
+  VIDEO_PARAMETERS_REJECTED: "上游视频服务未接受本次参数（时长、清晰度或提示词格式），请检查通道的参数传递方式后重试。",
   PROVIDER_RESULT_UNAVAILABLE: "模型未返回结果，本次任务未完成。",
   VIDEO_POLL_EXPIRED: "视频模型处理超时，本次任务已结束。",
 };

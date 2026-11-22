@@ -155,7 +155,8 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
       const remote = await (adapters.video || videoRequest)(config, { image, ...snapshot.params, references, requestId: attempt.requestId, signal: controller.signal });
       if (remote.requestId) await db.generationAttempt.update({ where: { id: attempt.id }, data: { requestId: remote.requestId, state: "provider_pending" } });
       if (remote.state === "pending") { await deferOutput(claim, "PROVIDER_PENDING", false, db, ["zzshu", "gptbest"].includes(config.videoKind) ? 30_000 : 15_000); return; }
-      if (remote.state === "failed") { await finishOutput(id, output.fence, { errorCode: "VIDEO_PROVIDER_FAILED" }, db); return; }
+      // 输出侧内容审核与生成失败要分开报：前者是画面被判违规，重试同一提示词也不会有结果。
+      if (remote.state === "failed") { await finishOutput(id, output.fence, { errorCode: videoFailureCode(remote) }, db); return; }
       const bytes = remote.contentRequestId
         ? await (adapters.downloadVideoContent || downloadVideoContent)(config, remote.contentRequestId, controller.signal)
         : await (adapters.downloadVideo || downloadProviderVideo)(remote.url);
@@ -226,5 +227,15 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
       }
     }
   } finally { clearTimeout(timer); clearInterval(heartbeat); }
+}
+// 网关常把输出审核、参数校验和其它失败挤进少数几个码，只能靠 message 区分。
+// apilio 实测：同一请求会随机回 1501（内容审核）或 1007（参数校验）。
+const OUTPUT_AUDIT = /content security audit|内容安全审查|版权|copyright/i;
+const PARAMETER_REJECTED = /invalid parameters|参数校验失败|invalid parameter/i;
+function videoFailureCode(remote) {
+  const detail = `${remote?.code ?? ""} ${remote?.message ?? ""}`, code = String(remote?.code ?? "");
+  if (OUTPUT_AUDIT.test(detail) || code === "1501") return "VIDEO_OUTPUT_AUDIT_FAILED";
+  if (PARAMETER_REJECTED.test(detail) || code === "1007") return "VIDEO_PARAMETERS_REJECTED";
+  return "VIDEO_PROVIDER_FAILED";
 }
 function assetSummary(asset) { return { id: asset.id, width: asset.width, height: asset.height, contentType: asset.contentType }; }

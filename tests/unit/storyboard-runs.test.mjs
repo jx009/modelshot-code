@@ -90,3 +90,70 @@ it("keeps generated assets when a revised plan leaves a shot unchanged and drops
   expect(parsed.scenes[1]).toMatchObject({ assetId: null, frameAssetId: null, status: "draft", visual: "新的画面" });
   expect(parsed).toMatchObject({ subtitles: false, voice: { provider: "voice-a", voice: "alloy" }, scenario: "product" });
 });
+
+// 按秒计费的通道：先出片再按实际时长与清晰度对账。
+const billedVideo = () => ({ videoProvider: "video-a", videoPricing: { creditPerSecondByResolution: { "480p": 10, "720p": 20 } },
+  videoOptions: { inputMode: "both", durations: [5, 10], ratios: ["16:9", "9:16"] } });
+function settlement({ committed, max, adjusted = false }) {
+  const seen = { adjust: [], tryOn: [], run: [], transaction: 0 };
+  const tx = {
+    $queryRaw: async () => [],
+    creationRun: {
+      findFirst: async () => ({ id: "run-1", userId: "u1", maxCredits: max, committedCredits: committed, steps: [] }),
+      update: async ({ data }) => { seen.run.push(data.committedCredits?.decrement); return {}; },
+    },
+    creditTransaction: {
+      findFirst: async () => adjusted ? { id: "tx-old" } : null,
+      create: async ({ data }) => { seen.adjust.push(data.amount); return { id: "tx", ...data }; },
+    },
+    creditReservation: { findFirst: async () => ({ id: "res-1", state: "captured", channel: "credits", cycleId: null, allocations: [{ lotId: "lot-1", amount: 400 }] }) },
+    user: { findUnique: async () => ({ credits: 100000 }), update: async () => ({}) },
+    creditLot: { update: async () => ({}) },
+    tryOn: { update: async ({ data }) => { seen.tryOn.push(data.creditCost?.decrement); return {}; } },
+  };
+  const db = {
+    studioDocument: { findFirst: async () => ({ id: "doc", version: 1, name: "工程", content: { schemaVersion: 1, layers: [], messages: [], jobs: [], appliedJobs: [], video: video([scene("a")]) } }) },
+    tryOn: { findMany: async () => [{ id: "j-v", resultData: { assets: [{ id: "j-v_studio_video" }] } }] },
+    $transaction: async callback => { seen.transaction += 1; return callback(tx); },
+  };
+  return { db, seen };
+}
+const billedRun = (values = {}) => ({ id: "run-1", userId: "u1", documentId: "doc", maxCredits: 200, committedCredits: 40, ...values,
+  steps: [{ id: "v", tool: "video", jobId: "j-v", expectedCost: 40, params: { sceneId: "a", provider: "video-a", params: { duration: 4, resolution: "480p" } } }] });
+
+it("never charges past the run budget when the provider returns a longer clip", async () => {
+  configs.video = billedVideo();
+  const { db, seen } = settlement({ committed: 172, max: 172 });
+  await applyStoryboardResults(billedRun({ maxCredits: 172, committedCredits: 172 }), { db, inspect: async () => ({ id: "j-v_studio_video", duration: 8, width: 854, height: 480 }) });
+  expect(seen.transaction).toBe(1);
+  expect(seen.adjust).toEqual([]);
+  expect(seen.tryOn).toEqual([]);
+  expect(seen.run).toEqual([]);
+  expect(saveDocument).toHaveBeenCalled();
+});
+
+it("charges the difference only up to the remaining budget", async () => {
+  configs.video = billedVideo();
+  const { db, seen } = settlement({ committed: 172, max: 200 });
+  await applyStoryboardResults(billedRun({ maxCredits: 200, committedCredits: 172 }), { db, inspect: async () => ({ id: "j-v_studio_video", duration: 8, width: 854, height: 480 }) });
+  expect(seen.adjust).toEqual([-28]);
+  expect(seen.tryOn).toEqual([-28]);
+  expect(seen.run).toEqual([-28]);
+});
+
+it("refunds when the provider returns a shorter clip", async () => {
+  configs.video = billedVideo();
+  const { db, seen } = settlement({ committed: 40, max: 200 });
+  await applyStoryboardResults(billedRun(), { db, inspect: async () => ({ id: "j-v_studio_video", duration: 2, width: 854, height: 480 }) });
+  expect(seen.adjust).toEqual([20]);
+  expect(seen.run).toEqual([20]);
+});
+
+it("does not settle the same shot twice when a retry follows a successful adjustment", async () => {
+  configs.video = billedVideo();
+  const { db, seen } = settlement({ committed: 172, max: 200, adjusted: true });
+  await applyStoryboardResults(billedRun({ maxCredits: 200, committedCredits: 172 }), { db, inspect: async () => ({ id: "j-v_studio_video", duration: 8, width: 854, height: 480 }) });
+  expect(seen.adjust).toEqual([]);
+  expect(seen.tryOn).toEqual([]);
+  expect(seen.run).toEqual([]);
+});

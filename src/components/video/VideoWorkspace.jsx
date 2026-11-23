@@ -70,6 +70,7 @@ const errorCopy = {
   DOCUMENT_NOT_LOADED: "项目尚未载入，请重新加载。",
   DOCUMENT_BUSY: "当前项目已有任务运行，请等待完成或先取消。",
   MOTION_RENDER_FAILED: "视频导出失败，工程仍已保存。请检查素材或稍后重试。",
+  MOTION_WRITEBACK_FAILED: "镜头结果写回分镜时出错，任务已结束（未重复扣费）。请检查素材数量后重新导出。",
   MOTION_MEDIA_TOO_LARGE: "本次导出素材总量超过 256 MB，请减少素材。",
   DOCUMENT_VERSION_CONFLICT: "另一窗口已经保存了更新。当前修改保留在本机，请刷新后选择恢复草稿。",
   PRICE_CHANGED: "积分价格已更新，请刷新费用后重新提交。",

@@ -26,6 +26,18 @@ async function snapshot(db, id) {
   return db.creationRun.findUnique({ where: { id }, include: { steps: { orderBy: { position: "asc" } } } });
 }
 
+// 写回分镜工程失败：容量类问题稍后重试即可，其余错误每次重试都会重现（约束冲突、素材超限等）。
+// 后者必须结束任务，否则调度器会用同样的输入无限唤醒，用户只见「运行中」而不见失败。
+async function failWriteback(db, run, error) {
+  if (error instanceof AppError && CAPACITY_ERRORS.includes(error.code)) throw error;
+  const code = error instanceof AppError ? error.code : "MOTION_WRITEBACK_FAILED";
+  await db.$transaction(async tx => {
+    const current = await lockRun(tx, run.userId, run.id);
+    if (isRunTerminal(current.status) || current.cancelRequestedAt) return;
+    await appendRunEvent(tx, run.id, "run.failed", { code, detail: String(error?.message || "").slice(0, 200) }, { status: "failed", errorCode: code });
+  });
+}
+
 // One wake performs one short transition. It never waits for a provider or for
 // an entire plan, and it never submits a second billable job outside the same
 // transaction that records the first job's identity.
@@ -56,7 +68,10 @@ export async function advanceRun(id, { db = prisma, store, configFor = studioCon
       if (initial.kind === "video") return await submitCreationVideoStep(initial.userId, id, pending.id, initial.eventSequence, db);
       if (initial.kind === "storyboard") {
         // 导出前先把首帧、片段与旁白写回分镜工程，导出步骤再以工程当前内容提交。
-        if (pending.tool === "motion-render") await applyStoryboardResults(initial, { db });
+        if (pending.tool === "motion-render") {
+          try { await applyStoryboardResults(initial, { db }); }
+          catch (error) { return await failWriteback(db, initial, error); }
+        }
         return await submitStoryboardStep(initial.userId, id, pending.id, initial.eventSequence, { db, now });
       }
       if (["poster", "slides"].includes(initial.kind)) {

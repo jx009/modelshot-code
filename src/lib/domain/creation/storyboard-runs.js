@@ -14,7 +14,7 @@ import { defaultResolution, pricedResolutions, videoJobCost, RESOLUTIONS } from 
 import { motionAssetIds } from "../../video/schema.js";
 import { inspectVideoResult } from "../studio/video-result-media.js";
 import { saveDocument } from "../studio/documents.js";
-import { presentRun } from "./runs.js";
+import { lockRun, presentRun } from "./runs.js";
 import { appendRunEvent, enqueueRun } from "./events.js";
 
 // 分镜成片：一次运行包含所选镜头的首帧图、视频片段、旁白配音，以及最后的成片导出。
@@ -211,10 +211,9 @@ export async function applyStoryboardResults(run, { db = prisma, inspect = inspe
         Object.assign(next, { assetId: info.id, trimStart: 0, duration });
         const pricing = (await videoConfig(step.params?.provider)).videoPricing;
         if (pricing && step.jobId) {
-          // 实产时长按秒计价，实产清晰度按最短边判定；补扣不超过本次运行获批的预算。
+          // 实产时长按秒计价，实产清晰度按最短边判定；差额在事务里按当前预算收口。
           const actual = videoJobCost(pricing, step.expectedCost, Math.max(1, Math.round(info.duration)), producedTier(info));
-          const settled = Math.min(actual, run.maxCredits);
-          if (settled !== step.expectedCost) adjustments.push({ jobId: step.jobId, delta: step.expectedCost - settled });
+          if (actual !== step.expectedCost) adjustments.push({ jobId: step.jobId, wanted: step.expectedCost - actual });
         }
       } else if (step.tool === "tts") {
         keep({ id: asset.id, name: `${scene.name || "镜头"}旁白.mp3`.slice(0, 160), type: "audio", duration: asset.duration, proof: asset.proof });
@@ -230,8 +229,15 @@ export async function applyStoryboardResults(run, { db = prisma, inspect = inspe
     }
     scenes.push(next);
   }
-  // 差账在写回工程之前落账，业务键保证同一次运行只调整一次。
-  for (const { jobId, delta } of adjustments) await db.$transaction(async tx => {
+  // 差账在写回工程之前落账。先锁任务读最新预算再定差额：补扣不超过剩余预算、退还不超过已扣积分，
+  // 保证 0 ≤ committedCredits ≤ maxCredits；同一单次已对过账就直接跳过，重试不会重复修改。
+  for (const { jobId, wanted } of adjustments) await db.$transaction(async tx => {
+    if (await tx.creditTransaction.findFirst({ where: { tryOnId: jobId, userId: run.userId, reason: "video-actual-output" }, select: { id: true } })) return;
+    const current = await lockRun(tx, run.userId, run.id);
+    const delta = wanted < 0
+      ? -Math.min(-wanted, Math.max(0, current.maxCredits - current.committedCredits))
+      : Math.min(wanted, current.committedCredits);
+    if (!delta) return;
     if (!await adjustOutputCharge(tx, run.userId, jobId, delta, "video-actual-output")) return;
     await tx.tryOn.update({ where: { id: jobId }, data: { creditCost: { decrement: delta } } });
     await tx.creationRun.update({ where: { id: run.id }, data: { committedCredits: { decrement: delta } } });

@@ -2,7 +2,7 @@ import { gptBestApi, gptBestInputError } from "./gptbest-catalog.js";
 import { videoReferenceMode, videoReferenceError } from "./references.js";
 import { selectVideoVariant } from "./variants.js";
 
-export const VIDEO_KINDS = ["volcengine", "openai", "zzshu", "dashscope", "gptbest"];
+export const VIDEO_KINDS = ["volcengine", "openai", "zzshu", "dashscope", "gptbest", "iagent"];
 export { VIDEO_DURATIONS } from "./constants.js";
 export const VIDEO_PROTOCOLS = {
   volcengine: { label: "方舟 / Seedance 兼容", baseURL: "https://ark.cn-beijing.volces.com/api/v3", durations: [5, 10], ratios: ["16:9", "9:16", "1:1", "4:5"], inputMode: "both" },
@@ -10,6 +10,8 @@ export const VIDEO_PROTOCOLS = {
   zzshu: { label: "吱吱鼠 · Videos JSON", baseURL: "https://sub.zzshu.cc/v1", durations: [5], ratios: ["16:9", "9:16", "1:1"], inputMode: "both", referenceMode: "reference_images" },
   dashscope: { label: "百炼 / 万相兼容", baseURL: "https://dashscope.aliyuncs.com/api/v1", durations: [5, 10], ratios: ["16:9", "9:16", "1:1"], inputMode: "text" },
   gptbest: { label: "GPT-Best · 视频接口", baseURL: "", durations: [5, 10], ratios: ["16:9", "9:16", "1:1"], inputMode: "both" },
+  // 异步任务：创建后保存任务 ID 再查询；清晰度写在模型名里（如 sd-2.5-720），画幅用横竖屏表示。
+  iagent: { label: "iAgent · 异步视频", baseURL: "https://ai.iagent.dev/v1", durations: [5, 10], ratios: ["16:9", "9:16"], inputMode: "both" },
 };
 
 export function videoModelOptions(kind = "volcengine", config = {}) {

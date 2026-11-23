@@ -102,6 +102,27 @@ export async function videoRequest(config, { image, imageUrl, references = [], m
     if (!["PENDING", "RUNNING"].includes(output?.task_status)) throw new AppError("INVALID_PROVIDER_TASK", 502);
     return { state: "pending", requestId: id };
   }
+  if (kind === "iagent") {
+    // 统一异步接口：创建 POST /videos/generations，查询 GET /videos/{id}。
+    // 画幅只有横/竖两种，清晰度写在模型名里，因此只传 prompt、duration、orientation 与首帧图。
+    if (!requestId) {
+      const payload = JSON.stringify({ model: config.videoModel, prompt, duration,
+        orientation: ["9:16", "4:5"].includes(ratio) ? "portrait" : "landscape",
+        ...(image ? { image: { url: `data:image/png;base64,${image.toString("base64")}` } } : {}) });
+      const created = await request(config, "/videos/generations", { signal, headers: { "Content-Type": "application/json" }, body: payload });
+      return { state: "pending", requestId: taskId(created.id || created.request_id) };
+    }
+    const data = await request(config, `/videos/${encodedId}`, { signal });
+    const task = data.data || data;
+    if (["failed", "canceled", "cancelled", "expired", "deleted"].includes(task.status)) return { state: "failed", code: task.error_code || task.code, message: task.fail_reason || task.error?.message || task.error };
+    if (["completed", "succeeded", "done"].includes(task.status)) {
+      const url = task.result_url || task.video?.url || task.video_url || task.output?.video_url;
+      if (typeof url !== "string" || !url) throw new AppError("EMPTY_PROVIDER_RESULT", 502);
+      return { state: "succeeded", requestId, url };
+    }
+    if (!["queued", "pending", "in_progress", "processing", "running"].includes(task.status)) throw new AppError("INVALID_PROVIDER_TASK", 502);
+    return { state: "pending", requestId };
+  }
   if (kind !== "volcengine") throw new AppError("VIDEO_PROTOCOL_UNSUPPORTED", 422);
   // 图生视频（首帧 / 首尾帧）时方舟不接受 --ratio：输出比例跟随首帧图，
   // 传了会返回 InvalidParameter.TaskTypeConstraint 并整条拒绝。

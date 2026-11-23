@@ -20,7 +20,7 @@ import { GPTBEST_VIDEO_APIS, validVideoParameters } from "../../../../lib/video/
 import { videoVariantsSchema, videoFieldChoicesSchema } from "../../../../lib/video/variants.js";
 import { videoPricingSchema, perSecondCredits, pricedResolutions, RESOLUTIONS } from "../../../../lib/video/pricing.js";
 
-const kindSchema = z.enum(["openai", "gemini", "fashn", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest"]);
+const kindSchema = z.enum(["openai", "gemini", "fashn", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"]);
 const reuseConnection = { reuseConnectionFrom: z.string().trim().min(1).max(128).optional() };
 function assertVideoSettings(kind, config) {
   if (kind !== "gptbest" || config.studioCapability !== "video") return;

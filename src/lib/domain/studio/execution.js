@@ -230,7 +230,7 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
 }
 // 网关常把输出审核、参数校验和其它失败挤进少数几个码，只能靠 message 区分。
 // apilio 实测：同一请求会随机回 1501（内容审核）或 1007（参数校验）。
-const OUTPUT_AUDIT = /content security audit|内容安全审查|版权|copyright/i;
+const OUTPUT_AUDIT = /content security audit|内容安全审查|版权|copyright|不合规/i;
 const PARAMETER_REJECTED = /invalid parameters|参数校验失败|invalid parameter/i;
 function videoFailureCode(remote) {
   const detail = `${remote?.code ?? ""} ${remote?.message ?? ""}`, code = String(remote?.code ?? "");

@@ -29,6 +29,7 @@ import { MOTION_SCENARIO_PRESETS } from "@/lib/video/scenarios";
 import WorkspaceSplit from "@/components/creation/WorkspaceSplit";
 import VideoWorkspaceHeader from "./VideoWorkspaceHeader";
 import { emptyComposition } from "@/lib/video/timeline";
+import { STORYBOARD_ENTRY_ENABLED } from "@/lib/creation/launcher-items";
 import { videoModelOffer } from "@/lib/video/model-choice";
 import "@/components/creation/workspace-density.css";
 import "./video.css";
@@ -207,7 +208,7 @@ function Workspace({ documentId, initialMode, userId, zh }) {
       {chatOpen && <aside className="vm-chat" aria-label={text("创作对话", "Creation conversation")}><div className="vm-chat-scroll">
         {!draft.content.messages.length && <div className="vm-chat-hint ws-welcome"><span className="ws-orb" aria-hidden="true"><BrandMark size={28} /></span><h2>{motion ? text("分镜成片：先写分镜，再出片", "Storyboard first, then the video") : text("一句话，生成一段视频", "One sentence, one video")}</h2><p>{motion ? text("说说主题和想要的效果，AI 写好每一镜的画面、旁白和时长；你在分镜表里改好后，逐镜生成并自动剪成完整视频。", "Describe your idea. AI writes each shot; edit the storyboard, then every shot is generated and edited into one video.") : text("描述主体、动作和镜头，或上传一张图片作为首帧，按所选模型生成视频。", "Describe the subject, action and camera, or upload a first frame.")}</p>
           {/* 新项目首次保存前可切换创作方式；保存后工程类型固定。 */}
-          {!project.id && caps?.video && caps?.motion && <div className="vm-modes" role="radiogroup" aria-label={text("视频创作方式", "Video mode")}><Link role="radio" aria-checked={!motion} href="/video">{text("单镜头", "Single shot")}</Link><Link role="radio" aria-checked={motion} href="/video?mode=motion">{text("分镜成片", "Storyboard")}</Link></div>}
+          {!project.id && STORYBOARD_ENTRY_ENABLED && caps?.video && caps?.motion && <div className="vm-modes" role="radiogroup" aria-label={text("视频创作方式", "Video mode")}><Link role="radio" aria-checked={!motion} href="/video">{text("单镜头", "Single shot")}</Link><Link role="radio" aria-checked={motion} href="/video?mode=motion">{text("分镜成片", "Storyboard")}</Link></div>}
           {motion && <div className="vm-scenarios" role="group" aria-label={text("场景", "Scenario")}>{Object.entries(MOTION_SCENARIO_PRESETS).map(([id, preset]) => <button type="button" key={id} aria-pressed={video.scenario === id} disabled={disabled} onClick={() => patchVideo(video.scenario === id ? { scenario: null } : { scenario: id, ratio: preset.ratio })}><strong>{zh ? preset.zh : preset.en}</strong><small>{zh ? preset.hint[0] : preset.hint[1]}</small></button>)}</div>}
           <div className="ws-suggestions">{(motion ? MOTION_IDEAS : VIDEO_IDEAS).map(([cn, en]) => <button type="button" key={cn} disabled={disabled} onClick={() => setPrompt(zh ? cn : en)}><span>{zh ? cn : en}</span><ArrowUpRight size={14} /></button>)}</div></div>}
         {draft.content.messages.map(message => <article key={message.id} className={`vm-message is-${message.role}`}><span>{message.role === "user" ? text("你", "You") : "来塔绘梦"}</span><p>{message.text}</p></article>)}
@@ -241,7 +242,7 @@ function Workspace({ documentId, initialMode, userId, zh }) {
     <input ref={input} hidden type="file" multiple={motion || Boolean(offer?.mediaLimits)} accept={motion || offer?.mediaLimits?.video || offer?.mediaLimits?.audio ? VIDEO_MEDIA_ACCEPT : "image/png,image/jpeg,image/webp"} onChange={event => { upload(event.target.files); event.target.value = ""; }} />
     <input ref={jsonInput} hidden type="file" accept=".json" onChange={event => { void importProject(event.target.files?.[0]); event.target.value = ""; }} />
     {projectsOpen && <ProjectManager userId={userId} locale={locale} kinds={["video", "motion"]} currentId={project.id} ready={!project.saving} onClose={() => setProjectsOpen(false)}
-      creates={[{ href: "/video", label: text("单镜头", "Single shot") }, { href: "/video?mode=motion", label: text("分镜成片", "Storyboard") }]}
+      creates={[{ href: "/video", label: text("单镜头", "Single shot") }, ...(STORYBOARD_ENTRY_ENABLED ? [{ href: "/video?mode=motion", label: text("分镜成片", "Storyboard") }] : [])]}
       onChoose={row => { setProjectsOpen(false); router.push(`/video?document=${row.id}`); }} />}
     {drop && <div className="vm-drop"><Upload size={32} />{text("松开即可上传素材", "Drop to upload media")}</div>}
   </section>;

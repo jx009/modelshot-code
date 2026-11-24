@@ -27,6 +27,7 @@ import ModelPicker from "@/components/ui/ModelPicker";
 import ImageSizePicker from "@/components/ui/ImageSizePicker";
 import CreationLauncher from "./CreationLauncher";
 import VideoLauncher from "@/components/video/VideoLauncher";
+import { STORYBOARD_ENTRY_ENABLED } from "@/lib/creation/launcher-items";
 import dynamic from "next/dynamic";
 import "./home-composer.css";
 import "./home.css";
@@ -77,7 +78,7 @@ export default function DiscoverHome() {
   const creationType = !kindVisible(creationTypeState)
     ? HOME_KINDS.map(([kind]) => kind).find(kindVisible) || "image"
     : creationTypeState;
-  const videoModes = ["video", "motion"].filter(mode => launcherVisibility?.[mode] !== false && (!creationCaps || creationCaps[mode]));
+  const videoModes = ["video", ...(STORYBOARD_ENTRY_ENABLED ? ["motion"] : [])].filter(mode => launcherVisibility?.[mode] !== false && (!creationCaps || creationCaps[mode]));
   const videoMode = videoModes.includes(videoModeState) ? videoModeState : videoModes[0] || "video";
   useEffect(() => {
     if (!session?.user?.id || !visible) return;

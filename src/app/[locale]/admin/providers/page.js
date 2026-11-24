@@ -26,7 +26,8 @@ const emptyChannel = { scope: "public", kind: "openai", studioCapability: "image
 const PURPOSE_LABELS = { image: "图像编辑", segment: "物体分割", split: "图层拆分", ocr: "OCR 文字识别", upscale: "图片超分" };
 const providerCategory = provider => ["video", "voice"].includes(channelCapability(provider, provider.config)) ? channelCapability(provider, provider.config) : channelScope(provider, provider.config);
 const videoSettings = (kind, options) => ({ videoDurations: options.durations, videoInputMode: options.inputMode, videoParamMode: options.paramMode || "text",
-  ...(options.resolutionModels ? { videoResolutionModels: options.resolutionModels } : {}),
+  // 只提交填了模型 ID 的档位：空值会让校验失败，未填的档位本就不该出现。
+  ...(() => { const filled = Object.fromEntries(Object.entries(options.resolutionModels || {}).filter(([, model]) => typeof model === "string" && model.trim())); return Object.keys(filled).length ? { videoResolutionModels: filled } : {}; })(),
   ...(kind === "gptbest" ? { videoApi: options.api, videoParameters: options.parameters, videoVariants: options.variants || [], videoFieldChoices: options.fieldChoices || {} } : {}),
   ...(kind === "zzshu" ? { videoReferenceMode: options.referenceMode || "reference_images" } : {}) });
 function dedicatedPreset(purpose) {

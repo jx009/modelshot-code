@@ -48,7 +48,9 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   // 参数下发方式：文字命令（方舟原生）或请求体字段（部分兼容网关只认 body）。
   videoParamMode: z.enum(["text", "body"]).optional(),
   // 一个分辨率对应一个模型 ID 的平台：按清晰度分别登记模型名，用户侧仍只看到并选择一个模型。
-  videoResolutionModels: z.record(z.enum(RESOLUTIONS), z.string().trim().min(1).max(128)).refine(value => Object.keys(value).length > 0, "VIDEO_RESOLUTION_MODELS_REQUIRED").optional() };
+  // 不能写成 z.record(z.enum(...))：那样要求四档全部出现。这里只校验出现的键，空值在保存前剔除。
+  videoResolutionModels: z.object(Object.fromEntries(RESOLUTIONS.map(tier => [tier, z.string().trim().min(1).max(128).optional()])))
+    .strict().refine(value => Object.values(value).some(Boolean), "VIDEO_RESOLUTION_MODELS_REQUIRED").optional() };
 
 /**
  * 模型提供商管理

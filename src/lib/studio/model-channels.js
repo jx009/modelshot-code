@@ -3,7 +3,7 @@ import { VIDEO_KINDS, VIDEO_PROTOCOLS, VIDEO_DURATIONS } from "../video/model-pr
 import { gptBestApi, validVideoParameters } from "../video/gptbest-catalog.js";
 import { RESOLUTIONS } from "../video/pricing.js";
 
-export const STUDIO_KINDS = ["openai", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest"];
+export const STUDIO_KINDS = ["openai", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"];
 export const CHANNEL_CAPABILITIES = ["image", "video", "segment", "split", "language", "ocr", "upscale", "voice"];
 // 语音合成（TTS）：OpenAI 兼容 /v1/audio/speech。路径由代码决定，模型与音色由管理员配置。
 export const VOICE_KINDS = ["openai", "gptbest"];

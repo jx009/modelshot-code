@@ -66,8 +66,11 @@ export function validVideoParameters(value) {
 }
 
 export function publicVideoOptions(options) {
-  if (!options?.api) return options;
-  const { parameters, variants, ...rest } = options;
+  if (!options) return options;
+  // 分辨率到模型名的映射只在服务端使用，不随能力接口下发。
+  const { resolutionModels: _privateResolutionModels, ...publicOptions } = options;
+  if (!publicOptions.api) return publicOptions;
+  const { parameters, variants, ...rest } = publicOptions;
   return { ...rest, ...(variants ? { variants: variants.map(({ parameters: variantParameters, ...variant }) => ({ ...variant, configuredFields: Object.keys(variantParameters || {}).filter(key => variantParameters[key]) })) } : {}), configuredFields: Object.keys(parameters || {}).filter(key => parameters[key]) };
 }
 

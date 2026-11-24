@@ -36,9 +36,12 @@ async function request(config, path, { signal, body, headers = {} } = {}) {
   return response.json();
 }
 
-export async function videoRequest(config, { image, imageUrl, references = [], media = [], videoFields = {}, videoVariant, resolution, prompt, duration, ratio = "16:9", requestId, signal }) {
+export async function videoRequest(config, { image, imageUrl, references = [], media = [], videoFields = {}, videoVariant, resolution, videoModel, prompt, duration, ratio = "16:9", requestId, signal }) {
   // resolution 来自任务快照：下单时已按价格表确定并扣费，执行时原样传给上游。
+  // 分辨率即模型名的通道会把该档的模型 ID 一并写进步骤，这里优先用它，缺省仍用通道配置的模型。
   const kind = config.videoKind || "volcengine";
+  const model = videoModel || config.videoOptions?.resolutionModels?.[resolution] || config.videoModel;
+  config = { ...config, videoModel: model };
   if (!config.videoKey || !config.videoModel) throw new AppError("SERVICE_NOT_CONFIGURED", 503);
   if (!requestId) {
     const error = videoInputError(config.videoOptions || videoModelOptions(kind), { duration, ratio, hasImage: Boolean(image), media, videoFields, videoVariant });

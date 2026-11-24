@@ -9,7 +9,7 @@ export function videoModelOffer(caps, provider, video) {
   if (!selected) return checkVideoOffer(base, video);
   const model = caps?.videoModels?.find(item => item.id === selected);
   if (!model) return { ...base, available: false, reason: "PROVIDER_CAPABILITY_UNSUPPORTED" };
-  return checkVideoOffer({ ...base, provider: model.id, cost: model.cost, available: model.available, reason: model.available ? null : base?.reason, durations: model.durations, ratios: model.ratios, inputMode: model.inputMode, promptOptional: model.promptOptional, referenceMode: model.referenceMode, ...(model.videoPricing ? { videoPricing: model.videoPricing } : {}), referenceLayout: model.referenceLayout, mediaLimits: model.mediaLimits, api: model.api, variants: model.variants, fieldChoices: model.fieldChoices, fields: model.fields, configuredFields: model.configuredFields }, video);
+  return checkVideoOffer({ ...base, provider: model.id, cost: model.cost, available: model.available, reason: model.available ? null : base?.reason, durations: model.durations, ratios: model.ratios, inputMode: model.inputMode, promptOptional: model.promptOptional, referenceMode: model.referenceMode, ...(model.videoPricing ? { videoPricing: model.videoPricing } : {}), ...(model.resolutions?.length ? { resolutions: model.resolutions } : {}), referenceLayout: model.referenceLayout, mediaLimits: model.mediaLimits, api: model.api, variants: model.variants, fieldChoices: model.fieldChoices, fields: model.fields, configuredFields: model.configuredFields }, video);
 }
 
 function checkVideoOffer(offer, video) {
@@ -19,7 +19,7 @@ function checkVideoOffer(offer, video) {
   if (selection.variant) offer = { ...offer, cost: selection.variant.creditCost, durations: selection.options.durations, ratios: selection.options.ratios, configuredFields: selection.options.configuredFields };
   // 按秒计费的模型：报价 = 该清晰度每秒积分 × 时长。未选清晰度时按最低档报价，与扣费口径一致。
   if (offer.videoPricing) {
-    const resolutions = pricedResolutions(offer.videoPricing), resolution = resolutions.includes(video.resolution) ? video.resolution : defaultResolution(offer.videoPricing);
+    const resolutions = offer.resolutions?.length ? offer.resolutions : pricedResolutions(offer.videoPricing), resolution = resolutions.includes(video.resolution) ? video.resolution : resolutions[0] || defaultResolution(offer.videoPricing);
     if (resolution) offer = { ...offer, resolution, resolutions, cost: videoJobCost(offer.videoPricing, offer.cost, video.duration, resolution), creditPerSecond: perSecondCredits(offer.videoPricing, resolution) };
     else offer = { ...offer, resolutions: [] };
   }

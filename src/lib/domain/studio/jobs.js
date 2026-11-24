@@ -177,9 +177,16 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
       data.params = { ...data.params, resolution };
       config = { ...config, videoResolution: resolution };
     } else if (data.params.resolution) {
-      // 通道没有按秒价格表（或刚被清空）：清晰度不参与计费，也不传给上游。
-      const { resolution: _unused, ...params } = data.params;
-      data.params = params;
+      // 分辨率即模型名的通道：清晰度决定用哪个模型 ID，必须保留并校验；
+      // 其余没有按秒价格表的通道：清晰度不参与计费，也不传给上游。
+      const mapped = config.videoOptions?.resolutionModels || {};
+      if (Object.keys(mapped).length) {
+        if (!mapped[data.params.resolution]) throw new AppError("VIDEO_RESOLUTION_UNSUPPORTED", 422);
+        config = { ...config, videoResolution: data.params.resolution, videoModel: mapped[data.params.resolution] };
+      } else {
+        const { resolution: _unused, ...params } = data.params;
+        data.params = params;
+      }
     }
   }
   if (data.tool === "inpaint" && config.imageKind === "dashscope" && data.referenceAssetIds?.length > 1) throw new AppError("TOO_MANY_EDIT_REFERENCES", 422);

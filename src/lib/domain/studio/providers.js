@@ -16,7 +16,7 @@ import { generateCloudImage } from "./cloud.js";
 import { IMAGE_REQUEST_TIMEOUT_MS, imageFetch } from "../../ai/image-request.js";
 import { VIDEO_KINDS, VIDEO_PROTOCOLS, videoModelOptions } from "../../video/model-protocols.js";
 import { publicVideoOptions } from "../../video/gptbest-catalog.js";
-import { parseVideoPricing, pricedResolutions } from "../../video/pricing.js";
+import { parseVideoPricing, pricedResolutions, RESOLUTIONS } from "../../video/pricing.js";
 export { videoRequest } from "./video-providers.js";
 
 // Resolve user-visible image selection separately from administrator-owned tool stages.
@@ -118,9 +118,13 @@ export async function capabilities(db = prisma, config, channelName, { imageOnly
     const selected = resolveStudioConfig(rows, settings, model.id, "image", "generate", { pinned: true, skipPreview: true, imageOnly: true });
     model.prices = selected.toolEnabled && supportsImageTask(selected, "generate") ? Object.fromEntries(POSTER_IMAGE_SIZES.filter(size => !imageSizeError(selected, size)).map(size => [size, imageCreditCost({ id: "generate", cost: model.creditCost, resolutionSurcharges: surcharges }, size, 0)])) : {};
   }
-  const videoModels = rows.filter(row => channelScope(row) === "public" && channelCapability(row) === "video" && VIDEO_KINDS.includes(row.kind)).filter(row => { const parsed = JSON.parse(row.config || "{}"); return Boolean(parsed.apiKeyEnc && parsed.model && (parsed.baseURL || VIDEO_PROTOCOLS[row.kind].baseURL)); }).map(row => {
+  const videoModels = rows.filter(row => channelScope(row) === "public" && channelCapability(row) === "video" && VIDEO_KINDS.includes(row.kind)).filter(row => { const parsed = JSON.parse(row.config || "{}"); return Boolean(parsed.apiKeyEnc && (parsed.model || Object.keys(parsed.videoResolutionModels || {}).length) && (parsed.baseURL || VIDEO_PROTOCOLS[row.kind].baseURL)); }).map(row => {
     const parsed = JSON.parse(row.config || "{}"), pricing = parseVideoPricing(parsed);
-    return { id: row.name, label: row.displayName, cost: row.creditCost, ...(pricing ? { videoPricing: pricing, resolutions: pricedResolutions(pricing) } : {}), ...publicVideoOptions(videoModelOptions(row.kind, parsed)) };
+    // 分辨率即模型名的通道：对用户暴露一个模型，可选清晰度取已配置的模型档位。
+    // 分辨率即模型名的通道：对用户暴露一个模型，可选清晰度取已配置的模型档位。
+    const mapped = Object.keys(parsed.videoResolutionModels || {}).filter(tier => RESOLUTIONS.includes(tier));
+    const resolutions = mapped.length ? mapped : pricedResolutions(pricing);
+    return { id: row.name, label: row.displayName, cost: row.creditCost, ...(pricing ? { videoPricing: pricing } : {}), ...(resolutions.length ? { resolutions } : {}), ...publicVideoOptions(videoModelOptions(row.kind, parsed)) };
   });
   // 旁白配音模型：只公开名称、价格与音色，凭据与接口地址留在服务端。
   const voiceModels = imageOnly ? [] : rows.filter(row => channelCapability(row) === "voice").map(row => ({ row, parsed: JSON.parse(row.config || "{}") }))

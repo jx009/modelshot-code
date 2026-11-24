@@ -84,11 +84,15 @@ export async function planStoryboard(video, sceneIds, { provider, imageProvider,
       // 配置了规格（清晰度 / 声音组合）的模型必须选一个：取第一个支持该时长与比例的规格。
       const variantId = options?.variants?.find(row => row.durations.includes(duration) && row.ratios.includes(composition.ratio))?.id;
       // 按秒计费的通道：优先用用户选择的清晰度，未选择时取最低有价档；两者都必须是有价档位。
-      const resolution = clip.config.videoPricing
-        ? requestedResolution || defaultResolution(clip.config.videoPricing)
+      const mappedModels = options?.resolutionModels || {};
+      const mappedTiers = Object.keys(mappedModels);
+      const resolution = clip.config.videoPricing || mappedTiers.length
+        ? requestedResolution || (mappedTiers.length ? mappedTiers.sort((a, b) => RESOLUTIONS.indexOf(a) - RESOLUTIONS.indexOf(b))[0] : defaultResolution(clip.config.videoPricing))
         : undefined;
-      if (requestedResolution && !pricedResolutions(clip.config.videoPricing).includes(requestedResolution)) throw new AppError("VIDEO_RESOLUTION_UNSUPPORTED", 422);
-      const params = { prompt: clipPrompt(scene), ratio: composition.ratio, duration, ...(variantId ? { videoVariant: variantId } : {}), ...(resolution ? { resolution } : {}) };
+      if (requestedResolution && !pricedResolutions(clip.config.videoPricing).includes(requestedResolution) && !mappedTiers.includes(requestedResolution)) throw new AppError("VIDEO_RESOLUTION_UNSUPPORTED", 422);
+      // 分辨率即模型名的通道：把该清晰度对应的模型 ID 一起写进步骤，执行时按它下单。
+      const videoModel = resolution && mappedModels[resolution] ? mappedModels[resolution] : undefined;
+      const params = { prompt: clipPrompt(scene), ratio: composition.ratio, duration, ...(variantId ? { videoVariant: variantId } : {}), ...(resolution ? { resolution } : {}), ...(videoModel ? { videoModel } : {}) };
       const selection = selectVideoVariant(options, variantId);
       if (selection.error) throw new AppError(selection.error, 422);
       const error = videoInputError(selection.options || options, { ...params, hasImage: Boolean(frameStep) });

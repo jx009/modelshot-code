@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Box, Check, ChevronDown, ImageIcon, Sparkles, X } from "lucide-react";
+import { Box, Check, ChevronDown, Film, ImageIcon, Sparkles, X } from "lucide-react";
 import "./model-picker.css";
 
 function ModelMark({ model, small = false }) {
@@ -11,7 +11,7 @@ function ModelMark({ model, small = false }) {
   return <span aria-hidden="true" className={`mpk-mark mpk-tone-${tone}${small ? " mpk-mark-small" : ""}`}><Sparkles size={small ? 15 : 24} strokeWidth={1.6} /></span>;
 }
 
-export default function ModelPicker({ models = [], value, onChange, zh, disabled = false, emptyLabel }) {
+export default function ModelPicker({ models = [], value, onChange, zh, disabled = false, emptyLabel, kind = "image" }) {
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   const [position, setPosition] = useState(null);
@@ -21,7 +21,12 @@ export default function ModelPicker({ models = [], value, onChange, zh, disabled
   const unavailable = disabled || !models.length;
   const expanded = (open || closing) && !unavailable;
   const positioned = Boolean(position);
-  const label = zh ? "生图模型" : "Image model";
+  const label = kind === "video" ? (zh ? "视频模型" : "Video model") : (zh ? "生图模型" : "Image model");
+  const CategoryIcon = kind === "video" ? Film : ImageIcon;
+  const category = kind === "video" ? (zh ? "视频" : "Video") : (zh ? "图片" : "Image");
+  const fallbackDescription = kind === "video"
+    ? (zh ? "根据文字或参考素材生成视频" : "Create video from text or references")
+    : (zh ? "根据文字描述生成图片" : "Create images from a text prompt");
 
   function close(restoreFocus = false) {
     setClosing(true);
@@ -98,10 +103,10 @@ export default function ModelPicker({ models = [], value, onChange, zh, disabled
     </button>
     {expanded && createPortal(<div ref={panel} className="mpk-panel" data-closing={closing || undefined} style={position || { visibility: "hidden" }} onKeyDown={navigate} lang={zh ? "zh" : "en"}>
       <header className="mpk-heading"><Box size={20} /><span>{zh ? "模型选择" : "Choose a model"}</span><button type="button" className="mpk-close" aria-label={zh ? "关闭模型选择" : "Close model picker"} onClick={() => close(true)}><X size={18} /></button></header>
-      <div className="mpk-category"><ImageIcon size={16} /><span>{zh ? "图片" : "Image"}</span><span className="mpk-count">{models.length}</span></div>
+      <div className="mpk-category"><CategoryIcon size={16} /><span>{category}</span><span className="mpk-count">{models.length}</span></div>
       <div id={id} role="listbox" aria-label={label} className="mpk-list">
         {models.map((model, index) => <button key={model.id} ref={element => { options.current[index] = element; }} type="button" role="option" aria-selected={model.id === value} tabIndex={model.id === value || !selected && index === 0 ? 0 : -1} className="mpk-option" onClick={() => { onChange(model.id); close(true); }}>
-          <ModelMark model={model} /><span className="mpk-copy"><span className="mpk-name">{model.label}</span><span className="mpk-description">{model.maxReferenceImages > 0 ? (zh ? `支持生图与参考图编辑 · 最多 ${model.maxReferenceImages} 张参考图` : `Generate & edit · Up to ${model.maxReferenceImages} references`) : (zh ? "根据文字描述生成图片" : "Create images from a text prompt")}</span></span>
+          <ModelMark model={model} /><span className="mpk-copy"><span className="mpk-name">{model.label}</span><span className="mpk-description">{model.description || (model.maxReferenceImages > 0 ? (zh ? `支持生图与参考图编辑 · 最多 ${model.maxReferenceImages} 张参考图` : `Generate & edit · Up to ${model.maxReferenceImages} references`) : fallbackDescription)}</span></span>
           <span className="mpk-check">{model.id === value && <Check size={18} />}</span>
         </button>)}
       </div>

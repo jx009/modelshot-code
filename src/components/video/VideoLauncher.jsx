@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus, Sparkles } from "lucide-react";
+import { ImagePlus } from "lucide-react";
 import CreationComposer from "@/components/discover/CreationComposer";
-import PillSelect from "@/components/ui/PillSelect";
+import ModelPicker from "@/components/ui/ModelPicker";
 import { videoModelChange, videoModelOffer } from "@/lib/video/model-choice";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import useVideoCapabilities from "./useVideoCapabilities";
@@ -34,7 +34,11 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
   const mediaLimit = motion ? 40 : offer?.mediaLimits ? Object.values(offer.mediaLimits).reduce((sum, count) => sum + count, 0) : 1;
   const text = (cn, en) => zh ? cn : en;
   const videoModels = caps?.videoModels || [], modelId = video.provider || caps?.videoProvider || "";
-  const modelLabel = videoModels.find(model => model.id === modelId)?.label || text("默认模型", "Default model");
+  // 与图片标签共用同一个模型面板：型号、时长与清晰度作为说明，选中项带勾选。
+  const videoModelItems = [
+    ...(modelId && !videoModels.some(model => model.id === modelId) ? [{ id: modelId, label: text("所选模型暂不可用", "Selected model unavailable") }] : []),
+    ...videoModels.map(model => ({ ...model, description: [model.durations?.length ? `${model.durations.join(" / ")}s` : null, model.resolutions?.join(" / ")].filter(Boolean).join(" · ") || undefined })),
+  ];
   // 汇总胶囊里的清晰度：模型指定的那档优先，其次是草稿里仍在支持列表中的取值。
   const resolution = offer?.resolutions?.includes(video.resolution) ? video.resolution : offer?.resolution || offer?.resolutions?.[0];
   const modelError = {
@@ -90,10 +94,7 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
       <button type="button" className="cw-add-reference" disabled={!userId || busy || video.media.length >= mediaLimit} onClick={() => input.current?.click()}><ImagePlus size={16} />{motion ? text("添加素材", "Add media") : text("添加参考素材", "Add references")}</button>
       <input ref={input} hidden aria-label={text("上传视频素材", "Upload video media")} type="file" multiple={motion || Boolean(offer?.mediaLimits)} accept={motion || offer?.mediaLimits?.video || offer?.mediaLimits?.audio ? VIDEO_MEDIA_ACCEPT : "image/png,image/jpeg,image/webp"} onChange={event => { upload(event.target.files); event.target.value = ""; }} />
     </div>}
-    toolbar={!motion && <PillSelect icon={Sparkles} name={text("视频模型", "Video model")} label={modelLabel} value={modelId} disabled={busy || !videoModels.length} onChange={value => patch(videoModelChange(caps, value, video))}>
-      {modelId && !videoModels.some(model => model.id === modelId) && <option value={modelId} disabled>{text("所选模型暂不可用", "Selected model unavailable")}</option>}
-      {videoModels.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
-    </PillSelect>}
+    toolbar={!motion && <ModelPicker kind="video" models={videoModelItems} value={modelId} onChange={value => patch(videoModelChange(caps, value, video))} zh={zh} disabled={busy || !videoModels.length} emptyLabel={text("选择视频模型", "Choose a video model")} />}
     settingsLabel={motion ? undefined : [video.ratio, resolution, `${video.duration}s`].filter(Boolean).join(" · ")}
     settings={<>
       {!motion && <VideoSettingsPanel caps={caps} video={video} offer={offer} onChange={patch} onOpenWorkspace={() => { if (!userId || busy) return; void openWorkspace(); }} disabled={busy || !userId} zh={zh} />}

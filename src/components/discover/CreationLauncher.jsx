@@ -8,10 +8,9 @@ import { creationError } from "@/components/creation/creation-errors";
 import ReferenceAssets, { referenceAssetIds } from "@/components/creation/ReferenceAssets";
 import { posterImageChoice } from "@/lib/creation/poster-image-choice";
 import GenerationModelSelect from "@/components/creation/GenerationModelSelect";
-import PillSelect from "@/components/ui/PillSelect";
+import ModelPicker from "@/components/ui/ModelPicker";
 import RatioChips from "@/components/ui/RatioChips";
 import RangeField from "@/components/ui/RangeField";
-import { Sparkles } from "lucide-react";
 import CreationComposer from "./CreationComposer";
 
 // 演示文稿的常用尺寸：值 → 输入框里展示的比例。
@@ -71,7 +70,12 @@ export default function CreationLauncher({ kind, userId, zh, initialDraft, onDra
   // 演示文稿把配图模型与尺寸放到工具行的胶囊里，浮层只留页数等低频字段。
   const slidesModels = caps?.imageModels || [];
   const slidesModelValue = uncertain ? pendingQuote?.image?.provider || pendingQuote?.imageProvider || "" : imageProvider;
-  const slidesModelLabel = slidesModels.find(model => model.id === slidesModelValue)?.label || text("默认模型", "Default model");
+  // 默认项也放进面板，选回平台默认模型不会变成“无选择”。
+  const slidesModelItems = [
+    { id: "", label: text("默认模型", "Default model"), description: text("使用平台默认配图模型", "Use the platform default image model") },
+    ...(slidesModelValue && !slidesModels.some(model => model.id === slidesModelValue) ? [{ id: slidesModelValue, label: text("所选模型暂不可用", "Selected model unavailable") }] : []),
+    ...slidesModels,
+  ];
   async function start(event) {
     event.preventDefault();
     if (gate.current || !userId || !pending.current && (!caps?.[kind] || cost == null || !prompt.trim())) return;
@@ -142,11 +146,7 @@ export default function CreationLauncher({ kind, userId, zh, initialDraft, onDra
     disabled={busy || uncertain} busy={busy} recovering={uncertain} cost={cost}
     submitDisabled={busy || !uncertain && (!caps?.[kind] || !prompt.trim() || cost == null)}
     attachments={<ReferenceAssets value={assetIds} onChange={setAssetIds} disabled={busy || uncertain} zh={zh} />}
-    toolbar={kind === "slides" && <PillSelect icon={Sparkles} name={text("配图模型", "Image model")} label={slidesModelLabel} value={slidesModelValue} disabled={busy || uncertain || !slidesModels.length} onChange={setImageProvider}>
-      <option value="">{text("默认模型", "Default model")}</option>
-      {slidesModelValue && !slidesModels.some(model => model.id === slidesModelValue) && <option value={slidesModelValue}>{text("所选模型暂不可用", "Selected model unavailable")}</option>}
-      {slidesModels.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
-    </PillSelect>}
+    toolbar={kind === "slides" && <ModelPicker models={slidesModelItems} value={slidesModelValue} onChange={setImageProvider} zh={zh} disabled={busy || uncertain || !slidesModels.length} emptyLabel={text("选择配图模型", "Choose an image model")} />}
     settingsLabel={kind === "slides" ? `${SLIDE_SIZES.find(([value]) => value === size)?.[1] || size} · ${pages}${text(" 页", "p")}` : undefined}
     settings={kind === "slides" ? <>
       <RatioChips label={text("尺寸", "Size")} options={SLIDE_SIZES.map(([value, ratio]) => ({ value, label: ratio }))} value={size} disabled={busy || uncertain} onChange={setSize} />

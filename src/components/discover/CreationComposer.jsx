@@ -43,7 +43,7 @@ export default function CreationComposer({
       {/* 常用选项（模型 / 画幅 / 时长）直接放在工具行，与图片标签的胶囊一致；
           参数浮层只保留低频字段。 */}
       {toolbar}
-      {settings && <details className="cr-creation-settings">
+      {settings && <details className="cr-creation-settings" ref={settingsRef}>
         {/* 有当前取值时直接把它写进胶囊，不必展开就知道比例和时长 */}
         <summary><SlidersHorizontal size={15} /><span>{settingsLabel || text("参数", "Settings")}</span><ChevronDown size={12} /></summary>
         <div className="cr-creation-settings-panel">{settings}</div>

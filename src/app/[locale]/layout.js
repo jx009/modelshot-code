@@ -64,6 +64,9 @@ export default async function LocaleLayout({ children, params }) {
   return (
     <html lang={locale} data-theme="dark" className={`${instrumentSerif.variable} ${geist.variable} h-full w-full`} suppressHydrationWarning>
       <body className={`min-h-dvh w-full flex flex-col antialiased bg-bg-page text-primary-text font-sans`}>
+        {/* 全站只有深色主题：任何残留的浅色偏好、旧客户端或外部写入都在首屏改回深色，
+            并持续兜底（包括 style.colorScheme），避免刷新后偶发变浅。 */}
+        <script dangerouslySetInnerHTML={{ __html: `(function(){var d=document.documentElement;function a(){if(d.getAttribute("data-theme")==="light")d.setAttribute("data-theme","dark");if(d.style.colorScheme==="light")d.style.colorScheme="dark";}a();try{if(localStorage.getItem("theme")!=="dark")localStorage.setItem("theme","dark");}catch(e){}if(window.MutationObserver)new MutationObserver(a).observe(d,{attributes:true,attributeFilter:["data-theme","style"]});})();` }} />
         <StylesheetRecovery locale={locale} />
         <WebVitals />
         {/* 全站强制深色：浅色主题与首屏作品墙的风格差距过大，脚本生成的浅色页面观感不稳，

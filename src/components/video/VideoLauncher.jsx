@@ -90,7 +90,7 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
       <button type="button" className="cw-add-reference" disabled={!userId || busy || video.media.length >= mediaLimit} onClick={() => input.current?.click()}><ImagePlus size={16} />{motion ? text("添加素材", "Add media") : text("添加参考素材", "Add references")}</button>
       <input ref={input} hidden aria-label={text("上传视频素材", "Upload video media")} type="file" multiple={motion || Boolean(offer?.mediaLimits)} accept={motion || offer?.mediaLimits?.video || offer?.mediaLimits?.audio ? VIDEO_MEDIA_ACCEPT : "image/png,image/jpeg,image/webp"} onChange={event => { upload(event.target.files); event.target.value = ""; }} />
     </div>}
-    toolbar={!motion && <PillSelect icon={Sparkles} name={text("视频模型", "Video model")} label={modelLabel} value={modelId} disabled={busy || !videoModels.length} onChange={event => patch(videoModelChange(caps, event.target.value, video))}>
+    toolbar={!motion && <PillSelect icon={Sparkles} name={text("视频模型", "Video model")} label={modelLabel} value={modelId} disabled={busy || !videoModels.length} onChange={value => patch(videoModelChange(caps, value, video))}>
       {modelId && !videoModels.some(model => model.id === modelId) && <option value={modelId} disabled>{text("所选模型暂不可用", "Selected model unavailable")}</option>}
       {videoModels.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
     </PillSelect>}

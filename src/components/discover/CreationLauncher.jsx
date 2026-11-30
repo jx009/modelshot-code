@@ -142,7 +142,7 @@ export default function CreationLauncher({ kind, userId, zh, initialDraft, onDra
     disabled={busy || uncertain} busy={busy} recovering={uncertain} cost={cost}
     submitDisabled={busy || !uncertain && (!caps?.[kind] || !prompt.trim() || cost == null)}
     attachments={<ReferenceAssets value={assetIds} onChange={setAssetIds} disabled={busy || uncertain} zh={zh} />}
-    toolbar={kind === "slides" && <PillSelect icon={Sparkles} name={text("配图模型", "Image model")} label={slidesModelLabel} value={slidesModelValue} disabled={busy || uncertain || !slidesModels.length} onChange={event => setImageProvider(event.target.value)}>
+    toolbar={kind === "slides" && <PillSelect icon={Sparkles} name={text("配图模型", "Image model")} label={slidesModelLabel} value={slidesModelValue} disabled={busy || uncertain || !slidesModels.length} onChange={setImageProvider}>
       <option value="">{text("默认模型", "Default model")}</option>
       {slidesModelValue && !slidesModels.some(model => model.id === slidesModelValue) && <option value={slidesModelValue}>{text("所选模型暂不可用", "Selected model unavailable")}</option>}
       {slidesModels.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}

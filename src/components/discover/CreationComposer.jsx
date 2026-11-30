@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { ArrowUp, ChevronDown, LoaderCircle, RefreshCw, SlidersHorizontal } from "lucide-react";
 import CreditIcon from "@/components/ui/CreditIcon";
 import "./creation-launcher.css";
@@ -10,6 +11,21 @@ export default function CreationComposer({
   promptLabel, submitLabel, maxLength = 12000, onDragOver, onDrop, onPaste, children,
 }) {
   const text = (cn, en) => zh ? cn : en;
+  const settingsRef = useRef(null);
+  // 参数浮层用 details 保持原生可访问性；点浮层以外的任何位置或按 Esc 收起。
+  useEffect(() => {
+    const outside = event => {
+      const details = settingsRef.current;
+      if (details?.open && !details.contains(event.target)) details.open = false;
+    };
+    const escape = event => {
+      const details = settingsRef.current;
+      if (event.key === "Escape" && details?.open) { details.open = false; details.querySelector("summary")?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
+  }, []);
   return <form className="cr-creation-launcher" onSubmit={onSubmit} onDragOver={onDragOver} onDrop={onDrop} onPaste={onPaste}>
     <textarea
       aria-label={promptLabel || text("创作需求", "Creation request")}

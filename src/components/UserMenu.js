@@ -1,22 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useTheme } from "next-themes";
+import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { signOut } from "next-auth/react";
-import { Check, LogOut, Monitor, User, Users, CreditCard, History } from "lucide-react";
+import { LogOut, User, Users, CreditCard, History } from "lucide-react";
 
 import { useRecharge } from "./billing/RechargeProvider";
 
-// SSR/CSR 一致性：服务端 false、客户端 true，避免 hydration 不匹配
-const emptySubscribe = () => () => {};
-function useMounted() {
-  return useSyncExternalStore(emptySubscribe, () => true, () => false);
-}
-
 /**
  * 用户菜单：头像下拉（仅登录态渲染）
- * 主题跟随系统 / 账户入口 / 退出
+ * 账户入口 / 退出
  * 语言切换入口由全站显示开关管理，此处不重复
  */
 export default function UserMenu({ user }) {
@@ -28,8 +21,6 @@ export default function UserMenu({ user }) {
   const invite = useTranslations("invite");
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-  const { theme, setTheme, resolvedTheme } = useTheme();
-  const mounted = useMounted();
 
   // 点外侧 / Esc 关闭
   useEffect(() => {
@@ -49,9 +40,6 @@ export default function UserMenu({ user }) {
 
   // 未登录不渲染（防御：调用方已保证，但组件自守；必须在所有 hooks 之后）
   if (!user) return null;
-
-  const currentTheme = mounted ? (resolvedTheme || theme) : "dark";
-  const isSystem = mounted && theme === "system";
 
   return (
     <div ref={ref} className="relative" style={{ zIndex: 100 }}>
@@ -101,23 +89,6 @@ export default function UserMenu({ user }) {
               <span>{invite("title")}</span>
             </button>
           )}
-
-          <div className="h-px bg-divider/50 my-1 mx-1" />
-
-          {/* 主题：跟随系统（低频设置，与主切换按钮互补） */}
-          <p className="px-3 py-1 text-xs uppercase tracking-[0.14em] text-tertiary-text font-medium">{t("themeMode")}</p>
-          <button
-            role="menuitemradio"
-            aria-checked={isSystem}
-            onClick={() => setTheme(isSystem ? currentTheme : "system")}
-            className={`flex w-full items-center gap-2 px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
-              isSystem ? "text-primary" : "text-primary-text hover:bg-bg-card-hover"
-            }`}
-          >
-            <Monitor size={13} className={isSystem ? "text-primary" : "text-secondary-text"} />
-            <span className="flex-1 text-left">{t("themeSystem")}</span>
-            {isSystem && <Check size={13} className="text-primary" />}
-          </button>
 
           <div className="h-px bg-divider/50 my-1 mx-1" />
 

@@ -3,6 +3,8 @@
 export const IMAGE_RATIOS = ["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9", "1:4", "1:8", "4:1", "4:5", "5:4", "8:1"];
 export const IMAGE_RESOLUTIONS = ["1K", "2K", "4K"];
 export const LEGACY_IMAGE_SIZES = ["1024x1024", "1024x1536", "1536x1024"];
+// Gemini 图片协议只接受声明过的画幅比例；显式传入其他比例会被上游直接拒绝。
+export const GEMINI_ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
 export const IMAGE_SIZES = [...LEGACY_IMAGE_SIZES, ...IMAGE_RATIOS.flatMap(ratio => IMAGE_RESOLUTIONS.map(resolution => `${ratio}@${resolution}`))];
 export function imageSizeChoice(size = "1024x1024") {
   const legacy = { "1024x1024": "1:1", "1024x1536": "2:3", "1536x1024": "3:2" };
@@ -36,6 +38,10 @@ export function imageSizeError(config, size, source) {
   if (config.imageKind === "minimax" && [width, height].some(edge => edge < 512 || edge > 2048 || edge % 8 !== 0)) return "IMAGE_SIZE_UNSUPPORTED";
   if (config.imageKind === "volcengine" && !LEGACY_IMAGE_SIZES.includes(size) && width * height < 3686400) return "IMAGE_RESOLUTION_UNSUPPORTED";
   if (config.imageKind === "dashscope" && config.imageModel === "qwen-image-edit" && !LEGACY_IMAGE_SIZES.includes(size)) return "IMAGE_SIZE_UNSUPPORTED";
+  if (config.imageKind === "gemini" && !LEGACY_IMAGE_SIZES.includes(size)) {
+    const { ratio } = imageSizeChoice(size);
+    if (ratio !== "auto" && !GEMINI_ASPECT_RATIOS.includes(ratio)) return "IMAGE_SIZE_UNSUPPORTED";
+  }
   if ((config.imageKind || "openai") === "openai" && !config.baseURL) {
     const model = config.imageModel || "";
     if (/^gpt-image-1(?:[.-]|$)/.test(model) && !LEGACY_IMAGE_SIZES.includes(dimensions)) return "IMAGE_SIZE_UNSUPPORTED";

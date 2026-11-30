@@ -256,7 +256,7 @@ export async function POST(req) {
       await vision(config, { instruction: "Return only the word OK.", messages: [{ role: "user", text: "Connection test" }], maxTokens: 8, signal: AbortSignal.timeout(30000) });
       return NextResponse.json({ ok: true, provider: provider.name, mode, durationMs: Date.now() - started });
     }
-    if (["openai", "dashscope", "volcengine", "minimax", "volc-visual", "fal"].includes(provider.kind)) {
+    if (["openai", "gemini", "dashscope", "volcengine", "minimax", "volc-visual", "fal"].includes(provider.kind)) {
       const capability = channelCapability(provider);
       const config = await studioConfig(prisma, provider.name, capability, null, { pinned: true });
       const image = await sharp({ create: { width: 512, height: 512, channels: 4, background: "white" } })

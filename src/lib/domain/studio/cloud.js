@@ -1,11 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
-import { imageSizeError, resolveImageSize, LEGACY_IMAGE_SIZES } from "../../studio/image-size.js";
+import { imageSizeChoice, imageSizeError, resolveImageSize, LEGACY_IMAGE_SIZES } from "../../studio/image-size.js";
 import { AppError } from "../../http.js";
 import { downloadProviderImage } from "../../infra/storage/download.js";
 import { maskPixels } from "./pixels.js";
 import { segmentMaskScore } from "./segmentation.js";
 import { segmentVolcImage, splitVolcImage } from "./volc-visual.js";
+import { geminiAspectRatio, geminiGenerate } from "../../ai/adapters/gemini.js";
 
 const dataURL = bytes => `data:image/${bytes[0] === 0xff && bytes[1] === 0xd8 ? "jpeg" : "png"};base64,${bytes.toString("base64")}`;
 const maxImageBytes = 10 * 1024 * 1024;
@@ -40,6 +41,7 @@ export async function regionGuide(image, mask) {
 
 export async function generateCloudImage(config, { image, references = [], mask, prompt, size = "1024x1024", sizeSource, signal }) {
   const kind = config.imageKind;
+  const requested = imageSizeChoice(size);
   if (kind === "minimax" && (image || mask || references.length)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
   const legacySize = LEGACY_IMAGE_SIZES.includes(size);
   const source = sizeSource || (image && !legacySize ? await sharp(image).metadata() : null);
@@ -58,6 +60,18 @@ export async function generateCloudImage(config, { image, references = [], mask,
     if (data.base_resp?.status_code !== 0) throw new AppError("PROVIDER_REJECTED", 502);
     const encoded = data.data?.image_base64?.[0];
     return providerImage(encoded ? `data:image/png;base64,${encoded}` : data.data?.image_urls?.[0]);
+  }
+  if (kind === "gemini") {
+    // Gemini 协议没有原生蒙版：保留与阿里 / 方舟一致的透明区域标记，最终像素由调用方合成。
+    let inputs = image ? [image, ...references] : [];
+    if (mask && image) {
+      inputs = [image, ...references.slice(0, 1), await regionGuide(image, mask)];
+      prompt += `\nImage ${inputs.length} is a REGION GUIDE ONLY: translucent magenta marks the editable area. Edit IMAGE 1 in that area and keep everything outside it unchanged. Never reproduce the guide, its color, or its border. Return one edited image, not a collage.`;
+    }
+    const result = await geminiGenerate({ baseURL: config.baseURL, apiKey: config.apiKey, model: config.imageModel, prompt, images: inputs,
+      aspectRatio: geminiAspectRatio(requested, source || (image && legacySize ? await sharp(image).metadata() : null)),
+      imageSize: requested.resolution, signal });
+    return result.imageBase64 ? Buffer.from(result.imageBase64, "base64") : providerImage(result.imageUrl);
   }
   let inputs = image ? [image, ...references] : [];
   if (mask && image) {

@@ -167,7 +167,7 @@ export function imageClient(config, { imageRequest = false } = {}) {
 export async function generateImage(config, { image, references = [], mask, prompt, size, sizeSource, signal, onResponse }) {
   if (!config.apiKey) throw new AppError("PROVIDER_UNAVAILABLE", 503);
   if (!supportsImageTask(config, image ? "edit" : "generate")) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
-  if (["dashscope", "volcengine", "minimax"].includes(config.imageKind)) return generateCloudImage(config, { image, references, mask, prompt, size, sizeSource, signal });
+  if (["dashscope", "volcengine", "minimax", "gemini"].includes(config.imageKind)) return generateCloudImage(config, { image, references, mask, prompt, size, sizeSource, signal });
   const source = sizeSource || (image && size?.includes("@") ? await sharp(image).metadata() : null);
   const sizeError = imageSizeError(config, size, source);
   if (sizeError) throw new AppError(sizeError, 422);

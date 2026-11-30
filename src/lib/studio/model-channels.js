@@ -3,7 +3,7 @@ import { VIDEO_KINDS, VIDEO_PROTOCOLS, VIDEO_DURATIONS } from "../video/model-pr
 import { gptBestApi, validVideoParameters } from "../video/gptbest-catalog.js";
 import { RESOLUTIONS } from "../video/pricing.js";
 
-export const STUDIO_KINDS = ["openai", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"];
+export const STUDIO_KINDS = ["openai", "gemini", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"];
 export const CHANNEL_CAPABILITIES = ["image", "video", "segment", "split", "language", "ocr", "upscale", "voice"];
 // 语音合成（TTS）：OpenAI 兼容 /v1/audio/speech。路径由代码决定，模型与音色由管理员配置。
 export const VOICE_KINDS = ["openai", "gptbest"];
@@ -18,6 +18,7 @@ export const CHANNEL_PRESETS = [
   { label: "阿里百炼 · Qwen 生成与编辑", kind: "dashscope", studioCapability: "image", imageMode: "both", model: "qwen-image-2.0-pro", baseURL: "https://dashscope.aliyuncs.com" },
   { label: "火山方舟 · Seedream", kind: "volcengine", studioCapability: "image", imageMode: "both", model: "", baseURL: "https://ark.cn-beijing.volces.com/api/v3" },
   { label: "MiniMax · Image-01 文生图", kind: "minimax", studioCapability: "image", scope: "public", imageMode: "generate", model: "image-01", baseURL: "https://api.minimax.cn/v1" },
+  { label: "Gemini 协议 · 生成与编辑", kind: "gemini", studioCapability: "image", imageMode: "both", model: "", baseURL: "https://y.junlistudio.com" },
   { label: "火山智能视觉 · EntitySegment 物体分割", kind: "volc-visual", studioCapability: "segment", scope: "tool", model: "entity_seg", baseURL: "https://visual.volcengineapi.com" },
   { label: "fal · SAM 3 物体分割", kind: "fal", studioCapability: "segment", model: "fal-ai/sam-3/image", baseURL: "https://fal.run" },
   { label: "fal · Qwen 图层拆分", kind: "fal", studioCapability: "split", model: "fal-ai/qwen-image-layered", baseURL: "https://fal.run" },
@@ -79,6 +80,8 @@ export function validChannel(kind, config) {
   if (!STUDIO_KINDS.includes(kind)) return !config.studioCapability;
   const capability = channelCapability({ kind }, config);
   if (!CHANNEL_CAPABILITIES.includes(capability)) return false;
+  // Gemini 通道只承载生图协议，不能复用为语言 / 视频 / 工具能力。
+  if (kind === "gemini") return capability === "image" && ["both", "generate", "edit"].includes(config.imageMode || "both") && (!config.scope || ["public", "tool"].includes(config.scope)) && (config.scope !== "public" || supportsImageTask(config, "generate"));
   if (capability === "voice") return VOICE_KINDS.includes(kind) && config.scope === "tool" && Boolean(config.model?.trim()) && validVoiceOptions(config.voiceOptions);
   if (["zzshu", "gptbest"].includes(kind) && capability !== "video") return false;
   if (kind === "minimax") return capability === "image" && config.scope === "public" && config.imageMode === "generate" && config.model === "image-01";

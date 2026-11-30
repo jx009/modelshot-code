@@ -203,6 +203,23 @@
 .cr-shell.ls .lh-composer .vg-references:not(:has(article, .vg-frame-slot)) .vg-reference-caption { display: none; }
 .cr-shell.ls .lh-composer .cr-creation-launcher .vg-references { order: 3; flex: none; margin: 0; }
 
+/* 首帧：一张斜放的加号卡片压在输入框左侧，不再单独占一行方块 */
+.cr-shell.ls .lh-hero .lh-composer .cr-creation-launcher .vg-frame-slot[data-role="first_frame"] {
+  position: absolute; left: 8px; top: 12px; z-index: 2;
+  width: 56px; height: 56px; min-height: 0; flex: none; padding: 0;
+  border: 1px solid rgba(255, 255, 255, .16); border-radius: 14px;
+  background: rgba(255, 255, 255, .08); color: #fff;
+  transform: rotate(-8deg); transform-origin: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .38);
+  transition: transform .18s var(--ease-out-expo), background .18s;
+}
+.cr-shell.ls .lh-hero .lh-composer .cr-creation-launcher .vg-frame-slot[data-role="first_frame"] > span { display: none; }
+.cr-shell.ls .lh-hero .lh-composer .cr-creation-launcher .vg-frame-slot[data-role="first_frame"] > svg { width: 20px; height: 20px; opacity: .9; }
+.cr-shell.ls .lh-hero .lh-composer .cr-creation-launcher .vg-frame-slot[data-role="first_frame"]:hover:not(:disabled) {
+  transform: rotate(-8deg) scale(1.06); background: rgba(255, 255, 255, .14);
+}
+.cr-shell.ls .lh-hero .lh-composer .cr-creation-launcher:has(.vg-frame-slot[data-role="first_frame"]) > textarea { padding-left: 82px; }
+
 /* 视频标签：单镜头 / 分镜成片切换与分镜场景卡 */
 .cr-shell.ls .lh-composer .vl-modes { order: 3; display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: rgba(255, 255, 255, .04); }
 .cr-shell.ls .lh-composer .vl-modes button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: rgba(255, 255, 255, .62); font-size: var(--text-sm); }

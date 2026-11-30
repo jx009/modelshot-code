@@ -40,7 +40,7 @@ export default function VideoReferenceEditor({ media, offer, onChange, onAdd, on
           </div>
         </article>;
       })}
-      {onAdd && slots.map(role => <button type="button" key={role} className="vg-frame-slot" disabled={disabled} onClick={onAdd}><ImagePlus size={21} /><span>{labels[role][zh ? 0 : 1]}</span></button>)}
+      {onAdd && slots.map(role => <button type="button" key={role} data-role={role} className="vg-frame-slot" disabled={disabled} onClick={onAdd}><ImagePlus size={21} /><span>{labels[role][zh ? 0 : 1]}</span></button>)}
     </div>
     {onReplace && <input type="file" hidden ref={replacementInput} onChange={event => { if (event.target.files.length && replacement.current && !disabled) onReplace(event.target.files, replacement.current.id); event.target.value = ""; replacement.current = null; }} />}
     {mismatch ? <div className="vg-reference-warning" role="status"><span>{text("素材用途与当前模型不一致，原素材已保留。", "Reference roles do not match this model. Your media is preserved.")}</span><button type="button" disabled={disabled || layout === "none"} onClick={() => onChange(assignVideoReferenceRoles(media, layout))}>{text("按当前模式重新分配用途", "Assign roles for this mode")}</button></div> : null}

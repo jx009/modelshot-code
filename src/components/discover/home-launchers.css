@@ -14,23 +14,50 @@
   --glass-bg: rgba(18, 18, 20, .66); --glass-border: rgba(255, 255, 255, .1);
 }
 
-/* ── 视频 / PPT 输入器（CreationComposer） ── */
+/* ── 视频 / PPT 输入器（CreationComposer） ──
+   图片标签的顺序是「素材缩略图 → 输入区 → 胶囊工具 + 橙色发送」。这里用弹性排版
+   把同一个 CreationComposer 的节点排成相同顺序，两个标签切换时视觉不跳动。
+   序号：素材 1，输入区 2，工具行 3，提示与场景卡 4。 */
 .cr-shell.ls .lh-composer .cr-creation-launcher {
-  display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 0 2px 4px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 2px 4px;
 }
 .cr-shell.ls .lh-hero .lh-composer .cr-creation-launcher > textarea {
-  grid-column: 1 / -1; grid-row: 1; height: 112px; min-height: 0; padding: 18px 10px 8px;
+  order: 2; flex: 0 0 100%; height: 112px; min-height: 0; margin: 0; padding: 18px 10px 8px;
+  border: 0; outline: 0; resize: none; background: transparent;
   font-size: var(--text-md); line-height: 1.65; color: #fff;
 }
 .cr-shell.ls .lh-composer .cr-creation-launcher > textarea::placeholder { color: rgba(255, 255, 255, .38); }
 
+/* 已上传素材：与图片标签的 .lh-attachments 同一套方块缩略图 */
+.cr-shell.ls .lh-composer .cr-creation-launcher .cw-reference-assets-list {
+  order: 1; flex: 0 0 100%; display: flex; gap: 10px; margin: 0; padding: 12px 8px 0; overflow-x: auto;
+}
+.cr-shell.ls .lh-composer .cw-reference-asset {
+  position: relative; flex: none; width: 64px; height: 64px; margin: 0; overflow: hidden;
+  border: 0; border-radius: 14px; background: rgba(255, 255, 255, .05);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .16);
+}
+.cr-shell.ls .lh-composer .cw-reference-asset img { border-radius: 14px; }
+.cr-shell.ls .lh-composer .cw-reference-asset > span {
+  left: 5px; bottom: 5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 6px;
+  display: grid; place-items: center; background: #000b; font-size: 12px; font-weight: 600;
+}
+.cr-shell.ls .lh-composer .cw-reference-assets .cw-reference-asset > button {
+  top: 4px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; min-height: 0; padding: 0;
+  border: 0; border-radius: 50%; background: #000b; color: #fff;
+}
+
+/* 工具行胶囊：与 .lh-tool 同尺寸、同描边 */
 .cr-shell.ls .lh-composer .cr-creation-launcher .cw-reference-assets .cw-add-reference,
-.cr-shell.ls .lh-composer .cr-creation-settings > summary {
-  display: inline-flex; align-items: center; gap: 6px; height: 34px; min-height: 0; padding: 0 12px;
+.cr-shell.ls .lh-composer .cr-creation-settings > summary,
+.cr-shell.ls .lh-composer .cr-creation-launcher .lh-pill {
+  order: 3; display: inline-flex; align-items: center; gap: 6px; height: 34px; min-height: 0; padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: transparent;
-  color: rgba(255, 255, 255, .7); font-size: var(--text-sm); box-shadow: none;
+  color: rgba(255, 255, 255, .66); font-size: var(--text-sm); box-shadow: none;
   transition: color var(--dur-fast), border-color var(--dur-fast), background var(--dur-fast);
 }
+.cr-shell.ls .lh-composer .cr-creation-launcher .lh-pill { padding: 0 10px 0 12px; }
+.cr-shell.ls .lh-composer .cr-creation-launcher .cr-creation-settings { order: 3; }
 .cr-shell.ls .lh-composer .cr-creation-launcher .cw-reference-assets .cw-add-reference:hover:not(:disabled),
 .cr-shell.ls .lh-composer .cr-creation-settings > summary:hover,
 .cr-shell.ls .lh-composer .cr-creation-settings[open] > summary {
@@ -38,7 +65,9 @@
 }
 
 .cr-shell.ls .lh-composer .cr-creation-settings-panel {
-  bottom: 44px; min-width: 300px; padding: 14px; gap: 12px;
+  bottom: 44px; min-width: 300px; width: min(430px, calc(100vw - 64px));
+  max-height: min(70vh, 520px); overflow: auto; overscroll-behavior: contain;
+  padding: 14px; gap: 14px;
   border: 1px solid rgba(255, 255, 255, .12); border-radius: 16px;
   background: rgba(24, 24, 27, .96); backdrop-filter: blur(20px); box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .8);
   animation: lh-pop var(--dur-base) var(--ease-out-expo) both; transform-origin: bottom left;
@@ -62,35 +91,55 @@
 .cr-shell.ls .lh-composer .cr-commerce-launcher input:focus { border-color: var(--primary); background: rgba(255, 255, 255, .08); }
 .cr-shell.ls .lh-composer select option { background: #1c1c20; color: #fff; }
 
-/* ── 统一的发送按钮：积分 + 圆形箭头 ── */
-.cr-shell.ls .lh-composer .cr-creation-options > .cr-send,
-.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send {
-  grid-column: 4; grid-row: 3; justify-self: end; display: inline-flex; align-items: center; gap: 10px;
-  width: auto; height: 42px; min-width: 0; aspect-ratio: auto; margin: 0 0 0 auto; padding: 0 5px 0 14px;
+/* ── 发送按钮：数值与 .lh-send 保持一致（图片标签的发送按钮） ── */
+.cr-shell.ls .lh-composer .cr-creation-options > .cr-send {
+  order: 3; margin: 0 0 0 auto; display: inline-flex; align-items: center; gap: 10px;
+  width: auto; height: 42px; min-width: 0; aspect-ratio: auto; padding: 0 5px 0 14px;
   border: 0; border-radius: 999px; background: #FF6A2B; color: #170804;
   font-size: var(--text-sm); font-weight: 650; font-variant-numeric: tabular-nums;
   box-shadow: 0 14px 34px -14px rgba(255, 106, 43, 1);
   transition: transform var(--dur-base) var(--ease-spring), box-shadow var(--dur-base), filter var(--dur-fast);
 }
-.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send { padding: 0 5px; }
-.cr-shell.ls .lh-composer .cr-creation-options > .cr-send:hover:not(:disabled),
-.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send:hover:not(:disabled) {
+.cr-shell.ls .lh-composer .cr-creation-options > .cr-send:hover:not(:disabled) {
   transform: translateY(-2px); box-shadow: 0 0 0 6px rgba(255, 106, 43, .16), 0 18px 40px -14px rgba(255, 106, 43, 1);
 }
-.cr-shell.ls .lh-composer .cr-creation-options > .cr-send:disabled,
-.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send:disabled { filter: saturate(.35) brightness(.7); opacity: 1; }
+.cr-shell.ls .lh-composer .cr-creation-options > .cr-send:active:not(:disabled) { transform: scale(.97); }
+.cr-shell.ls .lh-composer .cr-creation-options > .cr-send:disabled { filter: saturate(.35) brightness(.7); opacity: 1; }
 .cr-shell.ls .lh-composer .cr-send .cr-creation-cost {
   display: inline-flex; align-items: center; gap: 4px; color: inherit; font-size: inherit; opacity: .85;
 }
-.cr-shell.ls .lh-composer .cr-send .cr-send-icon,
-.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send > svg {
+.cr-shell.ls .lh-composer .cr-send .cr-send-icon {
   display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: rgba(0, 0, 0, .16);
+  transition: transform var(--dur-base) var(--ease-spring);
 }
-.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send > svg { padding: 7px; box-sizing: border-box; }
+.cr-shell.ls .lh-composer .cr-creation-options > .cr-send:hover:not(:disabled) .cr-send-icon { transform: rotate(-10deg) translateY(-1px); }
+/* 电商套图沿用自己的一行布局，只共享发送按钮的胶囊形状 */
+.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send {
+  display: inline-flex; align-items: center; gap: 10px;
+  width: auto; height: 42px; min-width: 0; aspect-ratio: auto; padding: 0 5px;
+  border: 0; border-radius: 999px; background: #FF6A2B; color: #170804;
+  font-size: var(--text-sm); font-weight: 650; font-variant-numeric: tabular-nums;
+  box-shadow: 0 14px 34px -14px rgba(255, 106, 43, 1);
+  transition: transform var(--dur-base) var(--ease-spring), box-shadow var(--dur-base), filter var(--dur-fast);
+}
+.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send:hover:not(:disabled) {
+  transform: translateY(-2px); box-shadow: 0 0 0 6px rgba(255, 106, 43, .16), 0 18px 40px -14px rgba(255, 106, 43, 1);
+}
+.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send:disabled { filter: saturate(.35) brightness(.7); opacity: 1; }
+.cr-shell.ls .lh-composer .cr-commerce-launcher .cr-send > svg {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 7px; box-sizing: border-box;
+  border-radius: 50%; background: rgba(0, 0, 0, .16);
+}
 
 .cr-shell.ls .lh-composer .cr-creation-note,
-.cr-shell.ls .lh-composer .cr-creation-error { padding: 4px 10px 0; color: rgba(255, 255, 255, .55); font-size: var(--text-xs); }
+.cr-shell.ls .lh-composer .cr-creation-error {
+  order: 4; flex: 0 0 100%; margin: 6px 10px 0; padding: 0; color: rgba(255, 255, 255, .45); font-size: var(--text-xs);
+}
 .cr-shell.ls .lh-composer .cr-creation-error { color: #FFB4AB; }
+.cr-shell.ls .lh-composer .cr-creation-launcher .vg-submission-recovery {
+  order: 4; flex: 0 0 100%; margin: 6px 10px 0; padding: 12px; border-radius: 14px;
+  background: rgba(255, 106, 43, .1); color: #FFD2BF; font-size: var(--text-xs);
+}
 
 /* ── 电商套图输入器：需求描述放第一位，素材与商品信息收成两行紧凑工具区 ──
    第二行：两个上传胶囊 + 产品名 / 品牌；第三行：平台 / 地区 / 语言 + 发送。
@@ -147,16 +196,13 @@
 
 /* 未添加素材时不显示"按顺序提交"说明，素材按钮保持胶囊宽度 */
 .cr-shell.ls .lh-composer .vg-references:not(:has(article, .vg-frame-slot)) .vg-reference-caption { display: none; }
-.cr-shell.ls .lh-composer .cr-creation-launcher .vg-references { justify-self: start; margin: 0; }
+.cr-shell.ls .lh-composer .cr-creation-launcher .vg-references { order: 3; flex: none; margin: 0; }
 
 /* 视频标签：单镜头 / 分镜成片切换与分镜场景卡 */
-.cr-shell.ls .lh-composer .vl-modes { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: rgba(255, 255, 255, .04); }
+.cr-shell.ls .lh-composer .vl-modes { order: 3; display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: rgba(255, 255, 255, .04); }
 .cr-shell.ls .lh-composer .vl-modes button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: rgba(255, 255, 255, .62); font-size: var(--text-sm); }
 .cr-shell.ls .lh-composer .vl-modes button[aria-checked="true"] { background: rgba(255, 255, 255, .14); color: #fff; font-weight: 600; }
-.cr-shell.ls .lh-composer .vl-scenarios { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 0; }
+.cr-shell.ls .lh-composer .vl-scenarios { order: 4; flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 2px 0; }
 .cr-shell.ls .lh-composer .vl-scenarios button { height: 28px; padding: 0 12px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: transparent; color: rgba(255, 255, 255, .62); font-size: var(--text-xs); }
 .cr-shell.ls .lh-composer .vl-scenarios button:hover:not(:disabled) { color: #fff; border-color: rgba(255, 255, 255, .3); }
 .cr-shell.ls .lh-composer .vl-scenarios button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-muted); color: #fff; }
-/* 参考素材容器是 display: contents：切换器放在工具行的弹性列，场景卡单独占一行 */
-.cr-shell.ls .lh-composer .cr-creation-launcher .vl-modes { grid-column: 3; grid-row: 3; justify-self: start; }
-.cr-shell.ls .lh-composer .cr-creation-launcher .vl-scenarios { grid-column: 1 / -1; grid-row: 4; padding: 2px 2px 0; }

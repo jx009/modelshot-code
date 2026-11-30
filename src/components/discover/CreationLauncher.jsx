@@ -8,7 +8,14 @@ import { creationError } from "@/components/creation/creation-errors";
 import ReferenceAssets, { referenceAssetIds } from "@/components/creation/ReferenceAssets";
 import { posterImageChoice } from "@/lib/creation/poster-image-choice";
 import GenerationModelSelect from "@/components/creation/GenerationModelSelect";
+import PillSelect from "@/components/ui/PillSelect";
+import RatioChips from "@/components/ui/RatioChips";
+import RangeField from "@/components/ui/RangeField";
+import { Sparkles } from "lucide-react";
 import CreationComposer from "./CreationComposer";
+
+// 演示文稿的常用尺寸：值 → 输入框里展示的比例。
+const SLIDE_SIZES = [["1080x1440", "3:4"], ["1080x1080", "1:1"], ["1920x1080", "16:9"], ["1080x1920", "9:16"]];
 
 // Ship this small form with the homepage so switching types needs no download.
 // AssetLibrary stays lazy; editors, canvases and schemas are not imported here.
@@ -61,6 +68,10 @@ export default function CreationLauncher({ kind, userId, zh, initialDraft, onDra
   const imageChoice = uncertain ? pendingQuote?.image : kind === "poster" ? posterImageChoice(caps, size, imageProvider) : null;
   const withImage = Boolean(imageChoice && generateImage && assetIds.length < 8);
   const cost = uncertain ? pendingQuote?.maxCredits : caps?.languageUnitCost == null ? null : caps.languageUnitCost * (kind === "slides" ? pages + 1 : kind === "document" ? sectionCount + 1 : 1) + (withImage ? imageChoice.expectedCost : 0);
+  // 演示文稿把配图模型与尺寸放到工具行的胶囊里，浮层只留页数等低频字段。
+  const slidesModels = caps?.imageModels || [];
+  const slidesModelValue = uncertain ? pendingQuote?.image?.provider || pendingQuote?.imageProvider || "" : imageProvider;
+  const slidesModelLabel = slidesModels.find(model => model.id === slidesModelValue)?.label || text("默认模型", "Default model");
   async function start(event) {
     event.preventDefault();
     if (gate.current || !userId || !pending.current && (!caps?.[kind] || cost == null || !prompt.trim())) return;
@@ -131,10 +142,19 @@ export default function CreationLauncher({ kind, userId, zh, initialDraft, onDra
     disabled={busy || uncertain} busy={busy} recovering={uncertain} cost={cost}
     submitDisabled={busy || !uncertain && (!caps?.[kind] || !prompt.trim() || cost == null)}
     attachments={<ReferenceAssets value={assetIds} onChange={setAssetIds} disabled={busy || uncertain} zh={zh} />}
-    settings={<>
-          {["poster", "slides"].includes(kind) && <GenerationModelSelect zh={zh} models={caps?.imageModels} value={uncertain ? pendingQuote?.image?.provider || pendingQuote?.imageProvider : imageProvider} onChange={setImageProvider} disabled={busy || uncertain} />}
-          {kind === "slides" && <span className="cr-creation-note">{text("配图数量与积分在确认大纲时核对。", "Review illustration count and credits when confirming the outline.")}</span>}
-          {["poster", "slides"].includes(kind) && <label>{text("尺寸", "Size")}<select value={size} disabled={busy || uncertain} onChange={event => setSize(event.target.value)}>{["1080x1440", "1080x1080", "1920x1080", "1080x1920"].map((value, index) => <option value={value} key={value}>{["3:4", "1:1", "16:9", "9:16"][index]}</option>)}</select></label>}{["slides", "web"].includes(kind) && <label>{text(kind === "web" ? "页面数" : "页数", kind === "web" ? "Pages" : "Slides")}<input type="number" min={1} max={kind === "web" ? 20 : 100} value={pages} disabled={busy || uncertain} onChange={event => setPages(Math.min(kind === "web" ? 20 : 100, Math.max(1, Number(event.target.value) || 1)))} /></label>}{kind === "document" && <label>{text("章节数", "Sections")}<input type="number" min={1} max={50} value={sectionCount} disabled={busy || uncertain} onChange={event => setSectionCount(Math.min(50, Math.max(1, Number(event.target.value) || 1)))} /></label>}{kind === "sheet" && <><label>{text("工作表", "Sheets")}<input type="number" min={1} max={5} value={sheetCount} disabled={busy || uncertain} onChange={event => setSheetCount(Math.min(5, Math.max(1, Number(event.target.value) || 1)))} /></label><label>{text("目标行数", "Target rows")}<input type="number" min={1} max={100} value={targetRows} disabled={busy || uncertain} onChange={event => setTargetRows(Math.min(100, Math.max(1, Number(event.target.value) || 1)))} /></label></>}
+    toolbar={kind === "slides" && <PillSelect icon={Sparkles} name={text("配图模型", "Image model")} label={slidesModelLabel} value={slidesModelValue} disabled={busy || uncertain || !slidesModels.length} onChange={event => setImageProvider(event.target.value)}>
+      <option value="">{text("默认模型", "Default model")}</option>
+      {slidesModelValue && !slidesModels.some(model => model.id === slidesModelValue) && <option value={slidesModelValue}>{text("所选模型暂不可用", "Selected model unavailable")}</option>}
+      {slidesModels.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
+    </PillSelect>}
+    settingsLabel={kind === "slides" ? `${SLIDE_SIZES.find(([value]) => value === size)?.[1] || size} · ${pages}${text(" 页", "p")}` : undefined}
+    settings={kind === "slides" ? <>
+      <RatioChips label={text("尺寸", "Size")} options={SLIDE_SIZES.map(([value, ratio]) => ({ value, label: ratio }))} value={size} disabled={busy || uncertain} onChange={setSize} />
+      <RangeField label={text("页数", "Slides")} min={1} max={100} value={pages} unit={text("页", "p")} disabled={busy || uncertain} onChange={setPages} />
+      <p className="cr-creation-note">{text("配图数量与积分在确认大纲时核对。", "Review illustration count and credits when confirming the outline.")}</p>
+    </> : <>
+          {kind === "poster" && <GenerationModelSelect zh={zh} models={caps?.imageModels} value={uncertain ? pendingQuote?.image?.provider || pendingQuote?.imageProvider : imageProvider} onChange={setImageProvider} disabled={busy || uncertain} />}
+          {kind === "poster" && <label>{text("尺寸", "Size")}<select value={size} disabled={busy || uncertain} onChange={event => setSize(event.target.value)}>{["1080x1440", "1080x1080", "1920x1080", "1080x1920"].map((value, index) => <option value={value} key={value}>{["3:4", "1:1", "16:9", "9:16"][index]}</option>)}</select></label>}{kind === "web" && <label>{text("页面数", "Pages")}<input type="number" min={1} max={20} value={pages} disabled={busy || uncertain} onChange={event => setPages(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} /></label>}{kind === "document" && <label>{text("章节数", "Sections")}<input type="number" min={1} max={50} value={sectionCount} disabled={busy || uncertain} onChange={event => setSectionCount(Math.min(50, Math.max(1, Number(event.target.value) || 1)))} /></label>}{kind === "sheet" && <><label>{text("工作表", "Sheets")}<input type="number" min={1} max={5} value={sheetCount} disabled={busy || uncertain} onChange={event => setSheetCount(Math.min(5, Math.max(1, Number(event.target.value) || 1)))} /></label><label>{text("目标行数", "Target rows")}<input type="number" min={1} max={100} value={targetRows} disabled={busy || uncertain} onChange={event => setTargetRows(Math.min(100, Math.max(1, Number(event.target.value) || 1)))} /></label></>}
           {imageChoice && <label className="cr-poster-image-choice" title={text("先生成视觉素材，再排版可编辑文字；最多使用前两张参考图。选择八张素材时使用已有素材排版。", "Generate artwork, then lay out editable text. Uses the first two reference images. Eight selected assets use existing artwork only.")}><input type="checkbox" checked={withImage} disabled={busy || uncertain || assetIds.length >= 8} onChange={event => setGenerateImage(event.target.checked)} />{text("AI 配图", "AI artwork")} · {imageChoice.expectedCost} {text("积分", "credits")}</label>}
     </>}
   >

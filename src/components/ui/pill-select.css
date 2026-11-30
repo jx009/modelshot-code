@@ -1,0 +1,22 @@
+/* 胶囊选择器：尺寸与首页输入框的 .lh-tool 胶囊一致，首屏深色背景上直接可用。 */
+.lh-pill {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 12px;
+  border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: transparent;
+  color: rgba(255, 255, 255, .66); font-family: inherit; font-size: var(--text-sm); font-weight: 500;
+  white-space: nowrap; cursor: pointer;
+  transition: color var(--dur-fast), border-color var(--dur-fast), background var(--dur-fast);
+}
+.lh-pill > span { max-width: 148px; overflow: hidden; text-overflow: ellipsis; }
+.lh-pill > svg:last-of-type { flex: none; opacity: .7; }
+.lh-pill > select {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
+  opacity: 0; appearance: none; cursor: pointer; font: inherit;
+}
+.lh-pill:hover:not([data-disabled]) { color: #fff; border-color: rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .07); }
+.lh-pill:has(select:focus-visible) { border-color: #FF6A2B; box-shadow: 0 0 0 3px rgba(255, 106, 43, .18); }
+/* 按钮形态（时长滑杆）：没有内嵌 select，聚焦环直接给按钮本身 */
+button.lh-pill:focus-visible { outline: none; border-color: #FF6A2B; box-shadow: 0 0 0 3px rgba(255, 106, 43, .18); }
+button.lh-pill[aria-expanded="true"] { color: #fff; border-color: rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .07); }
+.lh-pill[data-disabled] { opacity: .4; cursor: default; }
+.lh-pill[data-disabled] > select { cursor: default; }
+.lh-pill select option { background: #1c1c20; color: #fff; }

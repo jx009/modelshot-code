@@ -1,0 +1,63 @@
+/* 参数面板内部控件：比例形状块、分段选择、滑杆行。
+   面板始终是首屏的深色玻璃底，所以这里直接按深色写死，不跟随主题。 */
+
+/* 行布局 */
+.pcf-field { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.pcf-field-stack { display: grid; gap: 8px; min-width: 0; }
+.pcf-label { flex: none; font-size: 13px; line-height: 1.4; color: rgba(255, 255, 255, .72); }
+
+/* ── 比例：形状块 ── */
+.pcf-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pcf-chips button {
+  display: grid; justify-items: center; align-content: center; gap: 8px; height: 64px; padding: 8px 2px;
+  border: 1px solid transparent; border-radius: 12px; background: transparent;
+  color: rgba(255, 255, 255, .58); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer;
+  transition: color .16s, border-color .16s, background .16s;
+}
+.pcf-chips button:hover:not(:disabled) { color: #fff; background: rgba(255, 255, 255, .06); }
+.pcf-chips button[aria-pressed="true"] { color: #fff; border-color: rgba(255, 255, 255, .92); background: rgba(255, 255, 255, .08); }
+.pcf-chips button:disabled { cursor: default; opacity: .45; }
+.pcf-chips button:focus-visible { outline: 2px solid #FF6A2B; outline-offset: 2px; }
+.pcf-shape { display: block; border: 1.5px solid currentColor; border-radius: 3px; }
+
+/* ── 分段选择 ── */
+.pcf-seg { display: flex; gap: 4px; padding: 5px; border-radius: 12px; background: rgba(255, 255, 255, .06); }
+.pcf-seg button {
+  flex: 1 1 0; min-width: 0; height: 36px; border: 0; border-radius: 9px; background: transparent;
+  color: rgba(255, 255, 255, .7); font: inherit; font-size: 13px; cursor: pointer;
+  transition: background .16s, color .16s;
+}
+.pcf-seg button:hover:not(:disabled):not([aria-pressed="true"]) { color: #fff; background: rgba(255, 255, 255, .06); }
+.pcf-seg button[aria-pressed="true"] { background: #f4f2ee; color: #17171a; font-weight: 600; }
+.pcf-seg button:disabled { cursor: default; }
+.pcf-seg button:focus-visible { outline: 2px solid #FF6A2B; outline-offset: 2px; }
+
+/* ── 滑杆行 ── */
+.pcf-range { flex: 1; min-width: 0; height: 20px; margin: 0; appearance: none; background: transparent; cursor: pointer; }
+.pcf-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 999px;
+  background: linear-gradient(to right, #fff var(--pcf-fill, 0%), rgba(255, 255, 255, .18) var(--pcf-fill, 0%));
+}
+.pcf-range::-moz-range-track { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .18); }
+.pcf-range::-moz-range-progress { height: 4px; border-radius: 999px; background: #fff; }
+.pcf-range::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .6);
+}
+.pcf-range::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; }
+.pcf-range:focus-visible { outline: none; }
+.pcf-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(255, 106, 43, .45); }
+.pcf-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px rgba(255, 106, 43, .45); }
+.pcf-range:disabled { cursor: default; opacity: .45; }
+
+.pcf-value { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.pcf-value b {
+  display: grid; place-items: center; min-width: 46px; height: 36px; padding: 0 8px;
+  border-radius: 10px; background: rgba(255, 255, 255, .1);
+  font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums;
+}
+.pcf-value em { font-style: normal; font-size: 12px; color: rgba(255, 255, 255, .45); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pcf-chips button, .pcf-seg button { transition: none; }
+}

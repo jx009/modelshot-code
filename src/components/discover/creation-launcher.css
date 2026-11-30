@@ -1,12 +1,11 @@
-.cr-shell .cr-home-composer .cr-creation-launcher { position:relative; display:grid; grid-template-columns:auto auto minmax(0,1fr) auto auto; align-items:center; gap:8px; padding:0; min-width:0; }
-.cr-shell .cr-creation-hero .cr-creation-launcher>textarea { grid-column:1 / -1; grid-row:1; display:block; width:100%; min-height:96px; height:96px; max-height:224px; padding:4px; margin:0; border:0; background:transparent; color:var(--primary-text); resize:none; overflow-y:auto; font:inherit; font-size:14px; line-height:1.8; }
+/* CreationComposer 只用在首页首屏；排版与深色胶囊外观统一由 home-launchers.css 提供，
+   这里只保留与位置无关的公共结构样式。 */
+.cr-shell .cr-home-composer .cr-creation-launcher { position:relative; min-width:0; }
 .cr-creation-launcher>.cw-reference-assets { display:contents; }
-.cr-creation-launcher .cw-reference-assets-list { grid-column:1 / -1; grid-row:2; min-width:0; flex-wrap:nowrap; overflow-x:auto; padding:5px 4px 0; }
+.cr-creation-launcher .cw-reference-assets-list { min-width:0; }
 .cr-creation-launcher .cw-reference-assets-list:empty { display:none; }
 .cr-creation-launcher .cw-reference-asset { flex-shrink:0; }
-.cr-creation-launcher .cw-reference-assets .cw-add-reference { grid-column:1; grid-row:3; min-height:36px; padding:6px 8px; border:1px solid var(--divider); border-radius:10px; background:var(--bg-card); white-space:nowrap; font-size:12px; }
 .cr-creation-options { display:contents; font-size:12px; white-space:nowrap; }
-.cr-creation-settings { grid-column:2; grid-row:3; }
 .cr-creation-settings>summary { display:flex; align-items:center; gap:6px; min-height:36px; padding:6px 8px; border:1px solid var(--divider); border-radius:10px; background:var(--bg-card); color:var(--secondary-text); cursor:pointer; list-style:none; }
 .cr-creation-settings>summary::-webkit-details-marker { display:none; }
 .cr-creation-settings>summary:hover,.cr-creation-settings[open]>summary { background:var(--bg-card-hover); color:var(--primary-text); }
@@ -18,9 +17,8 @@
 .cr-creation-settings-panel input[type=number] { width:7ch; }
 .cr-creation-settings-panel .cr-poster-image-choice { justify-content:flex-start; gap:6px; }
 .cr-poster-image-choice input { accent-color:var(--primary); }
-.cr-creation-cost { grid-column:4; grid-row:3; color:var(--secondary-text); font-size:12px; white-space:nowrap; }
-.cr-shell .cr-creation-hero .cr-creation-options>.cr-send { grid-column:5; grid-row:3; margin:0; min-width:0; width:auto; aspect-ratio:1; height:36px; padding:8px; border-radius:10px; background:var(--primary-text); color:var(--bg-page); }
-.cr-creation-note,.cr-creation-error { grid-column:1 / -1; margin:4px 0 0; font-size:12px; line-height:1.7; color:var(--secondary-text); }
+.cr-creation-cost { color:var(--secondary-text); font-size:12px; white-space:nowrap; }
+.cr-creation-note,.cr-creation-error { margin:4px 0 0; font-size:12px; line-height:1.7; color:var(--secondary-text); }
 .cr-creation-error button { margin-left:8px; text-decoration:underline; }
 .cr-creation-note button { padding:0; border:0; background:transparent; color:inherit; font:inherit; text-decoration:underline; cursor:pointer; }
 .cr-creation-settings-panel .cr-creation-secondary { padding:8px; border:1px solid var(--divider); border-radius:8px; background:var(--bg-card); color:var(--secondary-text); font:inherit; cursor:pointer; }

@@ -5,7 +5,7 @@ import CreditIcon from "@/components/ui/CreditIcon";
 import "./creation-launcher.css";
 
 export default function CreationComposer({
-  zh, prompt, onPromptChange, placeholder, onSubmit, attachments, settings,
+  zh, prompt, onPromptChange, placeholder, onSubmit, attachments, toolbar, settings, settingsLabel,
   cost, disabled = false, submitDisabled = false, busy = false, recovering = false,
   promptLabel, submitLabel, maxLength = 12000, onDragOver, onDrop, onPaste, children,
 }) {
@@ -24,10 +24,14 @@ export default function CreationComposer({
     />
     {attachments}
     <div className="cr-creation-options">
-      <details className="cr-creation-settings">
-        <summary><SlidersHorizontal size={15} /><span>{text("参数", "Settings")}</span><ChevronDown size={12} /></summary>
+      {/* 常用选项（模型 / 画幅 / 时长）直接放在工具行，与图片标签的胶囊一致；
+          参数浮层只保留低频字段。 */}
+      {toolbar}
+      {settings && <details className="cr-creation-settings">
+        {/* 有当前取值时直接把它写进胶囊，不必展开就知道比例和时长 */}
+        <summary><SlidersHorizontal size={15} /><span>{settingsLabel || text("参数", "Settings")}</span><ChevronDown size={12} /></summary>
         <div className="cr-creation-settings-panel">{settings}</div>
-      </details>
+      </details>}
       <button type="submit" className="cr-send" disabled={submitDisabled || busy} aria-label={submitLabel || text(recovering ? "恢复提交" : "开始创作", recovering ? "Recover submission" : "Start creating")}>
         {/* 积分显示在发送按钮内，与首页图片模式保持一致 */}
         <span className="cr-creation-cost" aria-live="polite"><CreditIcon size={13} />{cost ?? "—"}<span className="sr-only"> {text("积分", "credits")}</span></span>

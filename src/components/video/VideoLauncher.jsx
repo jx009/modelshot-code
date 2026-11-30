@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus } from "lucide-react";
+import { ImagePlus, Sparkles } from "lucide-react";
 import CreationComposer from "@/components/discover/CreationComposer";
-import { videoModelOffer } from "@/lib/video/model-choice";
+import PillSelect from "@/components/ui/PillSelect";
+import { videoModelChange, videoModelOffer } from "@/lib/video/model-choice";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import useVideoCapabilities from "./useVideoCapabilities";
 import { videoMessage } from "@/lib/video/messages";
@@ -15,6 +16,7 @@ import VideoMediaHint, { VIDEO_MEDIA_ACCEPT } from "./VideoMediaHint";
 import VideoSubmissionRecovery from "./VideoSubmissionRecovery";
 import VideoReferenceEditor from "./VideoReferenceEditor";
 import VideoParameterFields from "./VideoParameterFields";
+import VideoSettingsPanel from "./VideoSettingsPanel";
 import "@/components/creation/reference-assets.css";
 
 // 首页“视频”入口：单镜头直接出片，分镜成片先写分镜再逐镜生成。两种方式共用一个标签页。
@@ -31,6 +33,10 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
   const submitBusy = busy || project.active || project.pendingSubmission;
   const mediaLimit = motion ? 40 : offer?.mediaLimits ? Object.values(offer.mediaLimits).reduce((sum, count) => sum + count, 0) : 1;
   const text = (cn, en) => zh ? cn : en;
+  const videoModels = caps?.videoModels || [], modelId = video.provider || caps?.videoProvider || "";
+  const modelLabel = videoModels.find(model => model.id === modelId)?.label || text("默认模型", "Default model");
+  // 汇总胶囊里的清晰度：模型指定的那档优先，其次是草稿里仍在支持列表中的取值。
+  const resolution = offer?.resolutions?.includes(video.resolution) ? video.resolution : offer?.resolution || offer?.resolutions?.[0];
   const modelError = {
     VIDEO_REFERENCE_ROLE_UNSUPPORTED: text("素材用途与当前模型不一致，请重新分配用途或更换模型。", "Assign reference roles for this model or choose another model."),
     VIDEO_FRAME_ORDER_INVALID: text("请先设置首帧，再设置尾帧。", "Set a first frame before the last frame."),
@@ -84,11 +90,16 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
       <button type="button" className="cw-add-reference" disabled={!userId || busy || video.media.length >= mediaLimit} onClick={() => input.current?.click()}><ImagePlus size={16} />{motion ? text("添加素材", "Add media") : text("添加参考素材", "Add references")}</button>
       <input ref={input} hidden aria-label={text("上传视频素材", "Upload video media")} type="file" multiple={motion || Boolean(offer?.mediaLimits)} accept={motion || offer?.mediaLimits?.video || offer?.mediaLimits?.audio ? VIDEO_MEDIA_ACCEPT : "image/png,image/jpeg,image/webp"} onChange={event => { upload(event.target.files); event.target.value = ""; }} />
     </div>}
+    toolbar={!motion && <PillSelect icon={Sparkles} name={text("视频模型", "Video model")} label={modelLabel} value={modelId} disabled={busy || !videoModels.length} onChange={event => patch(videoModelChange(caps, event.target.value, video))}>
+      {modelId && !videoModels.some(model => model.id === modelId) && <option value={modelId} disabled>{text("所选模型暂不可用", "Selected model unavailable")}</option>}
+      {videoModels.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
+    </PillSelect>}
+    settingsLabel={motion ? undefined : [video.ratio, resolution, `${video.duration}s`].filter(Boolean).join(" · ")}
     settings={<>
-      {!motion && <VideoParameterFields caps={caps} video={video} offer={offer} onChange={patch} disabled={busy} zh={zh} />}
+      {!motion && <VideoSettingsPanel caps={caps} video={video} offer={offer} onChange={patch} onOpenWorkspace={() => { if (!userId || busy) return; void openWorkspace(); }} disabled={busy || !userId} zh={zh} />}
       {motion && <label>{text("比例", "Aspect ratio")}<select disabled={busy} value={video.ratio} onChange={event => patch({ ratio: event.target.value })}>{["16:9", "9:16", "1:1", "4:5"].map(ratio => <option key={ratio}>{ratio}</option>)}</select></label>}
       {motion && <label>{text("平台预设", "Platform preset")}<select disabled={busy} value="" onChange={event => { if (event.target.value !== "") patch({ ratio: VIDEO_TEMPLATES[Number(event.target.value)][1] }); }}><option value="">{text("选择画幅预设", "Choose an aspect preset")}</option>{VIDEO_TEMPLATES.map(([name, ratio], index) => <option key={index} value={index}>{name} · {ratio}</option>)}</select></label>}
-      <button type="button" className="cr-creation-secondary" disabled={!userId || busy} onClick={openWorkspace}>{text("打开视频工作台", "Open video workspace")}</button>
+      {motion && <button type="button" className="cr-creation-secondary" disabled={!userId || busy} onClick={openWorkspace}>{text("打开视频工作台", "Open video workspace")}</button>}
     </>}
   >
     {motion && <div className="vl-scenarios" role="group" aria-label={text("场景", "Scenario")}>{Object.entries(MOTION_SCENARIO_PRESETS).map(([id, preset]) => <button type="button" key={id} aria-pressed={video.scenario === id} disabled={busy} title={zh ? preset.hint[0] : preset.hint[1]} onClick={() => patch(video.scenario === id ? { scenario: null } : { scenario: id, ratio: preset.ratio })}>{zh ? preset.zh : preset.en}</button>)}</div>}

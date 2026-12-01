@@ -61,6 +61,11 @@ export default function CreationWorkspace({ userId, projectId, initialSessionId,
   const [referenceIds, setReferenceIds] = useState([]);
   const [generateImage, setGenerateImage] = useState(true);
   const [imageProvider, setImageProvider] = useState("");
+  // 未手动选择时直接采用平台默认配图模型，配图价格随该模型计算。
+  useEffect(() => {
+    if (!caps) return;
+    setImageProvider(current => current && caps.imageModels?.some(model => model.id === current) ? current : caps.posterImage?.provider || caps.imageModels?.[0]?.id || "");
+  }, [caps, imageProvider]);
   const [outlineRunId, setOutlineRunId] = useState(null);
   const [resources, setResources] = useState(null), [editingFile, setEditingFile] = useState(null);
   const observeEditing = useCallback((id, editing) => setEditingFile(current => editing ? id : current === id ? null : current), []);

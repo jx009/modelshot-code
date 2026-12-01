@@ -34,10 +34,10 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
   const mediaLimit = motion ? 40 : offer?.mediaLimits ? Object.values(offer.mediaLimits).reduce((sum, count) => sum + count, 0) : 1;
   const text = (cn, en) => zh ? cn : en;
   const videoModels = caps?.videoModels || [], modelId = video.provider || caps?.videoProvider || "";
-  // 与图片标签共用同一个模型面板：型号、时长与清晰度作为说明，选中项带勾选。
+  // 与图片标签共用同一个模型面板；列表只列模型名，时长/清晰度放在参数浮层里改。
   const videoModelItems = [
     ...(modelId && !videoModels.some(model => model.id === modelId) ? [{ id: modelId, label: text("所选模型暂不可用", "Selected model unavailable") }] : []),
-    ...videoModels.map(model => ({ ...model, description: [model.durations?.length ? `${model.durations.join(" / ")}s` : null, model.resolutions?.join(" / ")].filter(Boolean).join(" · ") || undefined })),
+    ...videoModels.map(model => ({ id: model.id, label: model.label })),
   ];
   // 汇总胶囊里的清晰度：模型指定的那档优先，其次是草稿里仍在支持列表中的取值。
   const resolution = offer?.resolutions?.includes(video.resolution) ? video.resolution : offer?.resolution || offer?.resolutions?.[0];

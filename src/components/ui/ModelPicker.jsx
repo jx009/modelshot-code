@@ -24,9 +24,6 @@ export default function ModelPicker({ models = [], value, onChange, zh, disabled
   const label = kind === "video" ? (zh ? "视频模型" : "Video model") : (zh ? "生图模型" : "Image model");
   const CategoryIcon = kind === "video" ? Film : ImageIcon;
   const category = kind === "video" ? (zh ? "视频" : "Video") : (zh ? "图片" : "Image");
-  const fallbackDescription = kind === "video"
-    ? (zh ? "根据文字或参考素材生成视频" : "Create video from text or references")
-    : (zh ? "根据文字描述生成图片" : "Create images from a text prompt");
 
   function close(restoreFocus = false) {
     setClosing(true);
@@ -106,7 +103,7 @@ export default function ModelPicker({ models = [], value, onChange, zh, disabled
       <div className="mpk-category"><CategoryIcon size={16} /><span>{category}</span><span className="mpk-count">{models.length}</span></div>
       <div id={id} role="listbox" aria-label={label} className="mpk-list">
         {models.map((model, index) => <button key={model.id} ref={element => { options.current[index] = element; }} type="button" role="option" aria-selected={model.id === value} tabIndex={model.id === value || !selected && index === 0 ? 0 : -1} className="mpk-option" onClick={() => { onChange(model.id); close(true); }}>
-          <ModelMark model={model} /><span className="mpk-copy"><span className="mpk-name">{model.label}</span><span className="mpk-description">{model.description || (model.maxReferenceImages > 0 ? (zh ? `支持生图与参考图编辑 · 最多 ${model.maxReferenceImages} 张参考图` : `Generate & edit · Up to ${model.maxReferenceImages} references`) : fallbackDescription)}</span></span>
+          <ModelMark model={model} /><span className="mpk-copy"><span className="mpk-name">{model.label}</span>{model.description && <span className="mpk-description">{model.description}</span>}</span>
           <span className="mpk-check">{model.id === value && <Check size={18} />}</span>
         </button>)}
       </div>

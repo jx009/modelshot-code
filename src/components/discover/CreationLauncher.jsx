@@ -6,7 +6,7 @@ import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { creationError } from "@/components/creation/creation-errors";
 import ReferenceAssets, { referenceAssetIds } from "@/components/creation/ReferenceAssets";
-import { posterImageChoice } from "@/lib/creation/poster-image-choice";
+import { posterImageChoice, posterImageSize } from "@/lib/creation/poster-image-choice";
 import GenerationModelSelect from "@/components/creation/GenerationModelSelect";
 import ModelPicker from "@/components/ui/ModelPicker";
 import RatioChips from "@/components/ui/RatioChips";
@@ -30,6 +30,13 @@ export default function CreationLauncher({ kind, userId, zh, initialDraft, onDra
   const [imageProvider, setImageProvider] = useState(initialDraft?.imageProvider || "");
   const [pendingQuote, setPendingQuote] = useState(null);
   const key = `creation-launch:${userId}:${kind}`, text = (cn, en) => zh ? cn : en;
+  // 未手动选择时直接采用平台默认配图模型，提交时把它一并带上，配图按该模型计价。
+  useEffect(() => {
+    if (!caps) return;
+    setImageProvider(current => current && caps.imageModels?.some(model => model.id === current)
+      ? current
+      : caps.posterImage?.provider || caps.imageModels?.[0]?.id || "");
+  }, [caps, imageProvider]);
   useEffect(() => { draftCallback.current = onDraft; }, [onDraft]);
   useEffect(() => { isVisible.current = visible; }, [visible]);
   useEffect(() => { draftCallback.current?.({ prompt, size, pages, sectionCount, sheetCount, targetRows, assetIds, generateImage, imageProvider }); }, [prompt, size, pages, sectionCount, sheetCount, targetRows, assetIds, generateImage, imageProvider]);
@@ -70,11 +77,12 @@ export default function CreationLauncher({ kind, userId, zh, initialDraft, onDra
   // 演示文稿把配图模型与尺寸放到工具行的胶囊里，浮层只留页数等低频字段。
   const slidesModels = caps?.imageModels || [];
   const slidesModelValue = uncertain ? pendingQuote?.image?.provider || pendingQuote?.imageProvider || "" : imageProvider;
-  // 默认项也放进面板，选回平台默认模型不会变成“无选择”。
+  const slidesPriceSize = posterImageSize(...size.split("x").map(Number));
+  // 直接列出真实模型，并标出该模型在此尺寸下的单张配图价格。
   const slidesModelItems = [
-    { id: "", label: text("默认模型", "Default model"), description: text("使用平台默认配图模型", "Use the platform default image model") },
     ...(slidesModelValue && !slidesModels.some(model => model.id === slidesModelValue) ? [{ id: slidesModelValue, label: text("所选模型暂不可用", "Selected model unavailable") }] : []),
-    ...slidesModels,
+    ...slidesModels.map(model => ({ id: model.id, label: model.label,
+      description: Number.isSafeInteger(model.prices?.[slidesPriceSize]) ? `${model.prices[slidesPriceSize]} ${text("积分/张", "credits/image")}` : undefined })),
   ];
   async function start(event) {
     event.preventDefault();

@@ -49,6 +49,15 @@ const HOME_KINDS = [
   ["slides", Presentation, "PPT", "Slides"],
 ];
 
+// 记住用户上次选择的生图模型；刷新或重新进入首页时沿用。
+const providerKey = userId => `modelshot:image-provider:${userId}`;
+function savedProvider(userId) {
+  try { return localStorage.getItem(providerKey(userId)) || ""; } catch { return ""; }
+}
+function rememberProvider(userId, value) {
+  try { localStorage.setItem(providerKey(userId), value); } catch { /* storage may be unavailable */ }
+}
+
 export default function DiscoverHome() {
   const auth = useAuth();
   const visible = usePageVisible();
@@ -86,7 +95,10 @@ export default function DiscoverHome() {
     readImageCapabilities(session.user.id, provider).then(caps => {
       if (!active) return;
       setModelCaps(caps); setModels(caps.imageModels); setModelsError(false);
-      setProvider(current => current || caps.imageProvider || caps.imageModels[0]?.id || "");
+      setProvider(current => {
+        const preferred = current || savedProvider(session.user.id);
+        return preferred && caps.imageModels.some(model => model.id === preferred) ? preferred : caps.imageProvider || caps.imageModels[0]?.id || "";
+      });
     }).catch(failure => {
       if (!active) return;
       setModelsError(true);
@@ -102,6 +114,9 @@ export default function DiscoverHome() {
     });
     return () => abort.abort();
   }, [session?.user?.id, visible]);
+  useEffect(() => {
+    if (session?.user?.id && provider) rememberProvider(session.user.id, provider);
+  }, [provider, session?.user?.id]);
   const upload = useCallback(async files => {
     if (!files.length) return;
     if (operation.current) { setError(zh ? "正在处理，请稍后再添加图片。" : "Please wait before adding more images."); return; }
@@ -180,7 +195,7 @@ export default function DiscoverHome() {
       const batch = pending.current;
       // Persist the sent message before submitting, just like the canvas sender.
       // Refreshing the destination must not restore it as an unsent prompt.
-      if (!batch.document) batch.document = await api("/api/studio/documents", { method: "POST", body: { createKey: batch.createKey, name: promptTitle(prompt || attachments[0]?.name || "Untitled"), nameSource: prompt.trim() ? "prompt" : "upload", content: { schemaVersion: 1, layers: attachments, messages: prompt.trim() ? [{ id: batch.messageId, role: "user", text: prompt, ...(attachments[0] ? { assetId: attachments[0].assetId } : {}) }] : [], jobs: [], composer: { text: "", fixedPrompt: fixed, outputCount: count, size, referenceIds: attachments.map(l => l.id) } } } });
+      if (!batch.document) batch.document = await api("/api/studio/documents", { method: "POST", body: { createKey: batch.createKey, name: promptTitle(prompt || attachments[0]?.name || "Untitled"), nameSource: prompt.trim() ? "prompt" : "upload", content: { schemaVersion: 1, layers: attachments, messages: prompt.trim() ? [{ id: batch.messageId, role: "user", text: prompt, ...(attachments[0] ? { assetId: attachments[0].assetId } : {}) }] : [], jobs: [], composer: { text: "", fixedPrompt: fixed, outputCount: count, size, provider: selectedProvider, referenceIds: attachments.map(l => l.id) } } } });
       setResumeDocument(batch.document.id);
       if (prompt.trim()) for (; batch.index < count; batch.index++) {
         const source = attachments[0];

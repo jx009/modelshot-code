@@ -174,7 +174,7 @@ export default function StudioWorkbench({ initialDocument = "", initialPrompt = 
   const focusSession = useRef(0);
   const [brush, setBrush] = useState(8), [capabilities, setCapabilities] = useState(null), [usage, setUsage] = useState(null);
   const canvasViewStore = useMemo(() => createCanvasViewStore(), []);
-  const [modelProvider, setModelProvider] = useState(initialProvider);
+  const [modelProvider, setModelProviderState] = useState(initialProvider);
   const prompt = draft.composer?.text ?? "";
   const fixedPrompt = draft.composer?.fixedPrompt || "", outputCount = draft.composer?.outputCount || 1;
   const setPrompt = value => update(d => ({ ...d, composer: { ...d.composer, text: typeof value === "function" ? value(d.composer?.text || "") : value } }));
@@ -223,6 +223,16 @@ export default function StudioWorkbench({ initialDocument = "", initialPrompt = 
     }
     return { ...d, composer };
   });
+  // 选中的模型写回草稿，重新打开画布时沿用生成时的模型，用户可再手动切换。
+  function setModelProvider(value) {
+    setModelProviderState(current => current === value ? current : value);
+    if (!value || draftRef.current.composer?.provider === value) return;
+    setComposer({ provider: value });
+  }
+  useEffect(() => {
+    const saved = draft.composer?.provider;
+    if (saved) setModelProviderState(current => current === saved ? current : saved);
+  }, [draft.composer?.provider]);
   const effectiveSelection = useMemo(() => selectionIds.includes(selectedId) ? selectionIds.filter(id => draft.layers.some(l => l.id === id && l.visible)) : selectedId ? [selectedId] : [], [selectionIds, selectedId, draft.layers]);
   const ocrJobsKey = JSON.stringify(jobs.filter(job => job.tool === "ocr" && job.resultData?.ocr).map(job => [job.id, job.targetId]));
   const { ids: ocrJobIds, byTargetId: ocrJobsByTargetId } = useMemo(() => {
@@ -291,10 +301,11 @@ export default function StudioWorkbench({ initialDocument = "", initialPrompt = 
     const query = new URLSearchParams(modelProvider ? { imageProvider: modelProvider } : {});
     api(`/api/studio/capabilities?${query}`, { signal: abort.signal }).then(caps => {
       if (abort.signal.aborted) return;
-      const selected = modelProvider || caps.imageProvider || caps.imageModels?.[0]?.id || "";
+      const selected = modelProvider || draftRef.current?.composer?.provider || caps.imageProvider || caps.imageModels?.[0]?.id || "";
       loadedProvider.current = { userId: session.user.id, provider: selected };
       setCapabilities(caps);
-      setModelProvider(selected);
+      // 载入阶段只更新界面状态，不写回草稿，避免覆盖文档里记录的模型。
+      setModelProviderState(selected);
     }).catch(e => { if (!abort.signal.aborted) notify(e); });
     return () => abort.abort();
   }, [modelProvider, session?.user?.id, notify]);

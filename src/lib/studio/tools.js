@@ -91,7 +91,7 @@ export const contentSchema = z.object({
   schemaVersion: z.literal(1), layers: z.array(layer).max(1000),
   commerce: commerceSchema.optional(),
   video: videoDocumentSchema.optional(),
-  composer: z.object({ size: z.enum(IMAGE_SIZES).optional(), text: z.string().max(4000).default(""), fixedPrompt: z.string().max(2000).default(""), referenceIds: z.array(id).max(3).default([]), referenceRoles: z.record(id, z.enum(IMAGE_REFERENCE_ROLES)).refine(value => Object.keys(value).length <= 3).optional(), outputCount: z.number().int().min(1).max(4).default(1) }).strict().optional(),
+  composer: z.object({ size: z.enum(IMAGE_SIZES).optional(), provider: z.string().trim().min(1).max(128).optional(), text: z.string().max(4000).default(""), fixedPrompt: z.string().max(2000).default(""), referenceIds: z.array(id).max(3).default([]), referenceRoles: z.record(id, z.enum(IMAGE_REFERENCE_ROLES)).refine(value => Object.keys(value).length <= 3).optional(), outputCount: z.number().int().min(1).max(4).default(1) }).strict().optional(),
   messages: z.array(z.object({ id, role: z.enum(["user", "assistant"]), text: z.string().max(8000), assetId: id.optional() }).strict()).max(20000),
   jobs: z.array(id).max(100),
   appliedJobs: z.array(id).max(20000).default([]),

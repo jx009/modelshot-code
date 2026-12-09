@@ -688,6 +688,92 @@ model CreationEvent {
   @@index([createdAt])
 }
 
+// 动画 Agent 运行：HTML 视频与 SVG 动画的工程文件、版本、事件流。
+// 一个项目（session）包含多个版本，每个版本一次完整的 Agent 运行。
+model AnimationRun {
+  id String @id @default(cuid())
+  sessionId String
+  userId String
+  version Int
+  status String @default("running")
+  eventSequence Int @default(0)
+  tokenUsage Json?
+  errorCode String?
+  pausedAt DateTime?
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  session AnimationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  files AnimationFile[]
+  charges AnimationCharge[]
+  @@unique([sessionId, version])
+  @@index([userId, createdAt])
+  @@index([status, updatedAt])
+}
+
+// 动画工程文件快照：每次 Agent 写入或更新文件时追加一条记录，path 允许重复（版本链）。
+model AnimationFile {
+  id String @id @default(cuid())
+  runId String
+  path String
+  content String @db.Text
+  mimeType String @default("text/html")
+  createdAt DateTime @default(now())
+  run AnimationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  @@index([runId, path])
+  @@index([runId, createdAt])
+}
+
+// 动画每笔 token 计费：每次模型调用后扣费，带幂等键防止重复扣。
+model AnimationCharge {
+  id String @id @default(cuid())
+  runId String
+  userId String
+  idempotencyKey String @unique
+  inputTokens Int
+  cachedInputTokens Int @default(0)
+  outputTokens Int
+  creditsCharged Int
+  channelName String
+  createdAt DateTime @default(now())
+  run AnimationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  @@index([userId, createdAt])
+  @@index([runId, createdAt])
+}
+
+// 动画工程会话：对应前端的一个项目，包含对话历史、多个版本（run）、导出任务。
+model AnimationSession {
+  id String @id @default(cuid())
+  userId String
+  kind String
+  name String
+  promptRatio String @default("16:9")
+  promptDuration Int @default(60)
+  currentVersion Int @default(0)
+  messages Json @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  runs AnimationRun[]
+  exports AnimationExport[]
+  @@index([userId, createdAt])
+}
+
+// 动画导出任务：浏览器录制或服务端渲染生成 MP4。
+model AnimationExport {
+  id String @id @default(cuid())
+  sessionId String
+  runId String
+  method String
+  status String @default("pending")
+  assetId String?
+  errorCode String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  session AnimationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([sessionId, createdAt])
+  @@index([status, updatedAt])
+}
+
 model CreationProject {
   id String @id @default(cuid())
   userId String

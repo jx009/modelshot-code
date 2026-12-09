@@ -175,7 +175,9 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
       // 把确定的清晰度写回任务参数：快照、执行与扣费都以这一个值为准。
       // 幂等摘要已在上面按原始入参算好，这里补默认值不会影响同一请求的重试。
       data.params = { ...data.params, resolution };
-      config = { ...config, videoResolution: resolution };
+      // 同时配了「分辨率即模型名」时，快照里的模型 ID 也按这一档记录，与实际下单一致。
+      const mappedModel = config.videoOptions?.resolutionModels?.[resolution];
+      config = { ...config, videoResolution: resolution, ...(mappedModel ? { videoModel: mappedModel } : {}) };
     } else if (data.params.resolution) {
       // 分辨率即模型名的通道：清晰度决定用哪个模型 ID，必须保留并校验；
       // 其余没有按秒价格表的通道：清晰度不参与计费，也不传给上游。

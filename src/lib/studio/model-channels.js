@@ -4,7 +4,7 @@ import { gptBestApi, validVideoParameters } from "../video/gptbest-catalog.js";
 import { RESOLUTIONS } from "../video/pricing.js";
 
 export const STUDIO_KINDS = ["openai", "gemini", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"];
-export const CHANNEL_CAPABILITIES = ["image", "video", "segment", "split", "language", "ocr", "upscale", "voice"];
+export const CHANNEL_CAPABILITIES = ["image", "video", "segment", "split", "language", "animation", "ocr", "upscale", "voice"];
 // 语音合成（TTS）：OpenAI 兼容 /v1/audio/speech。路径由代码决定，模型与音色由管理员配置。
 export const VOICE_KINDS = ["openai", "gptbest"];
 export const CHANNEL_PRESETS = [
@@ -28,6 +28,7 @@ export const CHANNEL_PRESETS = [
   { label: "OpenAI 兼容 · OCR 文字识别", kind: "openai", studioCapability: "ocr", scope: "tool", model: "", baseURL: "https://api.openai.com/v1", creditCost: 1 },
   { label: "OpenAI 兼容 · 语音合成（旁白配音）", kind: "openai", studioCapability: "voice", scope: "tool", model: "", baseURL: "", voiceOptions: { voices: [{ id: "alloy", label: "默认音色" }] }, creditCost: 2 },
   { label: "GPT-Best · 语音合成（旁白配音）", kind: "gptbest", studioCapability: "voice", scope: "tool", model: "", baseURL: "", voiceOptions: { voices: [{ id: "alloy", label: "默认音色" }] }, creditCost: 2 },
+  { label: "OpenAI 兼容 · 动画模型（SVG / HTML）", kind: "openai", studioCapability: "animation", scope: "public", model: "", baseURL: "", animationPricing: { inputTokensPer1M: 0, cachedInputTokensPer1M: 0, outputTokensPer1M: 0 }, animationMaxOutputTokens: 16000, animationSupportsVision: true, animationSupportsPromptCache: false, animationSupportsWebSearch: false, animationMinBalance: 10 },
 ];
 
 function inferFalCapability(config = {}) {
@@ -43,6 +44,7 @@ function inferFalCapability(config = {}) {
 export function channelCapability(row, config = JSON.parse(row.config || "{}")) {
   const kind = row.kind || row.name;
   if (kind === "volc-visual") return config.studioCapability || "segment";
+  if (config.studioCapability === "animation") return "animation";
   return config.studioCapability || (kind === "fal" ? inferFalCapability(config) : STUDIO_KINDS.includes(kind) ? "image" : null);
 }
 
@@ -98,6 +100,9 @@ export function validChannel(kind, config) {
     && (!config.videoDurations || Array.isArray(config.videoDurations) && config.videoDurations.length > 0 && config.videoDurations.length <= VIDEO_DURATIONS.length
       && new Set(config.videoDurations).size === config.videoDurations.length && config.videoDurations.every(value => (kind === "openai" ? VIDEO_PROTOCOLS.openai.durations : VIDEO_DURATIONS).includes(value)));
   if (capability === "ocr") return ["openai", "volcengine"].includes(kind) && config.scope === "tool" && Boolean(config.model?.trim());
+  if (capability === "animation") return kind === "openai" && config.scope === "public" && Boolean(config.model?.trim()) && Boolean(config.baseURL?.trim())
+    && config.animationPricing && typeof config.animationPricing.inputTokensPer1M === "number" && typeof config.animationPricing.cachedInputTokensPer1M === "number" && typeof config.animationPricing.outputTokensPer1M === "number"
+    && typeof config.animationMaxOutputTokens === "number" && config.animationMaxOutputTokens >= 1000;
   return capability === "image" && ["both", "generate", "edit"].includes(config.imageMode || "both") && (!config.scope || ["public", "tool"].includes(config.scope)) && (config.scope !== "public" || supportsImageTask(config, "generate"));
 }
 

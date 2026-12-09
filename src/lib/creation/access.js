@@ -14,7 +14,7 @@ export async function getCreationAccessConfig(db = prisma, env = process.env) {
     try {
       const stored = JSON.parse(raw);
       for (const kind of RETIRED_CREATION_KINDS) delete stored?.[kind];
-      return creationAccessSchema.parse({ video: false, motion: false, ...stored });
+      return creationAccessSchema.parse({ video: false, motion: false, animation: false, ...stored });
     }
     catch { throw new AppError("CREATION_CONFIG_INVALID", 503); }
   }

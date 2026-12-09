@@ -40,7 +40,7 @@ async function copyConnection(tx, sourceId, config) {
   if (origin.baseURL) { config.baseURL = origin.baseURL; config.reusedFrom = sourceId; }
   if (origin.accessKeyIdEnc && origin.secretAccessKeyEnc) { config.accessKeyIdEnc = origin.accessKeyIdEnc; config.secretAccessKeyEnc = origin.secretAccessKeyEnc; config.reusedFrom = sourceId; }
 }
-const channelFields = { scope: z.enum(["public", "tool", "language"]).optional(), studioCapability: z.enum(["image", "video", "segment", "split", "language", "ocr", "upscale", "voice"]).optional(),
+const channelFields = { scope: z.enum(["public", "tool", "language"]).optional(), studioCapability: z.enum(["image", "video", "segment", "split", "language", "animation", "ocr", "upscale", "voice"]).optional(),
   voiceOptions: z.object({ voices: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/), label: z.string().trim().min(1).max(40) }).strict()).min(1).max(30) }).strict().optional(), imageMode: z.enum(["both", "generate", "edit"]).optional(), studioDefault: z.boolean().optional(),
   videoVariants: videoVariantsSchema.optional(), videoFieldChoices: videoFieldChoicesSchema.optional(), videoPricing: videoPricingSchema,
   videoApi: z.enum(GPTBEST_VIDEO_APIS.map(api => api.id)).optional(), videoParameters: z.record(z.string(), z.json()).refine(validVideoParameters).optional(),
@@ -50,7 +50,14 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   // 一个分辨率对应一个模型 ID 的平台：按清晰度分别登记模型名，用户侧仍只看到并选择一个模型。
   // 不能写成 z.record(z.enum(...))：那样要求四档全部出现。这里只校验出现的键，空值在保存前剔除。
   videoResolutionModels: z.object(Object.fromEntries(RESOLUTIONS.map(tier => [tier, z.string().trim().min(1).max(128).optional()])))
-    .strict().refine(value => Object.values(value).some(Boolean), "VIDEO_RESOLUTION_MODELS_REQUIRED").optional() };
+    .strict().refine(value => Object.values(value).some(Boolean), "VIDEO_RESOLUTION_MODELS_REQUIRED").optional(),
+  // 动画模型（SVG / HTML）的 token 计价与配置。
+  animationPricing: z.object({ inputTokensPer1M: z.number().int().min(0).max(1000000), cachedInputTokensPer1M: z.number().int().min(0).max(1000000), outputTokensPer1M: z.number().int().min(0).max(1000000) }).strict().optional(),
+  animationMaxOutputTokens: z.number().int().min(1000).max(100000).optional(),
+  animationSupportsVision: z.boolean().optional(),
+  animationSupportsPromptCache: z.boolean().optional(),
+  animationSupportsWebSearch: z.boolean().optional(),
+  animationMinBalance: z.number().int().min(0).max(10000).optional() };
 
 /**
  * 模型提供商管理
@@ -83,6 +90,14 @@ function safeConfig(configStr, row) {
       // 按秒计费：回传已配置的每秒价，管理端据此显示每档清晰度的实际单价。
       ...(cfg.videoPricing ? { videoPricing: cfg.videoPricing, perSecond: Object.fromEntries(RESOLUTIONS.map(resolution => [resolution, perSecondCredits(cfg.videoPricing, resolution)])) } : {}) } : {}),
     ...(channelCapability(row, cfg) === "voice" ? { voiceOptions: cfg.voiceOptions || { voices: [] } } : {}),
+    ...(channelCapability(row, cfg) === "animation" ? {
+      animationPricing: cfg.animationPricing || { inputTokensPer1M: 0, cachedInputTokensPer1M: 0, outputTokensPer1M: 0 },
+      animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
+      animationSupportsVision: cfg.animationSupportsVision !== false,
+      animationSupportsPromptCache: cfg.animationSupportsPromptCache || false,
+      animationSupportsWebSearch: cfg.animationSupportsWebSearch || false,
+      animationMinBalance: cfg.animationMinBalance || 10,
+    } : {}),
   };
 }
 
@@ -167,6 +182,7 @@ export async function PATCH(req) {
       if (kind !== "gptbest" || cfg.studioCapability !== "video") { delete cfg.videoApi; delete cfg.videoParameters; delete cfg.videoVariants; delete cfg.videoFieldChoices; }
       if (cfg.studioCapability !== "voice") delete cfg.voiceOptions;
       if (cfg.studioCapability !== "video") { delete cfg.videoPricing; delete cfg.videoParamMode; delete cfg.videoResolutionModels; }
+      if (cfg.studioCapability !== "animation") { delete cfg.animationPricing; delete cfg.animationMaxOutputTokens; delete cfg.animationSupportsVision; delete cfg.animationSupportsPromptCache; delete cfg.animationSupportsWebSearch; delete cfg.animationMinBalance; }
       // 价格表清空（没有任何可用档位）表示改回单次固定价，直接移除而不是拒绝保存。
       if (cfg.videoPricing && !pricedResolutions(cfg.videoPricing).length) delete cfg.videoPricing;
       if (!validChannel(kind, cfg)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
@@ -183,7 +199,7 @@ export async function PATCH(req) {
         }
       }
       if (input.isDefault) {
-        if (channelCapability({ kind }, cfg) === "video") throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
+        if (["video", "animation"].includes(channelCapability({ kind }, cfg))) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
         if (!["openai", "gemini", "fashn"].includes(kind)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
         await tx.modelProvider.updateMany({ data: { isDefault: false } });
       }
@@ -210,7 +226,7 @@ export async function PUT(req) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const priority = (await tx.modelProvider.aggregate({ _max: { priority: true } }))._max.priority || 0;
       const config = { model: input.model, ...(input.chatModel ? { chatModel: input.chatModel } : {}), ...(input.baseURL ? { baseURL: normalizeBaseURL(input.baseURL) } : {}), ...(input.apiKey.trim() ? { apiKeyEnc: encryptSecret(input.apiKey.trim()) } : {}) };
-      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels"]) if (input[field] !== undefined) config[field] = input[field];
+      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
       if (config.videoPricing && !pricedResolutions(config.videoPricing).length) delete config.videoPricing;
       await copyConnection(tx, input.reuseConnectionFrom, config);
       // 复制的连接只是默认值：表单里另填了地址或密钥时，以新填的为准。
@@ -243,6 +259,13 @@ export async function POST(req) {
     if (!provider) return new NextResponse("Provider not found", { status: 404 });
 
     if (channelCapability(provider) === "video") throw new AppError("VIDEO_TEST_USE_WORKSPACE", 422);
+    if (channelCapability(provider) === "animation") {
+      // 动画模型测试：发送带工具的简单请求，验证模型支持工具调用。
+      const config = await studioConfig(prisma, provider.name, "language", null, { pinned: true });
+      const tools = [{ type: "function", function: { name: "test_tool", description: "Test tool for connection validation", parameters: { type: "object", properties: { result: { type: "string", description: "Test result" } }, required: ["result"] } } }];
+      await vision(config, { instruction: "Call the test_tool function with result='ok'.", messages: [{ role: "user", text: "Connection test" }], tools, maxTokens: 100, signal: AbortSignal.timeout(30000) });
+      return NextResponse.json({ ok: true, provider: provider.name, mode: "animation", durationMs: Date.now() - started });
+    }
 
     const started = Date.now();
     if (channelCapability(provider) === "voice") {

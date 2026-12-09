@@ -72,6 +72,22 @@ export const videoDocumentSchema = z.object({
   const ids = new Set(value.media.map(item => item.id));
   if (motionAssetIds(value.composition).some(assetId => !ids.has(assetId))) ctx.addIssue({ code: "custom", message: "MOTION_MEDIA_INVALID" });
 });
+// 智能导演：语言模型给出的生成方案与追问，随对话消息一起保存在视频文档里。
+// 方案里的模型、画幅、时长、清晰度都已在服务端按所选模型校验过；提示词允许用户在卡片上继续修改。
+export const directorProposalSchema = z.object({
+  prompt: z.string().max(4000),
+  provider: id.optional(),
+  ratio: z.enum(videoRatios), duration: videoDurationSchema,
+  resolution: z.enum(RESOLUTIONS).optional(),
+  reason: z.string().max(300).optional(),
+  // 相比上一版方案改了什么；首个方案没有这一项。
+  changes: z.string().max(300).optional(),
+  // 建议先生成一张首帧图再出视频。
+  firstFrame: z.boolean().optional(),
+}).strict();
+export const directorQuestionsSchema = z.array(z.object({
+  question: z.string().min(1).max(200), options: z.array(z.string().min(1).max(60)).min(2).max(5),
+}).strict()).min(1).max(2);
 // 工程内引用的用户素材（必须出现在 media 中）。曲库配乐属于平台素材，单独由 motionLibraryAssetId 处理。
 export function motionAssetIds(composition) {
   const scenes = composition?.scenes || [];

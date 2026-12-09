@@ -171,7 +171,8 @@ export default function useVideoProject({ documentId, mode, userId, guardNavigat
     try { sessionStorage.removeItem(`${storageKey}:submission`); } catch { /* Best effort cleanup. */ }
   }
 
-  async function submit(tool, prompt, offer, restore = false) {
+  async function submit(tool, prompt, offer, restore = false, options = {}) {
+    const { record = true } = options;
     if (submitting.current || loading || loadFailed || applying || !restore && (jobsLoading || jobs.some(job => !terminalStatus(job.status)) || !offer?.available)) return;
     submitting.current = true; setWorking(true); setError("");
     try {
@@ -181,7 +182,7 @@ export default function useVideoProject({ documentId, mode, userId, guardNavigat
       if (!restore && submission.current?.body && submission.current.fingerprint !== fingerprint) throw new Error("VIDEO_SUBMISSION_UNCONFIRMED");
       if (!submission.current || !restore && submission.current.fingerprint !== fingerprint) {
         submission.current = { key: requestKey(), fingerprint, body: null };
-        if (prompt && tool !== "generate") change(current => ({ ...current, name: current.content.messages.length ? current.name : promptTitle(prompt), content: { ...current.content, messages: [...current.content.messages, { id: requestKey(), role: "user", text: prompt }] } }));
+        if (record && prompt && tool !== "generate") change(current => ({ ...current, name: current.content.messages.length ? current.name : promptTitle(prompt), content: { ...current.content, messages: [...current.content.messages, { id: requestKey(), role: "user", text: prompt }] } }));
       }
       const pending = submission.current;
       if (!pending.body) {

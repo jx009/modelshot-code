@@ -53,7 +53,10 @@ export function resolveStudioConfig(rows, toolRows = [], channelName, capability
     if (!candidate) return null;
     const parsed = JSON.parse(candidate.config || "{}");
     return { name: candidate.name, kind: candidate.kind, model: parsed.model, baseURL: parsed.baseURL, apiKey: secret(candidate, parsed),
-      ...(candidate.kind === "volc-visual" ? { accessKeyId: parsed.accessKeyIdEnc ? decryptSecret(parsed.accessKeyIdEnc) : undefined, secretAccessKey: parsed.secretAccessKeyEnc ? decryptSecret(parsed.secretAccessKeyEnc) : undefined } : {}), ...(parsed.voiceOptions ? { voiceOptions: parsed.voiceOptions } : {}), creditCost: candidate.creditCost, displayName: candidate.displayName };
+      ...(candidate.kind === "volc-visual" ? { accessKeyId: parsed.accessKeyIdEnc ? decryptSecret(parsed.accessKeyIdEnc) : undefined, secretAccessKey: parsed.secretAccessKeyEnc ? decryptSecret(parsed.secretAccessKeyEnc) : undefined } : {}),
+      ...(parsed.voiceOptions ? { voiceOptions: parsed.voiceOptions } : {}),
+      ...(parsed.animationPricing ? { animationPricing: parsed.animationPricing, animationMaxOutputTokens: parsed.animationMaxOutputTokens, animationSupportsVision: parsed.animationSupportsVision, animationSupportsPromptCache: parsed.animationSupportsPromptCache, animationSupportsWebSearch: parsed.animationSupportsWebSearch, animationMinBalance: parsed.animationMinBalance } : {}),
+      creditCost: candidate.creditCost, displayName: candidate.displayName };
   };
   let segmentChannel = null;
   if (!skipPreview && !imageOnly) {
@@ -82,6 +85,7 @@ export function resolveStudioConfig(rows, toolRows = [], channelName, capability
     videoOptions: videoModelOptions(videoChannel?.kind || "volcengine", videoConfig),
     toolsURL: process.env.STUDIO_TOOLS_URL, toolsKey: process.env.STUDIO_TOOLS_KEY,
     segmentChannel, splitChannel: imageOnly ? null : external("split"), ocrChannel: imageOnly ? null : external("ocr"), upscaleChannel: imageOnly ? null : external("upscale"), voiceChannel: imageOnly ? null : external("voice"),
+    animationChannel: imageOnly ? null : external("animation"),
   };
 }
 
@@ -130,7 +134,20 @@ export async function capabilities(db = prisma, config, channelName, { imageOnly
   const voiceModels = imageOnly ? [] : rows.filter(row => channelCapability(row) === "voice").map(row => ({ row, parsed: JSON.parse(row.config || "{}") }))
     .filter(({ row, parsed }) => voiceChannelReady({ kind: row.kind, apiKey: parsed.apiKeyEnc, model: parsed.model, baseURL: parsed.baseURL, voiceOptions: parsed.voiceOptions }))
     .map(({ row, parsed }) => ({ id: row.name, label: row.displayName, cost: row.creditCost, voices: parsed.voiceOptions.voices }));
-  return { imageModel: c.imageDisplayName, imageProvider: c.toolId ? c.requestedProvider : c.imageProvider, imageModels, videoModels, voiceModels, videoDefaults: publicVideoOptions(c.videoOptions), videoProvider: c.videoProvider, planningCost: c.plannerCreditCost, planningAvailable: Boolean(c.visionApiKey && c.chatModel),
+  // 动画模型（SVG / HTML）：按 token 计价，输出模型配置与定价。
+  const animationModels = imageOnly ? [] : rows.filter(row => channelCapability(row) === "animation").map(row => ({ row, parsed: JSON.parse(row.config || "{}") }))
+    .filter(({ parsed }) => parsed.apiKeyEnc && parsed.model && parsed.baseURL && parsed.animationPricing)
+    .map(({ row, parsed }) => ({
+      id: row.name,
+      label: row.displayName,
+      pricing: parsed.animationPricing,
+      maxOutputTokens: parsed.animationMaxOutputTokens || 16000,
+      supportsVision: parsed.animationSupportsVision !== false,
+      supportsPromptCache: parsed.animationSupportsPromptCache || false,
+      supportsWebSearch: parsed.animationSupportsWebSearch || false,
+      minBalance: parsed.animationMinBalance || 10,
+    }));
+  return { imageModel: c.imageDisplayName, imageProvider: c.toolId ? c.requestedProvider : c.imageProvider, imageModels, videoModels, voiceModels, animationModels, videoDefaults: publicVideoOptions(c.videoOptions), videoProvider: c.videoProvider, planningCost: c.plannerCreditCost, planningAvailable: Boolean(c.visionApiKey && c.chatModel),
     tools: TOOLS.filter(tool => !imageOnly || ["generate", "edit"].includes(tool.id)).map(tool => {
       const setting = settings.find(row => row.toolId === tool.id), enabled = setting?.isEnabled !== false;
       let chosen, error;

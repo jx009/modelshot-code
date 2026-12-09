@@ -1,0 +1,258 @@
+.cr-shell.ls.ls.cr-shell-creation .vm-director-toggle {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--divider);
+  font-size: var(--text-sm);
+  gap: 6px;
+  transition: background var(--dur-fast) var(--ease-spring), border-color var(--dur-fast);
+}
+.cr-shell.ls.ls.cr-shell-creation .vm-director-toggle:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+}
+.cr-shell.ls.ls.cr-shell-creation .vm-director-toggle[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.cr-shell.ls.ls.cr-shell-creation .vm-director-toggle:disabled {
+  opacity: 0.45;
+}
+
+.vm-director-status,
+.vm-director-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin: 0 0 8px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+}
+.vm-director-status {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  color: var(--primary-text);
+}
+.vm-director-error {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  justify-content: space-between;
+}
+.vm-director-error button {
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--divider);
+  font-size: var(--text-xs);
+  color: var(--primary-text);
+}
+
+.vm-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  margin: 8px 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+}
+.vm-proposal.is-old {
+  opacity: 0.7;
+  background: var(--bg-card);
+}
+.vm-proposal-understanding {
+  font-size: var(--text-base);
+  color: var(--primary-text);
+  margin: 0;
+}
+.vm-proposal-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vm-proposal-prompt label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--text-xs);
+  color: var(--secondary-text);
+  font-weight: 500;
+}
+.vm-proposal-prompt label button {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid var(--divider);
+  font-size: var(--text-xs);
+  color: var(--primary);
+}
+.vm-proposal-prompt textarea {
+  width: 100%;
+  min-height: 100px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: var(--bg-card);
+  color: var(--primary-text);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  resize: vertical;
+}
+.vm-proposal-prompt p {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--secondary-text);
+  font-size: var(--text-sm);
+  margin: 0;
+  cursor: pointer;
+  line-height: 1.5;
+}
+.vm-proposal-prompt details summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-size: var(--text-xs);
+  padding: 4px 0;
+}
+.vm-proposal-prompt details p {
+  margin-top: 6px;
+}
+.vm-proposal-params-readonly {
+  padding: 8px 10px;
+  background: var(--bg-card);
+  border-radius: 8px;
+}
+.vm-proposal-params-readonly small {
+  font-size: var(--text-xs);
+  color: var(--secondary-text);
+}
+.vm-proposal-reason,
+.vm-proposal-changes {
+  font-size: var(--text-sm);
+  color: var(--secondary-text);
+  margin: 0;
+  line-height: 1.5;
+}
+.vm-proposal-reason strong,
+.vm-proposal-changes strong {
+  color: var(--primary-text);
+}
+.vm-proposal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.vm-proposal-frame,
+.vm-proposal-submit {
+  flex: 1;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background var(--dur-fast), transform var(--dur-fast);
+}
+.vm-proposal-frame {
+  background: var(--bg-card);
+  border: 1px solid var(--divider);
+  color: var(--primary-text);
+}
+.vm-proposal-submit {
+  background: var(--primary);
+  border: none;
+  color: var(--primary-btn-text);
+}
+.vm-proposal-frame:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+}
+.vm-proposal-submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 90%, black);
+  transform: translateY(-1px);
+}
+.vm-proposal-frame:disabled,
+.vm-proposal-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.vm-proposal-unavailable {
+  font-size: var(--text-xs);
+  color: var(--danger);
+  margin: 0;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-radius: 6px;
+}
+
+.vm-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 12px 0;
+}
+.vm-question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vm-question > p {
+  font-size: var(--text-base);
+  color: var(--primary-text);
+  margin: 0;
+  font-weight: 500;
+}
+.vm-question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vm-question-options button {
+  padding: 8px 14px;
+  border-radius: 20px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--divider);
+  font-size: var(--text-sm);
+  color: var(--primary-text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.vm-question-options button:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+  border-color: var(--primary-muted);
+}
+.vm-question-options button.is-selected {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.vm-questions-submit {
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--primary);
+  border: none;
+  color: var(--primary-btn-text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  align-self: flex-start;
+}
+.vm-questions-submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 90%, black);
+}
+.vm-questions-submit:disabled {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr-shell.ls.ls.cr-shell-creation .vm-director-toggle,
+  .vm-proposal-frame,
+  .vm-proposal-submit,
+  .vm-question-options button {
+    transition: none;
+  }
+}

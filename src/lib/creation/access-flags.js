@@ -5,6 +5,7 @@ export const CREATION_ACCESS_FLAGS = [
   { key: "slides", env: "CREATION_SLIDES_ENABLED", label: "演示文稿" },
   { key: "video", env: "CREATION_VIDEO_ENABLED", label: "单镜头视频" },
   { key: "motion", env: "CREATION_MOTION_ENABLED", label: "分镜成片" },
+  { key: "animation", env: "CREATION_ANIMATION_ENABLED", label: "HTML 视频 / SVG 动画" },
 ];
 
 export const CREATION_CONTENT_KINDS = CREATION_ACCESS_FLAGS.slice(2).map(flag => flag.key);

@@ -90,9 +90,9 @@ export async function planStoryboard(video, sceneIds, { provider, imageProvider,
         ? requestedResolution || (mappedTiers.length ? mappedTiers.sort((a, b) => RESOLUTIONS.indexOf(a) - RESOLUTIONS.indexOf(b))[0] : defaultResolution(clip.config.videoPricing))
         : undefined;
       if (requestedResolution && !pricedResolutions(clip.config.videoPricing).includes(requestedResolution) && !mappedTiers.includes(requestedResolution)) throw new AppError("VIDEO_RESOLUTION_UNSUPPORTED", 422);
-      // 分辨率即模型名的通道：把该清晰度对应的模型 ID 一起写进步骤，执行时按它下单。
-      const videoModel = resolution && mappedModels[resolution] ? mappedModels[resolution] : undefined;
-      const params = { prompt: clipPrompt(scene), ratio: composition.ratio, duration, ...(variantId ? { videoVariant: variantId } : {}), ...(resolution ? { resolution } : {}), ...(videoModel ? { videoModel } : {}) };
+      // 分辨率即模型名的通道：步骤里只记清晰度，对应的模型 ID 由提交时按通道配置解析。
+      // 模型 ID 不属于任务参数（paramsSchema 不接收），否则客户端可以自选上游模型。
+      const params = { prompt: clipPrompt(scene), ratio: composition.ratio, duration, ...(variantId ? { videoVariant: variantId } : {}), ...(resolution ? { resolution } : {}) };
       const selection = selectVideoVariant(options, variantId);
       if (selection.error) throw new AppError(selection.error, 422);
       const error = videoInputError(selection.options || options, { ...params, hasImage: Boolean(frameStep) });

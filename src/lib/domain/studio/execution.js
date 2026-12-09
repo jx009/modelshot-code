@@ -94,7 +94,10 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
     const channel = ["split", "ocr", "upscale", "voice"].includes(dependency) ? config[`${dependency}Channel`] : dependency === "vision" ? { kind: config.plannerKind, baseURL: config.visionBaseURL } : { kind: config.imageKind || "openai", baseURL: config.baseURL };
     if (modelTool && snapshot.providerKind && (snapshot.providerKind !== channel?.kind || snapshot.providerBaseURL !== (channel?.baseURL || null))) throw new AppError("PROVIDER_CONFIGURATION_CHANGED", 422);
     if (["split", "ocr", "upscale", "voice"].includes(dependency) && channel) config[`${dependency}Channel`] = { ...channel, model: snapshot.imageModel };
-    if (reconcile && output.reconcileUntil && output.reconcileUntil <= new Date()) { await finishOutput(id, output.fence, { errorCode: unresolvedError }, db); return; }
+    // 轮询窗口到期时给出能看懂的原因：一直在排队是处理超时，已出片但始终取不回文件是下载失败。
+    const expiredError = output.errorCode === "VIDEO_DOWNLOAD_PENDING" ? "VIDEO_DOWNLOAD_FAILED"
+      : snapshot.tool === "video" && (!output.errorCode || output.errorCode === "PROVIDER_PENDING") ? "VIDEO_POLL_EXPIRED" : unresolvedError;
+    if (reconcile && output.reconcileUntil && output.reconcileUntil <= new Date()) { await finishOutput(id, output.fence, { errorCode: expiredError }, db); return; }
     const image = snapshot.assetId ? await readOwnedImage(output.userId, snapshot.assetId, db, store) : null;
     const mask = snapshot.maskId ? await readOwnedImage(output.userId, snapshot.maskId, db, store) : null;
     const references = await Promise.all((snapshot.referenceAssetIds || []).map(ref => readOwnedImage(output.userId, ref, db, store)));
@@ -157,9 +160,19 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
       if (remote.state === "pending") { await deferOutput(claim, "PROVIDER_PENDING", false, db, ["zzshu", "gptbest"].includes(config.videoKind) ? 30_000 : 15_000); return; }
       // 输出侧内容审核与生成失败要分开报：前者是画面被判违规，重试同一提示词也不会有结果。
       if (remote.state === "failed") { await finishOutput(id, output.fence, { errorCode: videoFailureCode(remote) }, db); return; }
-      const bytes = remote.contentRequestId
-        ? await (adapters.downloadVideoContent || downloadVideoContent)(config, remote.contentRequestId, controller.signal)
-        : await (adapters.downloadVideo || downloadProviderVideo)(remote.url);
+      let bytes;
+      try {
+        bytes = remote.contentRequestId
+          ? await (adapters.downloadVideoContent || downloadVideoContent)(config, remote.contentRequestId, controller.signal)
+          : await (adapters.downloadVideo || downloadProviderVideo)(remote.url);
+      } catch (error) {
+        // 上游已出片并计费。下载被拒多半是结果链接尚未就绪或短暂失效：保留任务，
+        // 下一轮重新查询结果地址再取；轮询窗口到期仍取不回才判下载失败。
+        if (["IMAGE_DOWNLOAD_REJECTED", "VIDEO_DOWNLOAD_REJECTED"].includes(error?.code)) { await deferOutput(claim, "VIDEO_DOWNLOAD_PENDING", false, db, 30_000); return; }
+        // 结果地址不是公网 HTTPS：重试也不会变，直接结束并给出视频侧的错误码。
+        if (error?.code === "UNSAFE_IMAGE_URL") throw new AppError("VIDEO_RESULT_URL_UNSAFE", 422);
+        throw error;
+      }
       if (bytes.length < 12 || bytes.toString("ascii", 4, 8) !== "ftyp") throw new AppError("INVALID_VIDEO", 502);
       const assetId = `${id}_studio_video`, objectKey = `${output.userId}/original/${assetId}.mp4`;
       await store.put(objectKey, bytes, "video/mp4");

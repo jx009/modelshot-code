@@ -145,7 +145,7 @@ export async function capabilities(db = prisma, config, channelName, { imageOnly
       supportsVision: parsed.animationSupportsVision !== false,
       supportsPromptCache: parsed.animationSupportsPromptCache || false,
       supportsWebSearch: parsed.animationSupportsWebSearch || false,
-      minBalance: parsed.animationMinBalance || 10,
+      minBalance: parsed.animationMinBalance ?? 10,
     }));
   return { imageModel: c.imageDisplayName, imageProvider: c.toolId ? c.requestedProvider : c.imageProvider, imageModels, videoModels, voiceModels, animationModels, videoDefaults: publicVideoOptions(c.videoOptions), videoProvider: c.videoProvider, planningCost: c.plannerCreditCost, planningAvailable: Boolean(c.visionApiKey && c.chatModel),
     tools: TOOLS.filter(tool => !imageOnly || ["generate", "edit"].includes(tool.id)).map(tool => {

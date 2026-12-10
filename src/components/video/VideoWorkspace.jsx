@@ -178,7 +178,8 @@ function Workspace({ documentId, initialMode, userId, zh }) {
   const frameOffer = caps?.tools.find(row => row.id === "generate");
   async function generateFrame(promptOverride) {
     if (disabled || active) return;
-    const text = promptOverride || prompt.trim();
+    // 作为点击回调时第一个参数是事件对象，只有字符串才算覆盖提示词。
+    const text = typeof promptOverride === "string" && promptOverride.trim() ? promptOverride.trim() : prompt.trim();
     if (!text) return;
     await project.submit("generate", `${text}。视频首帧画面，电影感构图，主体清晰，画面中不要出现文字或水印。`, frameOffer);
   }
@@ -194,16 +195,6 @@ function Workspace({ documentId, initialMode, userId, zh }) {
     const next = !directorOn;
     setDirectorOn(next);
     try { localStorage.setItem("video-director", String(next)); } catch { /* ignore */ }
-  }
-  async function handleSubmit(event) {
-    event?.preventDefault(); if (!hasPrompt || disabled || active || !offer?.available) return;
-    const job = await project.submit(tool, prompt.trim(), offer);
-    if (job) { setPrompt(""); setResultId(null); setView("table"); setHistory({ past: [], future: [] }); }
-  }
-  const frameOffer = caps?.tools.find(row => row.id === "generate");
-  async function generateFrame() {
-    if (disabled || active || !prompt.trim()) return;
-    await project.submit("generate", `${prompt.trim()}。视频首帧画面，电影感构图，主体清晰，画面中不要出现文字或水印。`, frameOffer);
   }
   // 选中的候选图按当前视频模型的参考方式加入素材：首帧模型作为首帧，参考图模型作为参考图。
   function pickFrame(asset) {

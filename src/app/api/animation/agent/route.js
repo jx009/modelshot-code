@@ -1,174 +1,61 @@
+import { z } from "zod";
 import { requireUser } from "@/lib/require-user";
-import { readJson, errorResponse } from "@/lib/http";
+import { AppError, readJson, errorResponse } from "@/lib/http";
 import { getCreationEnv, assertCreationAccess } from "@/lib/creation/access";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
-import { studioConfig } from "@/lib/domain/studio/providers";
-import { createAnimationSession, startAnimationRun, executeAnimationAgent, executeToolCall } from "@/lib/domain/studio/animation-agent";
-import { prisma } from "@/lib/prisma";
-import { z } from "zod";
+import { ANIMATION_RATIOS } from "@/lib/domain/studio/animation-templates";
+import { animationSnapshot, createAnimationSession, listAnimationSessions, postAnimationMessage, stepAnimationSession } from "@/lib/domain/studio/animation-agent";
 
-const createSessionSchema = z.object({
-  kind: z.enum(["html", "svg"]),
-  name: z.string().min(1).max(200).optional(),
-  ratio: z.string().optional(),
-  duration: z.number().int().min(1).max(120).optional(),
-  initialPrompt: z.string().min(1).max(4000)
-}).strict();
+const sessionId = z.string().min(1).max(64);
+const schemas = {
+  create: z.object({ kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().int().min(1).max(120), prompt: z.string().trim().min(1).max(4000) })
+    .strict().refine(value => value.kind === "html" || value.duration <= 60),
+  message: z.object({ sessionId, text: z.string().trim().min(1).max(2000) }).strict(),
+  step: z.object({ sessionId }).strict(),
+};
 
-const continueSchema = z.object({
-  runId: z.string().min(1),
-  userMessage: z.string().min(1).max(2000).optional()
-}).strict();
-
-const toolCallSchema = z.object({
-  runId: z.string().min(1),
-  toolName: z.string().min(1).max(100),
-  toolArgs: z.record(z.any())
-}).strict();
-
-export async function POST(request) {
-  try {
-    const user = await requireUser();
-    const env = await getCreationEnv(user.id);
-    assertCreationAccess(env, { kind: "animation" });
-
-    const url = new URL(request.url);
-    const action = url.searchParams.get("action");
-
-    if (action === "create") {
-      await rateLimit("animation-create", user.id, 10, 3600);
-      const data = await readJson(request, createSessionSchema);
-
-      const config = await studioConfig(undefined, undefined, "animation", null);
-      if (!config.animationChannel) throw new Error("ANIMATION_NOT_CONFIGURED");
-
-      // 检查余额
-      // const balance = await getUserBalance(user.id);
-      // if (balance < config.animationChannel.animationMinBalance) throw new Error("INSUFFICIENT_BALANCE");
-
-      const session = await createAnimationSession(user.id, data.kind, data.name, data.ratio, data.duration);
-      const run = await startAnimationRun(session.id, user.id, data.initialPrompt);
-
-      // 启动第一次 Agent 迭代
-      const result = await executeAnimationAgent(run.id, user.id, config.animationChannel);
-
-      return Response.json({
-        sessionId: session.id,
-        runId: run.id,
-        version: run.version,
-        response: result.response.content,
-        toolCalls: result.toolCalls,
-        usage: result.usage,
-        creditsCharged: result.creditsCharged
-      });
-    }
-
-    if (action === "continue") {
-      await rateLimit("animation-continue", user.id, 60, 3600);
-      const data = await readJson(request, continueSchema);
-
-      const config = await studioConfig(undefined, undefined, "animation", null);
-      if (!config.animationChannel) throw new Error("ANIMATION_NOT_CONFIGURED");
-
-      const result = await executeAnimationAgent(data.runId, user.id, config.animationChannel, data.userMessage);
-
-      return Response.json({
-        response: result.response.content,
-        toolCalls: result.toolCalls,
-        usage: result.usage,
-        creditsCharged: result.creditsCharged
-      });
-    }
-
-    if (action === "tool") {
-      const data = await readJson(request, toolCallSchema);
-      const result = await executeToolCall(data.runId, user.id, data.toolName, data.toolArgs);
-      return Response.json(result);
-    }
-
-    throw new Error("INVALID_ACTION");
-
-  } catch (error) {
-    return errorResponse(error);
-  }
+async function authorize() {
+  const user = await requireUser();
+  assertCreationAccess(await getCreationEnv(user.id), { kind: "animation" });
+  return user;
 }
 
+/**
+ * POST /api/animation/agent?action=create   新建工程（不调用模型）
+ * POST /api/animation/agent?action=message  用户发言：回答提问或开启新版本
+ * POST /api/animation/agent?action=step     推进一步：一次模型调用 + 执行工具
+ * message 与 step 都返回最新的工程快照，客户端在 run.status 为 running 时继续调用 step。
+ */
+export async function POST(request) {
+  try {
+    const user = await authorize();
+    const action = new URL(request.url).searchParams.get("action");
+    if (!Object.hasOwn(schemas, action || "")) throw new AppError("INVALID_ACTION", 400);
+    const data = await readJson(request, schemas[action]);
+    if (action === "create") {
+      await rateLimit("animation-create", user.id, 20, 3600);
+      return Response.json(await createAnimationSession(user.id, data), { status: 201 });
+    }
+    if (action === "message") {
+      await rateLimit("animation-message", user.id, 120, 3600);
+      await postAnimationMessage(user.id, data.sessionId, data.text);
+    } else {
+      await rateLimit("animation-step", user.id, 600, 3600);
+      await stepAnimationSession(user.id, data.sessionId);
+    }
+    return Response.json(await animationSnapshot(user.id, data.sessionId));
+  } catch (error) { return errorResponse(error); }
+}
+
+/**
+ * GET /api/animation/agent                 当前用户的工程列表
+ * GET /api/animation/agent?sessionId=xxx   单个工程的快照
+ */
 export async function GET(request) {
   try {
-    const user = await requireUser();
-    const url = new URL(request.url);
-    const sessionId = url.searchParams.get("sessionId");
-
-    if (!sessionId) {
-      // 列出用户的所有动画会话
-      const sessions = await prisma.animationSession.findMany({
-        where: { userId: user.id },
-        orderBy: { createdAt: "desc" },
-        take: 50,
-        select: {
-          id: true,
-          kind: true,
-          name: true,
-          currentVersion: true,
-          createdAt: true,
-          updatedAt: true
-        }
-      });
-      return Response.json({ sessions });
-    }
-
-    // 获取特定会话详情
-    const session = await prisma.animationSession.findUnique({
-      where: { id: sessionId },
-      include: {
-        runs: {
-          orderBy: { version: "desc" },
-          take: 1,
-          include: {
-            files: {
-              orderBy: { createdAt: "desc" }
-            }
-          }
-        }
-      }
-    });
-
-    if (!session || session.userId !== user.id) throw new Error("ANIMATION_SESSION_NOT_FOUND");
-
-    const latestRun = session.runs[0];
-    const files = latestRun?.files || [];
-
-    // 构建文件快照：每个 path 取最新版本
-    const fileMap = new Map();
-    for (const file of files) {
-      if (!fileMap.has(file.path)) {
-        fileMap.set(file.path, file);
-      }
-    }
-
-    const latestFiles = Array.from(fileMap.values()).filter(f => f.content.length > 0);
-
-    return Response.json({
-      session: {
-        id: session.id,
-        kind: session.kind,
-        name: session.name,
-        ratio: session.promptRatio,
-        duration: session.promptDuration,
-        currentVersion: session.currentVersion,
-        messages: JSON.parse(session.messages || "[]")
-      },
-      run: latestRun ? {
-        id: latestRun.id,
-        version: latestRun.version,
-        status: latestRun.status,
-        tokenUsage: JSON.parse(latestRun.tokenUsage || "{}"),
-        errorCode: latestRun.errorCode
-      } : null,
-      files: latestFiles.map(f => ({ path: f.path, mimeType: f.mimeType, size: f.content.length }))
-    });
-
-  } catch (error) {
-    return errorResponse(error);
-  }
+    const user = await authorize();
+    const id = new URL(request.url).searchParams.get("sessionId");
+    const body = id ? await animationSnapshot(user.id, id) : { sessions: await listAnimationSessions(user.id) };
+    return Response.json(body, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) { return errorResponse(error); }
 }

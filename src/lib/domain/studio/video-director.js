@@ -35,7 +35,7 @@ export async function runVideoDirector(userId, data, key) {
   return languageCall(userId, "video-director", data, key, config, async () => {
     const history = directorHistory(data.messages);
     const catalog = directorCatalog(caps, data.video);
-    const latestUserMessage = history.filter(msg => msg.role === "user").at(-1)?.text || data.video.media.length ? "帮我生成视频" : "你好";
+    const latestUserMessage = history.filter(msg => msg.role === "user").at(-1)?.text || (data.video.media.length ? "帮我生成视频" : "你好");
 
     const instruction = `You are a video generation advisor. The user describes what video they want; you either ask clarifying questions, propose concrete parameters for the video model, or give a direct reply.
 

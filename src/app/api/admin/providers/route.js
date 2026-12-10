@@ -8,6 +8,7 @@ import { requireAdmin } from "../../../../lib/admin-auth";
 import { invalidateProviderConfig, invokeModel } from "../../../../lib/ai/runner";
 import { encryptSecret, decryptSecret, maskSecret } from "../../../../lib/crypto";
 import { vision, studioConfig, generateImage } from "../../../../lib/domain/studio/providers";
+import { testAnimationChannel } from "../../../../lib/domain/studio/animation-agent.js";
 import { segmentCloudImage, splitCloudImage } from "../../../../lib/domain/studio/cloud";
 import { entityLabels } from "../../../../lib/domain/studio/volc-visual";
 import { allowedProviderBaseURL, channelCapability, channelScope, validChannel } from "../../../../lib/studio/model-channels";
@@ -96,7 +97,7 @@ function safeConfig(configStr, row) {
       animationSupportsVision: cfg.animationSupportsVision !== false,
       animationSupportsPromptCache: cfg.animationSupportsPromptCache || false,
       animationSupportsWebSearch: cfg.animationSupportsWebSearch || false,
-      animationMinBalance: cfg.animationMinBalance || 10,
+      animationMinBalance: cfg.animationMinBalance ?? 10,
     } : {}),
   };
 }
@@ -259,15 +260,14 @@ export async function POST(req) {
     if (!provider) return new NextResponse("Provider not found", { status: 404 });
 
     if (channelCapability(provider) === "video") throw new AppError("VIDEO_TEST_USE_WORKSPACE", 422);
+    const started = Date.now();
     if (channelCapability(provider) === "animation") {
-      // 动画模型测试：发送带工具的简单请求，验证模型支持工具调用。
-      const config = await studioConfig(prisma, provider.name, "language", null, { pinned: true });
-      const tools = [{ type: "function", function: { name: "test_tool", description: "Test tool for connection validation", parameters: { type: "object", properties: { result: { type: "string", description: "Test result" } }, required: ["result"] } } }];
-      await vision(config, { instruction: "Call the test_tool function with result='ok'.", messages: [{ role: "user", text: "Connection test" }], tools, maxTokens: 100, signal: AbortSignal.timeout(30000) });
+      // 动画模型测试：发一次带工具的最小请求，确认地址、密钥、模型可用且会返回工具调用。
+      const config = await studioConfig(prisma, provider.name, "animation", null, { pinned: true });
+      await testAnimationChannel(config.animationChannel);
       return NextResponse.json({ ok: true, provider: provider.name, mode: "animation", durationMs: Date.now() - started });
     }
 
-    const started = Date.now();
     if (channelCapability(provider) === "voice") {
       // 真实合成一句很短的旁白，验证地址、密钥、模型与第一个音色。
       const config = await studioConfig(prisma, provider.name, "voice", null, { pinned: true });

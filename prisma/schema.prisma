@@ -698,6 +698,10 @@ model AnimationRun {
   status String @default("running")
   eventSequence Int @default(0)
   tokenUsage Json?
+  // 模型侧对话记录（含 tool_calls 与工具结果），用于跨请求续跑 Agent 循环。
+  transcript Json @default("[]")
+  // 单步执行租约：防止同一版本被并发推进而重复调用模型、重复扣费。
+  lockedUntil DateTime?
   errorCode String?
   pausedAt DateTime?
   completedAt DateTime?
@@ -754,24 +758,7 @@ model AnimationSession {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   runs AnimationRun[]
-  exports AnimationExport[]
   @@index([userId, createdAt])
-}
-
-// 动画导出任务：浏览器录制或服务端渲染生成 MP4。
-model AnimationExport {
-  id String @id @default(cuid())
-  sessionId String
-  runId String
-  method String
-  status String @default("pending")
-  assetId String?
-  errorCode String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  session AnimationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  @@index([sessionId, createdAt])
-  @@index([status, updatedAt])
 }
 
 model CreationProject {

@@ -423,3 +423,15 @@ export const SVG_ANIMATION_TOOLS = [
     }
   }
 ];
+
+// 服务端已实现执行逻辑的工具。只有这些会下发给模型，其余定义仅为后续扩展保留，
+// 避免模型去调用没有实现的空壳工具。
+const IMPLEMENTED = {
+  html: ["write_file", "read_file", "ask_user_question", "set_duration", "complete", "report_error"],
+  svg: ["write_svg", "read_svg", "ask_user_question", "set_duration", "complete"],
+};
+
+export function animationTools(kind) {
+  const catalog = kind === "html" ? HTML_VIDEO_TOOLS : SVG_ANIMATION_TOOLS;
+  return catalog.filter(tool => IMPLEMENTED[kind].includes(tool.function.name));
+}

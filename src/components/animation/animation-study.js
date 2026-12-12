@@ -67,6 +67,7 @@ export function animationStudy(kind, ratio, duration, zh, subject = "orbit", sty
   const [width, height] = canvasSize(ratio);
   const portrait = height >= width, k = Math.min(width/1280, height/720);
   const base = { width, height, duration, zh, demo: true, tracks: studyAudio(duration, kind === "html" && subject === "sound") };
+  if (kind === "html" && subject === "history") return historyStudy(base,style);
   if (kind === "html" && subject === "sound") return soundStudy(base, style);
   const root = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#081328"/><g fill="#c3ddff">${stars}</g>`;
   if (kind === "svg") {
@@ -166,4 +167,56 @@ function soundStudy(base, style) {
     return {index:i+1, title:top+ (zh ? "" : " ")+bottom, duration:length, start:i*length, transition:i === 1 ? "fade" : "cut", ready:true, html, css, tracks};
   });
   return finishStudy(base, scenes, style);
+}
+
+// A hand-drawn, three-shot example. No model calls, credentials or user input.
+function historyStudy(base, style) {
+  const { width:w, height:h, duration, zh } = base;
+  const portrait = w <= h, length = duration / 3;
+  const k = Math.min(w / 1280, h / 720), cx = w * (portrait ? .5 : .71), cy = h * (portrait ? .68 : .56);
+  const copy = zh ? [
+    ["公元前 221 年", "秦并六国", "六国归一，秦朝建立。"],
+    ["秦末汉初", "楚汉相争", "秦亡后，刘邦与项羽争夺天下。"],
+    ["公元前 202 年", "汉朝建立", "刘邦称帝，定国号为汉。"],
+  ] : [
+    ["221 BCE", "Unification", "Qin unites the six states."],
+    ["AFTER QIN", "Two rivals", "Liu Bang and Xiang Yu vie for power."],
+    ["202 BCE", "A new era", "Liu Bang founds the Han dynasty."],
+  ];
+  const pavilion = `<path d="M-182 125H182L216 165H-216Z M-132 20H132V124H-132Z"/>
+    <path d="M-205 3Q-85 14 -44 -65H44Q85 14 205 3L165 28H-165Z M-121 -83Q-45 -80 -5 -137H5Q45 -80 121 -83L84 -65H-84Z"/>
+    <path d="M-78 -78H78V-28H-78Z"/>${repeat(9,i => `<rect x="${i*29-118}" y="35" width="8" height="71" fill="#081019"/>`)}
+    <path d="M-30 164V89A30 30 0 0 1 30 89V164Z" fill="#081019"/>`;
+  const banner = (x, label, color) => `<g transform="translate(${x} 0)"><g class="banner" fill="${color}"><path d="M-78 168V-185H-71V168Z M-72 -160Q-9 -180 80 -145L64 -68L85 19Q20 2 -72 24Z"/>
+    <text font-size="${zh ? 68 : 42}" fill="#081019" x="0" y="-47" text-anchor="middle">${label}</text></g></g>`;
+  const scenes = copy.map(([date,title,note],i) => {
+    const ridges = repeat(3,layer => {
+      const ridge = repeat(120,j => {
+        const y = h * (.67 + layer * .13) - k * (125*Math.sin(j/7+i+layer) + 42*Math.cos(j/3) + 18*Math.sin(j*51));
+        return `L${Math.round((j-9)*w/100)} ${Math.round(y)}`;
+      });
+      return `<path class="ridge" opacity="${.12 + layer*.14}" d="M-130 ${h}${ridge}V${h+50}H-130Z"/>`;
+    });
+    const motif = i === 1 ? banner(-130,zh ? "楚" : "Chu","#fff8e9") + banner(125,zh ? "汉" : "Han","#ffad70") : pavilion;
+    const html = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="#fff8e9">
+      <rect width="100%" height="100%" fill="#081019"/>
+      <g transform="translate(${cx} ${cy}) scale(${k})"><circle id="sun" cy="-103" r="${i === 2 ? 170 : 132}" fill="#ffad70"/></g>
+      ${ridges}<g transform="translate(${cx} ${cy}) scale(${k * (i === 2 ? 1.24 : 1)})"><g id="court">${motif}</g></g>
+      <g id="flock" fill="none" stroke="#fff8e9" stroke-width="2">${repeat(5,j=>`<path d="M${w*.55+j*26} ${h*.2+Math.sin(j*2)*19}q7 0 11 7q6 -9 14 -10"/>`)}</g>
+      <path d="M0 ${h*.94}Q${w*.45} ${h*.73} ${w} ${h*.81}V${h}H0Z"/>
+      <path id="thread" d="M0 ${h*.96}Q${w*.45} ${h*.79} ${w} ${h*.88}" stroke="#ffad70" fill="none" stroke-width="3" pathLength="1" stroke-dasharray="1"/>
+      </svg><div class="copy"><div class="date">${date}</div><h1>${title}</h1><p>${note}</p></div>`;
+    const css = `.copy{position:absolute;left:7%;top:${portrait?9:24}%;color:#fff8e9;font:500 ${Math.round(k*30)}px/1.6 serif}.date{font:600 ${Math.round(k*22)}px system-ui;letter-spacing:.16em;border-left:4px solid #ffad70;padding-left:.65em}h1{font:600 ${Math.round(k*(zh?94:74))}px/1.35 serif;margin:.12em 0}p{margin:0}.banner,#court{transform-origin:50% 100%;transform-box:fill-box}`;
+    const tracks = [
+      {target:"#sun",start:0,duration:length,from:{y:85},to:{y:-24},ease:"inOut"},
+      {target:".ridge",start:0,duration:length*.84,stagger:length*.08,from:{x:48},to:{x:-48},ease:"linear"},
+      {target:"#court",start:0,duration:length,from:{scale:.82,y:25},to:{scale:1,y:0}},
+      {target:"#flock",start:0,duration:length,from:{x:-70,y:60},to:{x:126,y:-38},ease:"linear"},
+      {target:"#thread",start:0,duration:length*.95,from:{strokeDashoffset:1},to:{strokeDashoffset:0}},
+      {target:".copy",start:0,duration:length*.32,from:{y:28,opacity:.34},to:{y:0,opacity:1}},
+    ];
+    if (i === 1) tracks.push({target:".banner",start:0,duration:length*.8,stagger:length*.15,from:{rotate:-9},to:{rotate:6},ease:"inOut"});
+    return { index:i+1, title, start:i*length, duration:length, ready:true, transition:"fade", html, css, tracks };
+  });
+  return finishStudy(base,scenes,style || { paper:"#f1e6ce",ink:"#213d37",accent:"#b84728" });
 }

@@ -12,15 +12,17 @@ const extensions = new Set(["mp4", "mov", "mp3", "wav", "m4a", "aac", "flac", "o
 export async function POST(request) {
   try {
     sameOrigin(request); const user = await requireUser();
-    const kind = new URL(request.url).searchParams.get("kind") === "video" ? "video" : "motion";
+    const requested = new URL(request.url).searchParams.get("kind");
+    const kind = ["animation", "video"].includes(requested) ? requested : "motion";
     assertCreationAccess(await getCreationEnv(user.id), { kind });
     await rateLimit("video-media", user.id, 30, 600);
     const extension = new URL(request.url).searchParams.get("extension");
     if (!extensions.has(extension)) throw new AppError("VIDEO_MEDIA_FORMAT_INVALID", 415);
     if (!process.env.STUDIO_TOOLS_URL || !process.env.STUDIO_TOOLS_KEY) throw new AppError("MOTION_RENDER_UNAVAILABLE", 503);
-    const bytes = await readBytes(request, 64 * 1024 * 1024);
+    const bytes = await readBytes(request, (kind === "animation" ? 8 : 64) * 1024 * 1024);
     if (!bytes.length) throw new AppError("VIDEO_MEDIA_EMPTY", 422);
     const info = await inspectMediaBytes(bytes, extension);
+    if (kind === "animation" && (info.type !== "audio" || info.contentType !== "audio/mpeg" || extension !== "mp3")) throw new AppError("VIDEO_MEDIA_FORMAT_INVALID", 415);
     const id = randomUUID(), objectKey = `${user.id}/upload/${id}.${extension}`;
     await objectStorage().put(objectKey, bytes, info.contentType);
     await prisma.asset.create({ data: { id, userId: user.id, objectKey, kind: "upload", contentType: info.contentType, width: info.width || 0, height: info.height || 0, bytes: bytes.length, checksum: createHash("sha256").update(bytes).digest("hex") } });

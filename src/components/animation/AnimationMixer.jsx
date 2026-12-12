@@ -25,6 +25,8 @@ export default function AnimationMixer({ file, sessionId, runId, usage, zh, save
   const [scenes, setScenes] = useState(original);
   const [captions, setCaptions] = useState(file.captions);
   const [scoreVolume, setScoreVolume] = useState(file.scoreVolume ?? 1);
+  const [musicAsset, setMusicAsset] = useState(file.musicAsset), [speechAsset, setSpeechAsset] = useState(file.speechAsset);
+  const [effects, setEffects] = useState(file.effects), [originalMusic, setOriginalMusic] = useState(file.originalMusic);
   const [music, setMusic] = useState(file.music), [volume, setVolume] = useState(file.volume);
   const [library, setLibrary] = useState([]), [models, setModels] = useState([]), [images, setImages] = useState([]), [sounds, setSounds] = useState([]);
   const [imageCost, setImageCost] = useState(null), [voice, setVoice] = useState(0), [prompt, setPrompt] = useState("");
@@ -33,7 +35,7 @@ export default function AnimationMixer({ file, sessionId, runId, usage, zh, save
   const controller = useRef(null), requests = useRef(new Map()), panel = useRef(null), stopBatch = useRef(false);
   const [batch, setBatch] = useState(null);
   const missingVoices = scenes.flatMap((item, i) => item.narration.trim() && !item.voiceId ? [i] : []);
-  const dirty = scenes !== original || captions !== file.captions || music !== file.music || volume !== file.volume || scoreVolume !== (file.scoreVolume ?? 1);
+  const dirty = effects !== file.effects || originalMusic !== file.originalMusic || musicAsset !== file.musicAsset || speechAsset !== file.speechAsset || scenes !== original || captions !== file.captions || music !== file.music || volume !== file.volume || scoreVolume !== (file.scoreVolume ?? 1);
   useEffect(() => { onState({ id: file.id, busy, dirty }); }, [busy, dirty, file.id, onState]);
   useEffect(() => {
     if (!active) panel.current?.querySelectorAll("audio").forEach(audio => audio.pause());
@@ -131,12 +133,12 @@ export default function AnimationMixer({ file, sessionId, runId, usage, zh, save
         <label>{t("全片字幕", "Captions")} <select data-lane="text" className={field} value={captions} onChange={event => setCaptions(event.target.value)}>{[["off", "关闭"], ["outline", "白字描边"], ["panel", "半透明底"], ["top", "顶部"]].map(([key, name]) => <option key={key} value={key}>{t(name, key)}</option>)}</select></label>
       </div>
       <label className="block">{t("旁白和字幕", "Narration and subtitles")} · {file.scenes[index].duration}s<textarea data-lane="voice" className={`${field} mt-2 w-full`} rows={3} value={scene.narration} maxLength={400} onChange={event => patch({ narration: event.target.value, voiceId: null })} /></label>
-      <div className="flex flex-wrap gap-2">
+      {!speechAsset && <div className="flex flex-wrap gap-2">
         {selected ? <><select aria-label={t("音色", "Voice")} className={field} value={voice} onChange={event => setVoice(Number(event.target.value))}>{options.map((item, i) => <option key={i} value={i}>{item.label}</option>)}</select>
-          <button className={button} disabled={!scene.narration.trim()} onClick={() => addMedia("tts")}>{t("生成配音", "Generate voice")} · {selected.cost} {t("积分", "credits")}</button></> : <span>{t("未配置配音通道，可复用已有音频。", "No voice provider. Reuse an existing clip.")}</span>}
+          <button className={button} disabled={!scene.narration.trim()} onClick={() => addMedia("tts")}>{t("生成配音", "Generate voice")} · {selected.cost} {t("积分", "credits")}</button></> : <span>{t("未配置额外的定制音色。自动旁白由动画模型生成。", "No extra custom voices. Automatic narration uses the animation model.")}</span>}
         {selected && missingVoices.length > 1 && <button type="button" className={button} onClick={narrateAll}>{t(`补齐 ${missingVoices.length} 段旁白 · 最多 ${missingVoices.length * selected.cost} 积分`, `Narrate ${missingVoices.length} clips · up to ${missingVoices.length * selected.cost} credits`)}</button>}
         <select aria-label={t("复用音频", "Reuse audio")} className={field} value={scene.voiceId || ""} onChange={event => patch({ voiceId: event.target.value || null })}><option value="">{t("无配音", "No voice")}</option>{[...new Set([...sounds.map(s => s.id), scene.voiceId].filter(Boolean))].map(id => <option value={id} key={id}>{assetLabel(sounds, id, t("音频", "Audio"))}</option>)}</select>
-      </div>
+      </div>}
       {scene.voiceId && <><audio controls src={assetUrl(scene.voiceId)} className="h-9 w-full min-w-0" /><p>{t("配音在分镜结束时截断，请试听确认时长。", "Audio stops at the scene boundary. Check the duration.")}</p></>}
       <div className="space-y-2 border-t border-divider pt-3">
         <p>{t("右侧配图 · 请在画面右侧留白", "Image overlay · reserve space on the right")}</p>
@@ -155,15 +157,21 @@ export default function AnimationMixer({ file, sessionId, runId, usage, zh, save
         </details>}
         {imageCost !== null && <div className="flex gap-2"><input className={`${field} flex-1`} placeholder={t("描述要生成的图片", "Describe an image")} value={prompt} maxLength={1500} onChange={event => setPrompt(event.target.value)} /><button className={button} disabled={!prompt.trim()} onClick={() => addMedia("generate")}>{t("生成配图", "Generate image")} · {imageCost} {t("积分", "credits")}</button></div>}
       </div>
+      <div className="flex flex-wrap gap-3 text-xs">
+        <label><input type="checkbox" checked={originalMusic} onChange={e => setOriginalMusic(e.target.checked)}/> {t("原创配乐", "Original score")}</label>
+        <label><input type="checkbox" checked={effects} onChange={e => setEffects(e.target.checked)}/> {t("动作音效", "Effects")}</label>
+      </div>
+      {speechAsset && <div><audio controls className="w-full" src={assetUrl(speechAsset)}/><button type="button" className={button} onClick={() => setSpeechAsset(null)}>{t("移除整片旁白后可逐镜配音", "Remove full voice track for per-shot speech")}</button></div>}
+      {musicAsset && <div><audio controls className="w-full" src={assetUrl(musicAsset)}/><button type="button" className={button} onClick={() => setMusicAsset(null)}>{t("移除上传的背景音乐", "Remove uploaded music")}</button></div>}
       {file.score?.length > 0 && <label className="flex items-center gap-3 border-t border-divider pt-3 text-xs">
         {t("原创配乐与音效", "Original score & effects")}
         <input data-lane="score" className="min-w-0 flex-1" type="range" min={0} max={1} step={0.01} value={scoreVolume} onChange={event => setScoreVolume(Number(event.target.value))} />
         {Math.round(scoreVolume * 100)}%
       </label>}
-      <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-3"><select data-lane="music" aria-label={t("背景音乐", "Music")} className={field} value={music || ""} onChange={event => setMusic(event.target.value || null)}><option value="">{t("无背景音乐", "No music")}</option>{library.map(track => <option key={track.id} value={track.id}>{track.name}</option>)}</select>
-        {music && <><audio className="h-9 w-full min-w-0" controls src={`/api/video/music/${music}/audio`} /><input type="range" aria-label={t("音乐音量", "Music volume")} min={0} max={1} step={0.01} value={volume} onChange={event => setVolume(Number(event.target.value))} />{Math.round(volume*100)}%</>}
+      <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-3"><select data-lane="music" aria-label={t("背景音乐", "Music")} className={field} value={music || ""} onChange={event => { setMusicAsset(null); setMusic(event.target.value || null); }}><option value="">{t("无背景音乐", "No music")}</option>{library.map(track => <option key={track.id} value={track.id}>{track.name}</option>)}</select>
+        {(music || musicAsset) && <>{music && <audio className="h-9 w-full min-w-0" controls src={`/api/video/music/${music}/audio`} />}<input type="range" aria-label={t("音乐音量", "Music volume")} min={0} max={1} step={0.01} value={volume} onChange={event => setVolume(Number(event.target.value))} />{Math.round(volume*100)}%</>}
       </div>
-      <button disabled={!dirty || busy} className="an-save rounded-lg bg-primary px-4 py-2 text-primary-btn-text disabled:opacity-50" onClick={() => save({ scenes, music, volume, scoreVolume, captions })}>{busy ? t("正在处理素材…", "Processing media…") : t("保存为新版本并预览", "Save a new version and preview")}</button>
+      <button disabled={!dirty || busy || Boolean(speechAsset && scenes.some(item => item.voiceId))} className="an-save rounded-lg bg-primary px-4 py-2 text-primary-btn-text disabled:opacity-50" onClick={() => save({ scenes, music, musicAsset, speechAsset, effects, originalMusic, volume, scoreVolume, captions })}>{busy ? t("正在处理素材…", "Processing media…") : t("保存为新版本并预览", "Save a new version and preview")}</button>
       {error && <p role="alert">{animationMessage(error, zh)}</p>}
     </fieldset>
   </div>;

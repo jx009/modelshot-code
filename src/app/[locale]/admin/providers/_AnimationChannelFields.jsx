@@ -10,6 +10,7 @@ const whole = event => Math.max(0, Math.round(Number(event.target.value) || 0));
 
 // 动画模型的计价与限额。value 是带 animation* 字段的对象，onChange 接收要合并进去的字段。
 export function AnimationSettingsFields({ value, onChange }) {
+  const voices = value.animationVoices || [];
   const styles = value.animationStyles || animationStyles;
   const pricing = { ...EMPTY_PRICING, ...value.animationPricing };
   const price = key => event => onChange({ animationPricing: { ...pricing, [key]: event.target.value === "" ? "" : whole(event) } });
@@ -32,8 +33,17 @@ export function AnimationSettingsFields({ value, onChange }) {
       <Field label="余额阈值（积分）"><input required type="number" min="0" max="10000" step="1" value={value.animationMinBalance ?? ""} onChange={event => onChange({ animationMinBalance: event.target.value === "" ? "" : whole(event) })} /></Field>
     </div>
     <label className="block text-xs text-secondary-text"><input type="checkbox" checked={Boolean(value.animationStreaming)} onChange={event => onChange({ animationStreaming: event.target.checked })} /> 流式接收模型输出（通道必须支持流式工具调用与 include_usage，整步结束再保存）</label>
-    <Field label="同模型原生旁白 · 音色 ID（可选）"><input maxLength={64} value={value.animationAudioVoice || ""} onChange={event => onChange({ animationAudioVoice: event.target.value })} placeholder="留空仅生成配乐和音效" /></Field>
-    <p className="text-xs text-secondary-text">仅用于兼容 Chat Completions 音频输出的动画通道。填写后，保存启用的通道或测试连接时将额外付费试读一句，验证非流式 MP3、媒体检测服务与 token 用量。每段旁白调用一次，按本通道输入和输出 token 价格计费，不调用独立配音模型。</p>
+    <Field label="同模型原生旁白 · 音色 ID（可选）"><input maxLength={64} value={value.animationAudioVoice || ""} onChange={event => onChange({ animationAudioVoice: event.target.value })} placeholder="留空交给模型决定（接口需支持）" /></Field>
+    <p className="text-xs text-secondary-text">讲解视频默认向当前模型请求人声，需要兼容 Chat Completions 音频输出。留空不传 voice 参数；若通道要求指定音色，请填写一个支持的 ID；填写音色 ID 后，保存启用的通道或测试连接时将额外付费试读一句，验证非流式 MP3、媒体检测服务与 token 用量。每段旁白调用一次，按本通道输入和输出 token 价格计费，不调用独立配音模型。</p>
+    <details className="rounded-xl border border-divider p-3 text-xs text-secondary-text">
+      <summary>原生音色库 · {voices.length} 个（可选）</summary>
+      <p className="my-2">只填当前动画模型实际支持的音色。AI 可以按内容选择，用户也能指定。名称可包含适用语气。</p>
+      {voices.map((voice,i) => <div key={i} className="my-2 flex gap-2">
+        {["id","label"].map(key => <Field key={key} label={key === "id" ? "音色 ID" : "显示名称"}><input required maxLength={key === "id" ? 64 : 40} value={voice[key]} onChange={e => onChange({ animationVoices: voices.map((v,j) => i === j ? { ...v, [key]:e.target.value } : v) })}/></Field>)}
+        <button type="button" onClick={() => onChange({ animationVoices: voices.filter((_,j) => i !== j) })}>移除</button>
+      </div>)}
+      <button type="button" className="text-primary" disabled={voices.length >= 24} onClick={() => onChange({ animationVoices:[...voices,{ id:"", label:"" }] })}>＋ 添加音色</button>
+    </details>
     <details className="rounded-xl border border-divider p-3 text-xs text-secondary-text">
       <summary className="cursor-pointer">风格库与网络素材</summary>
       <div className="mt-3 space-y-3">

@@ -1,3 +1,4 @@
+import { narrationFits } from "../../video/animation-director.js";
 import { cleanScore } from "../../video/animation-score.js";
 import { checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE } from "./animation-templates.js";
@@ -27,10 +28,12 @@ export function timeline(files) {
 // Only validated, locally authored cues enter the mix; raw SVG stays portable.
 export function projectScore(files, duration) {
   if (files.has(SVG_SCORE)) return JSON.parse(files.get(SVG_SCORE));
+  const plan = readPlan(files);
   return timeline(files).flatMap(scene => {
     if (!scene.ready || scene.start >= duration) return [];
     const cues = JSON.parse(files.get(scenePath(scene.index))).score || [];
-    return cues.map(cue => ({ ...cue, start: scene.start + cue.start, gain: cue.gain * (scene.voiceId ? .38 : 1) }));
+    return cues.filter(cue => ["air", "sweep", "tick"].includes(cue.sound) ? plan.effects !== false : plan.originalMusic !== false)
+      .map(cue => ({ ...cue, start: scene.start + cue.start, gain: cue.gain * (scene.voiceId || plan.speechAsset ? .38 : 1) }));
   });
 }
 // References are one-based scene positions within the same saved version.
@@ -41,17 +44,26 @@ export function reuseSceneImage(files, target, source) {
   destination.imageId = origin.imageId;
   files.set(MANIFEST, JSON.stringify(plan));
 }
-export function validatedPlan(args, duration) {
-  requireValue(Array.isArray(args.scenes) && args.scenes.length > 0 && args.scenes.length <= 12, "Provide 1–12 scenes");
+export function validatedPlan(args, duration, direction = {}) {
+  requireValue(Array.isArray(args.scenes) && args.scenes.length > 0 && args.scenes.length <= (direction.limit || 12), `Provide 1–${direction.limit || 12} scenes within the production budget`);
   const scenes = args.scenes.map(item => {
     const title = line(item?.title, 80), description = line(item?.description, 500);
     requireValue(title && description && Number.isFinite(item.duration) && item.duration >= 0.5, "Each scene needs a title, description and at least 0.5s");
     const narration = line(item.narration, 400);
+    if ((direction.lesson && !direction.noCaptions) || (direction.spoken && direction.voiced)) {
+      requireValue(narration, `Write actual spoken explanation for ${title}, not just visual directions`);
+    }
+    if (direction.voiced && narration) {
+      requireValue(narrationFits(narration, item.duration), `Shorten narration in ${title} to fit ${item.duration}s without rushing`);
+    }
     return { title, description, duration: item.duration, ...(narration ? { narration } : {}),
       ...(["fade", "cut", "slide"].includes(item.transition) ? { transition: item.transition } : {}) };
   });
   requireValue(Math.abs(scenes.reduce((sum, item) => sum + item.duration, 0) - duration) < 0.001, `Scene durations must add up to ${duration}s`);
-  return { style: line(args.style, 500), scenes };
+  return { style: line(args.style, 500),
+    ...(line(args.premise,160) ? { premise:line(args.premise,160) } : {}),
+    ...(line(args.audience,60) ? { audience:line(args.audience,60) } : {}), ...(line(args.delivery,140) ? { delivery:line(args.delivery,140) } : {}),
+    ...(direction.voices?.some(item => item.id === args.voice) ? { suggestedVoice: args.voice } : {}), ...(line(args.title, 60) ? { title: line(args.title, 60) } : {}), scenes };
 }
 export function checkProject(session, files) {
   if (session.kind === "svg") return checkSvg(files.get("animation.svg"));
@@ -113,7 +125,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const existing = current.get(key) && JSON.parse(current.get(key));
         if (name === "write_score") requireValue(existing, "Write the scene first");
         const value = name === "write_score" ? existing : { html: args.html, css: args.css, tracks: args.tracks };
-        checkScene(value, scene.duration);
+        checkScene(value, scene.duration, name === "write_scene" && session.direction?.lesson && !session.direction.noText);
         if (session.autoSound) {
           value.score = cleanScore(args.score === undefined ? existing?.score : args.score, scene.duration);
         }
@@ -147,9 +159,11 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       } else if (name === "confirm_script" || name === "ask_user_question") {
         if (name === "confirm_script") {
           requireValue(!onlyScene, `This revision is limited to scene ${onlyScene}`);
-          const plan = validatedPlan(args, session.promptDuration);
+          const plan = validatedPlan(args, session.promptDuration, session.direction);
           const voiceSteps = session.nativeVoice ? plan.scenes.filter(scene => scene.narration).length : 0;
-          if (voiceSteps) plan.captions = "outline";
+          if (session.nativeVoice && (session.sound || session.direction?.spoken)) requireValue(voiceSteps > 0, "Add the requested spoken narration");
+          if (session.direction?.noCaptions) plan.captions = "off";
+          else if (plan.scenes.some(scene => scene.narration)) plan.captions = "outline";
           out.question = { kind: "script", plan, text: plan.style, options: [], ...(voiceSteps ? { voiceSteps } : {}) };
         } else {
           const text = line(args.question, 500);
@@ -162,6 +176,9 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       } else if (name === "complete" || name === "contract_check") {
         checkProject(session, current);
         if (name === "complete") {
+          if (session.sound?.music === "original" && mode === "scenes") {
+            requireValue(projectScore(current,session.promptDuration).some(cue => !["air","sweep","tick"].includes(cue.sound)), "Add the requested background music using write_score before completing the film");
+          }
           requireValue(!error && (alreadyWritten || out.changes.size > 0), "Resolve errors and write the requested changes before completion");
           out.status = "completed"; out.note = line(args.message, 500);
         }
@@ -195,8 +212,8 @@ export function settledAnimationStep(receipt, latestStatus) {
 // This is a public projection, not a copy of the internal run metadata.
 export function publicUsage(usage = {}) {
   const { inputTokens = 0, cachedInputTokens = 0, outputTokens = 0, credits = 0, pauseAt = 0,
-    voicePending = false, favorite = false, rating, background = false, stockEnabled = false, photos = [], reviewPending = false, sources = [], researchPending = false } = usage || {};
-  return { inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources, researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
+    voiceLead = false, voicePending = false, favorite = false, rating, background = false, stockEnabled = false, photos = [], reviewPending = false, sources = [], researchPending = false } = usage || {};
+  return { speech:Boolean(usage?.nativeVoice), reviewed:usage?.reviewed || 0, inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voiceLead, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources, researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
 }
 
 export function nextUsage(current, source, duration) {

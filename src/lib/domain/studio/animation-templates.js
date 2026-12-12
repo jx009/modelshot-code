@@ -1,3 +1,4 @@
+import { captionChunks } from "../../video/animation-director.js";
 /**
  * 动画工程的起始文件与预览文档。
  *
@@ -103,7 +104,7 @@ const SVG_RUNTIME = `(function () {
 // 新工程优先使用内嵌 GSAP，浏览器原生暂停动画作后备。统一时钟负责切换分镜和定位，独立播放时无需 CDN。
 const SCENE_RUNTIME = `
 const imageLoads = [];
-const shots = data.map(({html,css,tracks,start,duration,imageId,narration,transition}) => {
+const shots = data.map(({html,css,tracks,start,duration,imageId,chunks,transition}) => {
   const host = document.createElement('section');
   document.body.append(host);
   const root = host.attachShadow({mode:'closed'});
@@ -121,10 +122,6 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,narration,transi
     root.append(image);
   }
   const caption = document.createElement('div');
-  const words = narration && captions !== 'off' ? Array.from(narration) : [];
-  const chunks = [];
-  const limit = Math.max(15, Math.floor(innerWidth / 34));
-  for (let i=0;i<words.length;i+=limit) chunks.push(words.slice(i,i+limit).join(''));
   if (chunks.length) {
     caption.style.cssText = 'position:absolute;left:6%;width:88%;text-align:center;font:600 32px/1.4 system-ui;color:white;overflow-wrap:anywhere;padding:8px;z-index:200;text-shadow:0 1px 4px black,0 0 3px black;' +
       (captions==='top'?'top:6%':'bottom:6%') + (captions==='panel'?';background:#000a;border-radius:12px':'');
@@ -146,7 +143,38 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,narration,transi
     linear:['none','linear'], in:['power2.in','cubic-bezier(.32,0,.67,0)'],
     inOut:['power2.inOut','cubic-bezier(.65,0,.35,1)'], out:['power2.out','cubic-bezier(.22,.68,.3,1)']
   };
-  const animations = tracks.flatMap(track => Array.from(stage.querySelectorAll(track.target), (node,index) => {
+  // Combine tracks per actual element (a class and an id can select the same node).
+  // Sampling absolute local time makes reverse seeks identical to linear playback.
+  const grouped = new Map();
+  for (const track of tracks) stage.querySelectorAll(track.target).forEach((node,index) => {
+    if (!grouped.has(node)) grouped.set(node, []);
+    grouped.get(node).push({track,index});
+  });
+  const animations = Array.from(grouped, ([node,parts]) => {
+    if (parts.length > 1) {
+      const defaults = {x:0,y:0,scale:1,rotate:0,opacity:1,strokeDashoffset:0};
+      const channels = {};
+      for (const {track:t,index:i} of parts) {
+        const start = t.start + i*(t.stagger || 0);
+        for (const k of new Set([...Object.keys(t.from),...Object.keys(t.to)])) {
+          (channels[k] ||= []).push({start,d:t.duration,a:t.from[k] ?? defaults[k],b:t.to[k] ?? defaults[k],ease:t.ease});
+        }
+      }
+      const entries = Object.entries(channels);
+      for (const [,segments] of entries) segments.sort((a,b)=>a.start-b.start);
+      return {set currentTime(ms){
+        const values = {}, time=ms/1000;
+        for (const [key,segments] of entries) {
+          let seg=segments[0];
+          for (const next of segments) { if (next.start>time) break; seg=next; }
+          const u=Math.min(1,Math.max(0,(time-seg.start)/seg.d));
+          const p=seg.ease==='linear'?u:seg.ease==='in'?u**3:seg.ease==='inOut'?(u<.5?4*u**3:1-4*(1-u)**3):1-(1-u)**3;
+          values[key]=seg.a+(seg.b-seg.a)*p;
+        }
+        Object.assign(node.style,frame({from:values,to:values},values));
+      }};
+    }
+    const [{track,index}] = parts;
     const offset = track.start + index * (track.stagger || 0);
     const [ease,easing] = curves[track.ease] || curves.out;
     const from = frame(track,track.from), to = frame(track,track.to);
@@ -156,7 +184,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,narration,transi
     }
     const a = node.animate([from,to], {duration:track.duration*1000,delay:offset*1000,fill:'both',easing});
     a.pause(); return a;
-  }));
+  });
   return {host,stage,animations,start,duration,caption,chunks,transition};
 });
 let time = 0, origin = 0, playing = false, raf = 0, speed = 1;
@@ -171,7 +199,7 @@ function draw(t) {
     const elapsed = Math.min(duration,time-start), progress = i === 0 ? 1 : Math.min(1,elapsed/Math.min(.4,duration/3));
     if (transition==='fade') host.style.opacity = progress;
     if (transition==='slide') host.style.transform = 'translateX('+((1-progress)*100)+'%)';
-    if (chunks.length) caption.textContent = chunks[Math.min(chunks.length-1,Math.floor(elapsed/duration*chunks.length))];
+    if (chunks.length) caption.textContent = (chunks.find(chunk=>chunk.until>elapsed/duration) || chunks[chunks.length-1]).text;
     for (const animation of animations) animation.currentTime = elapsed*1000;
   });
 }
@@ -216,7 +244,7 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
       if (!keys.has(imageId)) keys.set(imageId, `image${keys.size}`);
       key = keys.get(imageId); images[key] = pictures[imageId];
     }
-    return { html, css, tracks, start, duration, transition, ready, imageId: key, narration: captions === "off" ? undefined : narration };
+    return { html, css, tracks, start, duration, transition, ready, imageId: key, chunks: captions === "off" ? [] : captionChunks(narration, width) };
   });
   const json = JSON.stringify(playback).replaceAll("<", "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:system-ui;overflow:hidden;background:white}section{position:absolute;inset:0;width:${width}px;height:${height}px;overflow:hidden}</style></head><body><script>(()=>{const data=${json},total=${seconds},captions=${JSON.stringify(captions).replaceAll("<", "\\u003c")},pictures=${JSON.stringify(images).replaceAll("<", "\\u003c")};${SCENE_RUNTIME}})()</script></body></html>`;

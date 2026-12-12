@@ -17,7 +17,18 @@ export default function AnimationStyles({ value, onChange, zh, styles = animatio
 function Swatch({ style }) {
   const { id, title, accent, ink } = style;
   return <svg viewBox="0 0 120 80" className="absolute inset-0 h-full w-full" fill="none">
-    {id === "orbit" ? <g transform="rotate(-24 60 40)">
+    {["scroll","atlas","archive"].includes(id) ? <>
+      <circle cx="81" cy="31" r="15" fill={accent} className="an-drift"/>
+      {[0,1,2].map(i => <path key={i} fill={ink} opacity={.22+i*.23} d={`M-5 80V${44+i*10}l30 -16 18 8 19 -19 18 15 15 -6 30 14V80Z`}/>)}
+      <path d="M10 58Q49 35 66 51T120 42" stroke={accent} strokeWidth="2" strokeDasharray="3 3" className="an-trace"/>
+      <text x="10" y="27" fontSize="15" fontFamily="serif" fill={ink}>{title}</text>
+    </> : ["comic","print","kinetic"].includes(id) ? <g transform="rotate(-10 60 40)">
+      <path d="M8 43L21 37 10 12 50 25 71 9 76 24 115 19 97 43 112 65 58 56 16 73 23 54Z" fill={accent} className="an-drift"/>
+      <text x="60" y="49" textAnchor="middle" fill={ink} fontSize="24" fontWeight="900">{title}</text>
+    </g> : ["chalk","news","block","paper"].includes(id) ? <>
+      {[0,1,2,3].map(i => <path key={i} fill={i===3 ? accent : ink} opacity={.5+i*.16} transform={`translate(${10+i*25} ${51-i*8})`} className="an-drift" style={{ animationDelay:`-${i*.4}s` }} d={`M0 0l10 -6 10 6v${10+i*8}l-10 6 -10 -6Z`}/>)}
+      <path d="M6 41L35 27 61 30 103 10" stroke={accent} strokeWidth="2" strokeDasharray="4 3" className="an-trace"/>
+    </> : id === "orbit" ? <g transform="rotate(-24 60 40)">
       {[28,38,48].map(r => <ellipse key={r} cx="60" cy="40" rx={r} ry={r*.42} stroke={accent} opacity=".7"/>)}
       <circle cx="60" cy="40" r="14" fill={accent}/><circle cx="98" cy="40" r="4" fill={ink}/>
     </g> : id === "ink" ? <g stroke={ink} strokeWidth="2" strokeLinecap="round">

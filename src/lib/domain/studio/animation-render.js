@@ -1,3 +1,4 @@
+import { captionMode } from "../../video/animation-director.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
@@ -48,6 +49,8 @@ async function renderInputs(userId, session, files, times) {
     }
     if (!times && voiceId) await addTrack(await ownedAsset(userId, voiceId), scene.start, scene.duration, 1, false);
   }
+  if (!times && plan?.speechAsset) await addTrack(await ownedAsset(userId,plan.speechAsset),0,duration,1,false);
+  if (!times && plan?.musicAsset) await addTrack(await ownedAsset(userId,plan.musicAsset),0,duration,plan.volume,true);
   if (!times && plan?.music) await addTrack((await activeTrack(plan.music)).asset, 0, duration, plan.volume, true);
   if (!times && plan?.scoreVolume !== 0) {
     const pcm = renderScore(projectScore(files, duration), duration);
@@ -56,7 +59,7 @@ async function renderInputs(userId, session, files, times) {
       tracks.push({ type: "audio/wav", start: 0, length: duration, volume: plan?.scoreVolume ?? 1, loop: false });
     }
   }
-  const content = mode === "svg" ? files.get("animation.svg") : sceneDocument(scenes.map(scene => ({ ...scene, ...JSON.parse(files.get(scenePath(scene.index))) })), width, height, duration, plan.captions || "off", pictures);
+  const content = mode === "svg" ? files.get("animation.svg") : sceneDocument(scenes.map(scene => ({ ...scene, ...JSON.parse(files.get(scenePath(scene.index))) })), width, height, duration, captionMode(plan), pictures);
   return { preview: previewDocument(session.kind, content, false, mode === "svg" ? "" : await animationEngine(), duration), width, height, duration, times, audio, tracks };
 }
 

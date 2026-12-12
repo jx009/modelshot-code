@@ -6,13 +6,18 @@ import { previewDocument, sceneDocument } from "@/lib/domain/studio/animation-te
 import { waveform } from "@/lib/video/animation-media";
 
 // No parent DOM injection, full-project reload or GSAP bundle per thumbnail.
-const Poster = memo(function Poster({ source, scene, width, height, captions, pictures }) {
+export const Poster = memo(function Poster({ source, scene, width, height, captions, pictures, large = false }) {
   if (!source) return null;
   const shot = { ...scene, ...JSON.parse(source), start: 0, ready: false };
   const doc = sceneDocument([shot], width, height, scene.duration, captions, pictures);
   const srcDoc = previewDocument("html", doc, false, "", scene.duration, scene.duration * 0.65);
+  if (large) return <svg aria-hidden="true" className="an-large-poster" viewBox={`0 0 ${width} ${height}`}>
+    <foreignObject width={width} height={height}>
+      <iframe tabIndex={-1} loading="lazy" sandbox="allow-scripts" referrerPolicy="no-referrer" title={scene.title} srcDoc={srcDoc} width={width} height={height} style={{ border: 0, maxWidth: "none" }}/>
+    </foreignObject>
+  </svg>;
   const scale = 36 / height;
-  return <span aria-hidden className="pointer-events-none relative h-9 min-w-0 overflow-hidden rounded" style={{ width: width * scale, maxWidth: "46%" }}>
+  return <span aria-hidden className={large ? "an-large-poster" : "pointer-events-none relative h-9 min-w-0 overflow-hidden rounded"} style={large ? undefined : { width: width * scale, maxWidth: "46%" }}>
     <iframe tabIndex={-1} loading="lazy" sandbox="allow-scripts" referrerPolicy="no-referrer" title={scene.title} srcDoc={srcDoc} width={width} height={height}
       style={{ position: "absolute", top: 0, left: 0, maxWidth: "none", border: 0, transformOrigin: "top left", transform: `scale(${scale})` }} />
   </span>;
@@ -77,9 +82,10 @@ export default function AnimationTimeline({ scenes, total, time, active, disable
   const strip = useRef(null);
   const t = (cn, en) => zh ? cn : en;
   const music = tracks?.some(item => item.loop);
+  const fullVoice = tracks?.some(track => track.kind === "speech");
   const lanes = [
     ["text", Captions, t("字幕", "Captions"), scene => captions !== "off" && scene.narration],
-    ["voice", Mic, t("旁白", "Voice"), scene => scene.voiceId && <Bars peaks={peaks[scene.start]} label={t("旁白", "Voice")}/>],
+    ["voice", Mic, t("旁白", "Voice"), scene => (scene.voiceId || fullVoice) && <Bars peaks={peaks[scene.start]} label={t("旁白", "Voice")}/>],
     ["music", Music, t("音乐", "Music"), () => music && <Bars peaks={peaks.music} label={t("背景音乐", "Music")}/>],
   ].filter(([, , , content]) => !svg && (onMix || scenes.some(content)));
   if (tracks?.some(track => track.kind === "score")) {
@@ -115,7 +121,7 @@ export default function AnimationTimeline({ scenes, total, time, active, disable
           </button>) : <button type="button" disabled={disabled} onClick={() => seek(0)}>{svg ? "SVG" : "HTML"} · {seconds(total)}</button>}
         </div>
         {lanes.map(([key, , label, content]) => <div className="an-lane" data-kind={key} key={key}>
-          {(key === "music" || key === "score" ? [{index:active?.index, duration:total}] : scenes).map(scene => {
+          {(key === "music" || key === "score" || key === "voice" && fullVoice ? [{index:active?.index, start:0, duration:total}] : scenes).map(scene => {
             const item = content(scene);
             return <button type="button" key={scene.index ?? key} style={size(scene)} disabled={!onMix} data-empty={!item} onClick={() => onMix?.(scene.index, key)} title={typeof item === "string" ? item : label} aria-label={`${label} ${scene.index || ""}`}>
               {item || <Plus size={12}/>}

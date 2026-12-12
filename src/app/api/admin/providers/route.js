@@ -55,6 +55,7 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   // 动画模型（SVG / HTML）的 token 计价与配置。
   animationPricing: z.object({ inputTokensPer1M: z.number().int().min(0).max(1000000), cachedInputTokensPer1M: z.number().int().min(0).max(1000000), outputTokensPer1M: z.number().int().min(0).max(1000000) }).strict().optional(),
   animationMaxOutputTokens: z.number().int().min(1000).max(100000).optional(),
+  animationVoices: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/), label: z.string().trim().min(1).max(40) }).strict()).max(24).refine(items => new Set(items.map(item => item.id)).size === items.length).optional(),
   animationAudioVoice: z.string().trim().max(64).regex(/^[a-zA-Z0-9_.-]*$/).optional(),
   animationStreaming: z.boolean().optional(),
   animationPexels: z.boolean().optional(),
@@ -103,6 +104,7 @@ function safeConfig(configStr, row) {
       animationPricing: cfg.animationPricing,
       animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
       animationStyles: cfg.animationStyles,
+      animationVoices: cfg.animationVoices || [],
       animationAudioVoice: cfg.animationAudioVoice || "",
       animationStreaming: Boolean(cfg.animationStreaming),
       animationPexels: Boolean(cfg.animationPexels),
@@ -235,7 +237,7 @@ export async function PATCH(req) {
       if (cfg.studioCapability !== "video") { delete cfg.videoPricing; delete cfg.videoParamMode; delete cfg.videoResolutionModels; }
       if (input.pexelsKey) cfg.pexelsKeyEnc = encryptSecret(input.pexelsKey);
       if (cfg.animationPexels && !cfg.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
-      if (cfg.studioCapability !== "animation") { delete cfg.pexelsKeyEnc; delete cfg.animationPexels; delete cfg.animationStreaming; delete cfg.animationAudioVoice; delete cfg.animationStyles; delete cfg.animationMaxSteps; delete cfg.animationReviewFrames; delete cfg.animationPricing; delete cfg.animationMaxOutputTokens; delete cfg.animationSupportsVision; delete cfg.animationSupportsPromptCache; delete cfg.animationSupportsWebSearch; delete cfg.animationMinBalance; }
+      if (cfg.studioCapability !== "animation") { delete cfg.pexelsKeyEnc; delete cfg.animationPexels; delete cfg.animationStreaming; delete cfg.animationAudioVoice; delete cfg.animationVoices; delete cfg.animationStyles; delete cfg.animationMaxSteps; delete cfg.animationReviewFrames; delete cfg.animationPricing; delete cfg.animationMaxOutputTokens; delete cfg.animationSupportsVision; delete cfg.animationSupportsPromptCache; delete cfg.animationSupportsWebSearch; delete cfg.animationMinBalance; }
       // 价格表清空（没有任何可用档位）表示改回单次固定价，直接移除而不是拒绝保存。
       if (cfg.videoPricing && !pricedResolutions(cfg.videoPricing).length) delete cfg.videoPricing;
       if (!validChannel(kind, cfg)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
@@ -281,7 +283,7 @@ export async function PUT(req) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const priority = (await tx.modelProvider.aggregate({ _max: { priority: true } }))._max.priority || 0;
       const config = { model: input.model, ...(input.chatModel ? { chatModel: input.chatModel } : {}), ...(input.baseURL ? { baseURL: normalizeBaseURL(input.baseURL) } : {}), ...(input.apiKey.trim() ? { apiKeyEnc: encryptSecret(input.apiKey.trim()) } : {}) };
-      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationAudioVoice", "animationStreaming", "animationPexels", "animationMaxSteps", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
+      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationVoices", "animationAudioVoice", "animationStreaming", "animationPexels", "animationMaxSteps", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
       if (input.pexelsKey && config.studioCapability === "animation") config.pexelsKeyEnc = encryptSecret(input.pexelsKey);
       if (config.animationPexels && !config.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
       if (config.videoPricing && !pricedResolutions(config.videoPricing).length) delete config.videoPricing;

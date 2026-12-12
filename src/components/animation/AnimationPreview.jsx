@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from "react";
 import { downloadBlob, recordStage, recordingType } from "@/lib/video/export";
 import { Flyout } from "./AnimationWorkspace";
 import AnimationTimeline from "./AnimationTimeline";
@@ -16,9 +16,10 @@ const post = (frame, message) => frame.current?.contentWindow?.postMessage(messa
  * preview 是服务端拼好运行时脚本的完整文档，放进只允许脚本、不带 allow-same-origin 的沙箱 iframe；
  * 时间以 iframe 回报的为准，父页面不自己计时。更换文件时由父组件用 key 重建本组件。
  */
-export default function AnimationPreview({ preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, onEdit, selectedScene, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false }) {
+export default function AnimationPreview({ ref, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, onEdit, selectedScene, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false }) {
   const t = (cn, en) => zh ? cn : en;
   const frame = useRef(null), stage = useRef(null);
+  const jump = useRef(initialTime);
   const canvas = useRef(null), capture = useRef(null);
   const player = useRef(null);
   const [full, setFull] = useState(false);
@@ -82,6 +83,10 @@ export default function AnimationPreview({ preview, width, height, duration, zh,
     const onMessage = event => {
       const data = event.data;
       if (event.source !== frame.current?.contentWindow || data?.source !== "animation-preview") return;
+      if (jump.current > 0 && data.type === "ready" && data.controllable) {
+        post(frame, { type:"seek", time:jump.current });
+        jump.current = 0;
+      }
       if (autoplay && !document.hidden && stage.current?.clientWidth && data.type === "ready" && data.controllable) {
         autoplay = false;
         post(frame, { type: "play", time: 0 });
@@ -146,6 +151,9 @@ export default function AnimationPreview({ preview, width, height, duration, zh,
       else await player.current.requestFullscreen();
     } catch { setExpanded(!full); }
   }
+  useImperativeHandle(ref, () => ({ record() {
+    if (type && exportName && state.controllable && !recording && !obscured) void record(type);
+  } }));
   const disabled = recording || !state.controllable;
   return <div ref={player} className="an-player" data-expanded={expanded}>
     <div ref={stage} className="an-stage">

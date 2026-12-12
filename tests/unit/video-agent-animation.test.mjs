@@ -5,7 +5,8 @@ import { animationChannelReady, animationCharge } from "../../src/lib/studio/ani
 import { sceneRequest, waveform } from "../../src/lib/video/animation-media.js";
 import { checkSvg, checkScene } from "../../src/lib/domain/studio/animation-checks.js";
 import { cleanScore, renderScore, scoreBytes } from "../../src/lib/video/animation-score.js";
-import { nativeNarration } from "../../src/lib/domain/studio/animation-voice.js";
+import { directBrief, captionMode, scriptLimit, soundDefaults, soundFlags, applySound, deliveryBrief, narrationFits, captionChunks, subtitleFile } from "../../src/lib/video/animation-director.js";
+import { nativeNarration, narrationChannel, audioRequest } from "../../src/lib/domain/studio/animation-voice.js";
 import { projectScore, applyToolCalls, checkProject, MANIFEST, reuseSceneImage, nextUsage, publicUsage, settledAnimationStep, researchSources, reviewSamples, scenePath, timeline, validatedPlan } from "../../src/lib/domain/studio/animation-project.js";
 import { animationStudy } from "../../src/components/animation/animation-study.js";
 import { animationStyles } from "../../src/lib/video/animation-styles.js";
@@ -351,7 +352,7 @@ describe("animation workspace samples", () => {
   it.each(ANIMATION_RATIOS)("keeps %s examples within the same format limits as generated artwork", ratio => {
     const svg = animationStudy("svg", ratio, 8, true).preview.match(/<svg[\s\S]*?<\/svg>/)[0];
     checkSvg(svg);
-    for (const subject of ["sound", "orbit"]) {
+    for (const subject of ["sound", "orbit", "history"]) {
       const palette = animationStyles.find(style => style.id === "ink");
       const { scenes, sources } = animationStudy("html", ratio, 8, true, subject, palette);
       expect(scenes).toHaveLength(3);
@@ -363,5 +364,80 @@ describe("animation workspace samples", () => {
         expect(JSON.parse(sources[scenePath(scene.index)])).toEqual({ html: scene.html, css: scene.css, tracks: scene.tracks });
       }
     }
+  });
+});
+
+
+describe("spoken explainer direction", () => {
+  it("defaults to same-model speech and keeps the explicit voice override", () => {
+    const intent = directBrief("给我生成一个中国历史朝代更替的讲解视频");
+    expect(intent).toMatchObject({ lesson: true, history: true, spoken: true, seconds: 60, noVoice: false });
+    expect(narrationChannel({ model: "original" })).toMatchObject({ model: "original", animationAudioVoice: "", speechRequested:true });
+    expect(audioRequest("")).toEqual({ modalities:["text","audio"],audio:{ format:"mp3" } });
+    expect(audioRequest(null)).toBeNull();
+    expect(audioRequest("user").audio.voice).toBe("user");
+    expect(narrationChannel({ animationAudioVoice: "myVoice" }).animationAudioVoice).toBe("myVoice");
+    expect(directBrief("20秒历史讲解，只要背景音乐，无字幕")).toMatchObject({ seconds: 20, noVoice: true, noCaptions: true });
+    expect(scriptLimit(23, true, true)).toBe(10);
+  });
+  it("uses the provider default without a library, validates suggestions and respects an explicit voice", () => {
+    const sound = soundDefaults("中国历代王朝更替讲解");
+    expect(soundFlags(sound)).toMatchObject({ nativeVoice:true, autoSound:true });
+    expect(sound.captions).toBe("outline");
+    const voices = [{id:"first"},{id:"second"}];
+    const plan = validatedPlan({ ...script, voice:"first", delivery:"Slow and clear", audience:"高一学生", premise:"朝代为何更替？" },4,{voices});
+    expect(applySound(plan,sound).voice).toBeNull();
+    expect(applySound(plan,sound,voices).voice).toBe("first");
+    expect(applySound(plan,{ ...sound, voice:{ mode:"native",id:"second" } },voices).voice).toBe("second");
+    expect(validatedPlan({ ...script, voice:"unlisted" },4,{voices})).not.toHaveProperty("suggestedVoice");
+    expect(deliveryBrief(sound, {},plan.delivery)).toBe("Slow and clear");
+    expect(deliveryBrief({ tone:"custom", custom:" 清晰断句 " }, {},plan.delivery)).toBe("清晰断句");
+    expect(soundFlags(soundDefaults("历史，静音"))).toMatchObject({ nativeVoice:false, autoSound:false });
+    expect(soundFlags(soundDefaults("只要人声"))).toMatchObject({ nativeVoice:true, autoSound:false });
+    expect(soundDefaults("只要背景音乐，无字幕")).toMatchObject({ voice:{mode:"off"}, music:"original", effects:false, captions:"off" });
+  });
+  it("separates uploaded speech, music, incidental effects and captions", () => {
+    const choice = { voice:{ mode:"upload", id:"speech" }, music:"upload",trackId:"track", effects:true, captions:"off" };
+    const plan = applySound(script,choice);
+    expect(plan).toMatchObject({ speechAsset:"speech",musicAsset:"track",originalMusic:false,music:null,captions:"off" });
+    expect(soundFlags(choice)).toMatchObject({ nativeVoice:false, autoSound:true });
+    const files = new Map([[MANIFEST,JSON.stringify(plan)],[scenePath(1),JSON.stringify({ ...shot,score:["air","bell"].map(sound => ({ sound,start:0,gain:.5 })) })]]);
+    expect(projectScore(files,4)).toMatchObject([{ sound:"air", gain:.19 }]);
+    files.set(MANIFEST,JSON.stringify({ ...plan,originalMusic:true,effects:false }));
+    expect(projectScore(files,4)).toMatchObject([{ sound:"bell", gain:.19 }]);
+  });
+  it("preserves silent time and the same caption cuts in the SRT and preview", () => {
+    const narration = "漫长的历史中，王朝为何更替？";
+    expect(narrationFits(narration,1)).toBe(false);
+    expect(narrationFits(narration,5)).toBe(true);
+    const scenes = [{ duration:1.25 },{ duration:5,narration }];
+    const cues = captionChunks(narration,400);
+    const srt = subtitleFile(scenes,400);
+    expect(cues.length).toBeGreaterThan(1);
+    expect(srt).toContain("00:00:01,250 --> ");
+    expect(srt).toContain(" --> 00:00:06,250");
+    expect(sceneDocument(scenes,400,300,6.25,"outline")).toContain(JSON.stringify(cues));
+    for (const cue of cues) expect(srt).toContain(cue.text);
+  });
+  it("requires spoken copy and does not couple captions to audio availability", () => {
+    const direction = directBrief("历史科普");
+    const files = new Map([[MANIFEST, '{"scenes":[]}']]);
+    const propose = (data, nativeVoice, noCaptions = false) => applyToolCalls({ ...html, nativeVoice, direction: { ...direction, voiced: nativeVoice, noCaptions } }, { tool_calls: [call("confirm_script", data)] }, files);
+    const data = { ...script, scenes: script.scenes.map(item => ({ ...item, narration: "秦统一六国。" })) };
+    expect(propose(script, true).problem).toMatch(/spoken/);
+    expect(propose(data, false).question.plan.captions).toBe("outline");
+    expect(propose(data, true, true).question).toMatchObject({ voiceSteps: 2, plan: { captions: "off" } });
+    expect(captionMode(data)).toBe("outline");
+    expect(captionMode({ ...data, captions: "off" })).toBe("off");
+  });
+  it("accepts separate channels and successive moves but not competing opacity tracks", () => {
+    const first = shot.tracks[0];
+    const movement = { ...first, from: { x: 0 }, to: { x: 40 } };
+    expect(() => checkScene({ ...shot, tracks: [first, movement, { ...first, start: 1 }] }, 2)).not.toThrow();
+    expect(() => checkScene({ ...shot, tracks: [first, { ...first, start: .5 }] }, 2)).toThrow(/Overlapping opacity/);
+    const alias = { ...shot, html:'<h1 id="hero" class="other">秦</h1>' };
+    expect(() => checkScene({ ...alias, tracks:[first,{ ...first,target:".other" }] },2)).toThrow(/Overlapping opacity/);
+    expect(() => checkScene({ ...alias, tracks:[first,{ ...movement,target:".other" }] },2,true)).not.toThrow();
+    expect(() => checkScene({ ...shot,html:'<div id="hero"></div>' },2,true)).toThrow(/keyword/);
   });
 });

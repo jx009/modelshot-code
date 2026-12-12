@@ -1,6 +1,6 @@
 // Exercise the orchestration boundary entirely in memory. No DB, network or paid calls.
 import { beforeEach, expect, it, vi } from "vitest";
-import { animationCatalog, controlAnimation, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
+import { animationCatalog, auditionVoice, controlAnimation, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
 import { advanceAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { assertCreationAccess } from "../../src/lib/creation/access.js";
 import { publicUsage } from "../../src/lib/domain/studio/animation-project.js";
@@ -18,7 +18,8 @@ vi.mock("../../src/lib/domain/studio/animation-render.js", () => ({
 }));
 vi.mock("../../src/lib/domain/studio/animation-stock.js", () => ({ searchPhotos: vi.fn() }));
 vi.mock("../../src/lib/domain/assets/preview.js", () => ({ imagePreview: vi.fn() }));
-vi.mock("../../src/lib/infra/storage/s3.js", () => ({ objectStorage: vi.fn() }));
+vi.mock("../../src/lib/infra/storage/s3.js", () => ({ objectStorage: () => ({ put:vi.fn() }) }));
+vi.mock("../../src/lib/domain/studio/media-inspect.js", () => ({ inspectMediaBytes: async () => ({ type:"audio",contentType:"audio/mpeg",duration:1 }) }));
 vi.mock("../../src/lib/creation/access.js", () => ({ assertCreationAccess: vi.fn(), getCreationEnv: vi.fn() }));
 vi.mock("../../src/lib/domain/studio/music-library.js", () => ({ activeTrack: vi.fn() }));
 
@@ -143,4 +144,58 @@ it("retires only the observed stale lease if the background worker can no longer
     data: { status: "paused", lockedUntil: null, pausedAt: expect.any(Date), errorCode: "ANIMATION_INTERRUPTED" },
   });
   expect(provider).not.toHaveBeenCalled();
+});
+
+function openingVoice() {
+  run.tokenUsage = { ...run.tokenUsage, duration:4, nativeVoice:true, voiceLead:true, voicePending:true };
+  db.animationFile.findMany = async () => [{ path:"timeline.json",content:JSON.stringify({ scenes:[{ title:"Intro", description:"Chart", duration:4, narration:"山河往事。" }] }) }];
+  db.animationFile.createMany = vi.fn();
+  db.assetReference = { createMany:vi.fn() };
+  db.asset = { create:vi.fn() };
+}
+
+it("requests native audio without a voice ID and reuses the opening clip instead of finishing before visuals", async () => {
+  openingVoice();
+  provider.mockResolvedValueOnce({ ...response, choices:[{ finish_reason:"stop",message:{ audio:{ data:"SUQz" } } }] });
+  await stepAnimationSession("owner",cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  const request = provider.mock.calls[0][0];
+  expect(request).toMatchObject({ model:channel.model,modalities:["text","audio"], audio:{format:"mp3"} });
+  expect(request.audio).not.toHaveProperty("voice");
+  expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+  const saved = JSON.parse(db.animationFile.createMany.mock.calls[0][0].data[0].content);
+  expect(saved.scenes[0].voiceId).toBe(db.asset.create.mock.calls[0][0].data.id);
+  expect(db.animationRun.update.mock.calls[0][0].data).toMatchObject({ status:"running",tokenUsage:{voiceLead:false, voicePending:false} });
+});
+
+it("pauses a text-only response, then resumes visuals on explicit skip without billing for a retry", async () => {
+  openingVoice();
+  await stepAnimationSession("owner",cursor);
+  const held = db.animationRun.updateMany.mock.calls.at(-1)[0].data;
+  expect(held).toMatchObject({ status:"paused",errorCode:"ANIMATION_VOICE_MISSING" });
+  run = { ...run,...held };
+  await controlAnimation("owner",{ ...cursor,revision:run.updatedAt.getTime(),skipVoice:true },"resume");
+  expect(db.animationRun.updateMany.mock.calls.at(-1)[0].data).toMatchObject({ status:"running",tokenUsage:{ voiceLead:false,voicePending:false,nativeVoice:false } });
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationCharge.create).not.toHaveBeenCalled();
+});
+
+it("coalesces a paid sample, replays its receipt and rejects a different voice on the same key", async () => {
+  vi.stubEnv("STUDIO_TOOLS_URL","https://example.invalid");
+  vi.stubEnv("STUDIO_TOOLS_KEY","fixture");
+  try {
+    let asset = null;
+    db.asset = { findUnique:async () => asset, create:async ({data}) => { asset = { ...data,status:"active" }; } };
+    db.creditTransaction.findUnique = async () => ({ amount:-2 });
+    provider.mockResolvedValueOnce({ ...response,choices:[{ finish_reason:"stop",message:{ audio:{ data:"SUQz" } } }] });
+    const sound = { voice:{ mode:"auto" }, tone:"auto", music:"off", effects:false, captions:"off" };
+    const request = { model:channel.name,terms:run.tokenUsage.terms,zh:true,sound };
+    const sample = data => auditionVoice("owner",data,"one-sample-key-for-replay");
+    const [a,b] = await Promise.all([sample(request),sample(request)]);
+    expect(a).toEqual(b);
+    expect(await sample(request)).toEqual(a);
+    await expect(sample({ ...request,sound:{ ...sound,tone:"teacher" } })).rejects.toMatchObject({ code:"IDEMPOTENCY_CONFLICT" });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  } finally { vi.unstubAllEnvs(); }
 });

@@ -35,6 +35,11 @@ export async function prepareAnimation(file, session, signal) {
     const src = await dataUrl(`/api/assets/${encodeURIComponent(voiceId)}`, signal, budget, "audio");
     tracks.push({ src, start, duration, volume: 1, loop: false });
   }
+  for (const [id, loop] of [[file.speechAsset, false], [file.musicAsset, true]]) {
+    if (!id) continue;
+    const src = await dataUrl(`/api/assets/${encodeURIComponent(id)}`, signal, budget, "audio");
+    tracks.push({ kind:loop ? "music" : "speech", src, start:0, duration, volume:loop ? file.volume : 1, loop });
+  }
   if (file.music) tracks.push({ src: await dataUrl(`/api/video/music/${encodeURIComponent(file.music)}/audio`, signal, budget, "audio"), start: 0, duration, volume: file.volume, loop: true });
   if (file.scoreVolume !== 0 && file.score?.length) {
     signal?.throwIfAborted();

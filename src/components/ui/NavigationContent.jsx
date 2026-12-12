@@ -12,6 +12,7 @@ const TITLES = {
   "/projects": ["我的项目", "My projects"],
   "/assets": ["素材库", "Assets"],
   "/creation": ["创作工作台", "Creation workspace"],
+  "/animation/sessions": ["我的动画", "My animations"],
   "/video": ["视频工作台", "Video workspace"],
   "/account": ["我的账户", "My account"],
   "/admin": ["数据看板", "Dashboard"],
@@ -40,7 +41,7 @@ export default function NavigationContent({ children, section = "root" }) {
   const zh = useLocale() === "zh";
   const active = contentTransition(navigation, section);
   const pathname = active ? destinationPath(navigation.href) : "";
-  const title = TITLES[pathname] || (pathname.startsWith("/explore/") ? ["灵感详情", "Inspiration details"] : ["页面内容", "Page content"]);
+  const title = TITLES[pathname] || (pathname.startsWith("/animation") ? TITLES["/video"] : pathname.startsWith("/explore/") ? ["灵感详情", "Inspiration details"] : ["页面内容", "Page content"]);
   const table = pathname === "/admin/users" || pathname === "/admin/orders";
   const canvas = pathname === "/studio-v2" || pathname === "/studio";
   return <div className="navigation-content" aria-busy={active || undefined}>

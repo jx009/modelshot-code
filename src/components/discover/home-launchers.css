@@ -220,10 +220,7 @@
 }
 .cr-shell.ls .lh-hero .lh-composer .cr-creation-launcher:has(.vg-frame-slot[data-role="first_frame"]) > textarea { padding-left: 82px; }
 
-/* 视频标签：单镜头 / 分镜成片切换与分镜场景卡 */
-.cr-shell.ls .lh-composer .vl-modes { order: 3; display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: rgba(255, 255, 255, .04); }
-.cr-shell.ls .lh-composer .vl-modes button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: rgba(255, 255, 255, .62); font-size: var(--text-sm); }
-.cr-shell.ls .lh-composer .vl-modes button[aria-checked="true"] { background: rgba(255, 255, 255, .14); color: #fff; font-weight: 600; }
+/* 视频标签：导演与分镜场景卡 */
 .cr-shell.ls .lh-composer .vl-scenarios { order: 4; flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 2px 0; }
 .cr-shell.ls .lh-composer .vl-scenarios button { height: 28px; padding: 0 12px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: transparent; color: rgba(255, 255, 255, .62); font-size: var(--text-xs); }
 .cr-shell.ls .lh-composer .vl-scenarios button:hover:not(:disabled) { color: #fff; border-color: rgba(255, 255, 255, .3); }

@@ -55,7 +55,7 @@ async function encode(page, seek, project, directory, signal) {
 async function render(project, frames, res, signal) {
   const { width, height, duration, times, preview } = project;
   if (!Array.isArray(project.audio) || !Array.isArray(project.tracks) || project.tracks.length !== project.audio.length || typeof preview !== "string" || !preview.length || (frames && project.audio.length)) throw new Error("Invalid payload");
-  if (![width, height, duration].every(Number.isInteger) || width < 1 || height < 1 || Math.max(width, height) > 1280 || duration < 1 || duration > 120 || project.tracks.length > 13) throw new Error("Invalid project");
+  if (![width, height, duration].every(Number.isInteger) || width < 1 || height < 1 || Math.max(width, height) > 1280 || duration < 1 || duration > 120 || project.tracks.length > 14) throw new Error("Invalid project");
   if (frames && (!Array.isArray(times) || times.length > 12 || !times.every(t => Number.isFinite(t) && t >= 0 && t <= duration))) throw new Error("Invalid frame list");
   const browser = await chromium.launch({ chromiumSandbox: true, timeout: 10000, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
   const abort = () => { void browser.close().catch(() => {}); };

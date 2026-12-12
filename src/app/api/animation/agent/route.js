@@ -13,16 +13,16 @@ const step = z.object(cursor).strict();
 const control = { ...cursor, revision: z.number().int().positive() };
 const schemas = {
   create: z.object({ kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().int().min(1).max(120), prompt: z.string().trim().min(1).max(4000),
-    style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
+    style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), autoSound: z.boolean().optional(), nativeVoice: z.boolean().optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
     .strict().refine(value => value.kind === "html" ? !value.svg : value.duration <= 60),
   message: z.object({ ...cursor, background: z.boolean().optional(), text: z.string().trim().min(1).max(2000), approve: z.boolean().optional(), style: z.string().min(1).max(64).optional(), imageFrom: z.number().int().min(1).max(12).optional(), scene: z.number().int().min(1).max(12).optional(), restore: z.number().int().positive().optional() }).strict().refine(value => [value.approve, value.scene, value.restore].filter(Boolean).length <= 1 && (!value.imageFrom || value.scene) && (!value.style || value.approve)),
   feedback: z.object({ ...cursor, rating: z.number().int().min(1).max(5).optional(), favorite: z.boolean().optional(), share: z.boolean().optional() }).strict(),
-  mix: z.object({ ...cursor, music: sessionId.nullable(), volume: z.number().min(0).max(1),
+  mix: z.object({ ...cursor, scoreVolume: z.number().min(0).max(1).optional(), music: sessionId.nullable(), volume: z.number().min(0).max(1),
     captions: z.enum(["off", "outline", "panel", "top"]), scenes: z.array(z.object({
       narration: z.string().trim().max(400), voiceId: sessionId.nullable(), imageId: sessionId.nullable(),
       transition: z.enum(["slide", "fade", "cut"]),
     }).strict()).min(1).max(12) }).strict(),
-  step, pause: step, resume: z.object({ ...control, terms: terms.optional(), skipReview: z.boolean().optional(), skipResearch: z.boolean().optional() }).strict(), cancel: z.object(control).strict(), settle: z.object(control).strict(),
+  step, pause: step, resume: z.object({ ...control, terms: terms.optional(), skipVoice: z.boolean().optional(), skipReview: z.boolean().optional(), skipResearch: z.boolean().optional() }).strict(), cancel: z.object(control).strict(), settle: z.object(control).strict(),
 };
 
 async function authorize(runs = false) {

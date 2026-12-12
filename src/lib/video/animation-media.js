@@ -1,3 +1,4 @@
+import { renderScore } from "./animation-score.js";
 import { ANIMATION_MEDIA_BYTES, previewDocument, sceneDocument, standaloneDocument } from "../domain/studio/animation-templates.js";
 
 // Only owned resources from the application's authenticated media routes enter a project.
@@ -11,6 +12,10 @@ async function dataUrl(url, signal, budget, kind) {
   budget.left -= blob.size;
   if (budget.left < 0) throw Object.assign(new Error(), { code: "ANIMATION_MEDIA_LIMIT" });
   if (!response.ok || !blob.size || !blob.type.startsWith(kind + "/")) throw Object.assign(new Error(), { code: "ANIMATION_MEDIA_MISSING" });
+  return blobUrl(blob);
+}
+
+function blobUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
@@ -20,7 +25,7 @@ async function dataUrl(url, signal, budget, kind) {
 }
 
 export async function prepareAnimation(file, session, signal) {
-  if (!file.preview || file.mode !== "scenes") return file;
+  if (!file.preview || !["scenes", "svg"].includes(file.mode)) return file;
   const pictures = {}, tracks = [], budget = { left: ANIMATION_MEDIA_BYTES };
   const { width, height, duration } = session;
   for (const scene of file.scenes) {
@@ -31,6 +36,14 @@ export async function prepareAnimation(file, session, signal) {
     tracks.push({ src, start, duration, volume: 1, loop: false });
   }
   if (file.music) tracks.push({ src: await dataUrl(`/api/video/music/${encodeURIComponent(file.music)}/audio`, signal, budget, "audio"), start: 0, duration, volume: file.volume, loop: true });
+  if (file.scoreVolume !== 0 && file.score?.length) {
+    signal?.throwIfAborted();
+    const pcm = renderScore(file.score, duration);
+    if (pcm.length > budget.left) throw Object.assign(new Error(), { code: "ANIMATION_MEDIA_LIMIT" });
+    const src = await blobUrl(new Blob([pcm], { type: "audio/wav" }));
+    tracks.push({ kind: "score", src, start: 0, duration, volume: file.scoreVolume ?? 1, loop: false });
+  }
+  if (file.mode === "svg") return { ...file, tracks };
   let preview = file.preview;
   if (Object.keys(pictures).length) {
     const parts = file.scenes.map(scene => ({ ...scene, ...(scene.ready ? JSON.parse(file.sources[`scenes/${scene.index}.json`]) : { html: "", css: "", tracks: [] }) }));
@@ -41,30 +54,41 @@ export async function prepareAnimation(file, session, signal) {
 }
 
 // A private Web Audio bus records only project audio, never tab or microphone audio.
-export function soundtrack(tracks) {
+export function soundtrack(tracks, onFailure) {
   const context = new AudioContext(), output = context.createMediaStreamDestination();
+  // Muting the monitor must never strip the recorded soundtrack.
+  const monitor = context.createGain();
+  monitor.connect(context.destination);
   const nodes = tracks.map(track => {
-    const audio = new Audio(track.src);
+    const local = track.cues ? URL.createObjectURL(new Blob([renderScore(track.cues, track.duration)], { type: "audio/wav" })) : null;
+    const audio = new Audio(local || track.src);
     audio.loop = track.loop;
     const source = context.createMediaElementSource(audio), gain = context.createGain();
     gain.gain.value = track.volume;
-    source.connect(gain); gain.connect(output); gain.connect(context.destination);
-    return { ...track, audio };
+    source.connect(gain); gain.connect(output); gain.connect(monitor);
+    return { ...track, audio, local };
   });
   return {
     stream: output.stream,
     unlock() { return context.resume(); },
-    sync(time, playing) {
+    mute(value) { monitor.gain.value = value ? 0 : 1; },
+    sync(time, playing, speed = 1) {
       for (const { audio, start, duration, loop } of nodes) {
         if (!playing || time < start || time >= start + duration) { audio.pause(); continue; }
+        if (audio.playbackRate !== speed) audio.playbackRate = speed;
         const position = loop && audio.duration ? (time - start) % audio.duration : time - start;
         if (!loop && position >= audio.duration) { audio.pause(); continue; }
         if (audio.paused || Math.abs(position - audio.currentTime) > 0.2) audio.currentTime = position;
-        if (audio.paused) audio.play().catch(() => {});
+        if (audio.paused) audio.play().catch(error => {
+          if (error.name !== "AbortError" && context.state !== "closed") onFailure?.();
+        });
       }
     },
     close() {
-      for (const { audio } of nodes) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+      for (const { audio, local } of nodes) {
+        audio.pause(); audio.removeAttribute("src"); audio.load();
+        if (local) URL.revokeObjectURL(local);
+      }
       for (const track of output.stream.getTracks()) track.stop();
       void context.close();
     },

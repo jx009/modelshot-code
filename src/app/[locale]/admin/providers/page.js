@@ -14,6 +14,7 @@ import { videoVariantsSchema, videoFieldChoicesSchema } from "@/lib/video/varian
 import { RESOLUTIONS } from "@/lib/video/pricing";
 
 const SAVE_ERRORS = {
+  ANIMATION_VOICE_INVALID: "原生旁白验证失败：请检查通道的音频输出、音色 ID 和媒体检测服务。留空音色仍可生成配乐与音效。",
   INVALID_INPUT: "提交的内容没有通过校验，未保存。请检查填写的数值后重试。",
   ADMIN_SCOPE_DENIED: "当前账号不是 ROOT，不能修改模型配置。",
   PROVIDER_CAPABILITY_UNSUPPORTED: "这个协议不支持所选用途或参数，未保存。",
@@ -224,7 +225,7 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
   const [videoOptions, setVideoOptions] = useState(() => videoModelOptions(p.kind, p.config));
   const [creditCost, setCreditCost] = useState(p.creditCost);
   const [voices, setVoices] = useState(p.config.voiceOptions?.voices || []);
-  const [animation, setAnimation] = useState(() => ({ animationStyles: p.config.animationStyles, animationStreaming: p.config.animationStreaming, animationPexels: p.config.animationPexels, animationSupportsWebSearch: p.config.animationSupportsWebSearch, animationSupportsVision: p.config.animationSupportsVision, animationMaxSteps: p.config.animationMaxSteps, animationReviewFrames: p.config.animationReviewFrames, animationPricing: p.config.animationPricing, animationMaxOutputTokens: p.config.animationMaxOutputTokens, animationMinBalance: p.config.animationMinBalance }));
+  const [animation, setAnimation] = useState(() => ({ animationStyles: p.config.animationStyles, animationAudioVoice: p.config.animationAudioVoice, animationStreaming: p.config.animationStreaming, animationPexels: p.config.animationPexels, animationSupportsWebSearch: p.config.animationSupportsWebSearch, animationSupportsVision: p.config.animationSupportsVision, animationMaxSteps: p.config.animationMaxSteps, animationReviewFrames: p.config.animationReviewFrames, animationPricing: p.config.animationPricing, animationMaxOutputTokens: p.config.animationMaxOutputTokens, animationMinBalance: p.config.animationMinBalance }));
   const [costPerImage, setCost] = useState(p.costPerImage);
   const testMode = scope === "language" ? "planner" : "image", imageTest = testResult[`${p.id}:${testMode}`];
   const save = () => {

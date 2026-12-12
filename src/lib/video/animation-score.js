@@ -1,0 +1,90 @@
+// The model composes a score, not executable code or URLs. Persist only the
+// cues. Both the browser and the offline renderer use the same PCM master.
+export const instruments = ["keys", "bell", "pad", "bass", "kick", "tick", "air", "sweep"];
+const rate = 24000;
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi));
+const bounded = (value, fallback, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : fallback;
+export const scoreBytes = duration => 44 + 2 * Math.round(duration * rate);
+
+export function cleanScore(cues, duration) {
+  if (!Array.isArray(cues) || cues.length > 64) throw new Error("Use an array of at most 64 sound cues");
+  let work = 0;
+  return cues.map(cue => {
+    if (!instruments.includes(cue?.sound) || !Number.isFinite(cue.start) || cue.start < 0 || cue.start >= duration || !(Number.isFinite(cue.duration) && cue.duration > 0)) {
+      throw new Error(`Use a known sound, positive duration and start within ${duration}s`);
+    }
+    const length = Math.min(duration - cue.start, clamp(cue.duration, 0.025, 12));
+    work += length;
+    if (work > 4 * duration + 0.001) throw new Error("Reduce sound layers to at most 4x scene duration in total");
+    const note = bounded(cue.note, 60, 28, 96);
+    return { sound: cue.sound, start: cue.start, duration: length, note,
+      endNote: bounded(cue.endNote, note, 28, 96), gain: bounded(cue.gain, 0.5, 0.01, 1) };
+  });
+}
+
+// Pitched voices use MIDI pitch, percussion/noise have their own envelopes.
+// A fixed seed makes a re-export repeatable, including the noise transients.
+function voice(samples, cue, seed) {
+  const { sound, start, duration, gain, note, endNote } = cue;
+  const first = Math.round(start * rate), length = Math.min(samples.length - first, Math.round(duration * rate));
+  const hz = n => 440 * 2 ** ((n - 69) / 12);
+  const tau = 2 * Math.PI, step = hz(note) * tau / rate, slide = (hz(endNote) - hz(note)) * tau / rate;
+  const attack = Math.min(length / 3, rate * (sound === "pad" ? .26 : .004));
+  const release = Math.min(length / 2, rate * (sound === "pad" ? .45 : .03));
+  let phase = 0, noise = 0;
+  for (let i = 0; i < length; i++) {
+    const p = i / length, t = i / rate, fade = 1 - p;
+    const env = Math.min(1, i / attack, (length - i - 1) / release);
+    phase += step + slide * p;
+    let wave;
+    switch (sound) {
+      case "keys":
+        wave = (Math.sin(phase) + .3 * fade * Math.sin(phase * 2.002) + .14 * Math.sin(phase * 3)) * fade ** 3;
+        break;
+      case "bell":
+        wave = (Math.sin(phase) + .32 * fade * Math.sin(phase * 2.71) + .14 * Math.sin(phase * 4.13)) * fade ** 2;
+        break;
+      case "pad":
+        wave = .34 * (Math.sin(phase) + .6 * Math.sin(phase * 1.004) + .52 * Math.sin(phase * 1.5));
+        break;
+      case "bass":
+        wave = (Math.sin(phase) + .4 * Math.sin(2 * phase)) * fade;
+        break;
+      case "kick":
+        wave = Math.sin(tau * (52 * t + 3.8 * (1 - Math.exp(-40 * t)))) * fade ** 4;
+        break;
+      case "tick": case "air": case "sweep": {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const white = seed / 2147483648 - 1;
+        noise += (white - noise) * (sound === "sweep" ? .015 + .28 * p : .085);
+        wave = sound === "tick" ? (white - noise) * fade ** 6 : noise * 4 * p * fade;
+        if (sound === "sweep") wave += Math.sin(phase) * .35 * p * fade * 4;
+        break;
+      }
+    }
+    samples[first + i] += .33 * gain * env * wave;
+  }
+}
+
+export function renderScore(cues, duration) {
+  if (!cues?.length) return null;
+  if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || cues.length > 12 * 64) throw new Error("Invalid score duration or size");
+  const samples = new Float32Array(Math.round(duration * rate));
+  let work = 0;
+  for (const [i, cue] of cues.entries()) {
+    work += cue.duration;
+    if (!Number.isFinite(work) || work > 4 * duration + .02) throw new Error("Invalid sound layers");
+    voice(samples, cue, i + 1);
+  }
+  const bytes = new Uint8Array(scoreBytes(duration)), view = new DataView(bytes.buffer);
+  const tag = (at, text) => { for (let i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i); };
+  const u32 = (at, n) => view.setUint32(at, n, true), u16 = (at, n) => view.setUint16(at, n, true);
+  tag(0, "RIFF"); u32(4, bytes.length - 8); tag(8, "WAVEfmt "); u32(16, 16);
+  u16(20, 1); u16(22, 1); u32(24, rate); u32(28, rate * 2); u16(32, 2); u16(34, 16);
+  tag(36, "data"); u32(40, bytes.length - 44);
+  for (let i = 0; i < samples.length; i++) {
+    const x = samples[i];
+    view.setInt16(44 + i * 2, Math.round(32767 * x / (1 + Math.abs(x))), true);
+  }
+  return bytes;
+}

@@ -11,7 +11,7 @@ import { videoMessage } from "@/lib/video/messages";
 import { clipboardImageFiles } from "@/lib/studio/image-paste";
 import { VIDEO_TEMPLATES } from "@/lib/video/timeline";
 import { MOTION_SCENARIO_PRESETS } from "@/lib/video/scenarios";
-import Link from "@/components/ui/NavigationLink";
+import VideoModes from "./VideoModes";
 import useVideoDirector from "./useVideoDirector";
 import useVideoProject from "./useVideoProject";
 import VideoMediaHint, { VIDEO_MEDIA_ACCEPT } from "./VideoMediaHint";
@@ -21,7 +21,6 @@ import VideoParameterFields from "./VideoParameterFields";
 import VideoSettingsPanel from "./VideoSettingsPanel";
 import "@/components/creation/reference-assets.css";
 
-// 首页“视频”入口：单镜头直接出片，分镜成片先写分镜再逐镜生成。两种方式共用一个标签页。
 export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh, visible = true, initialDraft, onDraft }) {
   const project = useVideoProject({ mode, userId, initialProvider: initialDraft?.provider, initialVideo: initialDraft?.video, initialPrompt: initialDraft?.prompt }), router = useNavigationRouter(), input = useRef(null);
   const { data: caps, error: capsError, retry: retryCapabilities } = useVideoCapabilities(Boolean(userId && visible));
@@ -87,7 +86,9 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
     if (!userId || !visible || busy) return;
     void project.upload(files, offer);
   }
-  return <CreationComposer
+  return <>
+    <VideoModes {...{ mode, modes, onMode, zh }} disabled={submitBusy} />
+    <CreationComposer
     zh={zh} prompt={prompt} onPromptChange={setPrompt} onSubmit={start}
     promptLabel={text("视频创意", "Video prompt")}
     placeholder={motion ? text("说说你想做什么视频：主题、卖点、时长和风格，AI 会先写好分镜…", "Describe the video: topic, key points, length and style. AI writes the storyboard first…") : text("描述主体、场景和镜头，或添加首帧图片…", "Describe the subject, scene and camera, or add a first-frame image…")}
@@ -98,7 +99,6 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
     onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); upload(event.dataTransfer.files); } }}
     onPaste={event => { const files = clipboardImageFiles(event.clipboardData); if (files.length) { event.preventDefault(); upload(files); } }}
     attachments={<div className="cw-reference-assets">
-      {modes.length > 1 && <div className="vl-modes" role="radiogroup" aria-label={text("视频创作方式", "Video mode")}>{modes.map(id => <button type="button" role="radio" key={id} aria-checked={id === mode} disabled={busy} onClick={() => { if (id !== mode) onMode?.(id); }}>{id === "motion" ? text("分镜成片", "Storyboard") : text("单镜头", "Single shot")}</button>)}</div>}
       <VideoReferenceEditor onReplace={(files, id) => project.upload(files, offer, id)} media={video.media} offer={offer} motion={motion} zh={zh} disabled={busy} onChange={media => patch({ media })} onAdd={() => input.current?.click()} lockedIds={[...(video.composition?.scenes || []).map(scene => scene.assetId), video.composition?.audio?.assetId].filter(Boolean)} />
       <button type="button" className="cw-add-reference" disabled={!userId || busy || video.media.length >= mediaLimit} onClick={() => input.current?.click()}><ImagePlus size={16} />{motion ? text("添加素材", "Add media") : text("添加参考素材", "Add references")}</button>
       <input ref={input} hidden aria-label={text("上传视频素材", "Upload video media")} type="file" multiple={motion || Boolean(offer?.mediaLimits)} accept={motion || offer?.mediaLimits?.video || offer?.mediaLimits?.audio ? VIDEO_MEDIA_ACCEPT : "image/png,image/jpeg,image/webp"} onChange={event => { upload(event.target.files); event.target.value = ""; }} />
@@ -112,9 +112,8 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
       {motion && <button type="button" className="cr-creation-secondary" disabled={!userId || busy} onClick={openWorkspace}>{text("打开视频工作台", "Open video workspace")}</button>}
     </>}
   >
-    {!motion && (director.available || caps?.animation) && <div className="vl-scenarios" role="group" aria-label={text("视频创作方式", "Video creation")}>
+    {!motion && director.available && <div className="vl-scenarios" role="group" aria-label={text("视频创作方式", "Video creation")}>
       {director.available && <button type="button" aria-pressed={director.enabled} disabled={submitBusy} onClick={director.toggle}>{text("智能导演", "AI director")} · {director.enabled ? text("先出方案", "Plan first") : text("已关", "Off")}</button>}
-      {caps?.animation && <><Link href="/animation?kind=svg">{text("SVG 动画", "SVG animation")}</Link><Link href="/animation?kind=html">{text("HTML 视频", "HTML video")}</Link></>}
     </div>}
     {director.error && <div className="cr-creation-error" role="alert">{videoMessage(director.error, zh)} <button type="button" disabled={submitBusy} onClick={() => openDirector(true)}>{text("重试", "Retry")}</button></div>}
     {motion && <div className="vl-scenarios" role="group" aria-label={text("场景", "Scenario")}>{Object.entries(MOTION_SCENARIO_PRESETS).map(([id, preset]) => <button type="button" key={id} aria-pressed={video.scenario === id} disabled={busy} title={zh ? preset.hint[0] : preset.hint[1]} onClick={() => patch(video.scenario === id ? { scenario: null } : { scenario: id, ratio: preset.ratio })}>{zh ? preset.zh : preset.en}</button>)}</div>}
@@ -124,5 +123,5 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
     {!userId ? <p className="cr-creation-note">{text("登录后开始视频创作", "Sign in to create videos")}</p> : capsError ? <div className="cr-creation-error" role="alert">{text("视频能力加载失败", "Could not load video availability")}<button type="button" onClick={retryCapabilities}>{text("重试", "Retry")}</button></div> : !caps ? <p className="cr-creation-note" role="status">{text("正在加载视频能力…", "Loading video availability…")}</p> : !director.enabled && !offer?.available && <p className="cr-creation-note">{modelError || videoMessage(offer?.reason, zh)}</p>}
     <VideoSubmissionRecovery project={project} zh={zh} onRecovered={job => { if (isVisible.current) router.push(`/video?document=${job.documentId}`); }} />
     {project.error && <p role="alert" className="cr-creation-error">{text("操作未完成：", "Operation failed: ")}{project.error}</p>}
-  </CreationComposer>;
+  </CreationComposer></>;
 }

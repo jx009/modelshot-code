@@ -1,0 +1,78 @@
+/* Shared visual selector: full illustrated strips on home, film frames in a narrow rail. */
+.vx-modes { container-type: inline-size; width: 100%; min-width: 0; }
+.vx-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.vx-options[data-count="1"] { grid-template-columns: minmax(0,1fr); }
+.vx-options[data-count="3"] { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.cr-shell.ls .vx-modes .vx-options > button {
+  display: flex; position: relative; gap: 12px; align-items: center; justify-content: flex-start; min-width: 0; width: 100%; height: auto;
+  padding: 7px; border: 1px solid var(--divider); border-radius: 13px; background: var(--bg-elevated); color: var(--secondary-text);
+  text-align: left; cursor: pointer; transition: border-color .18s, background .18s, color .18s;
+}
+.cr-shell.ls .vx-modes .vx-options > button:hover:not(:disabled) { color: var(--primary-text); border-color: var(--divider-strong); background: var(--bg-card-hover); }
+.cr-shell.ls .vx-modes .vx-options > button[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--bg-card)); color: var(--primary-text); }
+.vx-options .vx-art { display: block; width: clamp(62px, 14cqi, 104px); flex-shrink: 0; aspect-ratio: 5/3; border-radius: 8px; overflow: hidden; }
+.vx-options .vx-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.vx-options .vx-label { display: grid; min-width: 0; gap: 4px; line-height: 1.35; }
+.vx-options strong { font-size: 14px; font-weight: 600; }
+.vx-options small { font-size: 12px; color: var(--secondary-text); }
+.vx-options i { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 15px; height: 15px; color: var(--primary-btn-text); background: var(--primary); border-radius: 50%; }
+.vx-options[data-count="3"] .vx-art { width: 10cqi; }
+.vx-options[data-count="3"] small { font-size: 11px; }
+.cr-shell.ls .vx-options button:focus-visible, .cr-shell.ls .vx-tools :is(button:focus-visible,label:focus-within) { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .vx-art img { transition: transform .5s cubic-bezier(.2,.65,.3,1); }
+  .vx-options button:is(:hover,:focus-visible) .vx-art img { transform: scale(1.09); }
+}
+@container (max-width: 610px) {
+  .cr-shell.ls .vx-modes .vx-options[data-count="3"] > button { flex-direction: column; gap: 6px; padding: 5px 5px 8px; text-align: center; }
+  .vx-options[data-count="3"] .vx-art { width: 100%; height: clamp(50px, 16cqi, 78px); }
+  .vx-options[data-count="3"] small { display: none; }
+  .vx-options[data-count="3"] strong { font-size: 12px; }
+}
+@container (max-width: 485px) {
+  .cr-shell.ls .vx-modes .vx-options > button { flex-direction: column; gap: 7px; text-align: center; padding: 5px 5px 9px; }
+  .vx-options .vx-art { width: 100%; height: clamp(65px, 23cqi, 84px); }
+  .vx-options[data-count="1"] .vx-art { width: 90px; height: 54px; }
+  .cr-shell.ls .vx-modes .vx-options[data-count="1"] > button { flex-direction: row; text-align: left; }
+  .vx-options i { top: 9px; right: 9px; }
+  .vx-options strong { font-size: 13px; }
+  .vx-options small { font-size: 11px; }
+}
+@container (max-width: 320px) {
+  .vx-options { gap: 5px; }
+  .vx-options small { display: none; }
+  .vx-options[data-count="3"] strong { font-size: 11px; }
+}
+.cr-shell.ls .lh-composer .vx-modes { padding: 11px 3px 2px; }
+.cr-shell.ls .lh-composer .vx-launch textarea.lh-prompt { height: 92px; line-height: 1.65; padding-top: 15px; }
+.cr-shell.ls .lh-composer .vx-tools { display: flex; gap: 7px; align-items: center; padding: 2px 3px 4px; flex-wrap: wrap; }
+.cr-shell.ls .lh-composer .vx-tools :is(label,button) {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 35px; padding: 0 12px; margin: 0;
+  border: 1px solid var(--divider); border-radius: 999px; color: var(--primary-text); font-size: 13px; font-weight: 500; cursor: pointer;
+}
+.cr-shell.ls .lh-composer .vx-tools label:hover, .cr-shell.ls .lh-composer .vx-tools button.vx-try:hover { background: var(--bg-card-hover); }
+.cr-shell.ls .lh-composer .vx-tools label svg { color: var(--secondary-text); }
+.cr-shell.ls .lh-composer .vx-tools label select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.cr-shell.ls .lh-composer .vx-tools button.vx-try { color: var(--secondary-text); border-color: transparent; }
+.cr-shell.ls .lh-composer .vx-tools button.vx-open { margin-left: auto; padding: 0 15px; height: 38px; border: 0; background: var(--primary); color: var(--primary-btn-text); font-weight: 600; }
+.cr-shell.ls .lh-composer .vx-tools button.vx-open:hover { background: var(--primary-hover); }
+@media (max-width: 540px) {
+  .cr-shell.ls .lh-composer .vx-tools { gap: 4px; padding-inline: 0; }
+  .cr-shell.ls .lh-composer .vx-tools :is(label,button), .cr-shell.ls .lh-composer .vx-tools button.vx-open { gap: 4px; padding: 0 9px; font-size: 12px; }
+  .vx-tools .vx-try span, .vx-tools label > svg:last-of-type { display: none; }
+}
+@media (max-width: 370px) { .vx-tools label > svg { display: none; } }
+
+.cr-shell.ls .vm-chat .ws-welcome .vx-modes { margin-bottom: 20px; }
+.cr-shell.ls .vm-preview-column:has(.vx-shot-stage) { overflow: auto; background: radial-gradient(var(--divider) .8px, transparent .9px) 0 0 / 20px 20px var(--bg-canvas); }
+.vx-shot-stage { margin: auto; width: min(760px,92%); padding: 24px 0; text-align: center; }
+.vx-shot-stage h2 { font-size: clamp(18px,2vw,26px); color: var(--primary-text); font-weight: 600; }
+.vx-shot-stage p { color: var(--secondary-text); font-size: 13px; margin: 7px 0 26px; }
+.vx-shot-stage > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(6px,1vw,14px); }
+.cr-shell.ls .vm-workspace .vx-shot-stage button { position: relative; overflow: hidden; width: 100%; aspect-ratio: 4/5; max-height: 48dvh; height: auto; padding: 0; border-radius: 14px; border: 1px solid var(--divider); }
+.vx-shot-stage img { width: 100%; height: 100%; object-fit: cover; }
+.vx-shot-stage span { position: absolute; inset: auto 0 0; display: flex; justify-content: space-between; align-items: center; padding: 40px 10px 12px; font-size: 13px; font-weight: 600; color: white; background: linear-gradient(transparent, #000b); }
+@media (prefers-reduced-motion: no-preference) {
+  .vx-shot-stage img { transition: transform .5s ease; }
+  .vx-shot-stage button:hover img { transform: scale(1.06); }
+}

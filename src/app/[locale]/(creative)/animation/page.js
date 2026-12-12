@@ -1,5 +1,5 @@
-import AnimationHome from "@/components/animation/AnimationHome";
+import VideoEntry from "@/components/video/VideoEntry";
 
 export default async function AnimationPage({ searchParams }) {
-  return <AnimationHome initialKind={(await searchParams)?.kind === "svg" ? "svg" : "html"} />;
+  return <VideoEntry legacyKind={(await searchParams)?.kind === "svg" ? "svg" : "html"} />;
 }

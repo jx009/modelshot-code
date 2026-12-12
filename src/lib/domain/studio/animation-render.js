@@ -9,7 +9,8 @@ import { imagePreview } from "../assets/preview.js";
 import { ownedAsset } from "../assets/service.js";
 import { activeTrack } from "./music-library.js";
 import { ANIMATION_MEDIA_BYTES, canvasSize, previewDocument, sceneDocument, standaloneDocument } from "./animation-templates.js";
-import { checkProject, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
+import { renderScore } from "../../video/animation-score.js";
+import { projectScore, checkProject, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
 
 let gsapSource;
 export function animationEngine() {
@@ -48,6 +49,13 @@ async function renderInputs(userId, session, files, times) {
     if (!times && voiceId) await addTrack(await ownedAsset(userId, voiceId), scene.start, scene.duration, 1, false);
   }
   if (!times && plan?.music) await addTrack((await activeTrack(plan.music)).asset, 0, duration, plan.volume, true);
+  if (!times && plan?.scoreVolume !== 0) {
+    const pcm = renderScore(projectScore(files, duration), duration);
+    if (pcm) {
+      audio.push(encode(Buffer.from(pcm.buffer)));
+      tracks.push({ type: "audio/wav", start: 0, length: duration, volume: plan?.scoreVolume ?? 1, loop: false });
+    }
+  }
   const content = mode === "svg" ? files.get("animation.svg") : sceneDocument(scenes.map(scene => ({ ...scene, ...JSON.parse(files.get(scenePath(scene.index))) })), width, height, duration, plan.captions || "off", pictures);
   return { preview: previewDocument(session.kind, content, false, mode === "svg" ? "" : await animationEngine(), duration), width, height, duration, times, audio, tracks };
 }

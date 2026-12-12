@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { VideoDraftProvider } from "../../src/components/video/VideoDrafts.jsx";
 import DiscoverHome from "../../src/components/discover/DiscoverHome.jsx";
 import CreativePages, { CreativePageContent } from "../../src/components/discover/CreativePages.jsx";
 import { PageVisibilityContext, useLocalNavigation } from "../../src/components/ui/LocalNavigation.jsx";
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), clear: vi.fn(), open: vi.fn(), api: vi.fn() }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), clear: vi.fn(), open: vi.fn(), api: vi.fn(), push: vi.fn() }));
 vi.mock("@/lib/studio/image-capabilities-client", () => ({ readImageCapabilities: mocks.read, clearImageCapabilities: mocks.clear }));
 vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => ({ open: mocks.open }) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ status: "authenticated", data: { user: { id: "user-a" } } }) }));
@@ -13,7 +14,7 @@ vi.mock("next-intl", () => ({ useLocale: () => "zh" }));
 vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname }));
 vi.mock("../../src/components/discover/CreativeShell", () => ({ default: ({ children }) => <main>{children}</main> }));
 vi.mock("../../src/components/discover/CreativeProjects", () => ({ default: () => <h1>项目页面</h1> }));
-vi.mock("@/hooks/useNavigationRouter", () => ({ useNavigationRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/hooks/useNavigationRouter", () => ({ useNavigationRouter: () => ({ push: mocks.push }) }));
 vi.mock("@/lib/client-api", () => ({ api: mocks.api, requestKey: () => "test-key" }));
 vi.mock("@/components/studio/AssetImage", () => ({ default: ({ alt }) => <span>{alt}</span> }));
 vi.mock("@/components/ui/NavigationLink", () => ({ default: ({ children, href }) => <a href={href}>{children}</a> }));
@@ -107,4 +108,31 @@ test.each(["PPT"])("opens the %s form synchronously and preserves its draft whil
   fireEvent.click(screen.getByRole("tab", { name: type }));
   expect(screen.getByRole("textbox", { name: "创作需求" }).value).toBe("切换后继续编辑");
   expect(mocks.api.mock.calls.map(([url]) => url)).toEqual(["/api/creation/capabilities"]);
+});
+
+
+test("keeps HTML and SVG briefs when the video model shortcut is hidden and never sends a prompt in the URL", async () => {
+  mocks.read.mockImplementation(() => new Promise(() => {}));
+  mocks.api.mockResolvedValue({ animation: true, video: true, launcherVisibility: { video: false, motion: false } });
+  render(<VideoDraftProvider userId="user-a"><DiscoverHome /></VideoDraftProvider>);
+  const tab = await screen.findByRole("tab", { name: "视频" });
+  await waitFor(() => expect(tab.disabled).toBe(false));
+  fireEvent.click(tab);
+  expect(screen.queryByRole("button", { name: /单镜头视频/ })).toBeNull();
+  const editor = () => screen.getByRole("textbox", { name: "视频创意" });
+  fireEvent.change(editor(), { target: { value: "private HTML script" } });
+  fireEvent.click(screen.getByRole("button", { name: /SVG 动画/ }));
+  expect(editor().value).toBe("");
+  fireEvent.change(editor(), { target: { value: "private SVG loop" } });
+  fireEvent.change(screen.getByLabelText("画幅比例"), { target: { value: "9:16" } });
+  fireEvent.change(screen.getByLabelText("视频时长"), { target: { value: "15" } });
+  fireEvent.click(screen.getByRole("button", { name: /HTML 视频/ }));
+  expect(editor().value).toBe("private HTML script");
+  fireEvent.click(screen.getByRole("button", { name: /SVG 动画/ }));
+  expect(editor().value).toBe("private SVG loop");
+  expect(screen.getByLabelText("画幅比例").value).toBe("9:16");
+  expect(screen.getByLabelText("视频时长").value).toBe("15");
+  fireEvent.click(screen.getByRole("button", { name: "进入工作台" }));
+  expect(mocks.push).toHaveBeenCalledWith("/video?mode=svg");
+  expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["/api/creation/capabilities"]);
 });

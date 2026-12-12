@@ -1,11 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { directorCatalog, directorHistory, directorInputSchema, directorRequest, directorResultSchema, resolveProposal } from "../../src/lib/video/director.js";
 import { collectAnimationStream } from "../../src/lib/domain/studio/animation-stream.js";
 import { animationChannelReady, animationCharge } from "../../src/lib/studio/animation-channels.js";
 import { sceneRequest, waveform } from "../../src/lib/video/animation-media.js";
 import { checkSvg, checkScene } from "../../src/lib/domain/studio/animation-checks.js";
-import { applyToolCalls, checkProject, MANIFEST, reuseSceneImage, nextUsage, publicUsage, settledAnimationStep, researchSources, reviewSamples, scenePath, timeline, validatedPlan } from "../../src/lib/domain/studio/animation-project.js";
-import { previewDocument, sceneDocument, standaloneDocument } from "../../src/lib/domain/studio/animation-templates.js";
+import { cleanScore, renderScore, scoreBytes } from "../../src/lib/video/animation-score.js";
+import { nativeNarration } from "../../src/lib/domain/studio/animation-voice.js";
+import { projectScore, applyToolCalls, checkProject, MANIFEST, reuseSceneImage, nextUsage, publicUsage, settledAnimationStep, researchSources, reviewSamples, scenePath, timeline, validatedPlan } from "../../src/lib/domain/studio/animation-project.js";
+import { animationStudy } from "../../src/components/animation/animation-study.js";
+import { animationStyles } from "../../src/lib/video/animation-styles.js";
+import { ANIMATION_RATIOS, previewDocument, sceneDocument, standaloneDocument } from "../../src/lib/domain/studio/animation-templates.js";
 
 const video = { provider: "camera", duration: 5, ratio: "16:9", media: [] };
 const model = { id: "camera", label: "Camera", cost: 20, durations: [5], ratios: ["16:9"], inputMode: "both" };
@@ -49,6 +53,70 @@ const script = { style: "ink", scenes: [1, 2].map(i => ({ title: `Scene ${i}`, d
 const shot = { html: '<h1 id="hero">Hello</h1>', css: "#hero{color:navy}", tracks: [{ target: "#hero", start: 0, duration: 1, from: { opacity: 0 }, to: { opacity: 1 } }] };
 const call = (name, args = {}) => ({ id: name, function: { name, arguments: JSON.stringify(args) } });
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle r="10"><animate attributeName="r" from="1" to="10" dur="1s"/></circle></svg>';
+
+describe("automatic sound design", () => {
+  const cue = { sound: "bell", start: .25, duration: 1, note: 67, gain: .5 };
+  const scored = { ...html, autoSound: true };
+  it("renders a repeatable time-aligned PCM master, with no track for silence", () => {
+    const score = cleanScore([cue, { ...cue, sound: "air" }], 2);
+    const pcm = renderScore(score, 2);
+    expect(pcm.byteLength).toBe(scoreBytes(2));
+    expect(Buffer.from(pcm.subarray(0, 4)).toString()).toBe("RIFF");
+    expect(new DataView(pcm.buffer).getUint32(24, true)).toBe(24000);
+    expect(pcm.subarray(44, 44 + 12000).some(Boolean)).toBe(false);
+    expect(pcm.subarray(12044).some(Boolean)).toBe(true);
+    expect(Buffer.from(renderScore(score, 2)).equals(pcm)).toBe(true);
+    expect(renderScore([], 2)).toBeNull();
+  });
+  it("bounds sound work, rejects external sources and clips tails to the shot", () => {
+    expect(() => cleanScore(Array(65).fill(cue), 2)).toThrow();
+    expect(() => cleanScore(Array(9).fill(cue), 2)).toThrow();
+    expect(() => cleanScore([{ ...cue, sound: "https://example.com/file.mp3" }], 2)).toThrow();
+    expect(() => cleanScore([{ ...cue, start: -1 }], 2)).toThrow();
+    const [event] = cleanScore([{ ...cue, start: 1.75, gain: 99, src: "other" }], 2);
+    expect(event).toMatchObject({ duration: .25, gain: 1 });
+    expect(event).not.toHaveProperty("src");
+  });
+  it("stores music in its shot, ducks under speech and protects untargeted shots", () => {
+    const plan = structuredClone(script);
+    plan.scenes[1].voiceId = "existing";
+    const files = new Map([[MANIFEST, JSON.stringify(plan)]]);
+    const write = { ...shot, index: 2, score: [cue] };
+    const result = applyToolCalls(scored, { tool_calls: [call("write_scene", write)] }, files);
+    const saved = new Map([...files, ...result.changes]);
+    expect(projectScore(saved, 4)).toMatchObject([{ start: 2.25, gain: .19 }]);
+    const change = { tool_calls: [call("write_score", { index: 2, score: [] })] };
+    expect(applyToolCalls(scored, change, saved, false, true, 1).changes.size).toBe(0);
+    const muted = applyToolCalls(scored, change, saved, false, true, 2);
+    expect(JSON.parse(muted.changes.get(scenePath(2)))).toEqual({ ...shot, score: [] });
+    const silent = applyToolCalls(html, { tool_calls: [call("write_scene", write)] }, files);
+    expect(projectScore(new Map([...files, ...silent.changes]), 4)).toEqual([]);
+  });
+  it("keeps scored SVG downloads pure and shortens the sound when retimed", () => {
+    const session = { kind: "svg", promptDuration: 2, autoSound: true };
+    const out = applyToolCalls(session, { tool_calls: [call("write_svg", { content: svg, score: [cue] }), call("set_duration", { duration: 1 })] }, new Map());
+    expect(out.changes.get("animation.svg")).toBe(svg);
+    expect(projectScore(out.changes, 1)).toMatchObject([{ duration: .75 }]);
+    expect(nextUsage({}, { autoSound: true, voicePending: true }, 2)).toMatchObject({ autoSound: true });
+    expect(nextUsage({}, { voicePending: true }, 2)).not.toHaveProperty("voicePending");
+  });
+  it("only uses an opted-in channel for speech and checks the actual media before accepting it", async () => {
+    const channel = { animationAudioVoice: "sample" }, scene = { duration: 2, narration: "Hello" };
+    const usage = { inputTokens: 12, outputTokens: 21, cachedInputTokens: 0 };
+    const model = vi.fn(async () => ({ usage, message: { audio: { data: "SUQz" } } }));
+    const inspect = vi.fn(async () => ({ type: "audio", contentType: "audio/mpeg", duration: 1 }));
+    await expect(nativeNarration({}, scene, model, 500, inspect)).rejects.toThrow();
+    expect(model).not.toHaveBeenCalled();
+    const clip = await nativeNarration(channel, scene, model, 500, inspect);
+    expect(clip.tokens).toEqual(usage);
+    expect(model).toHaveBeenCalledWith(channel, [expect.anything(), { role: "user", content: "Hello" }], null, 500, "sample");
+    expect(inspect).toHaveBeenCalledWith(Buffer.from("ID3"), "mp3");
+    inspect.mockResolvedValueOnce({ type: "audio", contentType: "audio/mpeg", duration: 3 });
+    await expect(nativeNarration(channel, scene, model, 500, inspect)).rejects.toThrow();
+    model.mockResolvedValueOnce({ usage, message: { content: "No audio" } });
+    await expect(nativeNarration(channel, scene, model, 500, inspect)).rejects.toThrow();
+  });
+});
 
 describe("animation files and approval", () => {
   it("requires script approval before granting scene writes", () => {
@@ -265,5 +333,35 @@ describe("animation provider streams", () => {
   it("does not treat EOF or a changed tool ID as a finished response", async () => {
     await expect(collectAnimationStream([first])).rejects.toThrow();
     await expect(collectAnimationStream([first, chunk({ tool_calls: [{ index: 0, id: "b" }] }, "tool_calls")])).rejects.toThrow();
+  });
+});
+
+it("validates path drawing, easing and the last staggered target against the scene duration", () => {
+  const html = '<svg viewBox="0 0 30 30"><path class="trace" d="M0 0L10 10"/><path class="trace" d="M0 0L20 20"/></svg>';
+  const trace = { target: ".trace", start: 0.25, duration: 1, ease: "linear", stagger: 0.75, from: { strokeDashoffset: 1 }, to: { strokeDashoffset: 0 } };
+  const validate = overrides => checkScene({ html, css: "", tracks: [{ ...trace, ...overrides }] }, 2);
+  expect(() => validate({})).not.toThrow();
+  for (const invalid of [{ stagger: 0.8 }, { stagger: -1 }, { stagger: Infinity }, { ease: "bounce" }, { to: { strokeDashoffset: "100%" } }]) {
+    expect(() => validate(invalid)).toThrow();
+  }
+});
+
+
+describe("animation workspace samples", () => {
+  it.each(ANIMATION_RATIOS)("keeps %s examples within the same format limits as generated artwork", ratio => {
+    const svg = animationStudy("svg", ratio, 8, true).preview.match(/<svg[\s\S]*?<\/svg>/)[0];
+    checkSvg(svg);
+    for (const subject of ["sound", "orbit"]) {
+      const palette = animationStyles.find(style => style.id === "ink");
+      const { scenes, sources } = animationStudy("html", ratio, 8, true, subject, palette);
+      expect(scenes).toHaveLength(3);
+      expect(scenes.at(-1).start + scenes.at(-1).duration).toBeCloseTo(8);
+      for (const scene of scenes) {
+        checkScene(scene, scene.duration);
+        expect(scene.html).toContain(palette.paper);
+        expect(scene.css).toContain(palette.ink);
+        expect(JSON.parse(sources[scenePath(scene.index)])).toEqual({ html: scene.html, css: scene.css, tracks: scene.tracks });
+      }
+    }
   });
 });

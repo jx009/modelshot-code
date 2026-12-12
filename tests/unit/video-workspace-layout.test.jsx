@@ -20,7 +20,7 @@ vi.mock("../../src/components/video/useStoryboardRun", () => ({ default: () => (
 vi.mock("../../src/components/video/MotionPreview", () => ({ default: () => <div aria-label="Motion preview" /> }));
 
 function Shell({ workspace = true }) {
-  return <WorkspaceHeaderProvider><header aria-label="Workspace toolbar"><WorkspaceHeaderSlot name="title" /><WorkspaceHeaderSlot name="actions" /></header>{workspace && <VideoWorkspace />}</WorkspaceHeaderProvider>;
+  return <WorkspaceHeaderProvider><header aria-label="Workspace toolbar"><WorkspaceHeaderSlot name="title" /><WorkspaceHeaderSlot name="actions" /></header>{workspace && <VideoWorkspace userId="user_1" documentId="project_1" initialMode={mocks.mode} zh={false} modes={[]} />}</WorkspaceHeaderProvider>;
 }
 
 beforeEach(() => {

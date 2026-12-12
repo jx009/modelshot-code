@@ -64,3 +64,48 @@ test("a thumbnail without GSAP stays paused at the requested scene", async ({ pa
   expect(await frame.evaluate(() => [window.mainTimeline.time(), window.mainTimeline.isActive()])).toEqual([2.5, false]);
   expect(failures).toEqual([]);
 });
+
+for (const backend of ["native", "gsap"]) {
+  test(`${backend}: staggered paths preserve transforms, crossfade and scrub backwards`, async ({ page }) => {
+    const engine = backend === "gsap" ? (await readFile("node_modules/gsap/dist/gsap.min.js", "utf8")).replace(/<\/script/gi, "<\\/script") : "";
+    const doc = sceneDocument([0, 2].map(start => ({
+      start, duration: 2, ready: true, transition: "fade", css: "",
+      html: '<svg viewBox="0 0 100 100"><path class="line" transform="translate(10 0)" d="M0 10H70"/><path class="line" d="M0 30H90"/></svg>',
+      tracks: [{ target: ".line", start: 0, duration: 1, stagger: 0.5, ease: "linear", from: { strokeDashoffset: 100 }, to: { strokeDashoffset: 0 } }],
+    })), 320, 180, 4);
+    // Inspect the synthetic fixture only. Exported artwork keeps its closed roots.
+    const { frame, seek, failures } = await openOffline(page, previewDocument("html", doc.replace("mode:'closed'", "mode:'open'"), false, engine, 4));
+    const sections = frame.locator("section");
+    await seek(0);
+    await expect(sections.first()).toHaveCSS("opacity", "1");
+    await seek(2.2);
+    await expect(sections.first()).toBeVisible();
+    await expect(sections.last()).toHaveCSS("opacity", "0.5");
+    await seek(2.5);
+    await expect(sections.first()).toBeHidden();
+    await seek(0.75);
+    const lines = sections.first().locator("path");
+    const offsets = await lines.evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).strokeDashoffset)));
+    expect(offsets[0]).toBeCloseTo(25, 1);
+    expect(offsets[1]).toBeCloseTo(75, 1);
+    await expect(lines.first()).toHaveCSS("transform", "matrix(1, 0, 0, 1, 10, 0)");
+    expect(failures).toEqual([]);
+  });
+}
+
+
+test("manual end-frame scrubbing does not signal natural completion", async ({ page }) => {
+  const { seek } = await openOffline(page, previewDocument("html", storyboard()));
+  await seek(0);
+  await page.evaluate(() => {
+    window.endReports = [];
+    window.addEventListener("message", ({ data }) => {
+      if (data?.source === "animation-preview" && data.type === "time" && data.time === 4) window.endReports.push(data.ended);
+    });
+  });
+  const reports = () => page.evaluate(() => window.endReports);
+  await seek(4);
+  await expect.poll(reports).toEqual([false]);
+  await page.locator("iframe").evaluate(node => node.contentWindow.postMessage({ type: "play", time: 3.8 }, "*"));
+  await expect.poll(reports).toEqual([false, true]);
+});

@@ -21,7 +21,7 @@ vi.mock("@/components/studio/AssetLibrary", () => ({ default: function Assets() 
 } }));
 vi.mock("../../src/components/discover/CommercePage", () => ({ default: () => <h1>电商内容</h1> }));
 vi.mock("@/components/studio/StudioPage", () => ({ default: () => <h1>画布内容</h1> }));
-vi.mock("@/components/video/VideoWorkspace", () => ({ default: () => <h1>视频内容</h1> }));
+vi.mock("@/components/video/VideoEntry", () => ({ default: () => <h1>视频内容</h1> }));
 vi.mock("next/navigation", () => ({ usePathname: () => {
   const pathname = useSyncExternalStore(subscribe, () => window.location.pathname);
   return mocks.pathname ?? pathname;
@@ -251,7 +251,7 @@ test("all primary modules switch locally and retained pages survive canvas and p
   expect(mocks.navigate).not.toHaveBeenCalled();
 });
 
-test.each([["/projects", "项目内容"], ["/assets", "素材内容"], ["/commerce?document=one", "电商内容"], ["/studio-v2?new=1", "画布内容"], ["/video?document=one", "视频内容"]])("direct entry %s renders the correct module", async (path, heading) => {
+test.each([["/projects", "项目内容"], ["/assets", "素材内容"], ["/commerce?document=one", "电商内容"], ["/studio-v2?new=1", "画布内容"], ["/video", "视频内容"], ["/video?mode=svg", "视频内容"], ["/video?document=one", "视频内容"]])("direct entry %s renders the correct module", async (path, heading) => {
   window.history.replaceState(null, "", `/zh${path}`);
   render(<Shell />);
   await screen.findByRole("heading", { name: heading });

@@ -26,8 +26,9 @@ import { ArrowUp, ArrowUpRight, ShoppingBag, ImagePlus, Image as ImageIcon, Pres
 import ModelPicker from "@/components/ui/ModelPicker";
 import ImageSizePicker from "@/components/ui/ImageSizePicker";
 import CreationLauncher from "./CreationLauncher";
-import VideoLauncher from "@/components/video/VideoLauncher";
-import { STORYBOARD_ENTRY_ENABLED } from "@/lib/creation/launcher-items";
+import AnimationLauncher from "@/components/video/AnimationLauncher";
+import { isAnimationMode, videoModes as availableVideoModes } from "@/lib/video/entry-modes";
+import { useVideoMode } from "@/components/video/VideoDrafts";
 import dynamic from "next/dynamic";
 import "./home-composer.css";
 import "./home.css";
@@ -38,6 +39,9 @@ import { HOME_SCENES, HOME_CHIPS } from "./home-scenes";
 import { useHeroPointer } from "./use-hero-pointer";
 import BrandLoader from "@/components/ui/BrandLoader";
 import CountPicker from "@/components/ui/CountPicker";
+const VideoLauncher = dynamic(() => import("@/components/video/VideoLauncher"), {
+  loading: () => <BrandLoader variant="panel" label="正在打开视频工具" />,
+});
 const CommerceLauncher = dynamic(() => import("./CommerceLauncher"));
 const InspirationGallery = dynamic(() => import("./InspirationGallery"), {
   loading: () => <section id="inspiration" className="cr-inspiration ig-section" aria-hidden="true"><BrandLoader variant="panel" label="正在加载灵感作品" /></section>,
@@ -68,7 +72,8 @@ export default function DiscoverHome() {
   const { status, data: session } = useSession(), uploadInput = useRef(null);
   const guestPrompt = useContext(HomeGuestPromptContext);
   const [mode, setMode] = useState("chat"), [prompt, setPrompt] = useState(() => session?.user?.id ? guestPrompt?.text || "" : "");
-  const [creationTypeState, setCreationType] = useState("image"), [videoModeState, setVideoMode] = useState("video");
+  const [creationTypeState, setCreationType] = useState("image");
+  const { mode: preferredMode, setMode: selectVideoMode } = useVideoMode() || {};
   const [creationDrafts, setCreationDrafts] = useState({});
   const { items: uploads, start: startUploads, dismiss: dismissUpload } = useUploadFeedback(session?.user?.id || status);
   const composer = useRef(null);
@@ -82,13 +87,12 @@ export default function DiscoverHome() {
   const [creationCaps, setCreationCaps] = useState(null);
   const [models, setModels] = useState([]), [provider, setProvider] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const launcherVisibility = creationCaps?.launcherVisibility;
-  // “视频”标签合并了单镜头（video）与分镜成片（motion），任一可见即显示。
-  const kindVisible = kind => kind === "video" ? launcherVisibility?.video !== false || launcherVisibility?.motion !== false : launcherVisibility?.[kind] !== false;
+  const videoModes = availableVideoModes(status === "unauthenticated" ? { animation: true } : creationCaps);
+  const kindVisible = kind => kind === "video" ? !creationCaps || videoModes.length > 0 : launcherVisibility?.[kind] !== false;
   const creationType = !kindVisible(creationTypeState)
     ? HOME_KINDS.map(([kind]) => kind).find(kindVisible) || "image"
     : creationTypeState;
-  const videoModes = ["video", ...(STORYBOARD_ENTRY_ENABLED ? ["motion"] : [])].filter(mode => launcherVisibility?.[mode] !== false && (!creationCaps || creationCaps[mode]));
-  const videoMode = videoModes.includes(videoModeState) ? videoModeState : videoModes[0] || "video";
+  const videoMode = videoModes.includes(preferredMode) ? preferredMode : videoModes[0];
   useEffect(() => {
     if (!session?.user?.id || !visible) return;
     let active = true;
@@ -224,6 +228,7 @@ export default function DiscoverHome() {
     composer.current?.querySelector("textarea.lh-prompt")?.focus();
   };
   const openScene = scene => {
+    if (scene.kind === "video") { router.push("/video"); return; }
     if (scene.kind === "image") { chooseKind("image"); applyIdea(scene.prompt); return; }
     chooseKind(scene.kind);
   };
@@ -238,19 +243,17 @@ export default function DiscoverHome() {
         <span>{zh ? "让想象，" : "Imagine it."}</span>
         <em>{zh ? "成为作品" : "See it made."}</em>
       </h1>
-      <p className="lh-subtitle">{zh ? "写下一句话，或丢进一张图。剩下的交给 AI。" : "Write a sentence, or drop in an image. The rest is up to AI."}</p>
+      <p className="lh-subtitle">{activeKind === "video" ? (zh ? "写下你的创意，选择一种方式让画面动起来。" : "Describe your idea and choose how to bring it to life.") : zh ? "写下一句话，或丢进一张图。剩下的交给 AI。" : "Write a sentence, or drop in an image. The rest is up to AI."}</p>
       <div ref={composer} className="cr-home-composer lh-composer" data-kind={activeKind}>
         <div className="lh-kinds" role="tablist" aria-label={zh ? "创作类型" : "Creation type"}>{kinds.map(([kind, Icon, cn, en]) => {
-          const available = kind === "image" || kind === "commerce" || (kind === "video" ? Boolean(creationCaps?.video || creationCaps?.motion || creationCaps?.animation) : Boolean(creationCaps?.[kind]));
+          const available = kind === "image" || kind === "commerce" || (kind === "video" ? videoModes.length > 0 : Boolean(creationCaps?.[kind]));
           return <button key={kind} role="tab" type="button" aria-selected={activeKind === kind} disabled={busy || !available} title={!available ? (zh ? "创作服务尚未就绪" : "Creation service is not ready") : undefined} onClick={() => chooseKind(kind)}><Icon size={15} />{zh ? cn : en}</button>;
         })}</div>
         <div className="cr-composer-surface lh-surface">
           {commerceOpened && <div hidden={!commerce}><CommerceLauncher initialDescription={prompt} /></div>}
-          {!commerce && creationType === "video" && !videoModes.length && creationCaps?.animation && <div className="grid grid-cols-2 gap-3 p-4">
-            <Link className="rounded-xl border border-divider p-4 text-sm text-primary-text hover:border-primary" href="/animation?kind=svg">{zh ? "SVG 动画" : "SVG animation"}</Link>
-            <Link className="rounded-xl border border-divider p-4 text-sm text-primary-text hover:border-primary" href="/animation?kind=html">{zh ? "HTML 视频" : "HTML video"}</Link>
-          </div>}
-          {!commerce && creationType === "video" && (videoModes.length > 0 || !creationCaps?.animation) && <VideoLauncher key={`${session?.user?.id}:${videoMode}`} mode={videoMode} modes={videoModes} onMode={setVideoMode} userId={session?.user?.id} zh={zh} visible={visible} initialDraft={creationDrafts[videoMode]} onDraft={draft => setCreationDrafts(current => ({ ...current, [videoMode]: draft }))} />}
+          {!commerce && creationType === "video" && videoMode && (isAnimationMode(videoMode)
+            ? <AnimationLauncher mode={videoMode} modes={videoModes} onMode={selectVideoMode} zh={zh} />
+            : <VideoLauncher key={`${session?.user?.id}:${videoMode}`} mode={videoMode} modes={videoModes} onMode={selectVideoMode} userId={session?.user?.id} zh={zh} visible={visible} initialDraft={creationDrafts[videoMode]} onDraft={draft => setCreationDrafts(current => ({ ...current, [videoMode]: draft }))} />)}
           {!commerce && creationType === "slides" && <CreationLauncher key={`${session?.user?.id}:slides`} userId={session?.user?.id} kind="slides" zh={zh} visible={visible} initialDraft={creationDrafts.slides} initialCaps={creationCaps} onDraft={draft => setCreationDrafts(current => ({ ...current, slides: draft }))} attachmentIds={attachments.map(item => item.assetId)} />}
           {!commerce && creationType === "image" && <>
             <UploadFeedback items={uploads} onDismiss={dismissUpload} zh={zh} />

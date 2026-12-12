@@ -10,6 +10,7 @@ import { readCachedInspiration } from "@/lib/inspiration/client-cache";
 import { LOCAL_NAVIGATION_EVENT, LocalNavigationContext, PageVisibilityContext, useLocalNavigation } from "@/components/ui/LocalNavigation";
 import NavigationContent from "@/components/ui/NavigationContent";
 import CreativeShell from "./CreativeShell";
+import { VideoDraftProvider } from "@/components/video/VideoDrafts";
 import DiscoverHome from "./DiscoverHome";
 import InspirationDetailImage from "./InspirationDetailImage";
 import { HomeGuestPromptContext } from "./home-guest-prompt";
@@ -28,7 +29,7 @@ const loaders = {
   "/commerce": () => import("./CommercePage"),
   "/studio-v2": () => import("@/components/studio/StudioPage"),
   "/creation": () => import("@/components/creation/CreationPage"),
-  "/video": () => import("@/components/video/VideoWorkspace"),
+  "/video": () => import("@/components/video/VideoEntry"),
 };
 const pages = { "/": DiscoverHome, ...Object.fromEntries(Object.entries(loaders).map(([path, load]) => [path, lazy(load)])) };
 const retained = new Set(["/", "/projects", "/assets"]);
@@ -147,5 +148,11 @@ export function CreativePageContent({ children }) {
   if (draft.userId !== userId) setDraft({ userId, guestPrompt: "", loginPrompt: !draft.userId && userId ? draft.guestPrompt : "" });
   const remember = useCallback(text => setDraft(current => current.userId ? current : { ...current, guestPrompt: text }), []);
   const handoff = useMemo(() => ({ text: draft.loginPrompt, remember }), [draft.loginPrompt, remember]);
-  return <HomeGuestPromptContext.Provider value={handoff}><NavigationContent section="creative"><RetainedPages key={`${locale}:${userId || "guest"}`}>{children}</RetainedPages></NavigationContent></HomeGuestPromptContext.Provider>;
+  return <HomeGuestPromptContext.Provider value={handoff}>
+    <VideoDraftProvider userId={userId}>
+      <NavigationContent section="creative">
+        <RetainedPages key={`${locale}:${userId || "guest"}`}>{children}</RetainedPages>
+      </NavigationContent>
+    </VideoDraftProvider>
+  </HomeGuestPromptContext.Provider>;
 }

@@ -1,7 +1,9 @@
+import { cleanScore } from "../../video/animation-score.js";
 import { checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
 
+const SVG_SCORE = "score.json";
 export const MANIFEST = "timeline.json";
 export const scenePath = index => `scenes/${index}.json`;
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
@@ -20,6 +22,15 @@ export function timeline(files) {
     const item = { ...scene, index: i + 1, start, ready: Boolean(files.get(scenePath(i + 1))) };
     start += scene.duration;
     return item;
+  });
+}
+// Only validated, locally authored cues enter the mix; raw SVG stays portable.
+export function projectScore(files, duration) {
+  if (files.has(SVG_SCORE)) return JSON.parse(files.get(SVG_SCORE));
+  return timeline(files).flatMap(scene => {
+    if (!scene.ready || scene.start >= duration) return [];
+    const cues = JSON.parse(files.get(scenePath(scene.index))).score || [];
+    return cues.map(cue => ({ ...cue, start: scene.start + cue.start, gain: cue.gain * (scene.voiceId ? .38 : 1) }));
   });
 }
 // References are one-based scene positions within the same saved version.
@@ -64,7 +75,7 @@ export function parseArgs(raw) {
 export function applyToolCalls(session, message, files, truncated, alreadyWritten = false, onlyScene = null, photos = null) {
   const calls = message.tool_calls || [];
   const mode = projectMode(session, files), path = ANIMATION_MAIN_FILE[session.kind];
-  const allowed = new Set(animationTools(session.kind, mode).map(tool => tool.function.name));
+  const allowed = new Set(animationTools(session.kind, mode, session.autoSound).map(tool => tool.function.name));
   const out = { changes: new Map(), status: calls.length ? "running" : "waiting_input", errorCode: null, note: "", results: [], names: [] };
   // Never apply partial provider output, even when the first call was valid JSON.
   if (truncated) {
@@ -90,18 +101,26 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       if (name === "search_icon") {
         reply({ ok: true, items: searchIcons(args.query) }); continue;
       }
-      if (name === "write_scene" || name === "read_scene") {
+      if (name === "write_score" && mode === "svg") {
+        requireValue(args.index === 1 && current.has(SVG_SCORE), "Write the SVG with its initial score first");
+        write(SVG_SCORE, JSON.stringify(cleanScore(args.score, out.duration || session.promptDuration)));
+      } else if (["write_score", "write_scene", "read_scene"].includes(name)) {
         const scene = timeline(current).find(s => s.index === args.index);
         requireValue(scene, "Use a 1-based index in the approved script");
         const key = scenePath(scene.index);
         if (name === "read_scene") { reply({ ok: true, content: current.get(key) || "" }); continue; }
         requireValue(!onlyScene || args.index === onlyScene, `Only scene ${onlyScene} can be changed`);
-        const value = { html: args.html, css: args.css, tracks: args.tracks };
+        const existing = current.get(key) && JSON.parse(current.get(key));
+        if (name === "write_score") requireValue(existing, "Write the scene first");
+        const value = name === "write_score" ? existing : { html: args.html, css: args.css, tracks: args.tracks };
         checkScene(value, scene.duration);
+        if (session.autoSound) {
+          value.score = cleanScore(args.score === undefined ? existing?.score : args.score, scene.duration);
+        }
         requireValue(JSON.stringify(value).length <= 64000, "Keep the scene below 64000 characters");
         write(key, JSON.stringify(value));
       } else if (name === "read_file" || name === "read_svg") {
-        reply({ ok: true, content: current.get(path) || "" }); continue;
+        reply({ ok: true, content: current.get(path) || "", ...(current.has(SVG_SCORE) ? { score: JSON.parse(current.get(SVG_SCORE)) } : {}) }); continue;
       } else if (["write_svg", "write_file", "edit_file"].includes(name)) {
         let content = args.content;
         if (name === "write_file") requireValue(args.path === path, "Write index.html only");
@@ -112,15 +131,26 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         }
         requireValue(typeof content === "string" && content.trim() && content.length <= 300000, "Expected 1–300000 characters");
         if (mode === "svg") checkSvg(content); else checkLegacyHtml(content);
+        if (mode === "svg" && session.autoSound && name === "edit_file") requireValue(current.has(SVG_SCORE), "Use write_svg with the initial score first");
+        if (mode === "svg" && session.autoSound && name === "write_svg") {
+          const cues = args.score === undefined && current.has(SVG_SCORE) ? JSON.parse(current.get(SVG_SCORE)) : args.score;
+          write(SVG_SCORE, JSON.stringify(cleanScore(cues, out.duration || session.promptDuration)));
+        }
         write(path, content);
       } else if (name === "set_duration") {
         requireValue(Number.isInteger(args.duration) && args.duration >= 1 && args.duration <= (mode === "svg" ? 60 : 120), "Invalid duration");
+        if (mode === "svg" && current.has(SVG_SCORE)) {
+          const cues = JSON.parse(current.get(SVG_SCORE)).filter(cue => cue.start < args.duration);
+          write(SVG_SCORE, JSON.stringify(cues.map(cue => ({ ...cue, duration: Math.min(cue.duration, args.duration - cue.start) }))));
+        }
         out.duration = args.duration;
       } else if (name === "confirm_script" || name === "ask_user_question") {
         if (name === "confirm_script") {
           requireValue(!onlyScene, `This revision is limited to scene ${onlyScene}`);
           const plan = validatedPlan(args, session.promptDuration);
-          out.question = { kind: "script", plan, text: plan.style, options: [] };
+          const voiceSteps = session.nativeVoice ? plan.scenes.filter(scene => scene.narration).length : 0;
+          if (voiceSteps) plan.captions = "outline";
+          out.question = { kind: "script", plan, text: plan.style, options: [], ...(voiceSteps ? { voiceSteps } : {}) };
         } else {
           const text = line(args.question, 500);
           requireValue(text, "A question is required");
@@ -165,14 +195,14 @@ export function settledAnimationStep(receipt, latestStatus) {
 // This is a public projection, not a copy of the internal run metadata.
 export function publicUsage(usage = {}) {
   const { inputTokens = 0, cachedInputTokens = 0, outputTokens = 0, credits = 0, pauseAt = 0,
-    favorite = false, rating, background = false, stockEnabled = false, photos = [], reviewPending = false, sources = [], researchPending = false } = usage || {};
-  return { inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, favorite, rating, background, stockEnabled, photos, reviewPending, sources, researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
+    voicePending = false, favorite = false, rating, background = false, stockEnabled = false, photos = [], reviewPending = false, sources = [], researchPending = false } = usage || {};
+  return { inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources, researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
 }
 
 export function nextUsage(current, source, duration) {
   const { favorite = false, pauseAt = 0, channel = null, terms = null, stockEnabled = false } = current || {};
   return { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, credits: 0, duration, written: false,
-    favorite, pauseAt, channel, terms, stockEnabled, photos: source?.photos || [], sources: source?.sources || [], background: false };
+    favorite, pauseAt, channel, terms, stockEnabled, autoSound: Boolean(source?.autoSound), photos: source?.photos || [], sources: source?.sources || [], background: false };
 }
 
 export function reviewSamples(session, files, limit, onlyScene) {

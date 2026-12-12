@@ -47,7 +47,16 @@ export function starterFile(kind, ratio, duration) {
 
 // HTML 视频运行时：约定作品把 GSAP 主时间轴挂在 window.mainTimeline 上。
 const HTML_RUNTIME = `(function () {
-  var timeline = null;
+  var timeline = null, running = false, lastTime = -1, lastPlaying = false;
+  function report() {
+    if (!timeline) return;
+    const time = timeline.time(), playing = timeline.isActive();
+    const ended = running && !playing && time >= timeline.duration();
+    if (ended) running = false;
+    if (time === lastTime && playing === lastPlaying && !ended) return;
+    lastTime = time; lastPlaying = playing;
+    post({ type: "time", time, playing, ended });
+  }
   function post(message) { message.source = "animation-preview"; parent.postMessage(message, "*"); }
   function ready() {
     var candidate = window.mainTimeline;
@@ -61,12 +70,14 @@ const HTML_RUNTIME = `(function () {
     if (event.source !== parent) return;
     if (data.type === "probe" && document.readyState === "complete") { ready(); return; }
     if (!timeline) return;
-    if (data.type === "play") { if (typeof data.time === "number") timeline.play(data.time); else timeline.play(); }
+    if (data.type === "pause" || data.type === "seek") running = false;
+    if (data.type === "play") { running = true; if (typeof data.time === "number") timeline.play(data.time); else timeline.play(); }
     else if (data.type === "speed" && [0.5,1,1.5,2].includes(data.value) && timeline.timeScale) timeline.timeScale(data.value);
     else if (data.type === "pause") timeline.pause();
     else if (data.type === "seek" && typeof data.time === "number") timeline.pause(data.time);
+    report();
   });
-  setInterval(function () { if (timeline) post({ type: "time", time: timeline.time(), playing: timeline.isActive() }); }, 100);
+  setInterval(report, 100);
   if (document.readyState === "complete") ready(); else window.addEventListener("load", ready);
 })();`;
 
@@ -119,15 +130,31 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,narration,transi
       (captions==='top'?'top:6%':'bottom:6%') + (captions==='panel'?';background:#000a;border-radius:12px':'');
     root.append(caption);
   }
-  function frame({x=0,y=0,scale=1,rotate=0,opacity=1}) {
-    return {transform:'translate('+x+'px,'+y+'px) rotate('+rotate+'deg) scale('+scale+')',opacity};
-  }
-  const animations = tracks.flatMap(track => Array.from(stage.querySelectorAll(track.target), node => {
-    if (window.gsap) {
-      const tween = window.gsap.fromTo(node, frame(track.from), {...frame(track.to),paused:true,duration:track.duration,ease:'power2.out',immediateRender:true});
-      return {set currentTime(ms){tween.time(Math.max(0,ms/1000-track.start),true)}};
+  // Only animate the requested channels. An opacity or stroke track must not
+  // reset an SVG element's existing translation, rotation or fill opacity.
+  function frame(track, {x=0,y=0,scale=1,rotate=0,opacity=1,strokeDashoffset=0}) {
+    const uses = key => key in track.from || key in track.to;
+    const values = {};
+    if (uses('strokeDashoffset')) values.strokeDashoffset = String(strokeDashoffset);
+    if (uses('opacity')) values.opacity = opacity;
+    if (['x','y','scale','rotate'].some(uses)) {
+      values.transform = 'translate('+x+'px,'+y+'px) rotate('+rotate+'deg) scale('+scale+')';
     }
-    const a = node.animate([frame(track.from),frame(track.to)], {duration:track.duration*1000,delay:track.start*1000,fill:'both',easing:'cubic-bezier(.22,.68,.3,1)'});
+    return values;
+  }
+  const curves = {
+    linear:['none','linear'], in:['power2.in','cubic-bezier(.32,0,.67,0)'],
+    inOut:['power2.inOut','cubic-bezier(.65,0,.35,1)'], out:['power2.out','cubic-bezier(.22,.68,.3,1)']
+  };
+  const animations = tracks.flatMap(track => Array.from(stage.querySelectorAll(track.target), (node,index) => {
+    const offset = track.start + index * (track.stagger || 0);
+    const [ease,easing] = curves[track.ease] || curves.out;
+    const from = frame(track,track.from), to = frame(track,track.to);
+    if (window.gsap) {
+      const tween = window.gsap.fromTo(node, from, {...to,paused:true,duration:track.duration,ease,immediateRender:true});
+      return {set currentTime(ms){tween.time(Math.max(0,ms/1000-offset),true)}};
+    }
+    const a = node.animate([from,to], {duration:track.duration*1000,delay:offset*1000,fill:'both',easing});
     a.pause(); return a;
   }));
   return {host,stage,animations,start,duration,caption,chunks,transition};
@@ -137,9 +164,11 @@ function draw(t) {
   time = Math.max(0, Math.min(total,t));
   shots.forEach(({host,animations,start,duration,caption,chunks,transition}, i) => {
     const active = time >= start && (time < start+duration || i === shots.length-1);
-    host.style.display = active ? 'block' : 'none';
-    if (!active) return;
-    const elapsed = time-start, progress = Math.min(1,elapsed/Math.min(.4,duration/3));
+    const next = shots[i+1];
+    const blend = next && (next.transition === 'fade' || next.transition === 'slide') && time >= next.start && time < next.start+Math.min(.4,next.duration/3);
+    host.style.display = active || blend ? 'block' : 'none';
+    if (!active && !blend) return;
+    const elapsed = Math.min(duration,time-start), progress = i === 0 ? 1 : Math.min(1,elapsed/Math.min(.4,duration/3));
     if (transition==='fade') host.style.opacity = progress;
     if (transition==='slide') host.style.transform = 'translateX('+((1-progress)*100)+'%)';
     if (chunks.length) caption.textContent = chunks[Math.min(chunks.length-1,Math.floor(elapsed/duration*chunks.length))];
@@ -225,7 +254,15 @@ function sync(t,playing){for(const {a,start,duration,volume,loop} of tracks){
   if(a.paused||Math.abs(a.currentTime-local)>.18)a.currentTime=local;
   if(a.paused&&!a.ended)a.play().catch(()=>{});
 }}
-fit();addEventListener('resize',fit);const play=()=>{for(const {a} of tracks){a.currentTime=0;a.muted=true;a.play().then(()=>a.pause()).catch(()=>{}).finally(()=>{a.muted=false})}f.contentWindow.postMessage({type:'play',time:0},'*')};document.querySelector('button').onclick=play;
+fit();addEventListener('resize',fit);
+const play=()=>{
+  for(const {a,start,volume,loop} of tracks){
+    a.pause();a.currentTime=0;a.volume=volume;a.loop=loop;
+    if(start===0)a.play().catch(()=>{});
+    else {a.muted=true;a.play().then(()=>a.pause()).catch(()=>{}).finally(()=>{a.muted=false})}
+  }
+  f.contentWindow.postMessage({type:'play',time:0},'*');
+};document.querySelector('button').onclick=play;
 addEventListener('message',e=>{if(e.source===f.contentWindow&&e.data?.source==='animation-preview'&&e.data.type==='time')sync(e.data.time,e.data.playing)});
 addEventListener('message',e=>{if(e.source===f.contentWindow&&e.data?.source==='animation-preview'&&e.data.type==='ready'&&!tracks.length)play()});f.srcdoc=${source};</script>`;
 }

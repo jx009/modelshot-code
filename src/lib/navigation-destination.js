@@ -1,4 +1,4 @@
-const CREATIVE_ROUTES = ["/explore", "/commerce", "/projects", "/assets", "/studio-v2", "/creation", "/video"];
+const CREATIVE_ROUTES = ["/explore", "/commerce", "/projects", "/assets", "/studio-v2", "/creation", "/video", "/animation"];
 
 export function destinationPath(href) {
   const pathname = new URL(href, "https://navigation.local").pathname;

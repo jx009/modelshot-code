@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
-import { ArrowUp, Download, LoaderCircle } from "lucide-react";
+import { ArrowUp, Download, LoaderCircle, Ellipsis, CodeXml, Layers, X, Clapperboard } from "lucide-react";
 import Link from "@/components/ui/NavigationLink";
+import AnimationWorkspace, { Flyout } from "./AnimationWorkspace";
 import { downloadBlob } from "@/lib/video/export";
+import { registerNavigationGuard } from "@/lib/navigation-guard";
 import { api } from "@/lib/client-api";
 import { standaloneDocument } from "@/lib/domain/studio/animation-templates";
 import { prepareAnimation, sceneRequest } from "@/lib/video/animation-media";
@@ -14,6 +16,8 @@ import AnimationStyles from "./AnimationStyles";
 import { animationMessage } from "./messages";
 
 const TOOL_LABELS = {
+  write_score: ["编排声音", "Score"],
+  native_voice: ["原生旁白", "Native voiceover"],
   web_research: ["联网调研", "Web research"],
   search_icon: ["查找图标", "Find icons"],
   search_photos: ["搜索图片", "Search photos"],
@@ -98,7 +102,11 @@ export default function AnimationStudio({ sessionId }) {
   // hold 非空时暂停自动推进：wait 为 true 表示正在等服务端把上一步做完，否则是需要用户处理的错误。
   const [hold, setHold] = useState(null);
   const [retries, setRetries] = useState(0);
-  const end = useRef(null);
+  const messages = useRef(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [mixIndex, setMixIndex] = useState(0);
+  const [mixTarget, setMixTarget] = useState(null);
   const session = snapshot?.session, run = snapshot?.run, fileId = snapshot?.fileId;
   const runId = run?.id, paused = run?.status === "paused", completed = run?.status === "completed";
   const pendingCost = run?.usage?.pendingCost || 0;
@@ -106,11 +114,18 @@ export default function AnimationStudio({ sessionId }) {
   const dirty = mixState?.id === fileId && mixState?.dirty;
   const mediaBusy = mixState?.id === fileId && mixState?.busy;
   useEffect(() => {
-    if (!dirty && !mediaBusy) return;
+    if (!dirty && !mediaBusy && !recording) return;
     const warn = event => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, mediaBusy]);
+    const unregister = registerNavigationGuard({
+      prepare() {
+        const prompt = recording ? (zh ? "离开将中止录制，确定离开？" : "Stop recording and leave?")
+          : (zh ? "素材尚未保存，确定离开？" : "Discard unsaved media edits and leave?");
+        if (mediaBusy || !window.confirm(prompt)) throw new Error("NAVIGATION_CANCELLED");
+      },
+    });
+    return () => { unregister(); window.removeEventListener("beforeunload", warn); };
+  }, [dirty, mediaBusy, recording, zh]);
   const running = run?.status === "running", steps = run?.steps, messageCount = session?.messages.length;
 
   useEffect(() => {
@@ -162,7 +177,7 @@ export default function AnimationStudio({ sessionId }) {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [hold, sessionId, paused, run?.busy, sending, steps]);
 
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messageCount]);
+  useEffect(() => { const node = messages.current; if (node) node.scrollTop = node.scrollHeight; }, [messageCount, mobilePreview]);
 
   async function command(action, args = {}) {
     if (sending || !run) return;
@@ -170,7 +185,7 @@ export default function AnimationStudio({ sessionId }) {
     setSending(true);
     try {
       if (["resume", "cancel", "settle"].includes(action)) args = { ...args, revision: run.revision };
-      if (action === "resume" && run.errorCode === "ANIMATION_TERMS_CHANGED") {
+      if (action === "resume" && !args.skipVoice && run.errorCode === "ANIMATION_TERMS_CHANGED") {
         const { models } = await api("/api/animation/agent?catalog=1");
         const model = run.channel ? models.find(item => item.id === run.channel) : models[0];
         if (!model) throw Object.assign(new Error(), { status: 503, code: "ANIMATION_NOT_CONFIGURED" });
@@ -198,7 +213,7 @@ export default function AnimationStudio({ sessionId }) {
     } finally { setSending(false); }
   }
   function send(text, args) {
-    if (!text.trim() || running || paused) return;
+    if (recording || !text.trim() || running || paused) return;
     // A missing preview must not turn a scoped instruction into a project-wide edit.
     const request = !args && run?.status !== "waiting_input"
       ? sceneRequest(text, completed && file?.mode === "scenes" ? file.scenes : null, editIndex)
@@ -208,9 +223,9 @@ export default function AnimationStudio({ sessionId }) {
   }
 
   function editScene(index, repair = false) {
-    setMobilePreview(false); setEditIndex(index);
+    setCollapsed(false); setMobilePreview(false); setEditIndex(index);
     if (repair) setInput(t("调整字号、换行和留白，确保画面内文字完整可见。", "Fix type size, wrapping and margins to keep all text inside the frame."));
-    editor.current?.focus();
+    requestAnimationFrame(() => editor.current?.focus());
   }
 
   async function renderVideo() {
@@ -237,45 +252,53 @@ export default function AnimationStudio({ sessionId }) {
     downloadBlob(new Blob([file.content], { type: `${file.mimeType};charset=utf-8` }), `${session.name || "animation"}.${session.kind}`);
   }
 
-  if (loadError) return <main className="mx-auto max-w-prose px-4 py-10 space-y-3" role="alert"><p className="text-sm text-primary-text">{animationMessage(loadError, zh)}</p><Link href="/animation" className="text-sm text-primary">{t("返回动画首页", "Back to animations")}</Link></main>;
+  if (loadError) return <main className="mx-auto max-w-prose px-4 py-10 space-y-3" role="alert"><p className="text-sm text-primary-text">{animationMessage(loadError, zh)}</p><Link href="/video" className="text-sm text-primary">{t("返回视频工作台", "Back to video workspace")}</Link></main>;
   if (!session) return <main className="mx-auto max-w-prose px-4 py-10"><p role="status" className="flex items-center gap-2 text-sm text-secondary-text"><LoaderCircle size={14} className="animate-spin" />{t("加载中…", "Loading…")}</p></main>;
 
   const last = session.messages.at(-1);
   const options = run?.status === "waiting_input" && last?.kind === "question" ? last.options || [] : [];
-  const status = !run ? "" : running ? (hold?.wait ? t("等待上一步完成…", "Waiting for the previous step…") : t(`正在生成 · 第 ${run.steps + 1} 步`, `Working · step ${run.steps + 1}`))
+  const status = !run ? "" : running ? (hold?.wait ? t("等待上一步完成…", "Waiting for the previous step…") : run.usage.voicePending ? t("正在生成原生旁白…", "Generating voiceover…") : t(`正在生成 · 第 ${run.steps + 1} 步`, `Working · step ${run.steps + 1}`))
     : paused ? (run.errorCode ? animationMessage(run.errorCode, zh) : run.busy ? t("当前步骤结束后暂停", "Pausing after this step") : t("已暂停", "Paused"))
     : run.status === "waiting_input" ? t("等待你的回复", "Waiting for your reply")
     : run.status === "completed" ? t("已完成", "Completed") : animationMessage(run.errorCode, zh);
 
-  return <main className="flex flex-col gap-4 p-4 lg:h-[calc(100dvh-5rem)] lg:flex-row">
-    <nav className="flex gap-2 rounded-xl bg-bg-card p-1 text-sm lg:hidden">{[false, true].map(preview => <button type="button" key={String(preview)} className="flex-1 rounded-lg p-2 aria-pressed:bg-primary-muted aria-pressed:text-primary" aria-pressed={mobilePreview === preview} onClick={() => setMobilePreview(preview)}>{preview ? t("预览", "Preview") : t("对话", "Chat")}</button>)}</nav>
-    <section className={`${mobilePreview ? "hidden" : "flex"} min-h-[360px] flex-col rounded-[16px] border border-divider bg-bg-card lg:flex lg:w-[400px] lg:shrink-0`}>
-      <header className="flex items-center justify-between gap-3 border-b border-divider px-4 py-3">
-        <div className="min-w-0"><h1 className="truncate text-sm font-medium text-primary-text">{session.name}</h1><p className="text-xs text-secondary-text">{session.kind === "html" ? t("HTML 视频", "HTML video") : t("SVG 动画", "SVG animation")} · {session.ratio} · {session.duration}s{run ? ` · ${t(`第 ${run.version} 版`, `v${run.version}`)}` : ""}</p></div>
-        <Link href="/animation/sessions" onClick={event => { if (mediaBusy || dirty && !window.confirm(t("素材尚未保存，确定离开？", "Discard unsaved media edits and leave?"))) event.preventDefault(); }} className="shrink-0 text-xs text-primary">{t("我的动画", "My animations")}</Link>
-      </header>
-
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
-        {session.messages.map(message => <article key={message.id} className={`rounded-[12px] px-3 py-2 text-sm ${message.role === "user" ? "ml-8 bg-primary-muted text-primary-text" : "mr-8 border border-divider text-primary-text"}`}>
+  const plan = session.messages.findLast(message => message.plan?.scenes)?.plan.scenes;
+  const canMix = completed && file?.mode === "scenes";
+  const openMixer = (index, lane) => {
+    if (!canMix || recording) return;
+    if (index && !mediaBusy) setMixIndex(index - 1);
+    setMixTarget(lane ? { lane } : null);
+    setMixOpen(file.id); setTab("mix");
+  };
+  return <AnimationWorkspace {...{ zh, mobilePreview, setMobilePreview }} kind={session.kind} title={session.name} version={run?.version} collapsed={collapsed} setCollapsed={setCollapsed} locked={recording}>
+    <section className="an-chat">
+      <h1 className="an-heading">{t("创作对话", "Creative chat")}<small>{session.kind.toUpperCase()} · {session.ratio} · {duration}s</small></h1>
+      <div className="an-messages" ref={messages} aria-live="polite">
+        {session.messages.map(message => <article key={message.id} data-user={message.role === "user"}>
           {message.scene && <p className="mb-1 text-xs text-secondary-text">{t(`第 ${message.scene} 镜`, `Scene ${message.scene}`)}{message.imageFrom && t(` · 使用第 ${message.imageFrom} 镜配图`, ` · Image from scene ${message.imageFrom}`)}</p>}
           {message.text && <p className="whitespace-pre-wrap break-words">{message.text}</p>}
           {message.sources && (message.sources.length ? <ul className="mt-2 text-xs text-primary">{message.sources.map(source => <li key={source.url}><a target="_blank" rel="noopener noreferrer" className="break-words underline" href={source.url}>{source.title}</a></li>)}</ul> : <p className="text-xs text-secondary-text">{t("没有可核对的来源，未采用本次调研内容。", "Research discarded: no verifiable sources returned.")}</p>)}
           {message.plan?.scenes && <ol className="mt-3 space-y-2">{message.plan.scenes.map((scene, i) => <li key={i} className="border-l-2 border-primary/40 pl-2"><strong className="text-xs">{i + 1}. {scene.title} · {scene.duration}s</strong><p className="text-xs text-secondary-text">{scene.description}</p>{scene.narration && <p className="mt-1 text-xs">“{scene.narration}”</p>}</li>)}</ol>}
-          {message.estimate && <p className="mt-2 text-xs text-secondary-text">{t(`预计制作消耗 ${message.estimate.join("–")} 积分，仅供参考，不含配图和配音。`, `Estimated production: ${message.estimate.join("–")} credits, excluding images and audio.`)} {message.autoApproved && t("已自动确认", "Auto-approved")}</p>}
+          {message.estimate && <p className="mt-2 text-xs text-secondary-text">{t(`预计制作消耗 ${[...new Set(message.estimate)].join("–")} 积分，仅供参考，不含额外配图和人声配音。`, `Estimated production: ${[...new Set(message.estimate)].join("–")} credits, excluding extra images and voiceover.`)} {message.autoApproved && t("已自动确认", "Auto-approved")}</p>}
+          {message.voiceSteps > 0 && <p className="mt-1 text-xs text-secondary-text">{t(`已选自动旁白与字幕。另有 ${message.voiceSteps} 段旁白，由当前模型按 token 计费。`, `Auto voiceover and captions: ${message.voiceSteps} additional token-billed calls on this model.`)}</p>}
           {message.threshold && <p className="mt-2 text-xs text-secondary-text">{t(`本版已达到 ${message.threshold} 积分暂停线，继续后不再自动暂停。`, `Reached ${message.threshold} credits. Resuming clears the threshold.`)}</p>}
           {message.problem && <p className="mt-2 break-words text-xs text-secondary-text">{t("检查未通过", "Check failed")} · {message.problem}</p>}
-          {message.tools?.length > 0 && <p className="mt-1 flex flex-wrap gap-1">{message.tools.map((name, index) => <span key={`${name}-${index}`} className="rounded border border-divider px-1.5 py-0.5 text-xs text-secondary-text">{TOOL_LABELS[name] ? t(...TOOL_LABELS[name]) : name}</span>)}</p>}
+          {message.tools?.length > 0 && <p className="an-tools">{[...new Set(message.tools)].map(name => {
+            const count = message.tools.filter(item => item === name).length;
+            const historical = name === "confirm_script" && (message !== last || run?.status !== "waiting_input");
+            return <span key={name}>{historical ? t("分镜脚本", "Script") : TOOL_LABELS[name] ? t(...TOOL_LABELS[name]) : name}{count > 1 && ` ×${count}`}</span>;
+          })}</p>}
         </article>)}
         {run?.status === "waiting_input" && last?.kind === "script" && <ScriptApproval key={last.id} question={last} send={send} sending={sending} zh={zh} />}
         {options.length > 0 && <div className="flex flex-wrap gap-2">{options.map(option => <button key={option} type="button" disabled={sending} onClick={() => send(option)} className="rounded-[10px] border border-divider px-3 py-1.5 text-xs text-primary-text hover:border-primary/50">{option}</button>)}</div>}
-        <div ref={end} />
       </div>
-
-      <footer className="space-y-2 border-t border-divider px-4 py-3">
+      <footer className="an-footer space-y-2">
+        <div className="an-billing space-y-2">
         <p className="flex items-center justify-between gap-2 text-xs text-secondary-text"><span className="flex items-center gap-1.5">{running && <LoaderCircle size={12} className="animate-spin" />}{status}</span>{run && <span>{t(`本版已用 ${run.usage.credits} 积分`, `${run.usage.credits} credits this version`)}</span>}</p>
         {run && <AnimationStatement key={run.id} sessionId={sessionId} run={run} zh={zh} />}
         {run?.usage.background && running && <p className="text-xs text-secondary-text">{t("已允许后台续跑，离开后仍可能产生费用。", "Background processing enabled. Usage may accrue after leaving.")}</p>}
         {(paused || run?.status === "waiting_input") && !run.busy && <button type="button" className="text-xs text-secondary-text underline" disabled={sending} onClick={() => { if (window.confirm(pendingCost ? t("放弃尚未结算的结果并结束本轮？", "Discard the unsettled result and end this run?") : t("结束本轮生成并保留已完成的步骤？", "End this run and keep completed steps?"))) command("cancel"); }}>{t("结束本轮", "End run")}</button>}
+        {paused && !pendingCost && !run.busy && run.usage.voicePending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipVoice: true })}>{t("保留已有声音，跳过剩余旁白并完成", "Keep existing audio and finish without remaining narration")}</button>}
         {paused && !pendingCost && !run.busy && run.usage.researchPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipResearch: true })}>{t("跳过联网调研，继续制作", "Skip research and continue")}</button>}
         {paused && !pendingCost && !run.busy && run.usage.reviewPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipReview: true })}>{t("跳过自查，继续生成并计费", "Skip visual review and resume billing")}</button>}
         {!running && !paused && run?.status !== "waiting_input" && <label className="flex items-center gap-2 text-xs text-secondary-text"><input type="checkbox" checked={background} onChange={e => setBackground(e.target.checked)} />{t("允许下一版关页后继续生成并计费", "Allow background generation and billing for the next version")}</label>}
@@ -285,9 +308,11 @@ export default function AnimationStudio({ sessionId }) {
         </div>}
         {(running || paused && !pendingCost) && <div className="flex items-center justify-between gap-3 text-xs text-secondary-text">
           <span>{run.usage.pauseAt > 0 ? t(`达到 ${run.usage.pauseAt} 积分后暂停`, `Pause at ${run.usage.pauseAt} credits`) : t("已发出的调用仍会结算", "In-flight calls are billed")}</span>
-          <button type="button" disabled={sending || (paused && run.busy)} className="rounded-lg border border-divider px-3 py-1 text-primary disabled:opacity-40" onClick={() => command(paused ? "resume" : "pause")}>{paused ? t("继续生成", "Resume") : t("暂停", "Pause")}</button>
+          <button type="button" disabled={sending || (paused && (run.busy || run.errorCode === "ANIMATION_VOICE_LIMIT"))} className="rounded-lg border border-divider px-3 py-1 text-primary disabled:opacity-40" onClick={() => command(paused ? "resume" : "pause")}>{paused ? t("继续生成", "Resume") : t("暂停", "Pause")}</button>
         </div>}
         {hold && !hold.wait && <p role="alert" className="flex items-center justify-between gap-2 rounded-[10px] border border-divider px-3 py-2 text-xs text-primary-text"><span>{animationMessage(hold.code, zh)}</span>{running && <button type="button" className="shrink-0 text-primary" onClick={() => { setRetries(0); setHold(null); }}>{t("重试", "Retry")}</button>}</p>}
+        </div>
+        <form className="an-composer" onSubmit={event => { event.preventDefault(); void send(input); }}>
         {editIndex && <button type="button" className="rounded-full bg-primary-muted px-3 py-1 text-xs text-primary" onClick={() => setEditIndex(null)}>{t(`仅修改第 ${editIndex} 镜`, `Scene ${editIndex} only`)} ×</button>}
         {editIndex && file?.scenes?.some(scene => scene.imageId) && <div className="flex flex-wrap items-center gap-2 text-xs text-secondary-text">
           <span>{t("复用已保存配图", "Reuse a saved image")}</span>
@@ -297,27 +322,24 @@ export default function AnimationStudio({ sessionId }) {
             editor.current?.focus();
           }}>{zh ? `@素材${scene.index}` : `@image${scene.index}`}</button>)}
         </div>}
-        <form className="flex items-end gap-2" onSubmit={event => { event.preventDefault(); void send(input); }}>
-          <textarea ref={editor} rows={2} maxLength={2000} value={input} disabled={running || paused || sending} onChange={event => setInput(event.target.value)} aria-label={t("修改要求", "Your request")} placeholder={running ? t("Agent 正在工作…", "The agent is working…") : run?.status === "waiting_input" ? t("回复 Agent 的问题…", "Answer the agent…") : completed && file?.mode === "scenes" ? t("输入修改要求，或 @分镜2 只修改一镜…", "Describe changes or use @scene2 for a single scene…") : t("继续说说想怎么改…", "Describe the changes you want…")} className="min-w-0 flex-1 resize-none rounded-[10px] border border-divider bg-bg-page px-3 py-2 text-sm text-primary-text focus:outline-none focus:border-primary/50" />
-          <button type="submit" disabled={running || paused || sending || !input.trim()} aria-label={t("发送", "Send")} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary text-primary-btn-text disabled:opacity-40">{sending ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowUp size={16} />}</button>
+          <div className="an-reply">
+          <textarea ref={editor} rows={2} maxLength={2000} value={input} disabled={recording || running || paused || sending} onChange={event => setInput(event.target.value)} aria-label={t("修改要求", "Your request")} placeholder={running ? t("Agent 正在工作…", "The agent is working…") : run?.status === "waiting_input" ? t("回复 Agent 的问题…", "Answer the agent…") : completed && file?.mode === "scenes" ? t("输入修改要求，或 @分镜2 只修改一镜…", "Describe changes or use @scene2 for a single scene…") : t("继续说说想怎么改…", "Describe the changes you want…")} className="min-w-0 flex-1 resize-none rounded-[10px] border border-divider bg-bg-page px-3 py-2 text-sm text-primary-text focus:outline-none focus:border-primary/50" />
+          <button type="submit" disabled={recording || running || paused || sending || !input.trim()} aria-label={t("发送", "Send")} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary text-primary-btn-text disabled:opacity-40">{sending ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowUp size={16} />}</button>
+          </div>
         </form>
       </footer>
     </section>
-
-    <section className={`${mobilePreview ? "flex" : "hidden"} min-h-[420px] min-w-0 flex-1 flex-col gap-3 rounded-[16px] border border-divider bg-bg-card p-3 lg:flex lg:p-4`}>
-      <div className="flex flex-wrap items-center gap-2">
-        {[["preview", t("预览", "Preview")], ["mix", t("素材与声音", "Media & audio")], ["code", t("代码", "Code")]].map(([id, label]) => {
-          if (id === "mix" && (!completed || file?.mode !== "scenes") || id === "code" && !file?.sources) return null;
-          return <button type="button" key={id} aria-pressed={tab === id} className={`${id === "code" ? "hidden lg:block" : ""} rounded-lg px-3 py-2 text-xs font-medium text-secondary-text aria-pressed:bg-primary-muted aria-pressed:text-primary`} onClick={() => { if (id === "mix") setMixOpen(file.id); setTab(id); }}>{label}</button>;
-        })}
-        {snapshot.versions?.some(v => v !== run?.version) && <select aria-label={t("恢复版本", "Restore version")} value="" disabled={running || paused || sending || run?.status === "waiting_input"} className="ml-auto rounded-lg border border-divider bg-bg-card p-2 text-xs" onChange={event => {
+    <section className="an-output">
+      <div className="an-toolbar">
+        <strong>{t("预览", "Preview")}</strong><span className="an-wide">{width} × {height}</span>
+        <div className="an-end" />
+        {canMix && <button type="button" disabled={recording} aria-pressed={tab === "mix"} onClick={() => tab === "mix" ? setTab("preview") : openMixer(editIndex)}><Layers size={15}/>{t("素材与声音", "Media")}{dirty && " •"}</button>}
+        {file?.sources && <button type="button" disabled={recording} aria-label={t("代码", "Code")} aria-pressed={tab === "code"} onClick={() => setTab(tab === "code" ? "preview" : "code")}><CodeXml size={16}/><span className="an-wide">{t("代码", "Code")}</span></button>}
+        {(completed || snapshot.shared?.length > 0 || snapshot.versions?.some(v => v !== run?.version)) && <Flyout label={t("更多", "More")} icon={<Ellipsis size={16}/>}>
+        {snapshot.versions?.some(v => v !== run?.version) && <select aria-label={t("恢复版本", "Restore version")} value="" disabled={recording || running || paused || sending || run?.status === "waiting_input"} className="ml-auto rounded-lg border border-divider bg-bg-card p-2 text-xs" onChange={event => {
           const version = Number(event.target.value);
           if (version && window.confirm(t(`以第 ${version} 版新建一个副本？当前版本将保留。`, `Restore v${version} as a new copy? Your current version will be preserved.`))) send(t(`恢复第 ${version} 版`, `Restored v${version}`), { restore: version });
         }}><option value="">{t("恢复版本", "Restore version")}</option>{snapshot.versions.filter(v => v !== run?.version).map(v => <option key={v} value={v}>V{v}</option>)}</select>}
-        {snapshot.serverExport && completed && file && file.mode !== "legacy" && <button type="button" onClick={renderVideo} className="whitespace-nowrap rounded-lg bg-primary px-3 py-2 text-xs text-primary-btn-text">{rendering ? t("取消导出", "Cancel export") : t("导出 MP4", "Export MP4")}</button>}
-        {session.kind === "svg" && completed && file?.preview && <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={() => downloadBlob(new Blob([standaloneDocument(file.preview, width, height)], { type: "text/html;charset=utf-8" }), `${session.name}.html`)}>{t("下载 HTML", "Download HTML")}</button>}
-        <button type="button" onClick={download} disabled={!completed || !file?.content} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-divider px-3 text-xs text-primary-text disabled:opacity-40"><Download size={14} />{session.kind === "html" ? t("下载 HTML", "Download HTML") : t("下载 SVG", "Download SVG")}</button>
-      </div>
       {snapshot.shared?.length > 0 && <div className="flex flex-wrap gap-2 text-xs text-primary">{snapshot.shared.map(item => <button type="button" key={item.runId} disabled={sending} onClick={() => command("feedback", { runId: item.runId, share: false })}>{t(`取消分享 V${item.version}`, `Revoke V${item.version}`)}</button>)}</div>}
       {completed && file && <div className="flex flex-wrap items-center gap-3 text-xs text-secondary-text">
         <button type="button" disabled={sending} aria-pressed={Boolean(run.usage.favorite)} onClick={() => command("feedback", { favorite: !run.usage.favorite })} className="aria-pressed:text-primary">{run.usage.favorite ? t("★ 已收藏", "★ Saved") : t("☆ 收藏", "☆ Save")}</button>
@@ -327,20 +349,33 @@ export default function AnimationStudio({ sessionId }) {
         }}>{t("分享此版", "Share version")}</button>}
         {sharedLink?.runId === runId && <input className="w-full rounded-lg border border-divider px-2 py-1" readOnly aria-label={t("分享链接", "Share link")} value={sharedLink.url} onFocus={event => event.target.select()} />}
       </div>}
-      {completed && file?.mode === "scenes" && mixOpen === file.id && <div className={tab === "mix" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-        <AnimationMixer key={file.id} sessionId={sessionId} runId={runId} usage={run.usage} file={file} zh={zh} save={mix => command("mix", mix)} disabled={sending} onState={setMixState} active={tab === "mix"} />
-      </div>}
-      {dirty && tab !== "mix" && <button className="text-xs text-primary" onClick={() => setTab("mix")}>{t("素材修改尚未保存，预览和导出仍使用上一版。返回编辑", "Unsaved media edits are not in preview or exports. Return to editor")}</button>}
+        </Flyout>}
+        {completed && file && <Flyout primary label={rendering ? t("导出中", "Exporting") : t("导出", "Export")} icon={<Download size={14}/>}>
+        {snapshot.serverExport && completed && file && file.mode !== "legacy" && <button type="button" onClick={renderVideo} className="whitespace-nowrap rounded-lg bg-primary px-3 py-2 text-xs text-primary-btn-text">{rendering ? t("取消导出", "Cancel export") : t("导出 MP4", "Export MP4")}</button>}
+        {session.kind === "svg" && completed && file?.preview && <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={() => downloadBlob(new Blob([standaloneDocument(file.preview, width, height, file.tracks)], { type: "text/html;charset=utf-8" }), `${session.name}.html`)}>{t("下载 HTML", "Download HTML")}</button>}
+        <button type="button" onClick={download} disabled={!completed || !file?.content} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-divider px-3 text-xs text-primary-text disabled:opacity-40"><Download size={14} />{session.kind === "html" ? t("下载 HTML", "Download HTML") : t("下载 SVG（无声）", "Download SVG (silent)")}</button>
+        </Flyout>}
+      </div>
+      {dirty && tab !== "mix" && <button className="text-xs text-primary" disabled={recording} onClick={() => setTab("mix")}>{t("素材修改尚未保存，预览和导出仍使用上一版。返回编辑", "Unsaved media edits are not in preview or exports. Return to editor")}</button>}
       {file?.mediaError && <p role="alert" className="text-xs text-secondary-text">{animationMessage(file.mediaError, zh)} <button className="text-primary" onClick={() => setReload(value => value+1)}>{t("重试", "Retry")}</button></p>}
+      <div className="an-desk" onKeyDown={e => { if (e.key === "Escape") setTab("preview"); }}>
       {fileError?.id === fileId && fileId ? <p role="alert" className="m-auto text-sm text-secondary-text">{animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>
-        : file?.sources && tab === "code" ? <AnimationSource key={file.id} sources={file.sources} zh={zh} />
-        : completed && file?.mode === "scenes" && tab === "mix" && mixOpen === file.id ? null
-        : file?.preview ? <AnimationPreview key={file.id} selectedScene={editIndex} onSelectScene={completed && !sending ? setEditIndex : null} tracks={file.tracks} sources={file.sources} pictures={file.pictures} captions={file.captions} preview={file.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={file.scenes} svg={session.kind === "svg"} exportName={completed && file.content ? session.name : null} onEdit={completed ? editScene : null} />
-        : <div role="status" className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl bg-bg-page px-5 text-center text-sm text-secondary-text">
-          {running && <LoaderCircle size={20} className="animate-spin" />}
-          {file?.mode === "plan" ? t("确认脚本后，将在这里逐镜预览。", "Approve the script to preview each scene here.") : t("等待动画画面", "Waiting for artwork")}
-          {file?.scenes?.map(scene => <p key={scene.index}>{scene.index}. {scene.title} · {scene.duration}s</p>)}
-        </div>}
+        : file?.preview ? <AnimationPreview key={file.id} onRecording={setRecording} obscured={tab !== "preview"} onMix={canMix ? openMixer : null} selectedScene={editIndex} onSelectScene={completed && !sending ? index => { setEditIndex(index); if (index && !mediaBusy) setMixIndex(index - 1); } : null} tracks={file.tracks} sources={file.sources} pictures={file.pictures} captions={file.captions} preview={file.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={file.scenes} svg={session.kind === "svg"} exportName={completed && file.content ? session.name : null} onEdit={completed && !sending ? editScene : null} />
+        : <div className="an-stage an-wait" role="status"><div>
+          <h2>{running ? <LoaderCircle size={18} className="animate-spin" /> : <Clapperboard size={18}/>}{status}</h2>
+          {(file?.scenes?.length ? file.scenes : plan)?.map((scene, i) => <article key={i}>
+            <b>{String(i+1).padStart(2,"0")}</b><div><strong>{scene.title}</strong><p>{scene.description || plan?.[i]?.description}</p></div><small>{scene.duration}s</small>
+          </article>)}
+        </div></div>}
+        {canMix && mixOpen === file.id && <aside className="an-drawer" hidden={tab !== "mix"}>
+          <header>{t("素材与声音", "Media & audio")}<button aria-label={t("关闭", "Close")} onClick={() => setTab("preview")}><X size={16}/></button></header>
+        <AnimationMixer targetLane={mixTarget} index={Math.min(mixIndex, file.scenes.length - 1)} setIndex={setMixIndex} key={file.id} sessionId={sessionId} runId={runId} usage={run.usage} file={file} zh={zh} save={mix => command("mix", mix)} disabled={sending} onState={setMixState} active={tab === "mix"} />
+        </aside>}
+        {file?.sources && tab === "code" && <aside className="an-drawer an-source">
+          <header>{t("工程源码", "Source")}<button aria-label={t("关闭", "Close")} onClick={() => setTab("preview")}><X size={16}/></button></header>
+          <AnimationSource key={file.id} sources={file.sources} zh={zh} />
+        </aside>}
+      </div>
     </section>
-  </main>;
+  </AnimationWorkspace>;
 }

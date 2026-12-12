@@ -3,12 +3,12 @@
 import { animationStyles } from "@/lib/video/animation-styles";
 
 export default function AnimationStyles({ value, onChange, zh, styles = animationStyles, disabled = false }) {
-  return <div className="flex gap-2 overflow-x-auto pb-2" role="radiogroup" aria-label={zh ? "视觉风格" : "Visual style"}>
-    {[null, ...styles].map(style => <button key={style?.id || "auto"} type="button" disabled={disabled} role="radio" aria-checked={value === (style?.id || "")} onClick={() => onChange(style?.id || "")} className="w-32 shrink-0 rounded-xl border border-divider p-1 text-left text-xs text-secondary-text motion-safe:transition-colors aria-checked:border-primary aria-checked:text-primary">
-      {style ? <span aria-hidden className="relative flex h-20 items-center overflow-hidden rounded-lg px-2" style={{ backgroundColor: style.paper, color: style.ink }}>
+  return <div className="an-styles" role="radiogroup" aria-label={zh ? "视觉风格" : "Visual style"}>
+    {[null, ...styles].map(style => <button key={style?.id || "auto"} type="button" disabled={disabled} role="radio" aria-checked={value === (style?.id || "")} onClick={() => onChange(style?.id || "")} className="min-w-0 rounded-xl border border-divider p-1 text-left text-xs text-secondary-text motion-safe:transition-colors aria-checked:border-primary aria-checked:text-primary">
+      {style ? <span aria-hidden className="relative flex an-swatch items-center overflow-hidden rounded-lg px-2" style={{ backgroundColor: style.paper, color: style.ink }}>
         <Swatch style={style} />
-      </span> : <span className="grid h-20 place-items-center rounded-lg bg-primary-muted text-2xl text-primary">✧</span>}
-      <span className="block px-1 py-2">{style ? (zh ? style.zh : style.en) : (zh ? "AI 自动选" : "Auto style")}</span>
+      </span> : <span className="grid an-swatch place-items-center rounded-lg bg-primary-muted text-2xl text-primary">✧</span>}
+      <span className="block truncate px-1 py-1.5">{style ? (zh ? style.zh : style.en) : (zh ? "AI 自动选" : "Auto style")}</span>
     </button>)}
   </div>;
 }
@@ -17,7 +17,14 @@ export default function AnimationStyles({ value, onChange, zh, styles = animatio
 function Swatch({ style }) {
   const { id, title, accent, ink } = style;
   return <svg viewBox="0 0 120 80" className="absolute inset-0 h-full w-full" fill="none">
-    {id === "editorial" ? <>
+    {id === "orbit" ? <g transform="rotate(-24 60 40)">
+      {[28,38,48].map(r => <ellipse key={r} cx="60" cy="40" rx={r} ry={r*.42} stroke={accent} opacity=".7"/>)}
+      <circle cx="60" cy="40" r="14" fill={accent}/><circle cx="98" cy="40" r="4" fill={ink}/>
+    </g> : id === "ink" ? <g stroke={ink} strokeWidth="2" strokeLinecap="round">
+      <path d="M10 27q20 -20 37 4m-7 -1 8 2 -2 -8M67 42q16 25 35 9m-6 0 7 -2 -2 7M50 39l12 -8 12 7 -2 13 -12 7 -12 -8Z"/><circle cx="24" cy="46" r="12" fill={accent}/><path d="M83 30l12 -17 14 16Z"/>
+    </g> : id === "studio" ? <g transform="rotate(-24 60 40)">
+      {Array.from({length:8},(_,i)=><ellipse key={i} cx={39+i*6} cy="40" rx="17" ry="28" fill={style.paper} stroke={i===7?accent:ink} strokeWidth={i===7?3:1}/>)}<ellipse cx="81" cy="40" rx="9" ry="17" stroke={ink}/>
+    </g> : id === "editorial" ? <>
       <path d="M9 10H111M9 65H111M10 18H38" stroke={ink} strokeWidth=".7" />
       <circle cx="86" cy="35" r="22" fill={accent} className="motion-safe:animate-pulse" />
       <text x="8" y="52" className="font-serif text-[28px] italic" fill={ink}>{title}</text>

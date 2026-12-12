@@ -1,14 +1,12 @@
 "use client";
-import { BrandMark } from "@/components/BrandLogo";
-import { Suspense, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import Image from "@/components/studio/AssetImage";
+import { sceneImage } from "@/components/discover/hero-wall";
+import VideoModes from "./VideoModes";
+import { useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
-import { useSession } from "next-auth/react";
-import { useAuth } from "@/components/auth/AuthProvider";
 import { api, requestKey, terminalStatus } from "@/lib/client-api";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import Link from "@/components/ui/NavigationLink";
-import GuestGate from "@/components/ui/GuestGate";
 import { ArrowUp, Check, Clapperboard, Download, FileVideo, ImagePlus, LoaderCircle, Upload, X, ArrowUpRight, WandSparkles } from "lucide-react";
 import useVideoProject from "./useVideoProject";
 import VideoMediaHint, { VIDEO_MEDIA_ACCEPT } from "./VideoMediaHint";
@@ -31,7 +29,6 @@ import { MOTION_SCENARIO_PRESETS } from "@/lib/video/scenarios";
 import WorkspaceSplit from "@/components/creation/WorkspaceSplit";
 import VideoWorkspaceHeader from "./VideoWorkspaceHeader";
 import { emptyComposition } from "@/lib/video/timeline";
-import { STORYBOARD_ENTRY_ENABLED } from "@/lib/creation/launcher-items";
 import { videoModelOffer } from "@/lib/video/model-choice";
 import "@/components/creation/workspace-density.css";
 import "./video.css";
@@ -93,9 +90,9 @@ const errorCopy = {
 const statusLabel = { queued: "等待开始", running: "正在生成", reconciling: "模型处理中", succeeded: "已完成", failed: "执行失败", cancelled: "已取消", partial_success: "部分完成" };
 
 const VIDEO_IDEAS = [
-  ["清晨的海边小镇，镜头缓慢推进，海鸥掠过", "A seaside town at dawn, slow push-in, gulls flying past"],
-  ["运动鞋在雨夜街头溅起水花，慢动作特写", "Sneakers splashing on a rainy street, slow-motion close-up"],
-  ["一杯咖啡升起热气，暖色逆光，微距镜头", "Steam rising from coffee, warm backlight, macro shot"],
+  ["夜行列车穿过城市，灯光在车窗上掠过，镜头缓慢跟移", "Track a night train through the city as lights sweep across the windows", "midnight-train.6fb4b8359f5b", "跟拍", "Tracking"],
+  ["银色运动鞋悬浮空中，镜头环绕鞋面，冷光扫过金属纹理", "Orbit a floating silver sneaker as cool light sweeps across the metallic finish", "sneaker-chrome.209c06fb2093", "环绕", "Orbit"],
+  ["橙片落入气泡水，水珠在阳光中溅起，微距慢动作", "A slice of orange splashes into sparkling water in the sun, slow motion macro", "citrus-burst.ac2987b684fe", "微距", "Macro"],
 ];
 const MOTION_IDEAS = [
   ["新品咖啡 15 秒宣传短片，节奏明快，结尾出现品牌标语", "A 15s upbeat coffee promo ending with the brand line"],
@@ -103,7 +100,7 @@ const MOTION_IDEAS = [
   ["城市夜景延时风格的品牌开场动画", "A city-night timelapse style brand intro"],
 ];
 
-function Workspace({ documentId, initialMode, userId, zh }) {
+export default function VideoWorkspace({ documentId, initialMode, userId, zh, modes, onMode }) {
   const text = (cn, en) => zh ? cn : en;
   const router = useNavigationRouter();
   const [redoBusy, setRedoBusy] = useState(false);
@@ -132,7 +129,7 @@ function Workspace({ documentId, initialMode, userId, zh }) {
   const results = draft.content.layers.filter(layer => layer.type === "video");
   const result = results.find(layer => layer.assetId === resultId) || results.at(-1);
   const showMotion = motion && Boolean(video.composition);
-  useEffect(() => { chatEnd.current?.scrollIntoView({ block: "nearest" }); }, [draft.content.messages.length, jobs.length]);
+  useEffect(() => { if (draft.content.messages.length || jobs.length) chatEnd.current?.scrollIntoView({ block: "nearest" }); }, [draft.content.messages.length, jobs.length]);
   const patchVideo = values => change(current => {
     const { messages } = current.content, next = { ...current.content.video, ...values };
     const latest = messages.at(-1);
@@ -238,9 +235,9 @@ function Workspace({ documentId, initialMode, userId, zh }) {
     {project.recovery && <div className="vm-recovery" role="status">{text("发现尚未保存的本机草稿。", "An unsaved local draft is available.")}<button disabled={loading || project.loadFailed} onClick={project.recover}>{text("恢复草稿", "Restore draft")}</button><button onClick={project.discardRecovery}>{text("使用服务器版本", "Use saved version")}</button></div>}
     <WorkspaceSplit userId={userId} zh={zh}>
       {chatOpen && <aside className="vm-chat" aria-label={text("创作对话", "Creation conversation")}><div className="vm-chat-scroll">
-        {!draft.content.messages.length && <div className="vm-chat-hint ws-welcome"><span className="ws-orb" aria-hidden="true"><BrandMark size={28} /></span><h2>{motion ? text("分镜成片：先写分镜，再出片", "Storyboard first, then the video") : text("一句话，生成一段视频", "One sentence, one video")}</h2><p>{motion ? text("说说主题和想要的效果，AI 写好每一镜的画面、旁白和时长；你在分镜表里改好后，逐镜生成并自动剪成完整视频。", "Describe your idea. AI writes each shot; edit the storyboard, then every shot is generated and edited into one video.") : text("描述主体、动作和镜头，或上传一张图片作为首帧，按所选模型生成视频。", "Describe the subject, action and camera, or upload a first frame.")}</p>
-          {/* 新项目首次保存前可切换创作方式；保存后工程类型固定。 */}
-          {!project.id && STORYBOARD_ENTRY_ENABLED && caps?.video && caps?.motion && <div className="vm-modes" role="radiogroup" aria-label={text("视频创作方式", "Video mode")}><Link role="radio" aria-checked={!motion} href="/video">{text("单镜头", "Single shot")}</Link><Link role="radio" aria-checked={motion} href="/video?mode=motion">{text("分镜成片", "Storyboard")}</Link></div>}
+        {!draft.content.messages.length && <div className="vm-chat-hint ws-welcome">
+          {!documentId && <VideoModes mode={initialMode} {...{ modes, onMode, zh }} disabled={disabled || active || project.saving || project.pendingSubmission} />}
+          <h2>{motion ? text("分镜成片：先写分镜，再出片", "Storyboard first, then the video") : text("单镜头视频", "Single shot")}</h2><p>{motion ? text("说说主题和想要的效果，AI 写好每一镜的画面、旁白和时长；你在分镜表里改好后，逐镜生成并自动剪成完整视频。", "Describe your idea. AI writes each shot; edit the storyboard, then every shot is generated and edited into one video.") : text("描述主体、动作和镜头，或上传一张图片作为首帧，按所选模型生成视频。", "Describe the subject, action and camera, or upload a first frame.")}</p>
           {motion && <div className="vm-scenarios" role="group" aria-label={text("场景", "Scenario")}>{Object.entries(MOTION_SCENARIO_PRESETS).map(([id, preset]) => <button type="button" key={id} aria-pressed={video.scenario === id} disabled={disabled} onClick={() => patchVideo(video.scenario === id ? { scenario: null } : { scenario: id, ratio: preset.ratio })}><strong>{zh ? preset.zh : preset.en}</strong><small>{zh ? preset.hint[0] : preset.hint[1]}</small></button>)}</div>}
           <div className="ws-suggestions">{(motion ? MOTION_IDEAS : VIDEO_IDEAS).map(([cn, en]) => <button type="button" key={cn} disabled={disabled} onClick={() => setPrompt(zh ? cn : en)}><span>{zh ? cn : en}</span><ArrowUpRight size={14} /></button>)}</div></div>}
         {draft.content.messages.map(message => <article key={message.id} className={`vm-message is-${message.role}`}><span>{message.role === "user" ? text("你", "You") : "来塔绘梦"}</span>{message.type === "proposal" ? <AgentProposalCard message={message} isLatest={draft.content.messages.at(-1)?.id === message.id} project={project} caps={caps} offer={offer} onChange={patchVideo} onGenerate={generateFrame} onSubmit={submitProposal} disabled={disabled || active} zh={zh} /> : message.type === "ask" ? <><p>{message.text}</p><AgentQuestionsCard message={message} onAnswer={text => director.ask(text)} disabled={disabled || active || !directorOn || draft.content.messages.at(-1)?.id !== message.id} zh={zh} /></> : <p>{message.text}</p>}</article>)}
@@ -260,7 +257,6 @@ function Workspace({ documentId, initialMode, userId, zh }) {
             {uploadLabel && <button type="button" className="vm-upload" disabled={disabled} onClick={() => input.current?.click()} aria-label={uploadLabel} title={uploadLabel}><ImagePlus size={16} /><span>{uploadLabel}</span></button>}
             {!motion && <FrameGenerateButton jobs={jobs} offer={frameOffer} disabled={disabled || !prompt.trim()} busy={active} onGenerate={generateFrame} zh={zh} />}
           </div>
-          {!motion && caps?.animation && <Link className="vm-tool-pill" href="/animation">{text("SVG / HTML 动画", "SVG / HTML")}</Link>}
           {!motion && !directorOn && <PromptOptimizer compact purpose="video" className="vm-tool-pill" prompt={prompt} disabled={disabled} available={caps?.planningAvailable} cost={caps?.planningCost ?? 1} zh={zh} onApply={setPrompt} />}
           {motion && <select value={video.ratio} disabled={disabled} aria-label="视频比例" onChange={event => patchVideo({ ratio: event.target.value, ...(video.composition ? { composition: { ...video.composition, ratio: event.target.value } } : {}) })}>{["16:9", "9:16", "1:1", "4:5"].map(ratio => <option key={ratio}>{ratio}</option>)}</select>}
           {!motion && <button type="button" className="vm-director-toggle" aria-pressed={directorOn} disabled={disabled || !director.available} onClick={director.toggle} title={director.available ? text("开启后消息先交给语言模型，返回生成方案；关闭后直接调用视频模型", "On: AI suggests parameters; Off: direct to video model") : text("管理员尚未配置后台语言模型", "Backend language model not configured")}><WandSparkles size={14} />{text("智能导演", "AI Director")}</button>}
@@ -272,25 +268,21 @@ function Workspace({ documentId, initialMode, userId, zh }) {
       </form></aside>}
       <main className="vm-output" aria-label={text("视频作品", "Video artwork")}>
         <div className="vm-output-body">{treeOpen && <aside className="vm-files"><strong>{text("文件", "Files")}</strong>{video.composition && <button className={!resultId ? "is-selected" : ""} onClick={() => setResultId(null)}><Clapperboard size={14} />{draft.name}.motion</button>}{results.map((item, index) => <button key={item.id} onClick={() => { setResultId(item.assetId); setView("result"); }}><FileVideo size={14} />{index + 1}. {item.name}</button>)}<button disabled={disabled} onClick={() => input.current?.click()}><Upload size={14} />{text("上传素材", "Upload media")}</button>{motion && <button disabled={disabled} onClick={() => jsonInput.current?.click()}>{text("导入本账号工程 JSON", "Import project JSON")}</button>}</aside>}
-          <div className="vm-preview-column">{loading ? <BrandLoader variant="panel" label={text("正在打开项目", "Opening project")} /> : showMotion ? <StoryboardWorkspace video={video} caps={caps} storyboard={storyboard} result={result} disabled={disabled} onChange={patchComposition} onRefine={redoScene} onUploadMusic={() => input.current?.click()} view={view === "result" && !result ? "table" : view} onView={setView} time={time} onTime={setTime} selected={selected} onSelect={setSelected} zh={zh} /> : result ? <div className="vm-video-result">{!motion && <VersionStrip results={results} current={result.assetId} onSelect={setResultId} zh={zh} />}<VideoPlayer key={result.assetId} src={`/api/assets/${result.assetId}`} poster={result.posterAssetId ? previewUrl(result.posterAssetId, 1280) : undefined} downloadHref={`/api/assets/${result.assetId}?download=1`} zh={zh} /><VideoResultActions sceneOrigin={video.sceneOrigin} key={`actions-${result.assetId}`} result={result} zh={zh} allowReference={!motion && Boolean(offer?.mediaLimits?.video)} onReuse={!motion ? input => { patchVideo({ provider: input.provider || undefined, prompt: input.params.prompt || "", ratio: input.params.ratio || "16:9", duration: input.params.duration || 5, videoVariant: input.params.videoVariant, media: input.params.media || (input.assetId ? [{ id: input.assetId, type: "image", name: "首帧", duration: 0 }] : []), videoFields: input.params.videoFields || {} }); } : undefined} onReference={!motion ? media => { if (!video.media.some(item => item.id === media.id)) patchVideo({ media: [...video.media, { ...media, role: "reference_video" }] }); } : undefined} onMedia={media => change(current => ({ ...current, content: { ...current.content, layers: current.content.layers.map(layer => layer.assetId === media.id ? { ...layer, posterAssetId: media.posterAssetId, duration: media.duration, pixelWidth: media.width, pixelHeight: media.height } : layer) } }))} /></div> : <div className="vm-empty"><h2>{active ? text("正在制作，请稍候", "Your video is being created") : text("作品将在这里呈现", "Your video appears here")}</h2><p>{text("支持拖入素材 · 双击预览可全屏", "Drop media here · Double-click preview for fullscreen")}</p>{motion && <button disabled={disabled} onClick={() => { patchComposition(emptyComposition(requestKey())); setView("table"); }}>{text("从空白分镜开始", "Start with a blank storyboard")}</button>}</div>}</div>
+          <div className="vm-preview-column">{loading ? <BrandLoader variant="panel" label={text("正在打开项目", "Opening project")} /> : showMotion ? <StoryboardWorkspace video={video} caps={caps} storyboard={storyboard} result={result} disabled={disabled} onChange={patchComposition} onRefine={redoScene} onUploadMusic={() => input.current?.click()} view={view === "result" && !result ? "table" : view} onView={setView} time={time} onTime={setTime} selected={selected} onSelect={setSelected} zh={zh} /> : result ? <div className="vm-video-result">{!motion && <VersionStrip results={results} current={result.assetId} onSelect={setResultId} zh={zh} />}<VideoPlayer key={result.assetId} src={`/api/assets/${result.assetId}`} poster={result.posterAssetId ? previewUrl(result.posterAssetId, 1280) : undefined} downloadHref={`/api/assets/${result.assetId}?download=1`} zh={zh} /><VideoResultActions sceneOrigin={video.sceneOrigin} key={`actions-${result.assetId}`} result={result} zh={zh} allowReference={!motion && Boolean(offer?.mediaLimits?.video)} onReuse={!motion ? input => { patchVideo({ provider: input.provider || undefined, prompt: input.params.prompt || "", ratio: input.params.ratio || "16:9", duration: input.params.duration || 5, videoVariant: input.params.videoVariant, media: input.params.media || (input.assetId ? [{ id: input.assetId, type: "image", name: "首帧", duration: 0 }] : []), videoFields: input.params.videoFields || {} }); } : undefined} onReference={!motion ? media => { if (!video.media.some(item => item.id === media.id)) patchVideo({ media: [...video.media, { ...media, role: "reference_video" }] }); } : undefined} onMedia={media => change(current => ({ ...current, content: { ...current.content, layers: current.content.layers.map(layer => layer.assetId === media.id ? { ...layer, posterAssetId: media.posterAssetId, duration: media.duration, pixelWidth: media.width, pixelHeight: media.height } : layer) } }))} /></div> : !motion && !active && !documentId && !jobs.length ? <div className="vx-shot-stage">
+            <h2>{text("从一个镜头开始", "Start with a shot")}</h2>
+            <p>{text("选择参考画面，填入对应的镜头描述", "Choose a still to use its camera prompt")}</p>
+            <div>{VIDEO_IDEAS.map(([cn,en,file,cnLabel,enLabel]) => <button type="button" key={file} disabled={disabled} title={text(cn,en)} onClick={() => { setPrompt(text(cn,en)); setTab("chat"); setChatOpen(true); }}>
+              <Image src={sceneImage(file)} width={480} height={480} unoptimized alt="" />
+              <span>{text(cnLabel,enLabel)}<ArrowUpRight size={15}/></span>
+            </button>)}</div>
+          </div> : <div className="vm-empty"><h2>{active ? text("正在制作，请稍候", "Your video is being created") : text("作品将在这里呈现", "Your video appears here")}</h2><p>{text("支持拖入素材 · 双击预览可全屏", "Drop media here · Double-click preview for fullscreen")}</p>{motion && <button disabled={disabled} onClick={() => { patchComposition(emptyComposition(requestKey())); setView("table"); }}>{text("从空白分镜开始", "Start with a blank storyboard")}</button>}</div>}</div>
         </div></main>
     </WorkspaceSplit>
     <input ref={input} hidden type="file" multiple={motion || Boolean(offer?.mediaLimits)} accept={motion || offer?.mediaLimits?.video || offer?.mediaLimits?.audio ? VIDEO_MEDIA_ACCEPT : "image/png,image/jpeg,image/webp"} onChange={event => { upload(event.target.files); event.target.value = ""; }} />
     <input ref={jsonInput} hidden type="file" accept=".json" onChange={event => { void importProject(event.target.files?.[0]); event.target.value = ""; }} />
     {projectsOpen && <ProjectManager userId={userId} locale={locale} kinds={["video", "motion"]} currentId={project.id} ready={!project.saving} onClose={() => setProjectsOpen(false)}
-      creates={[{ href: "/video", label: text("单镜头", "Single shot") }, ...(STORYBOARD_ENTRY_ENABLED ? [{ href: "/video?mode=motion", label: text("分镜成片", "Storyboard") }] : [])]}
+      creates={[{ label: text("新建视频", "New video"), onClick: () => router.push(`/video?new=${requestKey()}`) }]}
       onChoose={row => { setProjectsOpen(false); router.push(`/video?document=${row.id}`); }} />}
     {drop && <div className="vm-drop"><Upload size={32} />{text("松开即可上传素材", "Drop to upload media")}</div>}
   </section>;
 }
-function Page() {
-  const query = useSearchParams(), { data: session, status } = useSession(), auth = useAuth(), zh = useLocale() === "zh";
-  if (status === "loading") return <BrandLoader label={zh ? "正在打开视频工作台" : "Opening video workspace"} />;
-  if (!session?.user?.id) return <GuestGate images={["film-morning-market.4ce00a57e01e", "midnight-train.6fb4b8359f5b", "little-astronaut.9e7403880999"]}
-    title={zh ? "一句话，生成一段视频" : "One sentence, one video"} description={zh ? "描述镜头、动作和氛围，或上传一张图片让它动起来。" : "Describe the shot, motion and mood, or upload an image to animate it."}
-    action={zh ? "登录后开始视频创作" : "Sign in to create videos"} onAction={() => auth.open()} />;
-  const id = query.get("document"), mode = query.get("mode") === "motion" ? "motion" : "video";
-  if (id && !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return <div className="vm-empty">项目链接无效</div>;
-  return <Workspace key={`${session.user.id}:${id || mode}`} userId={session.user.id} documentId={id} initialMode={mode} zh={zh} />;
-}
-export default function VideoWorkspace() { return <Suspense fallback={<BrandLoader label="正在打开视频工作台" />}><Page /></Suspense>; }

@@ -1,17 +1,18 @@
 "use client";
 
-import { memo, useEffect, useState } from "react";
+import { AudioLines, Film, Captions, Mic, Music, Plus, ZoomIn, ZoomOut } from "lucide-react";
+import { memo, useEffect, useState, useRef } from "react";
 import { previewDocument, sceneDocument } from "@/lib/domain/studio/animation-templates";
 import { waveform } from "@/lib/video/animation-media";
 
 // No parent DOM injection, full-project reload or GSAP bundle per thumbnail.
 const Poster = memo(function Poster({ source, scene, width, height, captions, pictures }) {
-  if (!source) return <span aria-hidden className="h-9 w-full rounded bg-divider/30" />;
+  if (!source) return null;
   const shot = { ...scene, ...JSON.parse(source), start: 0, ready: false };
   const doc = sceneDocument([shot], width, height, scene.duration, captions, pictures);
   const srcDoc = previewDocument("html", doc, false, "", scene.duration, scene.duration * 0.65);
   const scale = 36 / height;
-  return <span aria-hidden className="pointer-events-none relative h-9 min-w-0 overflow-hidden rounded" style={{ width: width * scale, maxWidth: "100%" }}>
+  return <span aria-hidden className="pointer-events-none relative h-9 min-w-0 overflow-hidden rounded" style={{ width: width * scale, maxWidth: "46%" }}>
     <iframe tabIndex={-1} loading="lazy" sandbox="allow-scripts" referrerPolicy="no-referrer" title={scene.title} srcDoc={srcDoc} width={width} height={height}
       style={{ position: "absolute", top: 0, left: 0, maxWidth: "none", border: 0, transformOrigin: "top left", transform: `scale(${scale})` }} />
   </span>;
@@ -19,7 +20,7 @@ const Poster = memo(function Poster({ source, scene, width, height, captions, pi
 
 // Decode serially at low sample rate. Playback and export never depend on this optional visualization.
 async function decodeTrack(track, signal) {
-  if (track.src.length > 12000000) return null;
+  if (!track.src || track.src.length > 12000000) return null;
   const audio = new Audio();
   try {
     const duration = await new Promise(resolve => {
@@ -37,7 +38,7 @@ async function decodeTrack(track, signal) {
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     const buffer = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(bytes.buffer);
-    return waveform(buffer.getChannelData(0), buffer.sampleRate, track.duration, track.loop, track.loop ? 256 : 72);
+    return waveform(buffer.getChannelData(0), buffer.sampleRate, track.duration, track.loop, track.loop || track.kind === "score" ? 256 : 72);
   } finally {
     audio.onerror = audio.onloadedmetadata = null;
     audio.removeAttribute("src"); audio.load();
@@ -53,7 +54,7 @@ function usePeaks(tracks) {
       for (const track of tracks) {
         if (controller.signal.aborted) break;
         const bars = await decodeTrack(track, controller.signal).catch(() => null);
-        if (bars && !controller.signal.aborted) setPeaks(current => ({ ...current, [track.loop ? "music" : track.start]: bars }));
+        if (bars && !controller.signal.aborted) setPeaks(current => ({ ...current, [track.kind === "score" ? "score" : track.loop ? "music" : track.start]: bars }));
       }
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -68,28 +69,61 @@ const Bars = memo(function Bars({ peaks, label }) {
   </svg>;
 });
 
-export default function AnimationTimeline({ scenes, total, time, active, recording, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, onSelectScene }) {
+const seconds = value => `${Number(value.toFixed(1))}s`;
+
+export default function AnimationTimeline({ scenes, total, time, active, disabled, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, onSelectScene, onMix, svg }) {
   const peaks = usePeaks(tracks);
-  const voice = scenes.some(scene => scene.voiceId), subtitles = scenes.some(scene => scene.narration);
-  const minWidth = Math.min(4800, Math.max(scenes.length * 116, total * 42));
-  return <div className="overflow-x-auto pb-1" aria-label={zh ? "分镜时间轴" : "Scene timeline"}>
-    <div className="relative" style={{ minWidth }}>
-      <div className="flex">
-        {scenes.map(scene => <button type="button" key={scene.index} aria-current={active === scene ? "time" : undefined} aria-pressed={onSelectScene ? selectedScene === scene.index : undefined} disabled={!scene.ready || recording} onClick={() => {
-          seek(scene.start);
-          onSelectScene?.(selectedScene === scene.index ? null : scene.index);
-        }} title={`${scene.title} · ${scene.description}`} style={{ width: `${scene.duration / total * 100}%` }} className="flex min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-lg border border-divider px-1 py-1 text-left text-xs text-secondary-text motion-safe:transition-colors motion-safe:duration-200 aria-pressed:border-primary aria-[current=time]:bg-primary-muted disabled:opacity-50">
-          <span className="flex w-full items-center gap-1.5">
+  const [zoom, setZoom] = useState(1);
+  const strip = useRef(null);
+  const t = (cn, en) => zh ? cn : en;
+  const music = tracks?.some(item => item.loop);
+  const lanes = [
+    ["text", Captions, t("字幕", "Captions"), scene => captions !== "off" && scene.narration],
+    ["voice", Mic, t("旁白", "Voice"), scene => scene.voiceId && <Bars peaks={peaks[scene.start]} label={t("旁白", "Voice")}/>],
+    ["music", Music, t("音乐", "Music"), () => music && <Bars peaks={peaks.music} label={t("背景音乐", "Music")}/>],
+  ].filter(([, , , content]) => !svg && (onMix || scenes.some(content)));
+  if (tracks?.some(track => track.kind === "score")) {
+    lanes.unshift(["score", AudioLines, t("原声", "Score"), () => <Bars peaks={peaks.score} label={t("配乐与音效", "Score & effects")}/>]);
+  }
+  const percent = time / total * 100;
+  const count = Math.min(5 * zoom, Math.ceil(total * 5));
+  const size = scene => ({ width: `${scene.duration / total * 100}%` });
+  useEffect(() => {
+    const el = strip.current;
+    const x = el.scrollWidth * percent / 100;
+    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, x - el.clientWidth * .2);
+  }, [percent, zoom]);
+  return <div className="an-timeline" aria-label={t("分镜时间轴", "Scene timeline")}>
+    <div className="an-legend">
+      <button type="button" aria-label={zoom === 1 ? t("放大时间轴", "Zoom in") : t("适应全片", "Fit timeline")} onClick={() => setZoom(zoom === 1 ? 2 : 1)}>{zoom === 1 ? <ZoomIn size={15}/> : <ZoomOut size={15}/>}</button>
+      <span><Film size={14}/><em>{svg ? "SVG" : t("画面", "Video")}</em></span>
+      {lanes.map(([key, Icon, label]) => <span key={key} title={label}><Icon size={14}/><em>{label}</em></span>)}
+    </div>
+    <div className="an-strip" ref={strip}>
+      <div className="an-tracks" style={{ width: `${zoom*100}%`, minWidth: scenes.length*84 }}>
+        <div className="an-ruler">
+          {Array.from({length:count+1}, (_, i) => <span aria-hidden key={i} style={{left:`${100*i/count}%`}}>{seconds(total*i/count)}</span>)}
+          <input type="range" min="0" max={total} step="0.01" value={time} disabled={disabled} onChange={event => seek(Number(event.target.value))} aria-label={t("播放进度", "Playback position")} />
+        </div>
+        <div className="an-clips">
+          {scenes.length ? scenes.map(scene => <button type="button" key={scene.index} aria-current={active === scene ? "time" : undefined} aria-pressed={onSelectScene ? selectedScene === scene.index : undefined} disabled={!scene.ready || disabled} onClick={() => {
+            seek(scene.start);
+            onSelectScene?.(selectedScene === scene.index ? null : scene.index);
+          }} title={`${scene.title} · ${scene.description || seconds(scene.duration)}`} style={size(scene)}>
             <Poster source={sources?.[`scenes/${scene.index}.json`]} scene={scene} width={width} height={height} captions={captions} pictures={pictures} />
-            <span className="min-w-0 flex-1"><span className="block truncate font-medium text-primary-text">{scene.index}. {scene.title}</span>
-              <span className="block truncate tabular-nums">{scene.ready ? `${scene.duration}s` : zh ? "待制作" : "Pending"}</span></span>
-          </span>
-          {subtitles && <span className="hidden h-5 w-full truncate rounded bg-primary/10 px-1 leading-5 lg:block">{scene.narration}</span>}
-          {voice && <span className={`hidden h-4 w-full truncate rounded text-center lg:block ${scene.voiceId ? "bg-success/20" : ""}`}>{scene.voiceId && <Bars peaks={peaks[scene.start]} label={zh ? "旁白" : "Voice"} />}</span>}
-        </button>)}
+            <span><strong>{scene.index}. {scene.title}</strong>{scene.ready ? seconds(scene.duration) : t("待制作", "Pending")}</span>
+          </button>) : <button type="button" disabled={disabled} onClick={() => seek(0)}>{svg ? "SVG" : "HTML"} · {seconds(total)}</button>}
+        </div>
+        {lanes.map(([key, , label, content]) => <div className="an-lane" data-kind={key} key={key}>
+          {(key === "music" || key === "score" ? [{index:active?.index, duration:total}] : scenes).map(scene => {
+            const item = content(scene);
+            return <button type="button" key={scene.index ?? key} style={size(scene)} disabled={!onMix} data-empty={!item} onClick={() => onMix?.(scene.index, key)} title={typeof item === "string" ? item : label} aria-label={`${label} ${scene.index || ""}`}>
+              {item || <Plus size={12}/>}
+            </button>;
+          })}
+        </div>)}
+        <div aria-hidden className="an-needle" style={{left:`clamp(1px, ${percent}%, 100% - 2px)`}} />
       </div>
-      {tracks?.some(item => item.loop) && <div className="mt-1 hidden rounded bg-warning/15 text-xs leading-5 text-secondary-text lg:block"><Bars peaks={peaks.music} label={zh ? "♫ 背景音乐" : "♫ Music"} /></div>}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary motion-safe:transition-[left] motion-safe:duration-150" style={{ left: `calc(${time / total * 100}% - 1px)` }} />
     </div>
   </div>;
 }

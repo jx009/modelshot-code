@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { useSession } from "next-auth/react";
 import Link from "@/components/ui/NavigationLink";
-import { Plus, FolderOpen, Search, X, MoreHorizontal, Pencil, Trash2, LoaderCircle } from "lucide-react";
+import { Plus, Clapperboard, ArrowUpRight, FolderOpen, Search, X, MoreHorizontal, Pencil, Trash2, LoaderCircle } from "lucide-react";
 import { api } from "@/lib/client-api";
 import { invalidateProjectLists, peekProjectList, readProjectList } from "@/lib/studio/project-list";
 import { previewUrl } from "@/lib/studio/image-url";
@@ -19,13 +19,12 @@ import "./projects.css";
 
 export default function CreativeProjects() {
   const { status, data: session } = useSession();
-  const auth = useAuth();
   const userId = session?.user?.id;
   return <ProjectLibrary key={userId || status} userId={userId} status={status} />;
 }
 
 function ProjectLibrary({ userId, status }) {
-  const visible = usePageVisible();
+  const auth = useAuth(), visible = usePageVisible();
   const locale = useLocale(), zh = locale === "zh";
   const [rows, setRows] = useState(null), [search, setSearch] = useState(""), [filter, setFilter] = useState("all");
   const [cursor, setCursor] = useState(null), [loading, setLoading] = useState(false), [error, setError] = useState("");
@@ -133,12 +132,14 @@ function ProjectLibrary({ userId, status }) {
   }
   return <><section className="mp-library">
     <header className="mp-heading"><h1>{zh ? "我的项目" : "My projects"}</h1><label className="mp-search"><Search size={18} /><input type="search" aria-label={zh ? "搜索项目" : "Search projects"} placeholder={zh ? "搜索项目" : "Search projects"} value={search} onChange={event => setSearch(event.target.value)} />{search && <button aria-label={zh ? "清空搜索" : "Clear search"} onClick={() => setSearch("")}><X size={15} /></button>}</label></header>
-    <div className="mp-filters">{[["all", "全部", "All"], ["canvas", "自由画布", "Canvas"], ["commerce", "电商套图", "Commerce"], ["slides", "PPT", "Slides"], ...(STORYBOARD_ENTRY_ENABLED ? [["motion", "分镜成片", "Storyboard video"]] : []), ["video", "单镜头视频", "Single-shot video"], ["trash", "已删除", "Deleted"]].map(([id, cn, en]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{zh ? cn : en}</button>)}</div>
+    <div className="mp-filters">{[["all", "全部", "All"], ["canvas", "自由画布", "Canvas"], ["commerce", "电商套图", "Commerce"], ["slides", "PPT", "Slides"], ...(STORYBOARD_ENTRY_ENABLED ? [["motion", "分镜成片", "Storyboard video"]] : []), ["video", "单镜头视频", "Single-shot video"], ["trash", "已删除", "Deleted"]].map(([id, cn, en]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{zh ? cn : en}</button>)}
+      {userId && <Link className="mp-animations" href="/animation/sessions"><Clapperboard size={15}/>{zh ? "我的动画" : "My animations"}<ArrowUpRight size={13}/></Link>}
+    </div>
     {error && <p role="alert" className="mp-error">{error}</p>}
     {saving && <p role="status">{zh ? "正在同步项目修改…" : "Syncing project changes…"}</p>}
     {status === "unauthenticated" ? <GuestGate images={["petal-editorial.17c20ad4930e", "glass-orbit.fcb7cbd2851f", "tea-ceremony.e2220360fc96"]} title={zh ? "你的作品都在这里" : "All your work, in one place"} description={zh ? "登录后查看和继续你的项目，图片、视频和 PPT 会自动保存。" : "Sign in to continue your projects. Images, videos and slides are saved automatically."} action={zh ? "登录" : "Sign in"} onAction={() => auth.open()} /> : <>
       <div className="mp-grid" aria-busy={loading}>
-        <Link href="/studio-v2?new=1" className="mp-new"><span><Plus size={28} /></span><strong>{zh ? "新建项目" : "New project"}</strong></Link>
+        <Link href={filter === "video" || filter === "motion" ? "/video" : "/studio-v2?new=1"} className="mp-new"><span><Plus size={28} /></span><strong>{zh ? "新建项目" : "New project"}</strong></Link>
         {rows === null ? Array.from({ length: 5 }, (_, i) => <div className="mp-skeleton" key={i} />) : rows.map(row => <article className="mp-card" key={projectIdentity(row)}>
           <Link className="mp-cover" href={projectHref(row)} aria-label={row.name} aria-disabled={filter === "trash"} onClick={event => { if (filter === "trash") event.preventDefault(); }}>{row.coverAssetId ? <Image unoptimized src={previewUrl(row.coverAssetId, 640)} alt="" fill sizes="(max-width:600px) 90vw, 320px" /> : <FolderOpen size={40} strokeWidth={1} />}</Link>
           <div className="mp-card-footer"><div>{editing === projectIdentity(row) ? <form onSubmit={event => { event.preventDefault(); rename(row); }}><input autoFocus aria-label={zh ? "项目名称" : "Project name"} maxLength={100} value={name} disabled={saving} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === "Escape") setEditing(null); }} /><button disabled={saving || !name.trim()}>{zh ? "保存" : "Save"}</button><button type="button" disabled={saving} onClick={() => setEditing(null)}>{zh ? "取消" : "Cancel"}</button></form> : <h2 title={row.name}>{row.name}</h2>}<time dateTime={row.updatedAt}>{zh ? "更新于 " : "Updated "}{new Date(row.updatedAt).toLocaleString(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time></div>

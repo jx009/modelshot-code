@@ -41,7 +41,7 @@ function inspectMarkup(content, legacy = false, scene = false) {
           if (selectors.has(`#${attr.value}`)) fail("Duplicate element ID");
           addTarget(`#${attr.value}`);
         }
-        if (attr.name === "class") for (const name of attr.value.split(/\s+/)) addTarget(`.${name}`);
+        if (attr.name === "class") for (const name of new Set(attr.value.split(/\s+/))) addTarget(`.${name}`);
       }
     }
     for (const child of node.childNodes || []) todo.push([child, depth + 1]);
@@ -93,10 +93,14 @@ export function checkScene(scene, duration) {
     used.add(track.target);
     targets += selectors.get(track.target);
     if (targets > 250) fail("Use at most 250 animated targets per scene");
-    if (![track.start, track.duration].every(Number.isFinite) || track.start < 0 || track.duration <= 0 || track.start + track.duration > duration + 0.001) fail(`Track outside scene duration (${duration}s)`);
+    const { stagger = 0, ease = "out" } = track;
+    if (!["linear", "inOut", "in", "out"].includes(ease)) fail("Unsupported easing");
+    if (!Number.isFinite(stagger) || stagger < 0) fail("Use a non-negative stagger in seconds");
+    const delay = (selectors.get(track.target) - 1) * stagger;
+    if (![track.start, track.duration].every(Number.isFinite) || track.start < 0 || track.duration <= 0 || track.start + track.duration + delay > duration + 0.001) fail(`Track outside scene duration (${duration}s)`);
     for (const frame of [track.from, track.to]) {
       if (frame && (frame.opacity < 0 || frame.opacity > 1 || Math.abs(frame.scale) > 100)) fail("Opacity must be 0–1 and scale within ±100");
-      if (!frame || !Object.keys(frame).length || !Object.entries(frame).every(([k, v]) => /^(x|y|scale|rotate|opacity)$/.test(k) && Number.isFinite(v) && Math.abs(v) <= 10000)) fail("Use numeric x, y, scale, rotate, opacity keyframes");
+      if (!frame || !Object.keys(frame).length || !Object.entries(frame).every(([k, v]) => /^(x|y|scale|rotate|opacity|strokeDashoffset)$/.test(k) && Number.isFinite(v) && Math.abs(v) <= 10000)) fail("Use numeric x, y, scale, rotate, opacity or strokeDashoffset keyframes");
     }
   }
 }

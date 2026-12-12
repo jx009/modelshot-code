@@ -1,2 +1,2 @@
-import VideoWorkspace from "@/components/video/VideoWorkspace";
-export default function VideoPage() { return <VideoWorkspace />; }
+import VideoEntry from "@/components/video/VideoEntry";
+export default function VideoPage() { return <VideoEntry />; }

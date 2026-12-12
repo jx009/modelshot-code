@@ -1,3 +1,5 @@
+import { instruments } from "../../video/animation-score.js";
+
 // 只注册运行时实际支持的工具。新 HTML 工程用独立分镜，旧版仍可读写 index.html。
 const string = { type: "string" }, number = { type: "number" };
 const array = items => ({ type: "array", items });
@@ -39,20 +41,31 @@ const shared = [
 ];
 const duration = tool("set_duration", "Set the total duration in whole seconds.", { duration: number });
 const edit = tool("edit_file", "Replace a unique exact substring in the current file, keeping unrelated content unchanged.", { before: string, after: string });
-const frame = object({ x: number, y: number, scale: number, rotate: number, opacity: number }, []);
-const track = object({ target: string, start: number, duration: number, from: frame, to: frame });
+const frame = object({ x: number, y: number, scale: number, rotate: number, opacity: number, strokeDashoffset: number }, []);
+const track = object({ target: string, start: number, duration: number, from: frame, to: frame,
+  ease: { type: "string", enum: ["linear", "inOut", "out", "in"] },
+  stagger: { type: "number", minimum: 0, description: "Delay per matched element in DOM order, in seconds. End all elements inside the scene." },
+}, ["target", "start", "duration", "from", "to"]);
 const script = tool("confirm_script", "Propose 1–12 scenes for approval. Include style, titles, visual action, and duration in seconds. Durations must sum to the requested total. Add concise narration for captions and voiceover, plus a transition to each scene. Wait for approval.", {
   style: string, scenes: array(object({ title: string, description: string, duration: number, narration: string,
     transition: { type: "string", enum: ["cut", "fade", "slide"] } }, ["title", "description", "duration"])),
 });
-const sceneTools = [
+const score = { type: "array", maxItems: 64,
+  description: "Original audio cues timed to the shot in local seconds. MIDI note 60=C4, endNote for glides. Use [] for intentional silence.",
+  items: object({ sound: { type: "string", enum: instruments }, start: number, duration: number,
+    note: { type: "number", minimum: 28, maximum: 96 }, endNote: number, gain: { type: "number", minimum: .01, maximum: 1 },
+  }, ["sound", "start", "duration"]),
+};
+const sceneTools = audio => [
   tool("read_scene", "Read one scene by its 1-based number.", { index: { type: "integer" } }),
-  tool("write_scene", "Create or replace one scene by 1-based index. HTML fragment, local CSS and motion tracks only. Use a simple #id or .class per target. Times relative to scene in seconds. x/y in px, rotate in degrees. No scripts, outside URLs or CSS animations.", { index: { type: "integer" }, html: string, css: string, tracks: array(track) }),
+  tool("write_scene", "Create or replace one scene by 1-based index. HTML fragment, local CSS and motion tracks and optional audio score. Use a simple #id or .class per target. Times relative to scene in seconds. x/y in px, rotate in degrees. No scripts, outside URLs or CSS animations.", { index: { type: "integer" }, html: string, css: string, tracks: array(track), ...audio }),
 ];
 const legacy = [tool("read_file", "Read index.html."), tool("write_file", "Replace the entire index.html.", { path: string, content: string }), edit, duration];
-export function animationTools(kind, mode) {
-  if (kind === "svg") return [...shared, tool("read_svg", "Read animation.svg."), tool("write_svg", "Save one standalone SMIL SVG.", { content: string }), edit, duration];
+export function animationTools(kind, mode, autoSound = false) {
+  const audio = autoSound ? { score } : {};
+  const soundTools = autoSound ? [tool("write_score", "Replace only the score for one finished shot (1-based, SVG is 1). Leave artwork intact.", { index: { type: "integer" }, score })] : [];
+  if (kind === "svg") return [...shared, ...soundTools, tool("read_svg", "Read animation.svg."), tool("write_svg", "Save one standalone SMIL SVG and its separate soundtrack when enabled.", { content: string, ...audio }), edit, duration];
   if (mode === "legacy") return [...shared, ...legacy];
   if (mode === "plan") return [script, question, report];
-  return [...shared, ...sceneTools, script];
+  return [...shared, ...soundTools, ...sceneTools(audio), script];
 }

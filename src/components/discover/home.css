@@ -353,3 +353,10 @@
 .cr-shell.ls .lh-scenes,
 .cr-shell.ls .lh-error-slot,
 .cr-shell.ls .cr-inspiration.ig-section { zoom: var(--ls-zoom, 1); }
+
+/* Keep the video brief and its primary action together on short laptop screens. */
+@media (min-width: 701px) and (max-height: 850px) {
+  .cr-shell.ls .lh-hero:has(.lh-composer[data-kind="video"]) { padding-top: calc(var(--ls-top) + 26px); padding-bottom: 64px; }
+  .cr-shell.ls .lh-hero:has(.lh-composer[data-kind="video"]) .lh-title { flex-direction: row; justify-content: center; flex-wrap: wrap; font-size: clamp(46px, 6vw, 72px); }
+  .cr-shell.ls .lh-hero .cr-home-composer.lh-composer[data-kind="video"] { margin-top: 26px; }
+}

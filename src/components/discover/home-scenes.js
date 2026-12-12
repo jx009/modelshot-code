@@ -26,7 +26,7 @@ export const HOME_SCENES = [
     prompt: "原创日式双格漫画，雨中京都花店门口，撑透明伞的少女，细腻线稿" },
   { id: "space", kind: "image", Icon: Building2, label: "空间概念", labelEn: "Spaces", image: art("cloud-cafe.d40868d92a64"),
     prompt: "漂浮在云端的玻璃咖啡馆，清晨柔光，建筑概念设计，电影感广角" },
-  { id: "video", kind: "video", Icon: Clapperboard, label: "AI 视频", labelEn: "AI video", image: art("film-morning-market.4ce00a57e01e") },
+  { id: "video", kind: "video", Icon: Clapperboard, label: "视频创作", labelEn: "Create video", image: art("film-morning-market.4ce00a57e01e") },
   { id: "slides", kind: "slides", Icon: Presentation, label: "一键 PPT", labelEn: "Slides", image: art("architecture-blueprint.052952081a77") },
 ];
 

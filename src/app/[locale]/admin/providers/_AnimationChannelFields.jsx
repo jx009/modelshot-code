@@ -32,6 +32,8 @@ export function AnimationSettingsFields({ value, onChange }) {
       <Field label="余额阈值（积分）"><input required type="number" min="0" max="10000" step="1" value={value.animationMinBalance ?? ""} onChange={event => onChange({ animationMinBalance: event.target.value === "" ? "" : whole(event) })} /></Field>
     </div>
     <label className="block text-xs text-secondary-text"><input type="checkbox" checked={Boolean(value.animationStreaming)} onChange={event => onChange({ animationStreaming: event.target.checked })} /> 流式接收模型输出（通道必须支持流式工具调用与 include_usage，整步结束再保存）</label>
+    <Field label="同模型原生旁白 · 音色 ID（可选）"><input maxLength={64} value={value.animationAudioVoice || ""} onChange={event => onChange({ animationAudioVoice: event.target.value })} placeholder="留空仅生成配乐和音效" /></Field>
+    <p className="text-xs text-secondary-text">仅用于兼容 Chat Completions 音频输出的动画通道。填写后，保存启用的通道或测试连接时将额外付费试读一句，验证非流式 MP3、媒体检测服务与 token 用量。每段旁白调用一次，按本通道输入和输出 token 价格计费，不调用独立配音模型。</p>
     <details className="rounded-xl border border-divider p-3 text-xs text-secondary-text">
       <summary className="cursor-pointer">风格库与网络素材</summary>
       <div className="mt-3 space-y-3">

@@ -1,0 +1,16 @@
+# Build in CI. The deployment must provide OS isolation and deny outbound traffic.
+ARG NODE_IMAGE=node:22.23.2-bookworm-slim
+FROM ${NODE_IMAGE}
+WORKDIR /app
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/animation-browsers
+COPY docker/animation-render/package.json docker/animation-render/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && node node_modules/playwright-core/cli.js install --with-deps chromium \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fonts-noto-cjk \
+    && chmod -R a+rX /opt/animation-browsers \
+    && rm -rf /var/lib/apt/lists/*
+COPY src/workers/animation-render.mjs ./src/workers/animation-render.mjs
+USER node
+EXPOSE 8094
+ENTRYPOINT ["node", "src/workers/animation-render.mjs"]

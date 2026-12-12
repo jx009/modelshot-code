@@ -151,7 +151,7 @@ export async function submitCreationPosterImageStep(userId, runId, stepId, seque
 async function submitAdmittedJob(userId, data, key, db, deps, posterContext = null) {
   if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key || "")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED");
   const requestId = createHash("sha256").update(`studio:${userId}:${key}`).digest("hex");
-  const digest = digestJson({ ...data, documentVersion: undefined, expectedCost: undefined });
+  const digest = digestJson({ ...data, ...(deps.animationRunId ? { animationRunId: deps.animationRunId } : {}), documentVersion: undefined, expectedCost: undefined });
   // Recover an admitted task even if its channel was disabled or changed since.
   // The locked lookup below still resolves concurrent first submissions.
   const replay = await (deps.transaction || db).tryOn.findUnique({ where: { requestId } });
@@ -160,6 +160,8 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
     return presentJob(replay);
   }
   let config = deps.config || await studioConfig(db, data.provider, data.tool === "video" ? "video" : data.tool === "tts" ? "voice" : "image", data.tool, { skipPreview: Boolean(data.maskId) });
+  if (deps.animationRunId && data.tool === "tts" && (config.voiceChannel?.name !== data.provider ||
+    !config.voiceChannel?.voiceOptions?.voices?.some(item => item.id === data.params.voice))) throw new AppError("INVALID_INPUT", 422);
   if (deps.videoRunStep && data.tool === "video" && (config.videoProvider || null) !== (data.provider || null)) throw new AppError("PROVIDER_CONFIGURATION_CHANGED", 409);
   if (data.tool === "video") {
     const selection = selectVideoVariant(config.videoOptions || videoModelOptions(config.videoKind), data.params.videoVariant);
@@ -203,7 +205,7 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
       if (old.snapshot?.digest !== digest) throw new AppError("IDEMPOTENCY_CONFLICT", 409);
       return presentJob(old);
     }
-    if (["video", "motion-plan", "motion-render"].includes(data.tool)) {
+    if (deps.animationRunId || ["video", "motion-plan", "motion-render"].includes(data.tool)) {
       const heartbeat = await tx.serviceHeartbeat.findUnique({ where: { id: "worker" }, select: { updatedAt: true } });
       if (!heartbeat || +heartbeat.updatedAt <= Date.now() - 90000) throw new AppError("WORKER_UNAVAILABLE", 503);
     }
@@ -221,8 +223,8 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
       const error = videoInputError(config.videoOptions || videoModelOptions(config.videoKind), { ...data.params, hasImage: Boolean(data.assetId) });
       if (error) throw new AppError(error, 422);
     }
-    const document = posterContext ? null : await tx.studioDocument.findFirst({ where: { id: data.documentId, userId, deletedAt: null } });
-    if (!posterContext && !document) throw new AppError("DOCUMENT_NOT_FOUND", 404);
+    const document = posterContext || deps.animationRunId ? null : await tx.studioDocument.findFirst({ where: { id: data.documentId, userId, deletedAt: null } });
+    if (!posterContext && !deps.animationRunId && !document) throw new AppError("DOCUMENT_NOT_FOUND", 404);
     // 单镜头工程允许先生成首帧候选图；其余图像工具仍只属于画布。
     if (["motion", "video"].includes(document?.kind) && !["motion-plan", "motion-render", "video"].includes(data.tool) && !(document.kind === "video" && data.tool === "generate")) throw new AppError("INVALID_VIDEO_TOOL", 422);
     if (["motion-plan", "motion-render", "video"].includes(data.tool) && await tx.tryOn.count({ where: { userId, status: { in: ACTIVE }, snapshot: { path: ["documentId"], equals: data.documentId } } })) throw new AppError("DOCUMENT_BUSY", 409);
@@ -245,7 +247,11 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
     // Only the server scheduler can supply this context. Verify it against the
     // persisted run; request JSON cannot opt out of canvas admission checks.
     let creation;
-    if (posterContext) {
+    if (deps.animationRunId) {
+      const run = await tx.animationRun.findFirst({ where: { id: deps.animationRunId, userId, status: "completed", session: { kind: "html" } }, select: { sessionId: true } });
+      if (!run || data.documentId !== run.sessionId || !["tts", "generate"].includes(data.tool)) throw new AppError("ANIMATION_RUN_NOT_FOUND", 404);
+      creation = { animationRunId: deps.animationRunId };
+    } else if (posterContext) {
       const { run, step } = posterContext;
       if (run.committedCredits + cost > run.maxCredits) throw new AppError("CREATION_BUDGET_EXCEEDED", 409);
       creation = { creationRunId: run.id, creationStepId: step.id, creationAttempt: step.attempt };

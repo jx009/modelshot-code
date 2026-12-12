@@ -22,6 +22,8 @@ const worker = new Worker(CREATION_LANGUAGE_QUEUE_NAME, async job => {
 worker.on("error", () => console.error(JSON.stringify({ code: "CREATION_LANGUAGE_WORKER_ERROR" })));
 worker.on("failed", job => console.error(JSON.stringify({ code: "CREATION_LANGUAGE_RETRY", jobId: job?.data?.id })));
 connection.on("error", () => console.error(JSON.stringify({ code: "CREATION_LANGUAGE_REDIS_UNAVAILABLE" })));
+const stopAnimationQueue = process.env.ANIMATION_BACKGROUND_DISABLED === "true" ? null
+  : (await import("../lib/domain/studio/animation-queue.js")).startAnimationQueue();
 let stopping = false, beating = false;
 async function heartbeat() {
   if (stopping || beating) return;
@@ -53,7 +55,7 @@ async function shutdown() {
   // The provider timeout is bounded at 180 seconds. Let an active request save
   // its result when the host grants a graceful shutdown; crash recovery still
   // refuses to repeat a request with a persisted submission marker.
-  await worker.close();
+  await Promise.all([worker.close(), stopAnimationQueue?.()]);
   while (beating) await new Promise(resolve => setTimeout(resolve, 100));
   await connection.quit(); await prisma.$disconnect();
 }

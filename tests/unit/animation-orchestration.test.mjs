@@ -1,0 +1,146 @@
+// Exercise the orchestration boundary entirely in memory. No DB, network or paid calls.
+import { beforeEach, expect, it, vi } from "vitest";
+import { animationCatalog, controlAnimation, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
+import { advanceAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
+import { assertCreationAccess } from "../../src/lib/creation/access.js";
+import { publicUsage } from "../../src/lib/domain/studio/animation-project.js";
+
+const doubles = vi.hoisted(() => ({ db: {}, provider: vi.fn(), reserve: vi.fn(), config: vi.fn() }));
+vi.mock("../../src/lib/prisma.js", () => ({ prisma: doubles.db }));
+vi.mock("../../src/lib/domain/studio/providers.js", () => ({
+  studioConfig: doubles.config, imageClient: () => ({ chat: { completions: { create: doubles.provider } } }),
+}));
+vi.mock("../../src/lib/domain/billing/ledger.js", () => ({
+  lockUser: async () => ({ id: "owner" }), usageSummary: async () => ({ credits: 100 }), reserveCreditLots: doubles.reserve,
+}));
+vi.mock("../../src/lib/domain/studio/animation-render.js", () => ({
+  rendererEnabled: () => false, animationEngine: vi.fn(), sharedDocument: vi.fn(), renderProject: vi.fn(),
+}));
+vi.mock("../../src/lib/domain/studio/animation-stock.js", () => ({ searchPhotos: vi.fn() }));
+vi.mock("../../src/lib/domain/assets/preview.js", () => ({ imagePreview: vi.fn() }));
+vi.mock("../../src/lib/infra/storage/s3.js", () => ({ objectStorage: vi.fn() }));
+vi.mock("../../src/lib/creation/access.js", () => ({ assertCreationAccess: vi.fn(), getCreationEnv: vi.fn() }));
+vi.mock("../../src/lib/domain/studio/music-library.js", () => ({ activeTrack: vi.fn() }));
+
+const { db, provider, reserve, config } = doubles;
+const cursor = { sessionId: "project", runId: "run", steps: 0 };
+const session = { id: "project", currentVersion: 1, kind: "html", promptRatio: "16:9", promptDuration: 4, messages: [{ role: "user", text: "Intro" }] };
+const channel = { name: "motion", model: "example", kind: "openai", studioCapability: "animation", scope: "public", apiKeyEnc: "fixture", apiKey: "fixture",
+  baseURL: "https://example.invalid", animationMaxOutputTokens: 2000, animationMinBalance: 1,
+  animationPricing: { inputTokensPer1M: 1000, cachedInputTokensPer1M: 500, outputTokensPer1M: 2000 } };
+const response = { choices: [{ finish_reason: "stop", message: { content: "Held answer" } }], usage: {
+  prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 100 }, completion_tokens: 200,
+} };
+let run;
+
+beforeEach(async () => {
+  Object.assign(db, {
+    $transaction: callback => callback(db),
+    modelProvider: { findMany: async () => [{ name: channel.name, config: JSON.stringify(channel) }] },
+    animationSession: { findFirst: async () => session, update: vi.fn() },
+    animationRun: {
+      findFirst: async () => run, findUnique: async () => ({ status: run.status }),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }), update: vi.fn(),
+    },
+    animationFile: { findMany: async () => [{ path: "timeline.json", content: '{"scenes":[]}' }] },
+    animationCharge: { findUnique: async () => null, create: vi.fn() },
+    creditLot: { update: vi.fn() }, creditTransaction: { create: vi.fn() }, user: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+  });
+  const [{ terms }] = await animationCatalog("owner");
+  run = { id: "run", sessionId: "project", version: 1, status: "running", eventSequence: 0, updatedAt: new Date(), lockedUntil: null,
+    transcript: [{ role: "user", content: "Intro" }], tokenUsage: { terms, channel: channel.name, credits: 0 } };
+  config.mockResolvedValue({ animationChannel: channel });
+  provider.mockResolvedValue(response);
+  reserve.mockResolvedValue([{ lotId: "lot", amount: 2 }]);
+});
+
+it("does not request a model when another worker acquired the lease", async () => {
+  db.animationRun.updateMany.mockResolvedValueOnce({ count: 0 });
+  await expect(stepAnimationSession("owner", cursor)).rejects.toMatchObject({ code: "ANIMATION_RUN_BUSY" });
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("pauses a stale in-flight step instead of submitting it again", async () => {
+  run.lockedUntil = new Date(1);
+  await stepAnimationSession("owner", cursor);
+  expect(db.animationRun.updateMany.mock.calls[0][0].data).toMatchObject({ status: "paused", errorCode: "ANIMATION_INTERRUPTED" });
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("requires fresh consent before calling a repriced channel", async () => {
+  config.mockResolvedValueOnce({ animationChannel: { ...channel, animationMinBalance: 2 } });
+  await stepAnimationSession("owner", cursor);
+  expect(db.animationRun.updateMany.mock.calls.at(-1)[0].data.errorCode).toBe("ANIMATION_TERMS_CHANGED");
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("does not publish a result if the worker loses the lease during the request", async () => {
+  db.animationRun.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
+  await stepAnimationSession("owner", cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(reserve).not.toHaveBeenCalled();
+  expect(db.animationSession.update).not.toHaveBeenCalled();
+});
+
+it("keeps a pending result private and releases it at the saved price without calling the model again", async () => {
+  reserve.mockRejectedValueOnce(Object.assign(new Error("Insufficient"), { code: "INSUFFICIENT_CREDITS" }));
+  await stepAnimationSession("owner", cursor);
+  const held = db.animationRun.updateMany.mock.calls.at(-1)[0].data;
+  expect(held).toMatchObject({ status: "paused", errorCode: "INSUFFICIENT_CREDITS" });
+  expect(publicUsage(held.tokenUsage)).toMatchObject({ pendingCost: 2, credits: 0 });
+  expect(JSON.stringify(publicUsage(held.tokenUsage))).not.toContain("Held answer");
+  expect(db.animationSession.update).not.toHaveBeenCalled();
+  expect(db.animationCharge.create).not.toHaveBeenCalled();
+  run = { ...run, ...held };
+  await controlAnimation("owner", { ...cursor, revision: run.updatedAt.getTime() }, "settle");
+  expect(config).toHaveBeenCalledTimes(1);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+  expect(db.animationCharge.create.mock.calls[0][0].data).toMatchObject({ idempotencyKey: "run:0", inputTokens: 900, cachedInputTokens: 100, outputTokens: 200, creditsCharged: 2 });
+  expect(db.creditTransaction.create.mock.calls[0][0].data.amount).toBe(-2);
+  expect(db.animationRun.update.mock.calls[0][0].data).toMatchObject({ status: "waiting_input", eventSequence: 1, tokenUsage: { credits: 2 } });
+  expect(db.animationSession.update.mock.calls[0][0].data.messages.at(-1).text).toBe("Held answer");
+});
+
+it("pauses on missing usage without publishing or charging the response", async () => {
+  provider.mockResolvedValueOnce({ choices: response.choices });
+  await stepAnimationSession("owner", cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationRun.updateMany.mock.calls.at(-1)[0].data).toMatchObject({
+    status: "paused", errorCode: "ANIMATION_USAGE_MISSING", lockedUntil: null,
+  });
+  expect(reserve).not.toHaveBeenCalled();
+  expect(db.animationSession.update).not.toHaveBeenCalled();
+  expect(db.animationCharge.create).not.toHaveBeenCalled();
+});
+
+it("settles an in-flight tool response once and respects a concurrent pause", async () => {
+  db.animationFile.findMany = async () => [{ path: "timeline.json", content: JSON.stringify({
+    scenes: [{ title: "Intro", description: "Chart", duration: 4 }],
+  }) }];
+  provider.mockImplementationOnce(async () => {
+    run.status = "paused";
+    const call = { id: "icon-1", type: "function", function: { name: "search_icon", arguments: '{"query":"chart"}' } };
+    return { ...response, choices: [{ finish_reason: "tool_calls", message: { tool_calls: [call] } }] };
+  });
+  await stepAnimationSession("owner", cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+  expect(db.animationRun.update.mock.calls[0][0].data).toMatchObject({
+    status: "paused", eventSequence: 1, tokenUsage: { credits: 2 },
+    transcript: expect.arrayContaining([expect.objectContaining({ role: "tool", tool_call_id: "icon-1", content: expect.stringContaining('"ok":true') })]),
+  });
+});
+
+it("retires only the observed stale lease if the background worker can no longer access the project", async () => {
+  const lockedUntil = new Date(1);
+  db.animationRun.findFirst = async () => ({ ...run, userId: "owner", lockedUntil, session });
+  assertCreationAccess.mockImplementationOnce(() => { throw Object.assign(new Error(), { code: "ACCESS_DENIED" }); });
+  await advanceAnimationQueue();
+  expect(db.animationRun.updateMany).toHaveBeenCalledTimes(1);
+  expect(db.animationRun.updateMany).toHaveBeenCalledWith({
+    where: { id: run.id, eventSequence: 0, status: "running", lockedUntil, updatedAt: run.updatedAt },
+    data: { status: "paused", lockedUntil: null, pausedAt: expect.any(Date), errorCode: "ANIMATION_INTERRUPTED" },
+  });
+  expect(provider).not.toHaveBeenCalled();
+});

@@ -2,7 +2,6 @@
 import { useState } from "react";
 import { ArrowUpRight, Check } from "lucide-react";
 import VideoParameterFields from "./VideoParameterFields";
-import { videoModelOffer } from "@/lib/video/model-choice";
 import { videoMessage } from "@/lib/video/messages";
 
 /**
@@ -13,7 +12,7 @@ import { videoMessage } from "@/lib/video/messages";
  * - "先生成首帧"按钮调用现有的 generateFrame 逻辑。
  * - "生成视频"按钮调用 project.submit，传 record: false 不再追加用户消息（提示词已在方案里）。
  */
-export default function AgentProposalCard({ message, isLatest, project, caps, offer, onGenerate, onSubmit, disabled, zh }) {
+export default function AgentProposalCard({ message, isLatest, project, caps, offer, onChange, onGenerate, onSubmit, disabled, zh }) {
   const text = (cn, en) => zh ? cn : en;
   const [expanded, setExpanded] = useState(false);
   const p = message.proposal;
@@ -32,16 +31,9 @@ export default function AgentProposalCard({ message, isLatest, project, caps, of
     }));
   };
 
-  const patchVideo = values => {
-    project.change(current => ({
-      ...current,
-      content: { ...current.content, video: { ...current.content.video, ...values } },
-    }));
-  };
-
   const frameOffer = caps?.tools?.find(tool => tool.id === "generate");
   const canSubmit = isLatest && offer?.available && !disabled && p.prompt.trim();
-  const canGenerateFrame = isLatest && p.firstFrame && frameOffer?.available && !disabled && p.prompt.trim();
+  const canGenerateFrame = isLatest && p.firstFrame && !video.media.some(item => item.type === "image") && offer?.inputMode !== "text" && frameOffer?.available && !disabled && p.prompt.trim();
 
   return (
     <div className={`vm-proposal ${isLatest ? "is-latest" : "is-old"}`}>
@@ -77,7 +69,7 @@ export default function AgentProposalCard({ message, isLatest, project, caps, of
           caps={caps}
           video={video}
           offer={offer}
-          onChange={patchVideo}
+          onChange={onChange}
           disabled={disabled}
           zh={zh}
           showModel={true}

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AppError, readJson, errorResponse } from "../../../../lib/http.js";
 import { auditedOperation } from "../../../../lib/domain/identity/admin-operation.js";
 import { NextResponse } from "next/server";
@@ -30,7 +30,7 @@ function assertVideoSettings(kind, config) {
   const keys = (options.fields || []).filter(field => !["sourceTaskId", "video_id"].includes(field.key)).map(field => field.key);
   if (Object.keys(config.videoFieldChoices || {}).some(key => !keys.includes(key))) throw new AppError("VIDEO_FIELDS_INVALID", 422);
 }
-const visualSecrets = { accessKeyId: z.string().max(4096).optional(), secretAccessKey: z.string().max(4096).optional() };
+const visualSecrets = { pexelsKey: z.string().trim().max(512).optional(), accessKeyId: z.string().max(4096).optional(), secretAccessKey: z.string().max(4096).optional() };
 // 复用已有模型的 Base URL 与密钥：只传通道 id，密钥密文在服务端内部复制，不回传明文。
 async function copyConnection(tx, sourceId, config) {
   if (!sourceId) return;
@@ -55,6 +55,13 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   // 动画模型（SVG / HTML）的 token 计价与配置。
   animationPricing: z.object({ inputTokensPer1M: z.number().int().min(0).max(1000000), cachedInputTokensPer1M: z.number().int().min(0).max(1000000), outputTokensPer1M: z.number().int().min(0).max(1000000) }).strict().optional(),
   animationMaxOutputTokens: z.number().int().min(1000).max(100000).optional(),
+  animationStreaming: z.boolean().optional(),
+  animationPexels: z.boolean().optional(),
+  animationStyles: z.array(z.object({ id: z.string().regex(/^[a-z0-9_-]{1,64}$/), zh: z.string().trim().min(1).max(30), en: z.string().trim().min(1).max(40),
+    title: z.string().trim().min(1).max(16), brief: z.string().trim().min(1).max(500), paper: z.string().regex(/^#[a-f0-9]{6}$/i),
+    ink: z.string().regex(/^#[a-f0-9]{6}$/i), accent: z.string().regex(/^#[a-f0-9]{6}$/i) }).strict()).max(20).refine(items => new Set(items.map(item => item.id)).size === items.length).optional(),
+  animationMaxSteps: z.number().int().min(4).max(64).optional(),
+  animationReviewFrames: z.number().int().min(0).max(12).optional(),
   animationSupportsVision: z.boolean().optional(),
   animationSupportsPromptCache: z.boolean().optional(),
   animationSupportsWebSearch: z.boolean().optional(),
@@ -92,12 +99,17 @@ function safeConfig(configStr, row) {
       ...(cfg.videoPricing ? { videoPricing: cfg.videoPricing, perSecond: Object.fromEntries(RESOLUTIONS.map(resolution => [resolution, perSecondCredits(cfg.videoPricing, resolution)])) } : {}) } : {}),
     ...(channelCapability(row, cfg) === "voice" ? { voiceOptions: cfg.voiceOptions || { voices: [] } } : {}),
     ...(channelCapability(row, cfg) === "animation" ? {
-      animationPricing: cfg.animationPricing || { inputTokensPer1M: 0, cachedInputTokensPer1M: 0, outputTokensPer1M: 0 },
+      animationPricing: cfg.animationPricing,
       animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
+      animationStyles: cfg.animationStyles,
+      animationStreaming: Boolean(cfg.animationStreaming),
+      animationPexels: Boolean(cfg.animationPexels),
+      animationMaxSteps: cfg.animationMaxSteps ?? 24,
+      animationReviewFrames: cfg.animationReviewFrames ?? 0,
       animationSupportsVision: cfg.animationSupportsVision !== false,
       animationSupportsPromptCache: cfg.animationSupportsPromptCache || false,
       animationSupportsWebSearch: cfg.animationSupportsWebSearch || false,
-      animationMinBalance: cfg.animationMinBalance ?? 10,
+      animationMinBalance: cfg.animationMinBalance,
     } : {}),
   };
 }
@@ -159,17 +171,53 @@ export async function GET(req) {
   }
 }
 
+// Network I/O must finish before taking the provider configuration lock. Check
+// the effective connection again under the lock, including copied credentials.
+function animationProbeKey(kind, cfg) {
+  if (cfg.studioCapability !== "animation") return null;
+  if (!cfg.apiKeyEnc || !allowedProviderBaseURL(cfg.baseURL) || !validChannel(kind, cfg)) throw new AppError("ANIMATION_NOT_CONFIGURED", 422);
+  const channel = { ...cfg, kind, apiKey: decryptSecret(cfg.apiKeyEnc) };
+  return { channel, digest: createHash("sha256").update(JSON.stringify([kind, cfg.model, cfg.baseURL, channel.apiKey, Boolean(cfg.animationStreaming)])).digest("hex") };
+}
+async function preflightAnimation(input, adminId, key) {
+  if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key || "")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED");
+  if (input.reason.trim().length < 3) throw new AppError("REASON_REQUIRED");
+  if (input.isActive === false || input.studioCapability && input.studioCapability !== "animation") return null;
+  // Completed replays and conflicts are resolved by auditedOperation without another paid probe.
+  if (await prisma.adminAuditLog.findUnique({ where: { businessKey: `operation:${adminId}:${key}` }, select: { businessKey: true } })) return null;
+  const old = input.id ? await prisma.modelProvider.findUnique({ where: { id: input.id } }) : null;
+  const cfg = JSON.parse(old?.config || "{}");
+  if ((input.studioCapability ?? cfg.studioCapability) !== "animation" || !(input.isActive ?? old?.isActive ?? true)) return null;
+  if (input.reuseConnectionFrom && input.reuseConnectionFrom !== input.id) await copyConnection(prisma, input.reuseConnectionFrom, cfg);
+  if (input.apiKey?.trim()) cfg.apiKeyEnc = encryptSecret(input.apiKey.trim());
+  if (input.baseURL !== undefined && (input.id || input.baseURL)) cfg.baseURL = normalizeBaseURL(input.baseURL);
+  if (input.model !== undefined) cfg.model = input.model;
+  for (const field of Object.keys(channelFields)) if (input[field] !== undefined) cfg[field] = input[field];
+  const probe = animationProbeKey(input.kind || old?.kind, cfg);
+  await testAnimationChannel(probe.channel);
+  return probe.digest;
+}
+function assertProbed(kind, cfg, digest) {
+  if (cfg.studioCapability === "animation" && animationProbeKey(kind, cfg).digest !== digest) throw new AppError("PROVIDER_CONFIGURATION_CHANGED", 409);
+}
+
 export async function PATCH(req) {
   try {
     const auth = await requireAdmin(req, "root");
     if (auth.response) return auth.response;
     const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,id: z.string().min(1).max(128), kind: kindSchema.optional(), isActive: z.boolean().optional(), isDefault: z.boolean().optional(), isPlanner: z.boolean().optional(), priority: z.number().int().min(0).max(1000).optional(), displayName: z.string().min(1).max(100).optional(), creditCost: z.number().int().min(0).max(100000).optional(), costPerImage: z.number().min(0).max(1000).optional(), apiKey: z.string().max(4096).optional(), baseURL: z.string().trim().max(500).optional(), model: z.string().max(128).optional(), chatModel: z.string().max(128).optional(), reason: z.string().min(3).max(500) }).strict());
     if (!allowedProviderBaseURL(input.baseURL)) throw new AppError("PROVIDER_BASE_URL_INVALID");
+    const probe = await preflightAnimation(input, auth.user.id, req.headers.get("idempotency-key"));
     const result = await auditedOperation(auth.user.id, req.headers.get("idempotency-key"), "UPDATE_PROVIDER", input, async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const existing = await tx.modelProvider.findUnique({ where: { id: input.id } });
       if (!existing) throw new AppError("PROVIDER_NOT_FOUND", 404);
       const cfg = JSON.parse(existing.config || "{}");
+      // A legacy channel with incomplete pricing must still be possible to turn off.
+      if (cfg.studioCapability === "animation" && input.isActive === false && Object.keys(input).every(key => ["id", "reason", "isActive"].includes(key))) {
+        await tx.modelProvider.update({ where: { id: input.id }, data: { isActive: false } });
+        return { audit: { provider: existing.name, keyChanged: false, fields: ["id", "isActive"] } };
+      }
       if (input.reuseConnectionFrom && input.reuseConnectionFrom !== existing.id) await copyConnection(tx, input.reuseConnectionFrom, cfg);
       if (input.apiKey?.trim()) cfg.apiKeyEnc = encryptSecret(input.apiKey.trim());
       if (input.accessKeyId?.trim()) cfg.accessKeyIdEnc = encryptSecret(input.accessKeyId.trim());
@@ -183,10 +231,13 @@ export async function PATCH(req) {
       if (kind !== "gptbest" || cfg.studioCapability !== "video") { delete cfg.videoApi; delete cfg.videoParameters; delete cfg.videoVariants; delete cfg.videoFieldChoices; }
       if (cfg.studioCapability !== "voice") delete cfg.voiceOptions;
       if (cfg.studioCapability !== "video") { delete cfg.videoPricing; delete cfg.videoParamMode; delete cfg.videoResolutionModels; }
-      if (cfg.studioCapability !== "animation") { delete cfg.animationPricing; delete cfg.animationMaxOutputTokens; delete cfg.animationSupportsVision; delete cfg.animationSupportsPromptCache; delete cfg.animationSupportsWebSearch; delete cfg.animationMinBalance; }
+      if (input.pexelsKey) cfg.pexelsKeyEnc = encryptSecret(input.pexelsKey);
+      if (cfg.animationPexels && !cfg.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
+      if (cfg.studioCapability !== "animation") { delete cfg.pexelsKeyEnc; delete cfg.animationPexels; delete cfg.animationStreaming; delete cfg.animationStyles; delete cfg.animationMaxSteps; delete cfg.animationReviewFrames; delete cfg.animationPricing; delete cfg.animationMaxOutputTokens; delete cfg.animationSupportsVision; delete cfg.animationSupportsPromptCache; delete cfg.animationSupportsWebSearch; delete cfg.animationMinBalance; }
       // 价格表清空（没有任何可用档位）表示改回单次固定价，直接移除而不是拒绝保存。
       if (cfg.videoPricing && !pricedResolutions(cfg.videoPricing).length) delete cfg.videoPricing;
       if (!validChannel(kind, cfg)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
+      if (input.isActive ?? existing.isActive) assertProbed(kind, cfg, probe);
       assertVideoSettings(kind, cfg);
       if (kind === "volc-visual" && (!cfg.accessKeyIdEnc || !cfg.secretAccessKeyEnc)) throw new AppError(cfg.studioCapability === "upscale" ? "UPSCALE_NOT_CONFIGURED" : "SEGMENTATION_NOT_CONFIGURED", 422);
       if (cfg.studioCapability === "ocr" && !cfg.apiKeyEnc) throw new AppError("OCR_NOT_CONFIGURED", 422);
@@ -210,7 +261,7 @@ export async function PATCH(req) {
         await tx.modelProvider.updateMany({ data: { isPlanner: false } });
       }
       await tx.modelProvider.update({ where: { id: input.id }, data: { kind: input.kind, isActive: input.isActive, isDefault: input.scope && input.scope !== "public" ? false : input.isDefault, isPlanner: channelCapability({ kind }, cfg) === "language" ? input.isPlanner : false, priority: input.priority, displayName: input.displayName, creditCost: input.creditCost, costPerImage: input.costPerImage, config: JSON.stringify(cfg) } });
-      return { audit: { provider: existing.name, keyChanged: Boolean(input.apiKey || input.accessKeyId || input.secretAccessKey), fields: Object.keys(input).filter(key => !["apiKey", "accessKeyId", "secretAccessKey", "reason"].includes(key)) } };
+      return { audit: { provider: existing.name, keyChanged: Boolean(input.apiKey || input.accessKeyId || input.secretAccessKey), fields: Object.keys(input).filter(key => !["apiKey", "pexelsKey", "accessKeyId", "secretAccessKey", "reason"].includes(key)) } };
     }, prisma, "root");
     invalidateProviderConfig();
     return Response.json(result);
@@ -223,11 +274,14 @@ export async function PUT(req) {
     if (auth.response) return auth.response;
     const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,kind: kindSchema, displayName: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(128), chatModel: z.string().trim().max(128).default(""), apiKey: z.string().max(4096).default(""), baseURL: z.string().trim().max(500).default(""), creditCost: z.number().int().min(0).max(100000).default(18), costPerImage: z.number().min(0).max(1000).default(0), reason: z.string().min(3).max(500) }).strict());
     if (!allowedProviderBaseURL(input.baseURL)) throw new AppError("PROVIDER_BASE_URL_INVALID");
+    const probe = await preflightAnimation(input, auth.user.id, req.headers.get("idempotency-key"));
     const result = await auditedOperation(auth.user.id, req.headers.get("idempotency-key"), "CREATE_PROVIDER", input, async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const priority = (await tx.modelProvider.aggregate({ _max: { priority: true } }))._max.priority || 0;
       const config = { model: input.model, ...(input.chatModel ? { chatModel: input.chatModel } : {}), ...(input.baseURL ? { baseURL: normalizeBaseURL(input.baseURL) } : {}), ...(input.apiKey.trim() ? { apiKeyEnc: encryptSecret(input.apiKey.trim()) } : {}) };
-      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
+      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationStreaming", "animationPexels", "animationMaxSteps", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
+      if (input.pexelsKey && config.studioCapability === "animation") config.pexelsKeyEnc = encryptSecret(input.pexelsKey);
+      if (config.animationPexels && !config.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
       if (config.videoPricing && !pricedResolutions(config.videoPricing).length) delete config.videoPricing;
       await copyConnection(tx, input.reuseConnectionFrom, config);
       // 复制的连接只是默认值：表单里另填了地址或密钥时，以新填的为准。
@@ -239,6 +293,7 @@ export async function PUT(req) {
       if (config.studioCapability === "ocr" && !config.apiKeyEnc) throw new AppError("OCR_NOT_CONFIGURED", 422);
       if (config.studioCapability === "voice" && (!config.apiKeyEnc || !config.baseURL)) throw new AppError("VOICE_NOT_CONFIGURED", 422);
       if (!validChannel(input.kind, config) || input.studioDefault) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
+      assertProbed(input.kind, config, probe);
       assertVideoSettings(input.kind, config);
       if (input.scope === "language") await tx.modelProvider.updateMany({ data: { isPlanner: false } });
       const row = await tx.modelProvider.create({ data: { isPlanner: input.scope === "language", name: `${input.kind}-${randomUUID().slice(0, 12)}`, kind: input.kind, displayName: input.displayName, priority: priority + 1, creditCost: input.creditCost, costPerImage: input.costPerImage, config: JSON.stringify(config) } });

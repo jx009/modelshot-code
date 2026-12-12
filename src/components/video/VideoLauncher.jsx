@@ -11,6 +11,8 @@ import { videoMessage } from "@/lib/video/messages";
 import { clipboardImageFiles } from "@/lib/studio/image-paste";
 import { VIDEO_TEMPLATES } from "@/lib/video/timeline";
 import { MOTION_SCENARIO_PRESETS } from "@/lib/video/scenarios";
+import Link from "@/components/ui/NavigationLink";
+import useVideoDirector from "./useVideoDirector";
 import useVideoProject from "./useVideoProject";
 import VideoMediaHint, { VIDEO_MEDIA_ACCEPT } from "./VideoMediaHint";
 import VideoSubmissionRecovery from "./VideoSubmissionRecovery";
@@ -29,7 +31,9 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
   const prompt = video.prompt || "", setPrompt = prompt => project.change(current => ({ ...current, content: { ...current.content, video: { ...current.content.video, prompt } } }));
   const offer = motion ? caps?.tools?.find(item => item.id === tool) : videoModelOffer(caps, video.provider, video);
   const hasPrompt = Boolean(prompt.trim() || !motion && offer?.promptOptional && video.media.length);
-  const busy = opening || project.working || project.applying || project.jobsLoading;
+  const director = useVideoDirector(project, caps);
+  const ready = director.enabled ? Boolean(prompt.trim()) : hasPrompt && offer?.available;
+  const busy = director.busy || opening || project.working || project.applying || project.jobsLoading;
   const submitBusy = busy || project.active || project.pendingSubmission;
   const mediaLimit = motion ? 40 : offer?.mediaLimits ? Object.values(offer.mediaLimits).reduce((sum, count) => sum + count, 0) : 1;
   const text = (cn, en) => zh ? cn : en;
@@ -58,9 +62,14 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
   const patch = values => project.change(current => ({ ...current, content: { ...current.content, video: { ...current.content.video, ...values } } }));
   async function start(event) {
     event.preventDefault();
-    if (!userId || !visible || !hasPrompt || !offer?.available || submitBusy) return;
+    if (!userId || !visible || !ready || submitBusy) return;
+    if (director.enabled) return openDirector(false);
     const result = await project.submit(tool, prompt.trim(), offer);
     if (result && isVisible.current) router.push(`/video?document=${result.documentId}`);
+  }
+  async function openDirector(retry) {
+    const saved = await (retry ? director.retry() : director.ask(prompt));
+    if (saved && isVisible.current) router.push(`/video?document=${saved.id}`);
   }
   async function openWorkspace() {
     if (!userId || busy) return;
@@ -82,9 +91,9 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
     zh={zh} prompt={prompt} onPromptChange={setPrompt} onSubmit={start}
     promptLabel={text("视频创意", "Video prompt")}
     placeholder={motion ? text("说说你想做什么视频：主题、卖点、时长和风格，AI 会先写好分镜…", "Describe the video: topic, key points, length and style. AI writes the storyboard first…") : text("描述主体、场景和镜头，或添加首帧图片…", "Describe the subject, scene and camera, or add a first-frame image…")}
-    maxLength={4000} disabled={busy} busy={busy} cost={offer?.cost}
-    submitDisabled={!userId || submitBusy || !hasPrompt || !offer?.available}
-    submitLabel={motion ? text("撰写分镜", "Write storyboard") : text("生成视频", "Generate video")}
+    maxLength={4000} disabled={busy} busy={busy} cost={director.enabled ? caps.planningCost ?? 1 : offer?.cost}
+    submitDisabled={!userId || submitBusy || !ready}
+    submitLabel={director.enabled ? text("生成导演方案", "Plan with AI director") : motion ? text("撰写分镜", "Write storyboard") : text("生成视频", "Generate video")}
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
     onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); upload(event.dataTransfer.files); } }}
     onPaste={event => { const files = clipboardImageFiles(event.clipboardData); if (files.length) { event.preventDefault(); upload(files); } }}
@@ -103,11 +112,16 @@ export default function VideoLauncher({ mode, modes = [mode], onMode, userId, zh
       {motion && <button type="button" className="cr-creation-secondary" disabled={!userId || busy} onClick={openWorkspace}>{text("打开视频工作台", "Open video workspace")}</button>}
     </>}
   >
+    {!motion && (director.available || caps?.animation) && <div className="vl-scenarios" role="group" aria-label={text("视频创作方式", "Video creation")}>
+      {director.available && <button type="button" aria-pressed={director.enabled} disabled={submitBusy} onClick={director.toggle}>{text("智能导演", "AI director")} · {director.enabled ? text("先出方案", "Plan first") : text("已关", "Off")}</button>}
+      {caps?.animation && <><Link href="/animation?kind=svg">{text("SVG 动画", "SVG animation")}</Link><Link href="/animation?kind=html">{text("HTML 视频", "HTML video")}</Link></>}
+    </div>}
+    {director.error && <div className="cr-creation-error" role="alert">{videoMessage(director.error, zh)} <button type="button" disabled={submitBusy} onClick={() => openDirector(true)}>{text("重试", "Retry")}</button></div>}
     {motion && <div className="vl-scenarios" role="group" aria-label={text("场景", "Scenario")}>{Object.entries(MOTION_SCENARIO_PRESETS).map(([id, preset]) => <button type="button" key={id} aria-pressed={video.scenario === id} disabled={busy} title={zh ? preset.hint[0] : preset.hint[1]} onClick={() => patch(video.scenario === id ? { scenario: null } : { scenario: id, ratio: preset.ratio })}>{zh ? preset.zh : preset.en}</button>)}</div>}
     {project.recovery && <div className="cr-creation-note" role="status">{text("发现未保存的视频草稿", "An unsaved video draft is available")} <button type="button" disabled={busy} onClick={project.recover}>{text("恢复", "Restore")}</button> <button type="button" disabled={busy} onClick={project.discardRecovery}>{text("忽略", "Dismiss")}</button></div>}
     {!motion && <VideoMediaHint offer={offer} zh={zh} />}
     {project.uploadProgress && <p className="cr-creation-note" role="status">{project.uploadProgress}</p>}
-    {!userId ? <p className="cr-creation-note">{text("登录后开始视频创作", "Sign in to create videos")}</p> : capsError ? <div className="cr-creation-error" role="alert">{text("视频能力加载失败", "Could not load video availability")}<button type="button" onClick={retryCapabilities}>{text("重试", "Retry")}</button></div> : !caps ? <p className="cr-creation-note" role="status">{text("正在加载视频能力…", "Loading video availability…")}</p> : !offer?.available && <p className="cr-creation-note">{modelError || videoMessage(offer?.reason, zh)}</p>}
+    {!userId ? <p className="cr-creation-note">{text("登录后开始视频创作", "Sign in to create videos")}</p> : capsError ? <div className="cr-creation-error" role="alert">{text("视频能力加载失败", "Could not load video availability")}<button type="button" onClick={retryCapabilities}>{text("重试", "Retry")}</button></div> : !caps ? <p className="cr-creation-note" role="status">{text("正在加载视频能力…", "Loading video availability…")}</p> : !director.enabled && !offer?.available && <p className="cr-creation-note">{modelError || videoMessage(offer?.reason, zh)}</p>}
     <VideoSubmissionRecovery project={project} zh={zh} onRecovered={job => { if (isVisible.current) router.push(`/video?document=${job.documentId}`); }} />
     {project.error && <p role="alert" className="cr-creation-error">{text("操作未完成：", "Operation failed: ")}{project.error}</p>}
   </CreationComposer>;

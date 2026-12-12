@@ -1,4 +1,6 @@
 const messages = {
+  INVALID_DIRECTOR_RESULT: ["导演返回的方案不完整，需求已保留，请重试。", "The proposal was incomplete. Your prompt was kept. Try again."],
+  VISION_NOT_CONFIGURED: ["智能导演暂不可用，可以关闭后直接生成。", "AI director is unavailable. Turn it off to generate directly."],
   CREATION_WORKER_UNAVAILABLE: ["分镜任务服务暂时离线，计划已保留，请稍后重试。", "The storyboard worker is offline. Your plan is preserved; retry later."],
   CREATION_BUDGET_EXCEEDED: ["当前报价超过总预算，请调整预算后继续。", "The current quote exceeds the budget. Adjust the budget to continue."],
   CREATION_USER_QUEUE_FULL: ["已有创作计划进行中，请完成或停止该计划后继续。", "Another creation plan is active. Complete or stop it before continuing."],

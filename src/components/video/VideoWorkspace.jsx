@@ -114,9 +114,7 @@ function Workspace({ documentId, initialMode, userId, zh }) {
   const { data: caps, error: capsError, retry: retryCapabilities } = useVideoCapabilities(Boolean(userId));
   const director = useVideoDirector(project, caps);
   const locale = useLocale(), [projectsOpen, setProjectsOpen] = useState(false);
-  const [directorOn, setDirectorOn] = useState(() => {
-    try { return localStorage.getItem("video-director") !== "false"; } catch { return true; }
-  });
+  const directorOn = director.enabled;
   const [view, setView] = useState("table"), [treeOpen, setTreeOpen] = useState(false), [chatOpen, setChatOpen] = useState(true), [tab, setTab] = useState("chat");
   const [time, setTime] = useState(.7), [selected, setSelected] = useState(null), [resultId, setResultId] = useState(null), [drop, setDrop] = useState(false);
   const input = useRef(null), chatEnd = useRef(null), jsonInput = useRef(null);
@@ -128,13 +126,21 @@ function Workspace({ documentId, initialMode, userId, zh }) {
   // 分镜运行进行中时锁定工程，结束后同步服务端写回的首帧、片段与成片。
   const storyboard = useStoryboardRun(project, { onFinished: run => { void project.refresh().catch(() => {}); if (run.status === "succeeded") setView("result"); } });
   const editing = view === "table";
-  const disabled = redoBusy || loading || project.loadFailed || project.jobsLoading || working || motion && (active || storyboard.active) || project.applying;
+  const disabled = director.busy || redoBusy || loading || project.loadFailed || project.jobsLoading || working || motion && (active || storyboard.active) || project.applying;
+  const canSend = !disabled && !active && !project.pendingSubmission && (directorOn ? Boolean(prompt.trim()) : hasPrompt && offer?.available);
   const [history, setHistory] = useState({ past: [], future: [] });
   const results = draft.content.layers.filter(layer => layer.type === "video");
   const result = results.find(layer => layer.assetId === resultId) || results.at(-1);
   const showMotion = motion && Boolean(video.composition);
   useEffect(() => { chatEnd.current?.scrollIntoView({ block: "nearest" }); }, [draft.content.messages.length, jobs.length]);
-  const patchVideo = values => change(current => ({ ...current, content: { ...current.content, video: { ...current.content.video, ...values } } }));
+  const patchVideo = values => change(current => {
+    const { messages } = current.content, next = { ...current.content.video, ...values };
+    const latest = messages.at(-1);
+    if (!latest?.proposal) return { ...current, content: { ...current.content, video: next } };
+    const { provider, ratio, duration, resolution } = next;
+    const proposal = { ...latest.proposal, provider, ratio, duration, resolution };
+    return { ...current, content: { ...current.content, video: next, messages: [...messages.slice(0, -1), { ...latest, proposal }] } };
+  });
   async function redoScene(scene) {
     if (disabled) return;
     setRedoBusy(true);
@@ -163,15 +169,8 @@ function Workspace({ documentId, initialMode, userId, zh }) {
   }, [documentId, project.id, project.dirty, project.saving, working]);
   async function send(event) {
     event?.preventDefault();
-    if (!hasPrompt || disabled || active) return;
-    // 智能导演开启：调用语言模型，返回方案或追问。
-    if (!motion && directorOn && caps?.planningAvailable) {
-      await director.ask(prompt.trim());
-      setPrompt("");
-      return;
-    }
-    // 智能导演关闭或不可用：直接提交视频生成。
-    if (!offer?.available) return;
+    if (!canSend) return;
+    if (directorOn) return director.ask(prompt);
     const job = await project.submit(tool, prompt.trim(), offer);
     if (job) { setPrompt(""); setResultId(null); setView("table"); setHistory({ past: [], future: [] }); }
   }
@@ -189,12 +188,7 @@ function Workspace({ documentId, initialMode, userId, zh }) {
     if (!text) return;
     // record: false 不追加用户消息，提示词已在方案里。
     const job = await project.submit(tool, text, offer, false, { record: false });
-    if (job) { setPrompt(""); setResultId(null); setView("table"); }
-  }
-  function toggleDirector() {
-    const next = !directorOn;
-    setDirectorOn(next);
-    try { localStorage.setItem("video-director", String(next)); } catch { /* ignore */ }
+    if (job) { setResultId(null); setView("table"); }
   }
   // 选中的候选图按当前视频模型的参考方式加入素材：首帧模型作为首帧，参考图模型作为参考图。
   function pickFrame(asset) {
@@ -249,15 +243,15 @@ function Workspace({ documentId, initialMode, userId, zh }) {
           {!project.id && STORYBOARD_ENTRY_ENABLED && caps?.video && caps?.motion && <div className="vm-modes" role="radiogroup" aria-label={text("视频创作方式", "Video mode")}><Link role="radio" aria-checked={!motion} href="/video">{text("单镜头", "Single shot")}</Link><Link role="radio" aria-checked={motion} href="/video?mode=motion">{text("分镜成片", "Storyboard")}</Link></div>}
           {motion && <div className="vm-scenarios" role="group" aria-label={text("场景", "Scenario")}>{Object.entries(MOTION_SCENARIO_PRESETS).map(([id, preset]) => <button type="button" key={id} aria-pressed={video.scenario === id} disabled={disabled} onClick={() => patchVideo(video.scenario === id ? { scenario: null } : { scenario: id, ratio: preset.ratio })}><strong>{zh ? preset.zh : preset.en}</strong><small>{zh ? preset.hint[0] : preset.hint[1]}</small></button>)}</div>}
           <div className="ws-suggestions">{(motion ? MOTION_IDEAS : VIDEO_IDEAS).map(([cn, en]) => <button type="button" key={cn} disabled={disabled} onClick={() => setPrompt(zh ? cn : en)}><span>{zh ? cn : en}</span><ArrowUpRight size={14} /></button>)}</div></div>}
-        {draft.content.messages.map(message => <article key={message.id} className={`vm-message is-${message.role}`}><span>{message.role === "user" ? text("你", "You") : "来塔绘梦"}</span>{message.type === "proposal" ? <AgentProposalCard message={message} isLatest={draft.content.messages.at(-1)?.id === message.id} project={project} caps={caps} offer={offer} onGenerate={generateFrame} onSubmit={submitProposal} disabled={disabled} zh={zh} /> : message.type === "ask" ? <><p>{message.text}</p><AgentQuestionsCard message={message} onAnswer={text => director.ask(text)} disabled={disabled || director.busy} zh={zh} /></> : <p>{message.text}</p>}</article>)}
+        {draft.content.messages.map(message => <article key={message.id} className={`vm-message is-${message.role}`}><span>{message.role === "user" ? text("你", "You") : "来塔绘梦"}</span>{message.type === "proposal" ? <AgentProposalCard message={message} isLatest={draft.content.messages.at(-1)?.id === message.id} project={project} caps={caps} offer={offer} onChange={patchVideo} onGenerate={generateFrame} onSubmit={submitProposal} disabled={disabled || active} zh={zh} /> : message.type === "ask" ? <><p>{message.text}</p><AgentQuestionsCard message={message} onAnswer={text => director.ask(text)} disabled={disabled || active || !directorOn || draft.content.messages.at(-1)?.id !== message.id} zh={zh} /></> : <p>{message.text}</p>}</article>)}
         {jobs.slice(0, 8).map(job => <article className={`vm-job is-${job.status}`} key={job.id} role="status">{!terminalStatus(job.status) ? <LoaderCircle size={15} className="vm-spin" /> : job.status === "succeeded" ? <Check size={15} /> : <X size={15} />}<div><strong>{job.tool === "motion-render" ? text("导出成片", "Export video") : job.tool === "motion-plan" ? text("撰写分镜", "Write storyboard") : job.tool === "generate" ? text("生成首帧", "First frame") : text("生成视频", "Generate video")} · {zh ? statusLabel[job.status] || job.status : job.status}</strong>{!terminalStatus(job.status) && <p>{job.cancelRequested ? text("正在取消，请稍候…", "Cancelling…") : job.status === "queued" ? text("排队中，马上开始…", "Queued, starting soon…") : text("后台生成中，完成后自动显示，可以先离开页面。", "Running in the background; you can leave this page.")}</p>}{!terminalStatus(job.status) && <JobElapsed job={job} zh={zh} />}{job.status === "succeeded" && job.resultData?.assets?.[0] && <p><button onClick={() => { setResultId(job.resultData.assets[0].id); setView("result"); setTab("preview"); }}>{text("查看视频", "View video")}</button><a href={`/api/assets/${job.resultData.assets[0].id}?download=1`} download>{text("下载 MP4", "Download MP4")}</a></p>}{job.status === "succeeded" && job.resultData?.providerTaskId && <details><summary>{text("任务信息", "Task details")}</summary><p>{text("任务 ID", "Task ID")}: <code>{job.resultData.providerTaskId}</code></p>{job.resultData.providerVideoId && <p>{text("视频 ID", "Video ID")}: <code>{job.resultData.providerVideoId}</code></p>}</details>}{job.errorCode && job.status === "failed" && <p>{zh ? errorCopy[job.errorCode] || job.errorCode : job.errorCode}</p>}</div>{!terminalStatus(job.status) && <button disabled={job.cancelRequested} onClick={() => project.cancel(job)}>{text("取消", "Cancel")}</button>}</article>)}<div ref={chatEnd} />
       </div><form className="vm-composer" onSubmit={send}>
         {director.busy && <div className="vm-director-status" role="status"><LoaderCircle size={14} className="vm-spin" />{text("智能导演正在构思…", "AI director is thinking…")}</div>}
-        {director.error && <div className="vm-director-error" role="alert"><span>{zh ? errorCopy[director.error] || videoMessage(director.error, zh) : videoMessage(director.error, zh)}</span><button onClick={director.retry}>{text("重试", "Retry")}</button></div>}
+        {director.error && <div className="vm-director-error" role="alert"><span>{zh ? errorCopy[director.error] || videoMessage(director.error, zh) : videoMessage(director.error, zh)}</span><button type="button" disabled={disabled || active} onClick={director.retry}>{text("重试", "Retry")}</button></div>}
         {/* 自上而下：素材（有才占位）→ 描述 → 参数胶囊 → 操作栏（工具在左、价格与发送在右）。 */}
         <VideoReferenceEditor onReplace={(files, id) => project.upload(files, offer, id)} media={video.media} offer={offer} motion={motion} zh={zh} disabled={disabled} onChange={media => patchVideo({ media })} onAdd={() => input.current?.click()} lockedIds={[...(video.composition?.scenes || []).map(scene => scene.assetId), video.composition?.audio?.assetId].filter(Boolean)} />
         {!motion && <FrameCandidateList jobs={jobs} media={video.media} disabled={disabled} onPick={pickFrame} zh={zh} />}
-        <textarea value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={4000} disabled={disabled} placeholder={motion ? text("描述视频创意，也可以继续说说想怎么修改…", "Describe your video or the changes you want…") : text("描述主体、动作、场景、镜头运动…", "Describe the subject, action, scene and camera…")} aria-label={text("视频创意", "Video prompt")} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }} />
+        <textarea value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={4000} disabled={disabled} placeholder={motion ? text("描述视频创意，也可以继续说说想怎么修改…", "Describe your video or the changes you want…") : text("描述主体、动作、场景、镜头运动…", "Describe the subject, action, scene and camera…")} aria-label={text("视频创意", "Video prompt")} onKeyDown={event => { if (event.key === "Enter" && !event.repeat && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }} />
         {!motion && <VideoParameterFields caps={caps} video={video} offer={offer} onChange={patchVideo} disabled={disabled} zh={zh} />}
         <div className="vm-composer-tools">
           {/* 素材入口：上传与「AI 生成首帧」是同一件事的两种做法，并成一组分段按钮。
@@ -266,14 +260,15 @@ function Workspace({ documentId, initialMode, userId, zh }) {
             {uploadLabel && <button type="button" className="vm-upload" disabled={disabled} onClick={() => input.current?.click()} aria-label={uploadLabel} title={uploadLabel}><ImagePlus size={16} /><span>{uploadLabel}</span></button>}
             {!motion && <FrameGenerateButton jobs={jobs} offer={frameOffer} disabled={disabled || !prompt.trim()} busy={active} onGenerate={generateFrame} zh={zh} />}
           </div>
-          {!motion && <PromptOptimizer compact purpose="video" className="vm-tool-pill" prompt={prompt} disabled={disabled} available={caps?.planningAvailable} cost={caps?.planningCost ?? 1} zh={zh} onApply={setPrompt} />}
+          {!motion && caps?.animation && <Link className="vm-tool-pill" href="/animation">{text("SVG / HTML 动画", "SVG / HTML")}</Link>}
+          {!motion && !directorOn && <PromptOptimizer compact purpose="video" className="vm-tool-pill" prompt={prompt} disabled={disabled} available={caps?.planningAvailable} cost={caps?.planningCost ?? 1} zh={zh} onApply={setPrompt} />}
           {motion && <select value={video.ratio} disabled={disabled} aria-label="视频比例" onChange={event => patchVideo({ ratio: event.target.value, ...(video.composition ? { composition: { ...video.composition, ratio: event.target.value } } : {}) })}>{["16:9", "9:16", "1:1", "4:5"].map(ratio => <option key={ratio}>{ratio}</option>)}</select>}
-          {!motion && <button type="button" className="vm-director-toggle" aria-pressed={directorOn} disabled={disabled || !caps?.planningAvailable} onClick={toggleDirector} title={caps?.planningAvailable ? text("开启后消息先交给语言模型，返回生成方案；关闭后直接调用视频模型", "On: AI suggests parameters; Off: direct to video model") : text("管理员尚未配置后台语言模型", "Backend language model not configured")}><WandSparkles size={14} />{text("智能导演", "AI Director")}</button>}
-          <button className="vm-send" type="submit" disabled={!hasPrompt || disabled || active || !motion && directorOn && !caps?.planningAvailable || !motion && !directorOn && !offer?.available || motion && !offer?.available} aria-label={!motion && directorOn ? text(`发送 · ${caps?.planningCost || 1} 积分`, `Send · ${caps?.planningCost || 1} credits`) : text(`发送并生成 · ${offer?.cost || 0} 积分`, `Send and generate · ${offer?.cost || 0} credits`)}>{working ? <LoaderCircle size={17} className="vm-spin" /> : <ArrowUp size={17} />}<span>{!motion && directorOn ? caps?.planningCost || 1 : offer?.cost ?? "—"}</span></button>
+          {!motion && <button type="button" className="vm-director-toggle" aria-pressed={directorOn} disabled={disabled || !director.available} onClick={director.toggle} title={director.available ? text("开启后消息先交给语言模型，返回生成方案；关闭后直接调用视频模型", "On: AI suggests parameters; Off: direct to video model") : text("管理员尚未配置后台语言模型", "Backend language model not configured")}><WandSparkles size={14} />{text("智能导演", "AI Director")}</button>}
+          <button className="vm-send" type="submit" disabled={!canSend} aria-label={!motion && directorOn ? text(`发送 · ${caps?.planningCost ?? 1} 积分`, `Send · ${caps?.planningCost ?? 1} credits`) : text(`发送并生成 · ${offer?.cost || 0} 积分`, `Send and generate · ${offer?.cost || 0} credits`)}>{working ? <LoaderCircle size={17} className="vm-spin" /> : <ArrowUp size={17} />}<span>{!motion && directorOn ? caps?.planningCost ?? 1 : offer?.cost ?? "—"}</span></button>
         </div>
         {!motion && <VideoMediaHint offer={offer} zh={zh} />}
         {/* 发送按钮上已有总价，这里只补充它怎么算出来；不可用时改为原因与重试。 */}
-        <small role="status" className="vm-composer-status">{project.uploadProgress || (!caps ? text("正在加载视频能力…", "Loading video capabilities…") : !motion && directorOn ? text(`智能导演 ${caps?.planningCost || 1} 积分，视频生成按实际参数计费`, `AI director ${caps?.planningCost || 1} credits, video generation charged separately`) : !offer?.available ? videoMessage(offer?.reason, zh) : motion ? text(`${offer.cost} 积分 / 次 · 失败自动退回`, `${offer.cost} credits per request · refunded on failure`) : offer.creditPerSecond ? text(`${offer.resolution ? `${offer.resolution} · ` : ""}${offer.creditPerSecond} 积分 / 秒 × ${video.duration} 秒 · 失败自动退回`, `${offer.resolution ? `${offer.resolution} · ` : ""}${offer.creditPerSecond} credits/s × ${video.duration}s · refunded on failure`) : text(`${video.duration} 秒 · 按次计费 · 失败自动退回`, `${video.duration}s · flat price · refunded on failure`))}{caps && !offer?.available && <button type="button" onClick={retryCapabilities}>{text("刷新状态", "Refresh status")}</button>}</small>
+        <small role="status" className="vm-composer-status">{project.uploadProgress || (!caps ? text("正在加载视频能力…", "Loading video capabilities…") : !motion && directorOn ? text(`智能导演 ${caps?.planningCost ?? 1} 积分，视频生成按实际参数计费`, `AI director ${caps?.planningCost ?? 1} credits, video generation charged separately`) : !offer?.available ? videoMessage(offer?.reason, zh) : motion ? text(`${offer.cost} 积分 / 次 · 失败自动退回`, `${offer.cost} credits per request · refunded on failure`) : offer.creditPerSecond ? text(`${offer.resolution ? `${offer.resolution} · ` : ""}${offer.creditPerSecond} 积分 / 秒 × ${video.duration} 秒 · 失败自动退回`, `${offer.resolution ? `${offer.resolution} · ` : ""}${offer.creditPerSecond} credits/s × ${video.duration}s · refunded on failure`) : text(`${video.duration} 秒 · 按次计费 · 失败自动退回`, `${video.duration}s · flat price · refunded on failure`))}{caps && !offer?.available && <button type="button" onClick={retryCapabilities}>{text("刷新状态", "Refresh status")}</button>}</small>
       </form></aside>}
       <main className="vm-output" aria-label={text("视频作品", "Video artwork")}>
         <div className="vm-output-body">{treeOpen && <aside className="vm-files"><strong>{text("文件", "Files")}</strong>{video.composition && <button className={!resultId ? "is-selected" : ""} onClick={() => setResultId(null)}><Clapperboard size={14} />{draft.name}.motion</button>}{results.map((item, index) => <button key={item.id} onClick={() => { setResultId(item.assetId); setView("result"); }}><FileVideo size={14} />{index + 1}. {item.name}</button>)}<button disabled={disabled} onClick={() => input.current?.click()}><Upload size={14} />{text("上传素材", "Upload media")}</button>{motion && <button disabled={disabled} onClick={() => jsonInput.current?.click()}>{text("导入本账号工程 JSON", "Import project JSON")}</button>}</aside>}

@@ -1,46 +1,57 @@
-/**
- * HTML 视频导出（浏览器录制）
- *
- * 职责：
- * 1. 使用 Canvas API 或 MediaRecorder 录制 iframe 内容
- * 2. 导出为 MP4 或 GIF 格式
- *
- * 注意：
- * - 由于跨域限制，需要在同源环境下录制
- * - GIF 导出需要额外的编码库（如 gif.js）
- */
+// 浏览器本地录制。裁剪失败、离开标签页或用户取消时，丢弃整段数据。
+export function recordingType(audio = false) {
+  if (typeof window === "undefined" || !window.CropTarget?.fromElement || !navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) return null;
+  if (audio) return ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/webm;codecs=vp9,opus", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
+  return ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
+}
 
-/**
- * 录制 HTML 视频为 WebM 格式
- */
-export async function recordHTMLVideo(iframeElement, duration = 5000) {
-  const stream = await iframeElement.contentWindow.document.documentElement.captureStream(60);
-  const mediaRecorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9" });
-
-  const chunks = [];
-
-  return new Promise((resolve, reject) => {
-    mediaRecorder.ondataavailable = (e) => {
-      if (e.data.size > 0) {
-        chunks.push(e.data);
-      }
-    };
-
-    mediaRecorder.onstop = () => {
-      const blob = new Blob(chunks, { type: "video/webm" });
-      resolve(blob);
-    };
-
-    mediaRecorder.onerror = (e) => {
-      reject(new Error(`录制失败: ${e.error}`));
-    };
-
-    mediaRecorder.start();
-
-    setTimeout(() => {
-      mediaRecorder.stop();
-    }, duration);
-  });
+export async function recordStage({ stage, type, duration, signal, play, audio }) {
+  const stream = await navigator.mediaDevices.getDisplayMedia({ preferCurrentTab: true, selfBrowserSurface: "include", surfaceSwitching: "exclude", video: { frameRate: 30 }, audio: false });
+  const release = () => { for (const track of stream.getTracks()) track.stop(); };
+  signal.addEventListener("abort", release, { once: true });
+  let timer;
+  try {
+    signal.throwIfAborted();
+    const [track] = stream.getVideoTracks();
+    if (track.getSettings().displaySurface !== "browser" || !track.cropTo) throw new Error("NOT_CURRENT_TAB");
+    await track.cropTo(await window.CropTarget.fromElement(stage));
+    signal.throwIfAborted();
+    if (document.hidden || !stage.isConnected || track.readyState !== "live") throw new Error("CAPTURE_INTERRUPTED");
+    if (type === "image/gif") {
+      const { captureGif } = await import("./animation-gif.js");
+      signal.throwIfAborted();
+      return await captureGif(stream, duration, signal, play);
+    }
+    if (audio) for (const sound of audio.getAudioTracks()) stream.addTrack(sound.clone());
+    const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 5000000 });
+    return await new Promise((resolve, reject) => {
+      const parts = [];
+      let finished = false;
+      const interrupt = () => {
+        if (recorder.state !== "inactive") recorder.stop();
+        reject(new Error("CAPTURE_INTERRUPTED"));
+      };
+      signal.addEventListener("abort", interrupt, { once: true });
+      track.onended = interrupt;
+      recorder.onerror = interrupt;
+      recorder.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
+      recorder.onstop = () => {
+        if (!finished || !parts.length || signal.aborted) reject(new Error("CAPTURE_INTERRUPTED"));
+        else resolve(new Blob(parts, { type: recorder.mimeType }));
+      };
+      recorder.start(1000);
+      play();
+      timer = setTimeout(() => {
+        if (recorder.state !== "recording") return interrupt();
+        finished = true;
+        recorder.stop();
+      }, duration * 1000);
+    });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", release);
+    release();
+  }
 }
 
 /**
@@ -85,22 +96,5 @@ export function downloadBlob(blob, filename) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
-
-/**
- * 客户端导出说明：
- *
- * HTML 视频导出为 MP4：
- * - 浏览器原生录制仅支持 WebM
- * - 转换为 MP4 需要后端 FFmpeg 或 WebAssembly（如 ffmpeg.wasm）
- *
- * GIF 导出：
- * - 需要额外的编码库：gif.js, gifshot 等
- * - 通过逐帧截图 + GIF 编码实现
- *
- * 推荐方案：
- * - WebM：浏览器原生支持，质量高，文件小
- * - MP4：后端转换或使用 ffmpeg.wasm（约 25MB）
- * - GIF：gif.js（约 50KB）+ Canvas 逐帧截图
- */

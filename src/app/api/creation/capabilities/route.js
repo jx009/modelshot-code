@@ -41,7 +41,7 @@ export async function GET() {
     const imageModels = imageReady ? await posterImageModels().catch(() => []) : [];
     // No editor code, credentials or document contents are returned here.
     const launcherVisibility = await getCreationLauncherVisibility();
-    return Response.json({ ...available, launcherVisibility, video: env.CREATION_WORKSPACE_ENABLED === "true" && env.CREATION_VIDEO_ENABLED === "true", motion: env.CREATION_WORKSPACE_ENABLED === "true" && env.CREATION_MOTION_ENABLED === "true",
+    return Response.json({ ...available, launcherVisibility, animation: baseEnabled && env.CREATION_ANIMATION_ENABLED === "true", video: env.CREATION_WORKSPACE_ENABLED === "true" && env.CREATION_VIDEO_ENABLED === "true", motion: env.CREATION_WORKSPACE_ENABLED === "true" && env.CREATION_MOTION_ENABLED === "true",
       languageUnitCost: configured ? config.plannerCreditCost ?? 1 : null,
       maxPages: 100, maxReferenceAssets: 8,
       posterImage, imageModels,

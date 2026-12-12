@@ -4,44 +4,62 @@ import { AppError, readJson, errorResponse } from "@/lib/http";
 import { getCreationEnv, assertCreationAccess } from "@/lib/creation/access";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
 import { ANIMATION_RATIOS } from "@/lib/domain/studio/animation-templates";
-import { animationSnapshot, createAnimationSession, listAnimationSessions, postAnimationMessage, stepAnimationSession } from "@/lib/domain/studio/animation-agent";
+import { animationFeedback, animationCatalog, animationStatement, animationSnapshot, controlAnimation, createAnimationSession, listAnimationSessions, postAnimationMessage, saveAnimationMix, stepAnimationSession } from "@/lib/domain/studio/animation-agent";
 
 const sessionId = z.string().min(1).max(64);
+const terms = z.string().regex(/^[a-f0-9]{64}$/);
+const cursor = { sessionId, runId: sessionId, steps: z.number().int().nonnegative() };
+const step = z.object(cursor).strict();
+const control = { ...cursor, revision: z.number().int().positive() };
 const schemas = {
-  create: z.object({ kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().int().min(1).max(120), prompt: z.string().trim().min(1).max(4000) })
-    .strict().refine(value => value.kind === "html" || value.duration <= 60),
-  message: z.object({ sessionId, text: z.string().trim().min(1).max(2000) }).strict(),
-  step: z.object({ sessionId }).strict(),
+  create: z.object({ kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().int().min(1).max(120), prompt: z.string().trim().min(1).max(4000),
+    style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
+    .strict().refine(value => value.kind === "html" ? !value.svg : value.duration <= 60),
+  message: z.object({ ...cursor, background: z.boolean().optional(), text: z.string().trim().min(1).max(2000), approve: z.boolean().optional(), style: z.string().min(1).max(64).optional(), imageFrom: z.number().int().min(1).max(12).optional(), scene: z.number().int().min(1).max(12).optional(), restore: z.number().int().positive().optional() }).strict().refine(value => [value.approve, value.scene, value.restore].filter(Boolean).length <= 1 && (!value.imageFrom || value.scene) && (!value.style || value.approve)),
+  feedback: z.object({ ...cursor, rating: z.number().int().min(1).max(5).optional(), favorite: z.boolean().optional(), share: z.boolean().optional() }).strict(),
+  mix: z.object({ ...cursor, music: sessionId.nullable(), volume: z.number().min(0).max(1),
+    captions: z.enum(["off", "outline", "panel", "top"]), scenes: z.array(z.object({
+      narration: z.string().trim().max(400), voiceId: sessionId.nullable(), imageId: sessionId.nullable(),
+      transition: z.enum(["slide", "fade", "cut"]),
+    }).strict()).min(1).max(12) }).strict(),
+  step, pause: step, resume: z.object({ ...control, terms: terms.optional(), skipReview: z.boolean().optional(), skipResearch: z.boolean().optional() }).strict(), cancel: z.object(control).strict(), settle: z.object(control).strict(),
 };
 
-async function authorize() {
+async function authorize(runs = false) {
   const user = await requireUser();
-  assertCreationAccess(await getCreationEnv(user.id), { kind: "animation" });
+  assertCreationAccess(await getCreationEnv(user.id), { kind: "animation", runs });
   return user;
 }
 
-/**
- * POST /api/animation/agent?action=create   新建工程（不调用模型）
- * POST /api/animation/agent?action=message  用户发言：回答提问或开启新版本
- * POST /api/animation/agent?action=step     推进一步：一次模型调用 + 执行工具
- * message 与 step 都返回最新的工程快照，客户端在 run.status 为 running 时继续调用 step。
- */
 export async function POST(request) {
   try {
-    const user = await authorize();
     const action = new URL(request.url).searchParams.get("action");
     if (!Object.hasOwn(schemas, action || "")) throw new AppError("INVALID_ACTION", 400);
-    const data = await readJson(request, schemas[action]);
+    const user = await authorize(!["pause", "cancel", "feedback"].includes(action));
+    const data = await readJson(request, schemas[action], action === "create" ? 512 * 1024 : 32768);
     if (action === "create") {
       await rateLimit("animation-create", user.id, 20, 3600);
-      return Response.json(await createAnimationSession(user.id, data), { status: 201 });
+      const key = request.headers.get("Idempotency-Key");
+      if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key || "")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
+      return Response.json(await createAnimationSession(user.id, data, key), { status: 201 });
     }
-    if (action === "message") {
+    if (action === "feedback") {
+      await rateLimit("animation-feedback", user.id, 100, 3600);
+      const result = await animationFeedback(user.id, data);
+      return Response.json({ ...await animationSnapshot(user.id, data.sessionId), ...result });
+    }
+    if (action === "mix") {
+      await rateLimit("animation-mix", user.id, 60, 3600);
+      await saveAnimationMix(user.id, data);
+    } else if (action === "message") {
       await rateLimit("animation-message", user.id, 120, 3600);
-      await postAnimationMessage(user.id, data.sessionId, data.text);
+      await postAnimationMessage(user.id, data);
+    } else if (["pause", "resume", "cancel", "settle"].includes(action)) {
+      await rateLimit("animation-control", user.id, 120, 3600);
+      await controlAnimation(user.id, data, action);
     } else {
       await rateLimit("animation-step", user.id, 600, 3600);
-      await stepAnimationSession(user.id, data.sessionId);
+      await stepAnimationSession(user.id, data);
     }
     return Response.json(await animationSnapshot(user.id, data.sessionId));
   } catch (error) { return errorResponse(error); }
@@ -54,7 +72,15 @@ export async function POST(request) {
 export async function GET(request) {
   try {
     const user = await authorize();
-    const id = new URL(request.url).searchParams.get("sessionId");
+    const query = new URL(request.url).searchParams;
+    if (query.has("catalog")) return Response.json({ account: user.id, models: await animationCatalog(user.id) }, { headers: { "Cache-Control": "private, no-store" } });
+    const id = query.get("sessionId");
+    if (query.has("statement")) {
+      const version = Number(query.get("statement"));
+      if (!id || id.length > 64 || !Number.isInteger(version) || version < 1 || version > 2147483647) throw new AppError("INVALID_INPUT", 422);
+      await rateLimit("animation-statement", user.id, 240, 3600);
+      return Response.json(await animationStatement(user.id, id, version), { headers: { "Cache-Control": "private, no-store" } });
+    }
     const body = id ? await animationSnapshot(user.id, id) : { sessions: await listAnimationSessions(user.id) };
     return Response.json(body, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return errorResponse(error); }

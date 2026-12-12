@@ -1,0 +1,203 @@
+import { checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
+import { ANIMATION_MAIN_FILE } from "./animation-templates.js";
+import { animationTools, searchIcons } from "./animation-tools.js";
+
+export const MANIFEST = "timeline.json";
+export const scenePath = index => `scenes/${index}.json`;
+const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
+const line = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
+export function readPlan(files) {
+  return files.has(MANIFEST) ? JSON.parse(files.get(MANIFEST)) : null;
+}
+export function projectMode(session, files) {
+  if (session.kind === "svg") return "svg";
+  if (files.has("index.html")) return "legacy";
+  return readPlan(files)?.scenes.length ? "scenes" : "plan";
+}
+export function timeline(files) {
+  let start = 0;
+  return (readPlan(files)?.scenes || []).map((scene, i) => {
+    const item = { ...scene, index: i + 1, start, ready: Boolean(files.get(scenePath(i + 1))) };
+    start += scene.duration;
+    return item;
+  });
+}
+// References are one-based scene positions within the same saved version.
+export function reuseSceneImage(files, target, source) {
+  const plan = readPlan(files);
+  const origin = plan?.scenes[source - 1], destination = plan?.scenes[target - 1];
+  requireValue(origin?.imageId && destination && files.get(scenePath(source)) && files.get(scenePath(target)), "Invalid scene image reference");
+  destination.imageId = origin.imageId;
+  files.set(MANIFEST, JSON.stringify(plan));
+}
+export function validatedPlan(args, duration) {
+  requireValue(Array.isArray(args.scenes) && args.scenes.length > 0 && args.scenes.length <= 12, "Provide 1–12 scenes");
+  const scenes = args.scenes.map(item => {
+    const title = line(item?.title, 80), description = line(item?.description, 500);
+    requireValue(title && description && Number.isFinite(item.duration) && item.duration >= 0.5, "Each scene needs a title, description and at least 0.5s");
+    const narration = line(item.narration, 400);
+    return { title, description, duration: item.duration, ...(narration ? { narration } : {}),
+      ...(["fade", "cut", "slide"].includes(item.transition) ? { transition: item.transition } : {}) };
+  });
+  requireValue(Math.abs(scenes.reduce((sum, item) => sum + item.duration, 0) - duration) < 0.001, `Scene durations must add up to ${duration}s`);
+  return { style: line(args.style, 500), scenes };
+}
+export function checkProject(session, files) {
+  if (session.kind === "svg") return checkSvg(files.get("animation.svg"));
+  if (files.has("index.html")) return checkLegacyHtml(files.get("index.html"));
+  const scenes = timeline(files);
+  requireValue(scenes.length, "Obtain script approval first");
+  validatedPlan(readPlan(files), session.promptDuration);
+  for (const scene of scenes) {
+    requireValue(scene.ready, `Write scene ${scene.index} before finishing`);
+    checkScene(JSON.parse(files.get(scenePath(scene.index))), scene.duration);
+  }
+}
+export function parseArgs(raw) {
+  try {
+    const value = JSON.parse(raw || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch { return null; }
+}
+
+// 纯函数。每次仅持久化改动的路径，工具结果和待确认脚本同一步提交。
+export function applyToolCalls(session, message, files, truncated, alreadyWritten = false, onlyScene = null, photos = null) {
+  const calls = message.tool_calls || [];
+  const mode = projectMode(session, files), path = ANIMATION_MAIN_FILE[session.kind];
+  const allowed = new Set(animationTools(session.kind, mode).map(tool => tool.function.name));
+  const out = { changes: new Map(), status: calls.length ? "running" : "waiting_input", errorCode: null, note: "", results: [], names: [] };
+  // Never apply partial provider output, even when the first call was valid JSON.
+  if (truncated) {
+    out.status = "running";
+    out.problem = "Output truncated. Retry with one shorter tool call.";
+    out.results = calls.map(call => ({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: false, error: out.problem }) }));
+    return out;
+  }
+  const current = new Map(files);
+  const write = (key, value) => { current.set(key, value); out.changes.set(key, value); };
+  let error = false;
+  for (const call of calls) {
+    const name = call.function?.name, args = parseArgs(call.function?.arguments);
+    const reply = result => out.results.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+    out.names.push(name || "unknown");
+    try {
+      if (name === "search_photos" && photos?.callId === call.id) {
+        reply(photos.items ? { ok: true, items: photos.items } : { ok: false, error: "Photo search unavailable. Continue without photos." });
+        continue;
+      }
+      requireValue(allowed.has(name), `Unavailable tool: ${name}`);
+      requireValue(args, "Invalid JSON arguments");
+      if (name === "search_icon") {
+        reply({ ok: true, items: searchIcons(args.query) }); continue;
+      }
+      if (name === "write_scene" || name === "read_scene") {
+        const scene = timeline(current).find(s => s.index === args.index);
+        requireValue(scene, "Use a 1-based index in the approved script");
+        const key = scenePath(scene.index);
+        if (name === "read_scene") { reply({ ok: true, content: current.get(key) || "" }); continue; }
+        requireValue(!onlyScene || args.index === onlyScene, `Only scene ${onlyScene} can be changed`);
+        const value = { html: args.html, css: args.css, tracks: args.tracks };
+        checkScene(value, scene.duration);
+        requireValue(JSON.stringify(value).length <= 64000, "Keep the scene below 64000 characters");
+        write(key, JSON.stringify(value));
+      } else if (name === "read_file" || name === "read_svg") {
+        reply({ ok: true, content: current.get(path) || "" }); continue;
+      } else if (["write_svg", "write_file", "edit_file"].includes(name)) {
+        let content = args.content;
+        if (name === "write_file") requireValue(args.path === path, "Write index.html only");
+        if (name === "edit_file") {
+          const old = current.get(path) || "";
+          requireValue(typeof args.before === "string" && args.before && typeof args.after === "string" && old.includes(args.before) && old.indexOf(args.before) === old.lastIndexOf(args.before), "Match exactly one existing text fragment");
+          content = old.replace(args.before, () => args.after);
+        }
+        requireValue(typeof content === "string" && content.trim() && content.length <= 300000, "Expected 1–300000 characters");
+        if (mode === "svg") checkSvg(content); else checkLegacyHtml(content);
+        write(path, content);
+      } else if (name === "set_duration") {
+        requireValue(Number.isInteger(args.duration) && args.duration >= 1 && args.duration <= (mode === "svg" ? 60 : 120), "Invalid duration");
+        out.duration = args.duration;
+      } else if (name === "confirm_script" || name === "ask_user_question") {
+        if (name === "confirm_script") {
+          requireValue(!onlyScene, `This revision is limited to scene ${onlyScene}`);
+          const plan = validatedPlan(args, session.promptDuration);
+          out.question = { kind: "script", plan, text: plan.style, options: [] };
+        } else {
+          const text = line(args.question, 500);
+          requireValue(text, "A question is required");
+          out.question = { kind: "question", text, options: Array.isArray(args.options) ? [...new Set(args.options.map(item => line(item, 80)).filter(Boolean))].slice(0, 6) : [] };
+        }
+        out.status = "waiting_input"; break;
+      } else if (name === "report_error") {
+        out.status = "failed"; out.errorCode = "ANIMATION_AGENT_REPORTED"; out.note = line(args.error, 500);
+      } else if (name === "complete" || name === "contract_check") {
+        checkProject(session, current);
+        if (name === "complete") {
+          requireValue(!error && (alreadyWritten || out.changes.size > 0), "Resolve errors and write the requested changes before completion");
+          out.status = "completed"; out.note = line(args.message, 500);
+        }
+      }
+      reply({ ok: true });
+      if (out.status !== "running") break;
+    } catch (failure) {
+      error = true;
+      const problem = line(failure.message, 300);
+      out.problem = problem;
+      reply({ ok: false, error: problem });
+    }
+  }
+  return out;
+}
+
+// A paid response can arrive after a pause, or be released later after a top-up.
+// Only a step that would issue another request needs to be converted to paused.
+export function settledAnimationStep(receipt, latestStatus) {
+  const usage = { ...receipt.usage, credits: receipt.usage.credits + receipt.cost };
+  const reached = usage.pauseAt > 0 && usage.credits >= usage.pauseAt;
+  const status = receipt.status === "running" && (latestStatus === "paused" || reached) ? "paused" : receipt.status;
+  const message = { ...receipt.message };
+  if (reached) {
+    if (["paused", "waiting_input"].includes(status)) message.threshold = usage.pauseAt;
+    usage.pauseAt = 0;
+  }
+  return { usage, status, message };
+}
+
+// This is a public projection, not a copy of the internal run metadata.
+export function publicUsage(usage = {}) {
+  const { inputTokens = 0, cachedInputTokens = 0, outputTokens = 0, credits = 0, pauseAt = 0,
+    favorite = false, rating, background = false, stockEnabled = false, photos = [], reviewPending = false, sources = [], researchPending = false } = usage || {};
+  return { inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, favorite, rating, background, stockEnabled, photos, reviewPending, sources, researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
+}
+
+export function nextUsage(current, source, duration) {
+  const { favorite = false, pauseAt = 0, channel = null, terms = null, stockEnabled = false } = current || {};
+  return { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, credits: 0, duration, written: false,
+    favorite, pauseAt, channel, terms, stockEnabled, photos: source?.photos || [], sources: source?.sources || [], background: false };
+}
+
+export function reviewSamples(session, files, limit, onlyScene) {
+  if (limit <= 0 || !["scenes", "svg"].includes(projectMode(session, files))) return [];
+  if (session.kind === "svg") return [0.35, 0.8].slice(0, limit).map(f => ({ time: session.promptDuration * f }));
+  const scenes = timeline(files).filter(scene => !onlyScene || scene.index === onlyScene);
+  const count = Math.min(limit, scenes.length);
+  return Array.from({ length: count }, (_, i) => {
+    const scene = scenes[Math.floor(i * scenes.length / count)];
+    return { index: scene.index, time: scene.start + scene.duration * 0.65 };
+  });
+}
+
+// Only render the citations actually returned by the provider. Never fetch a model-provided URL.
+export function researchSources(annotations) {
+  const result = new Map();
+  for (const note of Array.isArray(annotations) ? annotations.slice(0, 32) : []) {
+    if (note?.type !== "url_citation") continue;
+    try {
+      const url = new URL(note.url_citation.url);
+      if (url.protocol !== "https:" || url.username || url.password || url.href.length > 1500) continue;
+      url.hash = "";
+      result.set(url.href, { url: url.href, title: line(note.url_citation.title, 120) || url.hostname });
+      if (result.size === 6) break;
+    } catch { /* Ignore malformed citations. */ }
+  }
+  return [...result.values()];
+}

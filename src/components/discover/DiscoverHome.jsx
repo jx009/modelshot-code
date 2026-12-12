@@ -241,12 +241,16 @@ export default function DiscoverHome() {
       <p className="lh-subtitle">{zh ? "写下一句话，或丢进一张图。剩下的交给 AI。" : "Write a sentence, or drop in an image. The rest is up to AI."}</p>
       <div ref={composer} className="cr-home-composer lh-composer" data-kind={activeKind}>
         <div className="lh-kinds" role="tablist" aria-label={zh ? "创作类型" : "Creation type"}>{kinds.map(([kind, Icon, cn, en]) => {
-          const available = kind === "image" || kind === "commerce" || (kind === "video" ? Boolean(creationCaps?.video || creationCaps?.motion) : Boolean(creationCaps?.[kind]));
+          const available = kind === "image" || kind === "commerce" || (kind === "video" ? Boolean(creationCaps?.video || creationCaps?.motion || creationCaps?.animation) : Boolean(creationCaps?.[kind]));
           return <button key={kind} role="tab" type="button" aria-selected={activeKind === kind} disabled={busy || !available} title={!available ? (zh ? "创作服务尚未就绪" : "Creation service is not ready") : undefined} onClick={() => chooseKind(kind)}><Icon size={15} />{zh ? cn : en}</button>;
         })}</div>
         <div className="cr-composer-surface lh-surface">
           {commerceOpened && <div hidden={!commerce}><CommerceLauncher initialDescription={prompt} /></div>}
-          {!commerce && creationType === "video" && <VideoLauncher key={`${session?.user?.id}:${videoMode}`} mode={videoMode} modes={videoModes} onMode={setVideoMode} userId={session?.user?.id} zh={zh} visible={visible} initialDraft={creationDrafts[videoMode]} onDraft={draft => setCreationDrafts(current => ({ ...current, [videoMode]: draft }))} />}
+          {!commerce && creationType === "video" && !videoModes.length && creationCaps?.animation && <div className="grid grid-cols-2 gap-3 p-4">
+            <Link className="rounded-xl border border-divider p-4 text-sm text-primary-text hover:border-primary" href="/animation?kind=svg">{zh ? "SVG 动画" : "SVG animation"}</Link>
+            <Link className="rounded-xl border border-divider p-4 text-sm text-primary-text hover:border-primary" href="/animation?kind=html">{zh ? "HTML 视频" : "HTML video"}</Link>
+          </div>}
+          {!commerce && creationType === "video" && (videoModes.length > 0 || !creationCaps?.animation) && <VideoLauncher key={`${session?.user?.id}:${videoMode}`} mode={videoMode} modes={videoModes} onMode={setVideoMode} userId={session?.user?.id} zh={zh} visible={visible} initialDraft={creationDrafts[videoMode]} onDraft={draft => setCreationDrafts(current => ({ ...current, [videoMode]: draft }))} />}
           {!commerce && creationType === "slides" && <CreationLauncher key={`${session?.user?.id}:slides`} userId={session?.user?.id} kind="slides" zh={zh} visible={visible} initialDraft={creationDrafts.slides} initialCaps={creationCaps} onDraft={draft => setCreationDrafts(current => ({ ...current, slides: draft }))} attachmentIds={attachments.map(item => item.assetId)} />}
           {!commerce && creationType === "image" && <>
             <UploadFeedback items={uploads} onDismiss={dismissUpload} zh={zh} />

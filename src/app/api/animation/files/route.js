@@ -15,6 +15,6 @@ export async function GET(request) {
     assertCreationAccess(await getCreationEnv(user.id), { kind: "animation" });
     const sessionId = new URL(request.url).searchParams.get("sessionId");
     if (!sessionId) throw new AppError("INVALID_INPUT", 400);
-    return Response.json(await animationFile(user.id, sessionId), { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json(await animationFile(user.id, sessionId, new URL(request.url).searchParams.get("fileId")), { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return errorResponse(error); }
 }

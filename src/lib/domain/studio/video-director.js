@@ -3,7 +3,7 @@ import { languageCall } from "./language.js";
 import { studioConfig, capabilities, vision } from "./providers.js";
 import { readOwnedImage } from "../assets/service.js";
 import { getCreationEnv, assertCreationAccess } from "../../creation/access.js";
-import { directorInputSchema, directorResultSchema, directorHistory, directorCatalog, resolveProposal } from "../../video/director.js";
+import { directorResultSchema, directorHistory, directorCatalog, resolveProposal } from "../../video/director.js";
 import { AppError } from "../../http.js";
 
 /**
@@ -13,16 +13,17 @@ import { AppError } from "../../http.js";
  */
 export async function runVideoDirector(userId, data, key) {
   const env = await getCreationEnv(userId);
-  assertCreationAccess(env, { kind: "video" });
+  assertCreationAccess(env, { kind: "video", runs: true });
 
   const config = await studioConfig();
   const caps = await capabilities(undefined, config);
 
-  // 把视频工具与所有模型强制标记为 available，让 videoInputError 只校验参数本身。
+  // 内部模型目录只含已启用通道，兼容显式停用标志。工具整体停用时不发起收费规划。
+  if (!caps.tools.some(tool => tool.id === "video" && tool.enabled)) throw new AppError("TOOL_DISABLED", 403);
   const validationCaps = {
     ...caps,
     tools: caps.tools.map(tool => tool.id === "video" ? { ...tool, available: true } : tool),
-    videoModels: caps.videoModels.map(model => ({ ...model, available: true })),
+    videoModels: caps.videoModels.map(model => ({ ...model, available: model.available !== false })),
   };
 
   const image = data.assetId
@@ -34,8 +35,7 @@ export async function runVideoDirector(userId, data, key) {
 
   return languageCall(userId, "video-director", data, key, config, async () => {
     const history = directorHistory(data.messages);
-    const catalog = directorCatalog(caps, data.video);
-    const latestUserMessage = history.filter(msg => msg.role === "user").at(-1)?.text || (data.video.media.length ? "帮我生成视频" : "你好");
+    const catalog = directorCatalog(validationCaps, data.video);
 
     const instruction = `You are a video generation advisor. The user describes what video they want; you either ask clarifying questions, propose concrete parameters for the video model, or give a direct reply.
 
@@ -44,9 +44,11 @@ ${catalog.map(m => `- ${m.id} (${m.name}): ${m.durations.join("/")}s, ${m.ratios
 
 **Current selection:** ${data.video.provider || "默认模型"}, ${data.video.ratio}, ${data.video.duration}s${data.video.resolution ? `, ${data.video.resolution}` : ""}
 
+**References:** ${JSON.stringify(data.video.media.map(({ type, role, duration }) => ({ type, role, duration })))}
+
 **Your task:**
 1. If the user's intent is unclear (missing key details like style, subject, or duration), return { "kind": "ask", "text": "one-sentence question in user's language", "questions": [{"question": "short question", "options": ["option1", "option2", ...]}] }. Ask 1-2 short questions with 2-5 tappable options each. Include a "由你决定" / "Your choice" option.
-2. If you understand the request, return { "kind": "proposal", "text": "one-sentence understanding in user's language", "proposal": {"prompt": "detailed English prompt for the video model (describe the shot, motion, lighting, mood; no people unless explicitly requested)", "provider": "model_id or omit to keep current", "ratio": "16:9|9:16|1:1|4:5", "duration": 5|10|12, "resolution": "480p|720p|1080p|4K or omit", "reason": "one-line reason for these choices in user's language", "changes": "if refining a previous proposal, what changed in user's language; omit on first proposal", "firstFrame": true|false|omit — suggest true only if model accepts images, user has no image yet, and generating a frame first would improve control} }.
+2. If you understand the request, return { "kind": "proposal", "text": "one-sentence understanding in user's language", "proposal": {"prompt": "detailed English prompt for the video model (describe the shot, motion, lighting, mood; respect the supplied subjects and references)", "provider": "model_id or omit to keep current", "ratio": "16:9|9:16|1:1|4:5", "duration": 5|10|12, "resolution": "480p|720p|1080p|4K or omit", "reason": "one-line reason for these choices in user's language", "changes": "if refining a previous proposal, what changed in user's language; omit on first proposal", "firstFrame": true|false|omit — suggest true only if model accepts images, user has no image yet, and generating a frame first would improve control} }.
 3. If the user is just chatting or asking unrelated questions, return { "kind": "reply", "text": "your answer in user's language" }.
 
 **Prompt-writing rules:**
@@ -56,12 +58,13 @@ ${catalog.map(m => `- ${m.id} (${m.name}): ${m.durations.join("/")}s, ${m.ratios
 - For product/brand videos: emphasize "clean", "professional", "commercial quality", "centered composition".
 - For cinematic shots: add "cinematic lighting", "depth of field", "film grain", camera movement like "slow push-in" or "dolly out".
 - Keep it under 400 characters; focus on what will be visible in 5-12 seconds.
-- Never include people, faces, or body parts unless the user explicitly asks for them.
+- Preserve people, garments, products and identity in supplied references. Do not introduce unrelated subjects. When revising, retain all unaffected details from the previous proposal.
 
 **Parameter rules:**
+- The actual model catalog overrides every example. Use only listed duration, ratio and resolution values.
 - Choose the model that best fits the request: image-to-video models for more control, text-to-video for variety.
 - 16:9 for landscape/cinematic, 9:16 for mobile/vertical, 1:1 for social square posts.
-- 5s for quick loops/motion tests, 10s for complete shots, 12s when user wants "longer" or "slow motion".
+- Choose the closest supported duration to the requested shot.
 - Suggest a resolution only if the user cares about quality ("高清", "4K") or the model offers multiple tiers.
 - firstFrame: true when user wants precise control over the starting frame and hasn't uploaded one yet.
 
@@ -72,11 +75,12 @@ ${catalog.map(m => `- ${m.id} (${m.name}): ${m.durations.join("/")}s, ${m.ratios
 - Output JSON only, no markdown fences.`;
 
     const finalInstruction = "Reply with the JSON object only, no markdown fences or extra text.";
-    const imageContext = image ? "This is the image the user wants to animate or use as the first frame. Describe what you see, then propose video parameters." : undefined;
+    const imageContext = image ? "This is the image the user wants to animate or use as the first frame. Use it as visual context for the last user request. Follow the required JSON format." : undefined;
 
     const text = await vision(config, {
       instruction,
-      messages: history.length ? [...history.slice(0, -1), { role: "user", text: latestUserMessage }] : [{ role: "user", text: latestUserMessage }],
+      messages: history,
+      messageLimit: 6000,
       image,
       imageContext,
       finalInstruction,

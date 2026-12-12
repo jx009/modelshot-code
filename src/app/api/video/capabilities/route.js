@@ -15,7 +15,7 @@ export async function GET() {
       videoModels: caps.videoModels.map(model => ({ ...model, available: Boolean(videoEnabled) })), voiceModels: caps.voiceModels,
       animationModels: caps.animationModels.map(model => ({ ...model, available: Boolean(animationEnabled) })),
       // 单镜头的”润色描述”和”先生成首帧”分别使用后台语言模型与默认生图模型。
-      planningAvailable: caps.planningAvailable, planningCost: caps.planningCost,
+      planningAvailable: caps.planningAvailable, directorAvailable: allowed("video") && env.CREATION_RUNS_ENABLED === "true" && caps.planningAvailable && Boolean(caps.tools.find(tool => tool.id === "video")?.enabled), planningCost: caps.planningCost,
       tools: caps.tools.filter(tool => ["video", "motion-plan", "motion-render", "generate", "tts"].includes(tool.id)).map(tool => {
       const permitted = allowed(["video", "generate"].includes(tool.id) ? "video" : "motion") && env.CREATION_RUNS_ENABLED === "true";
       return { id: tool.id, available: permitted && tool.available && workerReady, cost: tool.cost, reason: !permitted ? "CREATION_NOT_ENABLED" : !workerReady ? "WORKER_UNAVAILABLE" : tool.reason };

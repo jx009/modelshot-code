@@ -273,17 +273,17 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
     {batch && <div className="mb-3 flex items-center justify-between" role="status"><span>{t("批量配音", "Narrating")} · {batch}</span>
       <button type="button" className={button} onClick={() => { stopBatch.current = true; setBatch(t("即将停止", "Stopping")); }}>{t("本段完成后停止", "Stop after this clip")}</button></div>}
     <fieldset disabled={disabled || busy} className="vt-mixer-fields">
-      <div className="vt-history">
+      {(dirty || history.past.length>0 || history.future.length>0) && <div className="vt-history">
         <span role="status">{dirty?t("草稿未保存","Unsaved"):t("编辑记录","History")}</span>
         <button type="button" aria-label={t("撤销","Undo")} title={t("撤销","Undo")} disabled={!history.past.length} onClick={()=>dispatch({type:"undo"})}><Undo2 size={15}/></button>
         <button type="button" aria-label={t("重做","Redo")} title={t("重做","Redo")} disabled={!history.future.length} onClick={()=>dispatch({type:"redo"})}><Redo2 size={15}/></button>
         <button type="button" disabled={!dirty} onClick={async()=>{if(await ask(t("放弃本次素材、声音与字幕修改？已上传素材仍可复用。","Discard media, audio and subtitle edits? Uploads remain available.")))dispatch({type:"reset"});}}>{t("放弃修改","Discard")}</button>
-      </div>
+      </div>}
       {section!=="music" && <div className="vt-field"><span>{t("当前分镜","Scene")}</span>
       <Choice zh={zh} className={`${field} w-full`} aria-label={t("当前分镜", "Scene")} value={index} onChange={event => setIndex(Number(event.target.value))}>
         {file.scenes.map((item, i) => <option key={i} value={i}>{i+1} · {item.title}</option>)}
       </Choice></div>}
-      {section==="voice" && <button type="button" className="an-primary-action" onClick={()=>openVoices(index+1)}>{t("试听音色与选择换声范围","Preview voices & choose scope")}</button>}
+      {section==="voice" && original[index].narration.trim() && !changedScript && <button type="button" className="an-primary-action" onClick={()=>openVoices(index+1)}>{t("试听音色与选择换声范围","Preview voices & choose scope")}</button>}
       {section==="assets" && <div className="vt-field"><span>{t("入场", "Entrance")}</span>
         <Choice zh={zh} aria-label={t("入场", "Entrance")} value={scene.transition} disabled={clip.locked} onChange={event=>patch({transition:event.target.value})}>
           {[["cut","切入"],["fade","淡入"],["slide","滑入"]].map(([key,name])=><option key={key} value={key}>{t(name,key)}</option>)}
@@ -296,7 +296,7 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
           </button>)}
       </fieldset>}
       <div className="space-y-3" hidden={section!=="assets"}>
-      <MediaShelf locate={locate} setScenes={setScenes} protectedIds={new Set([...history.past,...history.future].flatMap(referencedIds))} onRemoved={id=>{
+      <MediaShelf upload={file=>addMedia(null,file)} locate={locate} setScenes={setScenes} protectedIds={new Set([...history.past,...history.future].flatMap(referencedIds))} onRemoved={id=>{
         setImages(items=>items.filter(a=>a.id!==id));setSounds(items=>items.filter(a=>a.id!==id));
       }} original={file.scenes} {...{zh,scenes,images,sounds,patch,speechAsset,musicAsset,audioUse,loadMore}} locks={file.locks} disabled={disabled || busy} current={index} locked={!!file.scenes[index].locked} more={!!after}/>
       <LayerStack key={`${index}-${targetLane?.layerId || ""}`} scene={clip} {...{zh,images,patch,file,width,height,captions}} target={targetLane?.index===index+1 ? targetLane:null}/>
@@ -355,10 +355,6 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
       <div className="space-y-3" hidden={section!=="assets"}>
       <fieldset disabled={file.scenes[index].locked} className="space-y-2 border-t border-divider pt-3">
         <ImageLayout scene={file.scenes[index]} value={imageLayout} {...{patch,zh}}/>
-        <div className="an-images"><button className={`${button} shrink-0`} onClick={() => patch({ imageId: null })}>{t("移除", "Remove")}</button>
-          {[...new Set([scene.imageId, ...images.map(item => item.id)].filter(Boolean))].map(id => <button key={id} title={assetLabel(images, id, t("我的配图", "Image"))} aria-label={assetLabel(images, id, t("我的配图", "Image"))} aria-pressed={scene.imageId === id} className="h-16 w-20 shrink-0 rounded-lg border-2 border-divider bg-contain bg-center bg-no-repeat aria-pressed:border-primary" style={{ backgroundImage: `url("${assetUrl(id)}?preview=320")` }} onClick={() => patch({ imageId: id })} />)}
-        </div>
-        <label className="an-file"><Upload size={14}/>{t("上传配图", "Upload image")}<input className="sr-only" type="file" accept="image/jpeg,image/webp,image/png" aria-label={t("上传配图", "Upload image")} onChange={event => { const file = event.target.files?.[0]; if (file) void addMedia(null, file); event.target.value = ""; }} /></label>
         {usage.sources?.length > 0 && <details className="py-2"><summary className="cursor-pointer text-primary">{t("联网调研来源", "Research sources")} ({usage.sources.length})</summary>{usage.sources.map(source => <a className="mt-2 block underline" rel="noreferrer" target="_blank" href={source.url} key={source.url}>{source.title}</a>)}</details>}
         {usage.stockEnabled && <details className="py-2">
           <summary className="cursor-pointer text-primary">{t("网络素材", "Stock photos")} · Pexels ({stock.length})</summary>

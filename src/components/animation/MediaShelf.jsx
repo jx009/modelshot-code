@@ -1,20 +1,26 @@
 "use client";
 
-import {ChevronDown, Crosshair, FolderOpen, Search, Trash2} from "lucide-react";
+import {ChevronDown, ChevronLeft, ChevronRight, Crosshair, FolderOpen, Search, Trash2, Upload, X} from "lucide-react";
 import ShelfAudio from "./ShelfAudio";
 import {imageUses,replaceImages} from "@/lib/video/image-references";
 import {api} from "@/lib/client-api";
 import {useState} from "react";
 import {Choice,useDecision} from "./DirectorControls";
 
+const pageSize=6;
+function revealError(node) {
+  node?.scrollIntoView({block:"nearest"});
+}
+
 // Keep references scoped to the current user's catalog or current project.
 // An asset may appear in more than one shot. Replacing one use never edits the source.
-export default function MediaShelf({locate,setScenes,zh,scenes,original,images,sounds,patch,current,locked,speechAsset,musicAsset,audioUse,locks=[],more,loadMore,disabled,onRemoved,protectedIds}) {
+export default function MediaShelf({upload,locate,setScenes,zh,scenes,original,images,sounds,patch,current,locked,speechAsset,musicAsset,audioUse,locks=[],more,loadMore,disabled,onRemoved,protectedIds}) {
   const t=(cn,en)=>zh?cn:en;
   const [ask,decision]=useDecision(zh);
   const [query,search]=useState(""),[group,filter]=useState("all"),[scope,limit]=useState("");
   const [removing,remove]=useState(false),[error,fail]=useState("");
   const [replacement,choose]=useState(null);
+  const [page,setPage]=useState(0);
   const [durations,measured]=useState({});
   const records=new Map();
   function collect(asset,audio,usage) {
@@ -49,6 +55,15 @@ export default function MediaShelf({locate,setScenes,zh,scenes,original,images,s
     return (scope==="" || used) && (group==="all" || group===row.type || group==="project" && row.uses.length || group==="audio" && row.audio)
       && `${row.title} ${row.kind||""} ${row.uses.map(u=>u.track).join(" ")}`.toLowerCase().includes(query.trim().toLowerCase());
   });
+  const pages=Math.ceil(rows.length/pageSize);
+  const currentPage=Math.min(page,Math.max(0,pages-1));
+  const visible=rows.slice(currentPage*pageSize,(currentPage+1)*pageSize);
+  const shot=scenes[current];
+  const artwork=shot.panels?.some(p=>p.imageId) || shot.imageId;
+  const activeImage=shot.panels?.some(p=>p.imageId!==shot.imageId)?null:shot.imageId;
+  function resetFilters() {
+    search("");filter("all");limit("");setPage(0);
+  }
   async function replace() {
     const to=choices.find(r=>r.id===replacement.to);
     if (!to || !selected.length || disabled) return;
@@ -66,19 +81,20 @@ export default function MediaShelf({locate,setScenes,zh,scenes,original,images,s
   }
   async function applyAsset(item) {
     if (disabled || (item.audio ? speechAsset || locks.includes("voice") || locked : locked)) return;
-    const replacing=item.audio?scenes[current].voiceId:scenes[current].imageId;
-    if (replacing && replacing!==item.id && !await ask(t(`只替换第 ${current+1} 镜的${item.audio?"旁白":"配图"}，不改变其他引用。`,`Replace ${item.audio?"speech":"artwork"} in shot ${current+1} only?`))) return;
+    const replacing=item.audio?shot.voiceId && shot.voiceId!==item.id:artwork && activeImage!==item.id;
+    if (replacing && !await ask(t(`只替换第 ${current+1} 镜的${item.audio?"旁白":"配图"}，不改变其他引用。`,`Replace ${item.audio?"speech":"artwork"} in shot ${current+1} only?`))) return;
     patch(item.audio ? {voiceId:item.id,voiceOffset:0}:{imageId:item.id});
   }
   async function removeUpload(item) {
     if (removing || disabled) return;
+    fail("");
     const uses=item.uses.map(u=>u.index==null?u.track:`${u.track} · ${u.index+1}`).join(", ");
     if (uses || item.references || protectedIds?.has(item.id)) {
       fail(uses?t(`使用位置：${uses}。请先替换或移除引用。`,`Used by: ${uses}. Replace or remove references first.`):
         t("素材仍关联历史版本、撤销记录、素材库或其他工程，暂不能删除。","Used by version history, undo, your library or another project. Cannot delete."));return;
     }
     if (!await ask(t(`从账号删除上传素材「${item.title}」？此操作无法在时间轴撤销。`,`Delete upload “${item.title}” from your account? Timeline undo cannot restore it.`))) return;
-    remove(true);fail("");
+    remove(true);
     try {
       await api(`/api/assets/${encodeURIComponent(item.id)}`,{method:"DELETE",timeoutMs:15000});
       onRemoved(item.id);
@@ -88,17 +104,37 @@ export default function MediaShelf({locate,setScenes,zh,scenes,original,images,s
   return <details open className="an-media-shelf" onToggle={e=>{if (!e.currentTarget.open) e.currentTarget.querySelectorAll("audio").forEach(a=>a.pause());}}>
     <summary data-lane="references" className="vt-fold"><FolderOpen size={16}/><span>{t("素材库","Assets")}</span><small>{rows.length} / {records.size}</small><ChevronDown size={15}/></summary>
     {decision}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" ref={revealError}>{error}</p>}
+    <div className="vt-artwork-tools">
+      <label className="an-file"><Upload size={15}/>{t("上传配图","Upload image")}
+        <input className="sr-only" type="file" accept="image/jpeg,image/webp,image/png" aria-label={t("上传配图","Upload image")} disabled={disabled || locked}
+          onChange={event=>{
+            const file=event.target.files?.[0];event.target.value="";
+            if (!file || disabled || locked) return;
+            resetFilters();void upload(file);
+          }}/>
+      </label>
+      {artwork && <button type="button" className="vt-link" disabled={disabled || locked} onClick={()=>patch({imageId:null})}>
+        <X size={14}/>{t("移除本镜配图","Clear artwork")}
+      </button>}
+    </div>
     <div className="vt-filters">
-      <Choice zh={zh} aria-label={t("来源","Source")} value={group} onChange={e=>filter(e.target.value)}>
+      <Choice zh={zh} aria-label={t("来源","Source")} value={group} onChange={e=>{filter(e.target.value);setPage(0);}}>
         {[["all","全部","All"],["project","使用中","In use"],["upload","我的上传","Uploads"],["generated","AI 生成","Generated"],["stock","网络素材","Stock"],["audio","音频","Audio"]].map(([id,cn,en])=><option value={id} key={id}>{t(cn,en)}</option>)}
       </Choice>
-      <Choice zh={zh} aria-label={t("镜头筛选","Filter by shot")} value={scope} onChange={e=>limit(e.target.value)}>
+      <Choice zh={zh} aria-label={t("镜头筛选","Filter by shot")} value={scope} onChange={e=>{limit(e.target.value);setPage(0);}}>
         <option value="">{t("全部镜头","All shots")}</option>{scenes.map((_,i)=><option key={i} value={i}>{t(`第 ${i+1} 镜`,`Shot ${i+1}`)}</option>)}
       </Choice>
     </div>
-    <div className="vt-search vt-find"><div><Search size={15}/><input type="search" aria-label={t("搜索素材","Search media")} placeholder={t("搜索名称或用途","Search by name or use")} value={query} onChange={e=>search(e.target.value)}/></div></div>
-    {(query || group!=="all" || scope!=="") && <button className="vt-link" type="button" onClick={()=>{search("");filter("all");limit("");}}>{t("清空筛选","Clear filters")}</button>}
+    <div className="vt-search vt-find"><div><Search size={15}/><input type="search" aria-label={t("搜索素材","Search media")} placeholder={t("搜索名称或用途","Search by name or use")} value={query} onChange={e=>{search(e.target.value);setPage(0);}}/></div></div>
+    {(pages>1 || query || group!=="all" || scope!=="") && <div className="vt-shelf-nav">
+      {(query || group!=="all" || scope!=="") && <button className="vt-link" type="button" onClick={resetFilters}>{t("清空筛选","Clear filters")}</button>}
+      {pages>1 && <div role="group" aria-label={t("素材翻页","Asset pages")}>
+        <button type="button" className="vt-link" disabled={!currentPage} onClick={()=>setPage(currentPage-1)} aria-label={t("上一页","Previous page")}><ChevronLeft size={16}/></button>
+        <span aria-live="polite">{currentPage+1} / {pages}</span>
+        <button type="button" className="vt-link" disabled={currentPage+1===pages} onClick={()=>setPage(currentPage+1)} aria-label={t("下一页","Next page")}><ChevronRight size={16}/></button>
+      </div>}
+    </div>}
     {source && <fieldset className="an-image-replace" disabled={disabled}>
       <legend>{t("替换引用","Replace uses")} · {source.title}</legend>
       <Choice zh={zh} aria-label={t("新图片","Replacement image")} value={replacement.to} onChange={e=>choose({...replacement,to:e.target.value})}>
@@ -114,32 +150,35 @@ export default function MediaShelf({locate,setScenes,zh,scenes,original,images,s
       <div className="an-shot-tools"><button type="button" onClick={()=>choose(null)}>{t("取消","Cancel")}</button><button type="button" disabled={!selected.length || !replacement.to} onClick={replace}>{t(`替换 ${selected.length} 处`,`Replace ${selected.length} uses`)}</button></div>
     </fieldset>}
     <div className="an-shelf-rows">
-      {rows.map(item=><article key={item.id} data-used={item.uses.some(use=>use.index===current)}>
-        <div className="vt-section-title"><strong>{item.title}</strong>
+      {visible.map(item=><article key={item.id} data-audio={item.audio} data-used={item.uses.some(use=>use.index===current)}>
+        {!item.audio && <span role="img" aria-label={item.title} style={{backgroundImage:`url(/api/assets/${encodeURIComponent(item.id)}?preview=320)`}}/>}
+        <div className="vt-section-title"><strong title={item.title}>{item.title}</strong>
           {onRemoved && item.kind==="upload" && <button className="vt-remove" title={t("检查并删除","Review deletion")} aria-label={`${t("检查并删除","Review deletion")} · ${item.title}`} disabled={disabled || removing} type="button" onClick={()=>removeUpload(item)}><Trash2 size={14}/></button>}
         </div>
         <small>{item.type==="upload"?t("上传","Upload"):item.type==="stock"?"Pexels":item.type==="generated"?t("生成","Generated"):t("工程引用","Project")} · {item.audio?"MP3":item.width?`${item.width} × ${item.height}`:t("图片","Image")}</small>
-        {item.audio?<ShelfAudio item={item} zh={zh} onDuration={n=>measured(old=>({...old,[item.id]:n}))}/>:<span role="img" aria-label={item.title} style={{backgroundImage:`url(/api/assets/${encodeURIComponent(item.id)}?preview=320)`}}/>}
-        {!!item.uses.length && <details className="vt-uses">
-          <summary className="vt-fold"><Crosshair size={14}/><span>{t(`使用位置 · ${item.uses.length}`,`Uses · ${item.uses.length}`)}</span><ChevronDown size={14}/></summary>
-          <div>{item.uses.map((u,j)=>u.index==null?<small key={j}>{u.track}</small>:<button type="button" key={j} disabled={disabled} onClick={()=>locate(u)}>{t(`第 ${u.index+1} 镜`,`Shot ${u.index+1}`)} · {u.track}{item.audio?` · ${u.start.toFixed(2)}s`:""}</button>)}</div>
-        </details>}
+        {item.audio && <ShelfAudio item={item} zh={zh} onDuration={n=>measured(old=>({...old,[item.id]:n}))}/>}
         <div className="vt-actions">
-          {!item.audio && item.uses.some(u=>!u.locked) && <button type="button" disabled={disabled} onClick={e=>{
-            choose({id:item.id,to:"",selected:item.uses.flatMap((u,i)=>!u.locked && u.index===current?[i]:[])});
-            e.currentTarget.closest(".an-media-shelf").scrollIntoView({block:"start"});
-          }}>{t("选择替换位置","Replace uses")}</button>}
-          <button type="button" className="vt-accent" disabled={disabled || locked || item.audio && (!!speechAsset || locks.includes("voice"))} onClick={()=>applyAsset(item)}>{item.audio?t("用作本镜旁白","Use as voice"):t("用作本镜配图","Use as artwork")}</button>
+          <button type="button" className="vt-accent" disabled={disabled || locked || (item.audio?!!speechAsset || locks.includes("voice"):activeImage===item.id)} onClick={()=>applyAsset(item)}>
+            {item.audio?t("用作本镜旁白","Use as voice"):activeImage===item.id?t("本镜配图","Current artwork"):t("用作本镜配图","Use as artwork")}
+          </button>
           {item.audio && audioUse && (item.duration>0?<>
             <button type="button" disabled={disabled || locks.includes("music")} onClick={()=>assign(item,"music")}>{t("用作配乐","Use as music")}</button>
             <button type="button" disabled={disabled || locks.includes("effects") || locked} onClick={()=>assign(item,"effects")}>{t("用作音效","Use as effect")}</button>
             <button type="button" disabled={disabled || locks.includes("voice") || original.some(s=>s.locked)} onClick={()=>assign(item,"voice")}>{t("用作整轨旁白","Full narration")}</button>
           </>:<small>{t("播放后可读取旧素材时长。","Play to load legacy audio duration.")}</small>)}
         </div>
+        {!!item.uses.length && <details className="vt-uses">
+          <summary className="vt-fold"><Crosshair size={14}/><span>{t(`使用位置 · ${item.uses.length}`,`Uses · ${item.uses.length}`)}</span><ChevronDown size={14}/></summary>
+          <div>{item.uses.map((u,j)=>u.index==null?<small key={j}>{u.track}</small>:<button type="button" key={j} disabled={disabled} onClick={()=>locate(u)}>{t(`第 ${u.index+1} 镜`,`Shot ${u.index+1}`)} · {u.track}{item.audio?` · ${u.start.toFixed(2)}s`:""}</button>)}</div>
+          {!item.audio && item.uses.some(u=>!u.locked) && <button className="vt-link" type="button" disabled={disabled} onClick={e=>{
+            choose({id:item.id,to:"",selected:item.uses.flatMap((u,i)=>!u.locked && u.index===current?[i]:[])});
+            e.currentTarget.closest(".an-media-shelf").scrollIntoView({block:"start"});
+          }}>{t("选择替换位置","Replace uses")}</button>}
+        </details>}
       </article>)}
-      {!rows.length && <p className="vs-empty" role="status">{!records.size?t("尚未添加素材。可在下方上传图片，或在音色与配乐中添加录音。","Upload an image below or add audio in Voice or Music."):t("没有匹配的素材","No matching assets")}
+      {!rows.length && <p className="vs-empty" role="status">{!records.size?t("尚未添加素材。可在上方上传图片，或在音色与配乐中添加录音。","Upload an image above or add audio in Voice or Music."):t("没有匹配的素材","No matching assets")}
       </p>}
-      {more && <button type="button" className="text-primary" disabled={disabled} onClick={loadMore}>{t("载入更多素材","Load more assets")}</button>}
+      {more && <button type="button" className="vt-link" disabled={disabled} onClick={loadMore}>{t("载入更多素材","Load more assets")}</button>}
     </div>
   </details>;
 }

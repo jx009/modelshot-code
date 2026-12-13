@@ -135,10 +135,26 @@ details[open]>.vt-fold svg:last-child {transform:rotate(180deg);}
 .vt-scope button:enabled:hover {color:var(--primary);}
 /* Asset actions stay separate from a potentially long list of existing uses. */
 .an-work .vs-inspector .vt-mixer-fields .an-media-shelf {border:0;border-top:1px solid var(--divider);padding:0;border-radius:0;}
+.vt-artwork-tools,.vt-shelf-nav,.vt-shelf-nav>div {display:flex;align-items:center;gap:6px;min-width:0;}
+.vt-artwork-tools {margin:4px 0 10px;flex-wrap:wrap;}
+.vt-artwork-tools .an-file {flex:1 0 114px;}
+.vt-artwork-tools .vt-link {color:var(--secondary-text);}
+.vt-shelf-nav>div {margin-inline-start:auto;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.vt-shelf-nav button:disabled {color:var(--secondary-text);}
 .vt-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:9px;}
 .vt-filters .ad-choice {min-width:0;}
 .vt-search.vt-find {grid-template-columns:minmax(0,1fr);margin-bottom:8px;}
-.an-media-shelf .an-shelf-rows {margin-top:10px;grid-template-columns:minmax(0,1fr);scrollbar-width:thin;}
+.an-media-shelf .an-shelf-rows {margin-top:8px;grid-template-columns:minmax(0,1fr);}
+.an-media-shelf .an-shelf-rows .vt-section-title strong {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.an-media-shelf .an-shelf-rows article[data-audio=false] {grid-template-columns:clamp(68px,30cqi,108px) minmax(0,1fr);gap:3px 11px;align-items:center;}
+.an-shelf-rows article>[role=img] {grid-column:1;grid-row:1 / 4;align-self:stretch;min-height:78px;border-radius:8px;background-color:var(--bg-canvas);}
+.an-shelf-rows article[data-audio=false] .vt-actions {grid-area:3 / 2;}
+.an-shelf-rows .vt-uses {grid-column:1 / -1;border-top:1px solid var(--divider);margin-top:5px;}
+.an-media-shelf .vt-uses .vt-fold {margin:0;}
+.an-shelf-rows article[data-used=true] .vt-uses>.vt-fold {color:var(--primary);}
+.an-shelf-rows .vt-section-title {gap:4px;}
+.an-shelf-rows article[data-audio=false] .vt-section-title {grid-area:1 / 2;}
+.an-shelf-rows article[data-audio=false]>small {grid-area:2 / 2;}
 .an-media-shelf .an-shelf-rows article {grid-template-columns:minmax(0,1fr);}
 .an-media-shelf .an-shelf-rows article>small {font-size:12px;color:var(--secondary-text);}
 .an-media-shelf .an-shelf-rows .vt-actions {margin-top:4px;grid-template-columns:repeat(auto-fit,minmax(min(102px,100%),1fr));}
@@ -159,7 +175,8 @@ details[open]>.vt-fold svg:last-child {transform:rotate(180deg);}
 @media (pointer:coarse),(max-width:820px) {
   :is(.vt-mixer-shell,.vt-library) :is(.vt-fold,.vt-actions button,.vt-upload,.vt-history button,.vt-link,.vt-cue-tools button,.vt-lock,.vt-toggle,.vt-remove,.vt-uses button,.an-loop-picker button),.vt-scope button,.an-work .vs-inspector .vt-mixer-fields .ad-choice>button:first-child,.an-work .vs-inspector .vt-mixer-shell .vs-apply-mix button {min-height:44px;}
   .vt-mixer-fields :is(.vt-level,.vt-slider,.vt-effect-item>label) input[type=range] {height:36px;}
-  .vt-history button,.vt-cue-tools button {min-width:44px;}
+  .vt-history button,.vt-cue-tools button,.vt-shelf-nav .vt-link,.an-shelf-rows .vt-remove {min-width:44px;}
+  .an-media-shelf .vt-uses .vt-fold,.an-work .vs-inspector .an-file {min-height:44px;}
 }
 @media (prefers-reduced-motion:no-preference) {
   .vt-fold svg:last-child,.vt-toggle input::before {transition:transform .16s ease;}

@@ -35,7 +35,7 @@ function choices(children, group="") {
 }
 
 // Top-layer listbox remains visible over a scrolling inspector, a timeline or an open modal.
-export function Choice({ value,onChange,children,disabled,className="",name, label, icon:Icon, zh=true, ...props }) {
+export function Choice({ value,onChange,children,disabled,className="",name, label, displayValue, icon:Icon, zh=true, ...props }) {
   const ref=useRef(null), panel=useRef(null),filter=useRef(null),id=useId();
   const [open,setOpen]=useState(false), [focus,setFocus]=useState(0), [query,setQuery]=useState("");
   const options=choices(children), active=options.find(row=>row.value===String(value));
@@ -96,7 +96,7 @@ export function Choice({ value,onChange,children,disabled,className="",name, lab
   }
   return <span className={`ad-choice ${className}`}>
     <button type="button" ref={ref} data-lane={props["data-lane"]} disabled={disabled} title={title} aria-label={title || undefined} aria-expanded={open} aria-controls={open?id:undefined} aria-haspopup="listbox" onClick={toggle} onKeyDown={e=>{if(["ArrowDown","ArrowUp"].includes(e.key)){e.preventDefault();toggle();}}}>
-      {Icon && <Icon size={15}/>}<span>{active?.label??label??value}</span><ChevronDown size={12}/>
+      {Icon && <Icon size={15}/>}<span>{displayValue??active?.label??label??value}</span><ChevronDown size={12}/>
     </button>
     {open && <span ref={panel} className="ad-options" popover="manual" tabIndex={-1} onKeyDown={keys} onClick={event=>{event.stopPropagation();event.preventDefault();}}>
       {search && <span className="ad-search"><Search size={14}/><input ref={filter} value={query} type="search" aria-label={zh?"搜索选项":"Filter options"} placeholder={zh?"搜索…":"Search…"} onChange={e=>{setQuery(e.target.value); setFocus(0);}}/></span>}

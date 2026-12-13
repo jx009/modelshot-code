@@ -80,7 +80,7 @@ const seconds = value => `${Number(value.toFixed(1))}s`;
 
 export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor, scenes, total, time, active, disabled, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, editTimeline, onSelectScene, onMix, svg }) {
   const peaks = usePeaks(tracks);
-  const [zoom, setZoom] = useState(1);
+  const [manualZoom,setZoom]=useState(null);
   const strip = useRef(null), dragging=useRef(false);
   const [trackWidth,measure]=useState(0);
   useEffect(()=>{
@@ -117,7 +117,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
         return <LaneClip key={i} lane={key} source={key==="effects" && cell.shot?sources?.[`scenes/${cell.shot}.json`]:null} {...{cell,scenes,time,total,title}}
           disabled={disabled || (cell.empty && !onMix)} change={locks.includes(key)?null:onLane}
           click={()=>action(cell.shot,key,cell.empty && !cell.shot ? time:cell.start,cell.event)}>
-          {cell.empty?<Plus size={12}/>:cell.text || <Bars peaks={peaks[cell.index]} label={label}/>}
+          {cell.empty?<Plus size={12}/>:cell.text?<span className="vs-cue-label">{cell.text}</span>:<Bars peaks={peaks[cell.index]} label={label}/>}
         </LaneClip>;
       })}
     </div>;
@@ -156,12 +156,20 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
     event.preventDefault();
     seek(Math.max(0,Math.min(total,Math.round(next*100)/100)),true);
   }
-  const pixels=Math.max(trackWidth*zoom,zoom===1?0:scenes.length*84);
+  // On a phone, fitting a minute into the visible strip can leave just a
+  // few pixels between two cut handles. Start at an editable scale. Keep a
+  // deliberate fit/zoom choice and use one scale for ALL lanes and the ruler.
+  const levels=[1,1.5,2,3,4,6,8,12,16];
+  const readable=scenes.length>1?scenes.length*92:0;
+  const automatic=trackWidth?(levels.find(level=>trackWidth*level>=readable) ?? levels.at(-1)):1;
+  const zoom=manualZoom ?? automatic;
+  const fitLabel=zoom===1 && automatic>1?t("恢复自动缩放","Restore auto zoom"):t("适应全片","Fit timeline");
+  const pixels=trackWidth*zoom;
   const tick=[.1,.25,.5,1,2,5,10,15,20,30,60,120].find(step=>pixels*step/total>=70) || total;
   const count=Math.ceil(total/tick);
-  const levels=[1,1.5,2,3,4,6,8];
   useEffect(() => {
     const el = strip.current;
+    if (!el.clientWidth) return;
     const x = el.scrollWidth * percent / 100;
     if (!dragging.current && (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth)) el.scrollLeft = Math.max(0, x - el.clientWidth * .2);
   }, [percent, zoom,trackWidth]);
@@ -169,7 +177,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
     <div className="an-legend">
       <div className="vs-timeline-zoom" role="group" aria-label={t("时间轴缩放","Timeline zoom")}>
         <button type="button" aria-label={t("缩小时间轴","Zoom out")} disabled={zoom===1} onClick={()=>setZoom(levels[levels.indexOf(zoom)-1])}><ZoomOut size={15}/></button>
-        <button type="button" aria-label={t("适应全片","Fit timeline")} onClick={()=>setZoom(1)}>{zoom}×</button>
+        <button type="button" aria-label={fitLabel} title={fitLabel} onClick={()=>setZoom(zoom===1?null:1)}>{zoom}×</button>
         <button type="button" aria-label={t("放大时间轴","Zoom in")} disabled={zoom===levels.at(-1)} onClick={()=>setZoom(levels[levels.indexOf(zoom)+1])}><ZoomIn size={15}/></button>
       </div>
       <span title={t("画面","Video")}><Film size={14}/><em>{svg ? "SVG" : t("画面", "Video")}</em></span>
@@ -185,7 +193,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
       </span>)}
     </div>
     <div className="an-strip" ref={strip}>
-      <div className="an-tracks" style={{width:`${zoom*100}%`,minWidth:zoom===1?0:scenes.length*84}}>
+      <div className="an-tracks" style={{width:`${zoom*100}%`}}>
         <div className="an-ruler" style={{"--tick":`${100*tick/total/5}%`}}>
           {Array.from({length:count}, (_,i)=>i*tick).filter(v=>!v || pixels*(total-v)/total>54).map(v=><span aria-hidden key={v} style={{left:`${100*v/total}%`}}>{Number(v.toFixed(2))}s</span>)}
           {pixels>95 && <span aria-hidden className="vs-end-tick" style={{left:"100%"}}>{seconds(total)}</span>}

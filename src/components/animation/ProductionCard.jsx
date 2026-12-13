@@ -19,6 +19,20 @@ export function deliveryState(run,file) {
   return "ready";
 }
 
+// The composer and the delivery card must describe the same saved takes.
+// Do not fall back to raw provider voice IDs, even on an older project.
+export function narrationLabel(scenes,voices,fullTrack,zh) {
+  const t=(cn,en)=>zh?cn:en;
+  if (fullTrack) return t("整轨旁白","Full track");
+  const takes=scenes.filter(scene=>scene.voiceId);
+  if (!takes.length) return null;
+  const speakers=new Set(takes.map(({speaker})=>speaker?`${speaker.provider}:${speaker.id}`:""));
+  if (speakers.size>1) return t("多音色","Multiple voices");
+  const speaker=takes[0].speaker;
+  const label=speaker && voices?.find(p=>p.provider===speaker.provider)?.voices?.find(v=>v.id===speaker.id)?.label;
+  return label && label!==speaker.id?label:t("旁白","Narration");
+}
+
 export default function ProductionCard({file,run,session,zh,status,preview,review,pause,resume,retry,changeVoice,voices,resolveTiming,disabled,fill,startFill}) {
   const t=(cn,en)=>zh?cn:en;
   const state=deliveryState(run,file);
@@ -39,11 +53,7 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
   const targets=fill?.selected.length?fill.selected:fill?.shots;
   const legacyStop=state==="failed" && run.errorCode==="ANIMATION_STEP_LIMIT";
   if (finished) {
-    const ids=new Set(scenes.filter(s=>s.voiceId && s.speaker).map(s=>`${s.speaker.provider}:${s.speaker.id}`));
-    const speaker=scenes.find(s=>s.voiceId && s.speaker)?.speaker;
-    const label=voices?.find(p=>p.provider===speaker?.provider)?.voices.find(v=>v.id===speaker?.id)?.label;
-    const narration=ids.size>1?t("多音色","Multiple voices"):label && label!==speaker?.id?label:
-      spoken || file.speechAsset?t("旁白","Narration"):null;
+    const narration=narrationLabel(scenes,voices,file.speechAsset,zh);
     const meta=[`V${run.version}`,`${session.duration}s`,scenes.length?t(`${scenes.length} 镜`,`${scenes.length} shots`):session.kind.toUpperCase(),narration].filter(Boolean);
     return <button className="vs-delivery" type="button" disabled={disabled} onClick={()=>preview(0)} aria-label={`${t("播放成片","Play film")} · ${session.name}`}>
       <span className="vs-cover">{source && <Poster large {...{source}} scene={first} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/>}<i><Play size={13} fill="currentColor"/></i></span>

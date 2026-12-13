@@ -8,14 +8,11 @@ export const Poster = memo(function Poster({ source, scene, width, height, capti
   const shot = { ...scene, ...JSON.parse(source), start: 0, ready: false };
   const doc = sceneDocument([shot], width, height, scene.duration, captions, pictures);
   const srcDoc = previewDocument("html", doc, false, "", scene.duration, scene.duration * 0.65);
-  if (large) return <svg aria-hidden="true" className="an-large-poster" viewBox={`0 0 ${width} ${height}`}>
+  // Fit the *whole* source to both the board and timeline. A fixed 36px
+  // transform used to crop the right side as soon as a clip got narrower.
+  return <svg aria-hidden="true" className={large?"an-large-poster":"vs-clip-poster"} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet">
     <foreignObject width={width} height={height}>
-      <iframe tabIndex={-1} loading="lazy" sandbox="allow-scripts" referrerPolicy="no-referrer" title={scene.title} srcDoc={srcDoc} width={width} height={height} style={{ border: 0, maxWidth: "none" }}/>
+      <iframe tabIndex={-1} loading="lazy" sandbox="allow-scripts" referrerPolicy="no-referrer" title={scene.title} srcDoc={srcDoc} width={width} height={height} style={{ display:"block",border:0,maxWidth:"none" }}/>
     </foreignObject>
   </svg>;
-  const scale = 36 / height;
-  return <span aria-hidden className={large ? "an-large-poster" : "pointer-events-none relative h-9 min-w-0 overflow-hidden rounded"} style={large ? undefined : { width: width * scale, maxWidth: "46%" }}>
-    <iframe tabIndex={-1} loading="lazy" sandbox="allow-scripts" referrerPolicy="no-referrer" title={scene.title} srcDoc={srcDoc} width={width} height={height}
-      style={{ position: "absolute", top: 0, left: 0, maxWidth: "none", border: 0, transformOrigin: "top left", transform: `scale(${scale})` }} />
-  </span>;
 });

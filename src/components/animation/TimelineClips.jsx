@@ -81,7 +81,7 @@ export default function TimelineClips({scenes,total,time,disabled,selectedScene,
         {scene.locked?<LockKeyhole size={12}/>:editTimeline && <span data-grip><GripVertical size={13}/></span>}
         {scene.ready?<Poster source={sources?.[`scenes/${scene.index}.json`]} scene={scene} {...{width,height,captions,pictures}}/>:
           scene.fillable?<Plus size={15}/>:scene.pending?<LoaderCircle className="animate-spin" size={14}/>:null}
-        <span><strong>{scene.index}. {scene.title}</strong>{scene.ready?`${Number(scene.duration.toFixed(2))}s`:scene.fillable?t("补生成","Fill"):scene.pending?t("制作中","Producing"):t("待制作","Pending")}</span>
+        <span className="vs-clip-label"><strong>{scene.title}</strong><b>{String(scene.index).padStart(2,"0")}</b><small>{scene.ready?`${Number(scene.duration.toFixed(2))}s`:scene.fillable?t("补生成","Fill"):scene.pending?t("制作中","Producing"):t("待制作","Pending")}</small></span>
       </button>
       {editTimeline && i<scenes.length-1 && <button type="button" className="an-cut-handle" role="slider" aria-label={t(`移动第 ${i+1} 镜切点`,`Adjust cut after shot ${i+1}`)}
         aria-valuemin={scene.start+.5} aria-valuenow={scene.start+scene.duration} aria-valuemax={scenes[i+1].start+scenes[i+1].duration-.5}

@@ -1,3 +1,4 @@
+import {eligibleSpeech} from "./speech-capacity.js";
 import OpenAI, { toFile } from "openai";
 import sharp from "sharp";
 import { animationChannelReady } from "../../studio/animation-channels.js";
@@ -13,6 +14,7 @@ import { editThroughCompatibleGateway } from "../../ai/adapters/openai.js";
 import { downloadProviderImage } from "../../infra/storage/download.js";
 import { TOOLS } from "../../studio/tools.js";
 import { channelCapability, channelScope, toolRouting, supportsImageTask, supportsChannelCapability, segmentChannelReady, splitChannelReady, ocrChannelReady, upscaleChannelReady, voiceChannelReady } from "../../studio/model-channels.js";
+import { speechPublished,visibleVoices,studioVoiceRevision } from "./speech-proof.js";
 import { generateCloudImage } from "./cloud.js";
 import { IMAGE_REQUEST_TIMEOUT_MS, imageFetch } from "../../ai/image-request.js";
 import { VIDEO_KINDS, VIDEO_PROTOCOLS, videoModelOptions } from "../../video/model-protocols.js";
@@ -55,7 +57,7 @@ export function resolveStudioConfig(rows, toolRows = [], channelName, capability
     const parsed = JSON.parse(candidate.config || "{}");
     return { name: candidate.name, kind: candidate.kind, model: parsed.model, baseURL: parsed.baseURL, apiKey: secret(candidate, parsed),
       ...(candidate.kind === "volc-visual" ? { accessKeyId: parsed.accessKeyIdEnc ? decryptSecret(parsed.accessKeyIdEnc) : undefined, secretAccessKey: parsed.secretAccessKeyEnc ? decryptSecret(parsed.secretAccessKeyEnc) : undefined } : {}),
-      ...(parsed.voiceOptions ? { voiceOptions: parsed.voiceOptions } : {}),
+      ...(parsed.voiceOptions ? {voiceRevision:studioVoiceRevision(candidate,parsed),voiceOptions: {...parsed.voiceOptions,voices:visibleVoices(parsed.voiceOptions)} } : {}),
       ...(parsed.animationPricing ? { animationStyles: parsed.animationStyles, animationVoices: parsed.animationVoices, animationAudioVoice: parsed.animationAudioVoice, animationStreaming: parsed.animationStreaming, pexelsKeyEnc: parsed.animationPexels ? parsed.pexelsKeyEnc : undefined, animationMaxSteps: parsed.animationMaxSteps, animationReviewFrames: parsed.animationReviewFrames, animationPricing: parsed.animationPricing, animationMaxOutputTokens: parsed.animationMaxOutputTokens, animationSupportsVision: parsed.animationSupportsVision, animationSupportsPromptCache: parsed.animationSupportsPromptCache, animationSupportsWebSearch: parsed.animationSupportsWebSearch, animationMinBalance: parsed.animationMinBalance } : {}),
       creditCost: candidate.creditCost, displayName: candidate.displayName };
   };
@@ -90,20 +92,24 @@ export function resolveStudioConfig(rows, toolRows = [], channelName, capability
   };
 }
 
-async function routingSnapshot(db) {
+async function routingSnapshot(db,userId) {
   const [rows, settings] = await Promise.all([
     db.modelProvider.findMany({ where: { isActive: true }, orderBy: [{ isDefault: "desc" }, { priority: "asc" }] }),
     db.studioToolConfig?.findMany ? db.studioToolConfig.findMany() : [],
   ]);
-  return { rows, settings };
+  return {rows:rows.filter(row=>{
+    if (channelCapability(row)!=="voice") return true;
+    const config=JSON.parse(row.config || "{}");
+    return !config.voiceOptions?.meter && speechPublished(row.kind,config) && eligibleSpeech(row.name,config.voiceOptions,userId);
+  }),settings};
 }
 
 export async function studioConfig(db = prisma, channelName, capability = "image", toolId = null, options = {}) {
-  const { rows, settings } = await routingSnapshot(db);
+  const { rows, settings } = await routingSnapshot(db,options.userId);
   return resolveStudioConfig(rows, settings, channelName, capability, toolId, options);
 }
 
-export async function capabilities(db = prisma, config, channelName, { imageOnly = false } = {}) {
+export async function capabilities(db = prisma, config, channelName, { imageOnly = false,userId } = {}) {
   // One request-local snapshot: no duplicated queries or stale shared credentials.
   const toolsURL = config ? config.toolsURL : process.env.STUDIO_TOOLS_URL;
   const toolsKey = config ? config.toolsKey : process.env.STUDIO_TOOLS_KEY;
@@ -115,7 +121,7 @@ export async function capabilities(db = prisma, config, channelName, { imageOnly
     } catch { return []; }
   })();
   const [{ rows, settings }, surcharges, external] = await Promise.all([
-    routingSnapshot(db), getResolutionSurcharges(db), externalRequest,
+    routingSnapshot(db,userId), getResolutionSurcharges(db), externalRequest,
   ]);
   const c = config || resolveStudioConfig(rows, settings, channelName, "image", null, { imageOnly });
   const imageModels = rows.filter(row => channelScope(row) === "public" && channelCapability(row) === "image").filter(row => { const parsed = JSON.parse(row.config || "{}"); return Boolean(parsed.apiKeyEnc || row.kind === "openai" && (process.env.OPENAI_API_KEY || process.env.STUDIO_API_KEY)); }).map(row => ({ id: row.name, label: row.displayName, creditCost: row.creditCost ?? 18, resolutionSurcharges: surcharges, maxReferenceImages: supportsImageTask({ ...JSON.parse(row.config || "{}"), imageKind: row.kind }, "edit") ? 3 : 0 }));
@@ -134,7 +140,7 @@ export async function capabilities(db = prisma, config, channelName, { imageOnly
   // 旁白配音模型：只公开名称、价格与音色，凭据与接口地址留在服务端。
   const voiceModels = imageOnly ? [] : rows.filter(row => channelCapability(row) === "voice").map(row => ({ row, parsed: JSON.parse(row.config || "{}") }))
     .filter(({ row, parsed }) => voiceChannelReady({ kind: row.kind, apiKey: parsed.apiKeyEnc, model: parsed.model, baseURL: parsed.baseURL, voiceOptions: parsed.voiceOptions }))
-    .map(({ row, parsed }) => ({ id: row.name, label: row.displayName, cost: row.creditCost, voices: parsed.voiceOptions.voices }));
+    .map(({ row, parsed }) => ({ id: row.name, label: row.displayName, cost:row.creditCost,revision:studioVoiceRevision(row,parsed),voices:visibleVoices(parsed.voiceOptions) }));
   // 动画模型（SVG / HTML）：按 token 计价，输出模型配置与定价。
   const animationModels = imageOnly ? [] : rows.filter(row => channelCapability(row) === "animation").map(row => ({ row, parsed: JSON.parse(row.config || "{}") }))
     .filter(({ row, parsed }) => parsed.scope === "public" && animationChannelReady({ ...parsed, kind: row.kind, apiKey: parsed.apiKeyEnc }))

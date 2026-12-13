@@ -18,3 +18,11 @@ Dockerfile*
 compose*.yaml
 AGENTS.md
 CLAUDE.md
+# Local recovery copies, exports and mounted speech models must not enter builds.
+tmp/
+output/
+models/
+services/speech/models/
+services/speech-review/models/
+**/*.onnx
+**/*.safetensors

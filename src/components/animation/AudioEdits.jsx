@@ -1,0 +1,119 @@
+"use client";
+
+import {effectAnchor} from "@/lib/video/lane-edit";
+import {actionPoints,alignEffect} from "@/lib/video/motion-edit";
+import {useState,useMemo} from "react";
+import {Plus,Trash2} from "lucide-react";
+import {accents,bundledEffect} from "@/lib/video/audio-library";
+import {Choice} from "./DirectorControls";
+
+const round=value=>Math.round(value*1000)/1000;
+const bound=(value,max)=>Math.max(0,Math.min(max,value));
+
+function Seconds({label,value,max,change,min=0}) {
+  return <label>{label}<input type="number" min={min} max={max} step={.01} value={value} onChange={e=>change(Math.max(min,bound(Number(e.target.value),max)))}/></label>;
+}
+function Level({label,value,change,min=0}) {
+  return <label>{label} · {Math.round(value*100)}%<input type="range" min={min} max={1} step={.01} value={value} onChange={e=>change(Number(e.target.value))}/></label>;
+}
+export function VoiceFades({value,change,zh,locked=false}) {
+  const t=(cn,en)=>zh?cn:en;
+  const fade={fadeIn:0,fadeOut:0,...value};
+  return <fieldset className="an-mix-grid" disabled={locked}>
+    <legend>{t("人声边缘淡化 · 秒","Voice edges · seconds")}</legend>
+    <Seconds label={t("淡入","Fade in")} value={fade.fadeIn} max={1} change={fadeIn=>change({...fade,fadeIn})}/>
+    <Seconds label={t("淡出","Fade out")} value={fade.fadeOut} max={1} change={fadeOut=>change({...fade,fadeOut})}/>
+    <button type="button" className="text-primary" onClick={()=>change({fadeIn:0,fadeOut:0})}>{t("取消淡化","No fades")}</button>
+  </fieldset>;
+}
+export function OffsetEditor({voice,patch,zh}) {
+  const limit=Math.max(0,round(voice.duration-(voice.voiceDuration||voice.duration)));
+  return <div className="an-mix-options">
+    <Level label={zh?"本镜人声音量":"Shot gain"} min={.01} value={voice.voiceGain ?? 1} change={voiceGain=>patch({voiceGain})}/>
+    {limit>0 && <label>{zh?"本镜配音起点":"Voice start"} · {voice.voiceOffset || 0}s
+      <input type="range" min={0} max={limit} step={.01} value={voice.voiceOffset || 0} onChange={e=>patch({voiceOffset:Number(e.target.value)})}/></label>}
+  </div>;
+}
+export function BedEditor({value,change,duration,sourceDuration,zh}) {
+  const t=(cn,en)=>zh?cn:en;
+  const set=patch=>change({...value,...patch});
+  return <div className="an-mix-options">
+    <h4>{t("配乐剪辑 · 秒","Music timing · seconds")}</h4>
+    <div className="an-mix-grid">
+      <Seconds label={t("从原曲","Source in")} value={value.offset} min={value.region?.from || 0} max={value.region?value.region.to-.001:Math.max(0,(sourceDuration||1800)-.01)} change={offset=>set({offset})}/>
+      <Seconds label={t("落在片中","Timeline in")} value={value.start} max={duration} change={start=>set({start})}/>
+      <Seconds label={t("结束位置","Timeline out")} value={value.end??duration} max={duration} change={end=>set({end:end===duration?null:end})}/>
+      <Seconds label={t("淡入","Fade in")} value={value.fadeIn} max={duration} change={fadeIn=>set({fadeIn})}/>
+      <Seconds label={t("淡出","Fade out")} value={value.fadeOut} max={duration} change={fadeOut=>set({fadeOut})}/>
+      <label><input type="checkbox" checked={value.loop} onChange={e=>set({loop:e.target.checked,...(!e.target.checked?{region:undefined}:{})})}/> {t("循环","Loop")}</label>
+    </div>
+    {value.region && <p>{t("反复播放原曲片段","Looping source range")} · {value.region.from}–{value.region.to}s <button type="button" className="text-primary" onClick={()=>set({region:undefined,offset:0})}>{t("改为整曲循环","Loop entire song")}</button></p>}
+    <button type="button" className="text-primary" onClick={()=>set({end:null,start:0,offset:value.region?.from || 0,fadeIn:0,fadeOut:0})}>{t("恢复全片范围","Reset range")}</button>
+  </div>;
+}
+export function EffectsEditor({scene,source,zh,patch,playhead,upload,fxVolume,setFxVolume,enable,seek,fxLibrary=[]}) {
+  const t=(cn,en)=>zh?cn:en;
+  const [selected,select]=useState(accents[0].id);
+  const library=fxLibrary.map(item=>({...item,library:true,zh:item.name,en:item.name,src:item.previewUrl}));
+  const all=[...accents,...library];
+  const option=all.find(f=>f.id===selected) || accents[0];
+  const list=scene.fx || [];
+  const part=useMemo(()=>source?JSON.parse(source):null,[source]);
+  const points=actionPoints(part,scene);
+  const [anchor,choose]=useState(0),[problem,report]=useState(false);
+  const point=points[anchor] || points[0];
+  const labels={start:t("动作开始","Motion in"),end:t("动作落点","Motion out"),cut:t("切镜","Cut"),cue:t("字幕","Caption"),layer:t("图层","Layer")};
+  function put(i,changes) {patch({fx:list.map((c,j)=>i===j?{...c,...changes}:c)});}
+  function add(item,time=bound(playhead()-scene.start,scene.duration-.05)) {
+    const placement=alignEffect(item,time,scene.duration);
+    if (!placement || list.length>=12) {report(true);return;}
+    report(false);enable();
+    patch({fx:[...list,{...(item.library?{library:item.id}:item.src?{sample:item.id}:{asset:item.id}),...placement,sync:item.sync || 0,fadeIn:0,fadeOut:0,gain:.65}]});
+  }
+  return <div className="an-mix-options">
+    <h4>{t("镜头音效","Shot effects")} · {scene.index}</h4>
+    <Level label={t("全片音效音量","Effects bus")} value={fxVolume} change={setFxVolume}/>
+    <Choice zh={zh} data-lane="effects" aria-label={t("音效库","Sound effects")} value={selected} onChange={e=>select(e.target.value)}>
+      {all.map(c=><option key={c.id} value={c.id}>{t(c.zh,c.en)} · {c.duration}s</option>)}
+    </Choice>
+    <audio preload="none" controls src={option.src} aria-label={t("试听音效","Listen to effect")}/>
+    <div className="an-shot-tools">
+      <button type="button" disabled={list.length>=12} onClick={()=>add(option)}><Plus size={14}/>{t("对齐播放头","Sync to playhead")}</button>
+      <label className="an-file">{t("上传音效","Upload effect")}<input className="sr-only" disabled={list.length>=12} type="file" accept="audio/mpeg,.mp3" onChange={e=>{upload(e.target.files?.[0],add);e.target.value="";}}/></label>
+    </div>
+    {point && <>
+      <Choice zh={zh} aria-label={t("选择动作落点","Choose a sync point")} value={points.indexOf(point)} onChange={e=>choose(Number(e.target.value))}>
+        {points.map((p,i)=><option key={i} value={i}>{p.at.toFixed(3)}s · {labels[p.kind]} {p.name}</option>)}
+      </Choice>
+      <div className="an-shot-tools">
+        <button type="button" onClick={()=>seek(scene.index-1,point.at)}>{t("查看动作","View action")}</button>
+        <button type="button" disabled={list.length>=12} onClick={()=>add(option,point.at)}>{t("重音对齐动作","Sync accent to action")}</button>
+      </div>
+    </>}
+    {problem && <p role="alert">{t("此处可用时长不足，请换一个落点。","Not enough room here. Choose another anchor.")}</p>}
+    <small>{option.library?option.attribution:"SoundKit · Soundza · CC0 1.0"}</small>
+    {list.map((cue,i)=>{
+      const sound=cue.library?library.find(c=>c.id===cue.library):bundledEffect(cue.sample),src=sound?.src || (cue.asset && `/api/assets/${encodeURIComponent(cue.asset)}`);
+      return <details key={i}>
+        <summary>{i+1}. {sound?t(sound.zh,sound.en):t("自定义音效","Custom effect")} · {cue.start}s → {round(cue.start+cue.duration)}s</summary>
+        {src && <audio controls preload="none" src={src}/>}
+        <label>{t("镜头内位置","Position")} · {cue.start}s<input type="range" min={0} max={Math.max(0,round(scene.duration-cue.duration))} step={.01} value={cue.start} onChange={e=>put(i,{start:Number(e.target.value)})}/></label>
+        <Level label={t("音量","Gain")} min={.01} value={cue.gain} change={gain=>put(i,{gain})}/>
+        {src && <div className="an-mix-grid">
+          <Seconds label={t("裁剪起点","Trim in")} value={cue.offset} max={sound?.duration || 1800} change={offset=>put(i,{offset})}/>
+          <Seconds label={t("长度","Length")} min={.025} value={cue.duration} max={scene.duration-cue.start} change={duration=>put(i,{duration})}/>
+          <Seconds label={t("淡入","Fade in")} value={cue.fadeIn} max={cue.duration} change={fadeIn=>put(i,{fadeIn})}/>
+          <Seconds label={t("淡出","Fade out")} value={cue.fadeOut} max={cue.duration} change={fadeOut=>put(i,{fadeOut})}/>
+        </div>}
+        <button type="button" className="text-primary" onClick={()=>{
+          const placement=alignEffect(option,cue.start+effectAnchor(cue),scene.duration);
+          if (!placement) {report(true);return;}
+          report(false);
+          const replacement={...(option.library?{library:option.id}:{sample:option.id}),...placement,sync:option.sync || 0,gain:cue.gain,fadeIn:0,fadeOut:0};
+          patch({fx:list.map((c,j)=>i===j?replacement:c)});
+        }}>{t("保持重音位置并替换","Replace at same accent")}</button>
+        <button type="button" className="inline-flex gap-1 items-center" onClick={()=>patch({fx:list.filter((_,j)=>j!==i)})}><Trash2 size={13}/>{t("移除音效","Remove")}</button>
+      </details>;
+    })}
+  </div>;
+}

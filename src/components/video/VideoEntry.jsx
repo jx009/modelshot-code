@@ -53,7 +53,7 @@ function Entry({ legacyKind, loading }) {
     if (!modes.includes(next) || next === mode) return;
     router.replace(`/video?mode=${next}`, { scroll: false });
   }
-  if (isAnimationMode(mode)) return <AnimationHome kind={mode} modes={modes} onMode={onMode} guest={!userId} />;
+  if (isAnimationMode(mode)) return <AnimationHome key={`${userId || "guest"}:${mode}`} kind={mode} modes={modes} onMode={onMode} guest={!userId} />;
   return <ModelWorkspace key={documentId ? `document:${documentId}` : `create:${mode}:${query.get("new") || ""}`} userId={userId} documentId={documentId} initialMode={mode} modes={modes} onMode={onMode} zh={zh} />;
 }
 

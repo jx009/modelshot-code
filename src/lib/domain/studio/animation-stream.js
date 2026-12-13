@@ -2,9 +2,10 @@
 // a transport interruption or missing final usage must not cause an automatic replay.
 export async function collectAnimationStream(stream) {
   const calls = new Map();
-  let content = "", finish = null, usage, size = 0, count = 0;
+  let completionId, content = "", finish = null, usage, size = 0, count = 0;
   for await (const chunk of stream) {
     if (++count > 150000) throw new Error("Too many model events");
+    if (!completionId && chunk.id) completionId=chunk.id;
     if (chunk.usage) usage = chunk.usage;
     const choice = chunk.choices?.[0];
     if (!choice) continue;
@@ -37,5 +38,5 @@ export async function collectAnimationStream(stream) {
     if (i !== key) throw new Error("Missing tool delta");
     return calls.get(key);
   });
-  return { choices: [{ finish_reason: finish, message: { role: "assistant", content, tool_calls: tools } }], usage };
+  return { ...(completionId?{id:completionId}:{}), choices: [{ finish_reason: finish, message: { role: "assistant", content, tool_calls: tools } }], usage };
 }

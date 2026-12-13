@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import shutil
 import re
-from motion import inspect_media, inspect_video_poster, render as render_motion
+from motion import music_master, inspect_media, inspect_video_poster, render as render_motion
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends, File, Form, Header, HTTPException, UploadFile
@@ -59,7 +59,7 @@ def authorize(authorization: str = Header(default="")):
 
 @app.get("/capabilities", dependencies=[Depends(authorize)])
 async def capabilities():
-    return {"version": 1, "tools": list(ENGINES)}
+    return {"version": 1, "tools": list(ENGINES), "speechInspection": 2, "musicMaster": 2, "audioWaveform": 1}
 
 
 def decode(data):
@@ -165,7 +165,7 @@ async def video_poster(file: UploadFile = File(...)):
         MOTION_LOCK.release()
 
 @app.post("/motion/inspect", dependencies=[Depends(authorize)])
-async def inspect_upload(file: UploadFile = File(...)):
+async def inspect_upload(file: UploadFile = File(...), speech: bool = False, waveform: bool = False):
     if "motion-render" not in ENGINES: raise HTTPException(503, "Video tools unavailable")
     data = await file.read(64 * 1024 * 1024 + 1); await file.close()
     if len(data) > 64 * 1024 * 1024: raise HTTPException(413, "File too large")
@@ -176,8 +176,36 @@ async def inspect_upload(file: UploadFile = File(...)):
     try:
         with tempfile.TemporaryDirectory(prefix="modelshot-media-") as folder:
             path = Path(folder) / f"input{suffix}"; path.write_bytes(data)
-            return await asyncio.to_thread(inspect_media, path)
+            return await asyncio.to_thread(inspect_media, path, speech, waveform)
     finally: MOTION_LOCK.release()
+
+@app.post("/motion/music", dependencies=[Depends(authorize)])
+async def transcode_music(file: UploadFile = File(...)):
+    if "motion-render" not in ENGINES:
+        raise HTTPException(503, "Video tools unavailable")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}:
+        raise HTTPException(415, "Unsupported audio")
+    try:
+        await asyncio.wait_for(MOTION_LOCK.acquire(), timeout=10)
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(429, "Video renderer busy") from exc
+    try:
+        with tempfile.TemporaryDirectory(prefix="modelshot-music-") as folder:
+            path = Path(folder) / ("input" + suffix)
+            with path.open("wb") as fp:
+                while chunk := await file.read(262144):
+                    if fp.tell()+len(chunk) > 32*1024*1024:
+                        raise HTTPException(413, "Audio too large")
+                    fp.write(chunk)
+            data, duration, peaks, levels = await asyncio.to_thread(music_master, path)
+            return Response(content=data, media_type="audio/mpeg", headers={
+                "X-Music-Levels": json.dumps(levels, allow_nan=False),
+                "X-Music-Duration": str(duration), "X-Music-Peaks": json.dumps(peaks), "Cache-Control": "no-store"})
+    finally:
+        MOTION_LOCK.release()
+        await file.close()
+
 
 @app.post("/motion/render", dependencies=[Depends(authorize)])
 async def export_motion(composition: str = Form(...), files: list[UploadFile] = File(default=[])):

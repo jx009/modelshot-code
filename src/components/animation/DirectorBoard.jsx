@@ -1,5 +1,10 @@
 "use client";
 
+import {storyboardReview,actionClock,sourceNumbers} from "@/lib/video/storyboard-review";
+import Sketch from "./ShotSketch";
+import TakePlayer from "./TakePlayer";
+import ShotFields, { ShotToolbar } from "./ShotFields";
+import { planProblem } from "@/lib/video/shot-plan";
 import { useState } from "react";
 import { AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText } from "lucide-react";
 import { directBrief, narrationFits } from "@/lib/video/animation-director";
@@ -8,42 +13,21 @@ import { Poster } from "./AnimationTimeline";
 const pad = n => String(n).padStart(2, "0");
 const clock = n => `${pad(Math.floor(n / 60))}:${pad(Math.floor(n % 60))}${Number.isInteger(n) ? "" : `.${Math.round(n * 10) % 10}`}`;
 
-// These are layout sketches, never represented as rendered frames.
-function Sketch({ history, index, title, palette }) {
-  const [paper, ink, accent] = palette;
-  const x = 75 + index * 79 % 240;
-  return <svg aria-hidden="true" viewBox="0 0 400 176" preserveAspectRatio="xMidYMid slice">
-    <rect width="400" height="176" fill={paper}/>
-    {history ? <>
-      <circle cx={x} cy={55 + index % 3 * 10} r="31" fill={accent}/>
-      {[0, 1, 2].map(row => <path key={row} fill={ink} opacity={.14 + row * .19}
-        d={`M-10 180 L-10 94 ${Array.from({ length: 46 }, (_, i) => `L${i * 10} ${Math.round(78 + row * 32 + Math.sin(i / 4 + row + index) * 25 + Math.cos(i * 7 + index * row) * 9)}`).join(" ")} V180 Z`}/>)}
-      <g transform={`translate(${330-x*.55} 77)`} fill={ink}>
-        <path d="M-4 65V-12H-2V65M-22 65H20L16 38H-17Z"/>
-        {[0, 14, 29].map((y,i) => <path key={y} transform={`translate(0 ${y}) scale(${1+i*.24})`} d="M-24 4Q-10 6-3-5Q6 6 20 4L16 8H-20Z M-14 7H10V16H-14Z"/>)}
-      </g>
-      <path d="M0 155Q123 118 217 152T420 135V180H0Z" fill={ink}/>
-      <path d="M188 143Q260 146 207 157T230 179L290 179Q184 159 226 155T188 143" fill={paper} opacity=".65"/>
-      <text x="25" y="42" fill={ink} fontSize="19" fontFamily="serif" style={{ writingMode: "vertical-rl" }}>{title.slice(0, 5)}</text>
-    </> : <g transform={`translate(${x} 86) rotate(${index * 23 - 25})`}>
-      {Array.from({ length: 9 }, (_, i) => <ellipse key={i} rx={100+i*6} ry={29 + i * 4} stroke={ink} strokeWidth="1.2" opacity={.18+i*.06} fill="none" transform={`rotate(${i*5})`}/>)}
-      <circle r="39" fill={accent}/><circle cx="95" cy="-21" r="9" fill={ink}/>
-      <path d="M-190 0H190 M0 -112V112" stroke={ink} strokeDasharray="3 6" opacity=".45"/>
-    </g>}
-    </svg>;
-}
-
 export function productionPhase(run, scenes, session, zh) {
   const t = (a, b) => zh ? a : b;
+  if (run.usage.retryAt && run.usage.voicePending && run.status==="running") return t("配音通道繁忙，等待空位（本段未发出）","Waiting for voice capacity. Clip not submitted yet.");
   if (run.usage.researchPending) return t("查找资料与出处", "Researching sources");
-  if (run.usage.voiceLead) return t("录制首段旁白", "Recording opening narration");
+  if (run.usage.voiceLead) {
+    const index=scenes.findIndex(scene=>scene.narration && !scene.voiceId);
+    return index<0 ? t("正在对齐旁白", "Aligning narration") : t(`正在为第 ${index+1} 镜配音`, `Recording shot ${index+1}`);
+  }
   if (run.usage.voicePending) return t("正在录制解说词", "Recording narration");
   if (run.usage.reviewPending) return t("检查关键帧与文字排版", "Reviewing frames and type");
   if (session.messages.at(-1)?.problem) return t("调整未通过检查的内容", "Refining flagged details");
   if (session.kind === "svg") return t("绘制图形与运动路径", "Drawing and choreographing");
   if (!scenes.length) return t("编写脚本与设计镜头", "Writing the storyboard");
-  const next = scenes.findIndex(scene => !scene.ready);
-  if (next < 0) return t("核对画面与时间轴", "Checking timeline");
+  const next = run.usage.pendingVisuals?.length?run.usage.pendingVisuals[0]-1:scenes.findIndex(scene => !scene.ready);
+  if (next < 0 || !scenes[next]) return t("核对画面与时间轴", "Checking timeline");
   return t(`绘制第 ${next+1} 镜 · ${scenes[next].title}`, `Rendering ${next+1} · ${scenes[next].title}`);
 }
 
@@ -56,18 +40,48 @@ function CopyLine({ scene, i, editCopy, t }) {
   </label>;
 }
 
-export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, editCopy, run, onJump }) {
+function ReviewSummary({scenes,zh,references}) {
+  const t=(cn,en)=>zh?cn:en;
+  const {layouts,issues}=storyboardReview(scenes);
+  const cited=scenes.filter(s=>sourceNumbers(s.sources,references.length).length).length;
+  const labels={citations:t("朗读稿含链接、引用或格式符号","Remove links and markup from speech"),framing:t("构图较单一，可增加特写或对照","Consider varying framing"),
+    art:t("画面说明重复","Repeated visual direction"),copy:t("朗读稿重复","Repeated narration"),labels:t("多镜直接朗读了标题","Several lines only repeat titles")};
+  return <div className="an-board-review">
+    <span>{t(`${layouts} 种已识别构图 · ${cited}/${scenes.length} 镜附核查资料`,`${layouts} identified compositions · ${cited}/${scenes.length} shots with references`)}</span>
+    <small>{t("参考链接不代表事实已验证。请核对年代、名称和因果关系。","References are not verification. Check dates, names and causal claims.")}</small>
+    {issues.map(issue=><p key={issue.code}>{labels[issue.code]} {issue.indices.length?`· ${t("镜头","Shots")} ${issue.indices.join(", ")}`:""}</p>)}
+  </div>;
+}
+
+function ShotNotes({scene,references,zh}) {
+  const t=(cn,en)=>zh?cn:en;
+  const refs=sourceNumbers(scene.sources,references.length);
+  const timing=scene.voiceDuration && actionClock(scene);
+  if (!scene.intent && !scene.handoff && !refs.length && !timing) return null;
+  return <details className="an-shot-guidance">
+    <summary>{t("导演说明与节奏","Direction & timing")}</summary>
+    {scene.intent && <p>{scene.intent}</p>}
+    {scene.handoff && <p>{t("衔接：","Handoff: ")}{scene.handoff}</p>}
+    {timing && <p>{t("建议动作点（镜内秒）","Suggested action beats (local seconds)")} · {[...timing.beats,timing.settle].join(' / ')}</p>}
+    {refs.map(i=><a key={i} href={references[i-1].url} rel="noreferrer" target="_blank">{t("待核资料","Reference")} {i} · {references[i-1].title} ↗</a>)}
+  </details>;
+}
+
+export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, editCopy, run, onJump, edits,revise,selectedIds=[],selectShot }) {
   const [transcript, setTranscript] = useState(false);
   const t = (a, b) => zh ? a : b;
   const history = directBrief(session.messages[0]?.text).history;
+  const references=run.usage.sources || [];
   const style = file?.style || plan?.style || "";
   const colors = style.match(/#[a-f0-9]{6}\b/gi);
   const palette = colors?.length >= 3 ? colors : history ? ["#ecdfc6", "#233b39", "#bd4931"] : ["#20263a", "#d1daef", "#ff864c"];
-  const ready = scenes.filter(scene => scene.ready).length;
+  const ready = scenes.filter(scene => scene.ready && !run.usage.pendingVisuals?.includes(scene.index)).length;
   const voices = scenes.filter(scene => scene.voiceId).length;
   const total = scenes.filter(scene => scene.narration).length;
   const count = scenes.reduce((n,scene) => n + Array.from(scene.narration || "").length,0);
-  const next = running && !run.usage.voicePending && !run.usage.researchPending && !run.usage.reviewPending ? scenes.findIndex(scene => !scene.ready) : -1;
+  const drawing=running && !run.usage.voicePending && !run.usage.researchPending && !run.usage.reviewPending;
+  const next=drawing?(run.usage.pendingVisuals?.length?run.usage.pendingVisuals[0]-1:scenes.findIndex(scene=>!scene.ready)):-1;
+  const recording=running && run.usage.voicePending?scenes.findIndex(s=>s.narration && !s.voiceId && (!run.usage.voiceTargets || run.usage.voiceTargets.includes(s.shotId))):-1;
   const start = scenes.reduce((list, scene) => [...list, list.at(-1) + scene.duration], [0]);
   return <div className="an-board">
     <header><div className="an-kicker"><Clapperboard size={15}/>{t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{session.duration}s</span></div>
@@ -87,27 +101,46 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}><Clapperboard size={14}/>{t("分镜卡", "Shots")}</button>
         <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}><FileText size={14}/>{t("逐字稿", "Transcript")}</button>
       </div>}
+      {edits && !edits.finished && <ReviewSummary {...{zh,scenes,references}}/>}
+      {edits && <div className="an-shot-editor-bar">
+        <ShotToolbar {...edits} zh={zh}/>
+        {!edits.finished && edits.reviewPrice && <button type="button" className="an-primary-action" disabled={edits.disabled} onClick={edits.reviewPrice}>{t("核对声音和费用 →","Review audio & pricing →")}</button>}
+        {edits.dirty && <div className="an-shot-tools">
+          <span>{edits.finished ? t("待保存 · 预览仍为原版","Pending · preview uses saved version") : t("待确认脚本","Pending approval")}</span>
+          <button type="button" disabled={edits.disabled} onClick={edits.reset}>{t("还原修改","Discard edits")}</button>
+          {edits.finished && <button type="button" className="an-primary-action" disabled={edits.disabled || !!planProblem(scenes,true)} onClick={edits.save}>{edits.combined?t("去素材台一起保存","Save together in Media"):t("保存新版","Save version")}</button>}
+        </div>}
+      </div>}
     </header>
     {transcript && scenes.length ? <div className="an-manuscript" onPlayCapture={event => {
       for (const node of event.currentTarget.querySelectorAll("audio")) if (node !== event.target) node.pause();
     }}>
-      {scenes.map((scene,i) => <article key={i}>
+      {scenes.map((scene,i) => <article key={scene.shotId || i}>
         <div><time>{clock(start[i])}</time><h3>{scene.title}</h3></div>
         <div><CopyLine {...{ scene,i,editCopy,t }}/>
-          {scene.voiceId && <audio aria-label={scene.title} controls preload="none" src={`/api/assets/${encodeURIComponent(scene.voiceId)}`}/>}
+          {(scene.voiceId || file?.speechAsset) && <TakePlayer scene={{...scene,start:start[i]}} file={file} zh={zh}/>}
         </div>
       </article>)}
     </div> : <div className="an-frames">
-      {!scenes.length && [1,2,3].map(i => <div key={i} className="an-skeleton" data-active={running}><Sketch history={history} index={i} title="" palette={palette}/></div>)}
+      {!scenes.length && [1,2,3].map(i => <div key={i} className="an-skeleton" data-active={running}><Sketch history={history} index={i} palette={palette}/></div>)}
       {scenes.map((scene,i) => {
-        const source = scene.ready && file?.sources?.[`scenes/${i+1}.json`];
-        return <article key={i} data-active={running && i === next}>
+        const source = scene.ready && file?.sources?.[`scenes/${scene.index || i+1}.json`];
+        return <article key={scene.shotId || i} data-active={i===next || i===recording || selectedIds.includes(scene.shotId)}>
           <div className="an-card-top"><b>{pad(i+1)}</b><time>{clock(start[i])} – {clock(start[i+1])}</time>
-            {source && onJump ? <button type="button" onClick={() => onJump(start[i] + scene.duration * .35)}><Play size={12}/>{t("定位预览", "View shot")}</button> : source ? <Check size={15}/> : t("构图示意", "Sketch")}</div>
-          <div className="an-frame-art">{source ? <Poster large source={source} scene={scene} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/> : <Sketch {...{ history, index:i, title:scene.title, palette }}/>}</div>
-          <div className="an-copy"><h3>{scene.title}</h3>
-            {editCopy ? <CopyLine {...{ scene,i,editCopy,t }}/> : scene.narration && <p>{scene.voiceId || file?.speechAsset ? <AudioLines size={15}/> : <Mic size={14}/>} {scene.narration}</p>}
-            {scene.narration ? <details><summary>{t("画面与运镜", "Visual direction")} · {scene.duration}s</summary>{scene.description}</details> : <p>{scene.description}</p>}
+            {source && selectShot && !edits?.dirty && <button type="button" aria-pressed={selectedIds.includes(scene.shotId)} onClick={e=>selectShot(i+1,e.shiftKey?"range":e.ctrlKey || e.metaKey?"toggle":"pick")}>{selectedIds.includes(scene.shotId)?t("已选","Selected"):t("选中","Select")}</button>}
+            {source && onJump ? <button type="button" onClick={() => onJump(start[i] + scene.duration * .35,i+1)}><Play size={12}/>{t("定位预览", "View shot")}</button> : source ? <Check size={15}/> : t("构图草案", "Layout draft")}</div>
+          <div className="an-frame-art">{source ? <Poster large source={source} scene={scene} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/> : <Sketch {...{history,index:i,scene,palette}}/>}</div>
+          <div className="an-copy">{edits && <>
+            {edits.finished && <label className="an-lock"><input type="checkbox" disabled={edits.disabled} checked={!!scene.locked} onChange={e=>edits.update(edits.history.rows.map((row,k)=>k===i ? {...row,locked:e.target.checked} : row))}/>{t("锁定位置和画面","Lock position & visuals")}</label>}
+            <ShotFields {...edits} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
+          </>}
+          {!edits && <h3>{scene.title}</h3>}
+          {(!edits || edits.finished) && <ShotNotes {...{scene,references,zh}}/>}
+          {source && run.usage.pendingVisuals?.includes(scene.index) && <small>{t("待重绘 · 当前为旧画面","Pending redraw · previous artwork")}</small>}
+          {running && (i===next || i===recording) && <strong className="text-xs text-primary">{i===recording?t("正在配音","Recording"):t("正在制作画面","Drawing")}</strong>}
+          {revise && scene.shotId && !scene.locked && <button type="button" className="text-xs text-primary" onClick={()=>revise(scene)}>{t("修订本镜","Revise shot")}</button>}
+            {(!edits || edits.finished) && scene.narration && <p>{scene.voiceId || file?.speechAsset ? <AudioLines size={15}/> : <Mic size={14}/>} {scene.narration}</p>}
+            {(!edits || edits.finished) && (scene.narration ? <details><summary>{t("画面与运镜", "Visual direction")} · {scene.duration}s</summary>{scene.description}</details> : <p>{scene.description}</p>)}
           </div>
         </article>;
       })}
@@ -129,20 +162,16 @@ export function groupProduction(messages) {
   return groups;
 }
 
-export function ProductionLog({ events, zh, status, active, labels }) {
+export function ProductionLog({ events, zh, labels }) {
   const t = (a,b) => zh ? a : b;
   const tools = events.flatMap(event => event.tools || []);
   const shots = new Set(events.flatMap(event => event.shots || []));
   const voices = tools.filter(name => ["native_voice","library_voice"].includes(name)).length;
-  const summary = [shots.size && t(`${shots.size} 镜已写入`, `${shots.size} shots`), tools.includes("review_frames") && t("已复核关键帧", "Frames reviewed"), voices && t(`${voices} 段人声`, `${voices} voices`)].filter(Boolean);
-  const note = events.findLast(event => event.tools?.includes("complete"))?.text;
-  return <div className="an-production">
-    <strong><AudioLines size={16}/>{active ? status : t("制作记录", "Production")}</strong>
-    {summary.length > 0 && <p>{summary.join(" · ")}</p>}
-    {shots.size > 0 && <div className="an-shot-list">{[...shots].map(index => <span key={index}><Check size={12}/> {pad(index)}</span>)}</div>}
-    {note && <p>{note}</p>}
-    <details><summary>{t("查看制作详情", "Production details")} · {events.length}</summary>
-      {events.map((event, i) => <div key={event.id}>{pad(i+1)}　{[...new Set(event.tools)].map(name => labels[name] ? t(...labels[name]) : name).join(" · ")} {event.text}{event.problem && <code>{event.problem}</code>}</div>)}
-    </details>
-  </div>;
+  const summary = [shots.size && t(`${shots.size} 镜画面`, `${shots.size} shots`), tools.includes("review_frames") && t("关键帧复核", "Frames reviewed"), voices && t(`${voices} 段人声`, `${voices} voices`)].filter(Boolean);
+  const names=[...new Set(tools)].filter(name=>Object.hasOwn(labels,name) && !name.startsWith("read_") && !["complete","contract_check"].includes(name));
+  if (!summary.length && !names.length) return null;
+  return <details className="an-process-history"><summary>{t("制作记录","Production history")} · {summary.join(" · ") || t("查看详情","Details")}</summary>
+    <p>{names.map(name=>t(...labels[name])).join(" · ")}</p>
+    {shots.size>0 && <div className="an-shot-list">{[...shots].map(index=><span key={index}><Check size={12}/>{pad(index)}</span>)}</div>}
+  </details>;
 }

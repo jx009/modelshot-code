@@ -31,6 +31,8 @@ if (process.env.CREATION_PDF_RUNTIME === "true") {
   exporters.pdf = exportFormat("pdf").version;
 }
 const connection = queueConnection(), abort = new AbortController();
+const stopFilmExports=process.env.ANIMATION_RENDER_URL && process.env.ANIMATION_RENDER_KEY
+  ? (await import("./animation-export-queue.mjs")).startFilmExports(abort.signal) : null;
 const worker = new Worker(CREATION_EXPORT_QUEUE_NAME, async job => {
   if (!["creation-export", "creation-import"].includes(job.name) || job.data.version !== 1 || typeof job.data.id !== "string") throw new Error("Unsupported conversion payload");
   await (job.name === "creation-import" ? executeOfficeImport : executeArtifactExport)(job.data.id, { signal: abort.signal });
@@ -58,6 +60,7 @@ async function shutdown() {
   if (stopping) return;
   stopping = true; clearInterval(timer); abort.abort();
   await worker.close();
+  await stopFilmExports?.();
   while (recovering) await new Promise(resolve => setTimeout(resolve, 100));
   await connection.quit(); await prisma.$disconnect();
 }

@@ -1,0 +1,8 @@
+Microsoft Fluent Emoji · 3D illustrations
+https://github.com/microsoft/fluentui-emoji/tree/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets
+
+Source: assets/<English name>/3D/<slug>_3d.png (unmodified PNGs, shortened filenames).
+Selected works: Camera, Compass, Headphone, Hot beverage, Hourglass done, Light bulb,
+Magnifying glass tilted left, Microscope, Musical notes, Rocket, Satellite, Seedling, Telescope.
+Copyright (c) Microsoft Corporation. MIT; see LICENSE.txt in this directory.
+The full license travels in the standalone HTML alongside the embedded images.

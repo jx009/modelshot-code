@@ -6,6 +6,12 @@ import { previewDocument, sceneDocument } from "../src/lib/domain/studio/animati
 
 const { ANIMATION_RENDER_KEY: key, ANIMATION_RENDER_URL: base } = process.env;
 assert(base && key?.length >= 32, "Supply the staging renderer URL and key");
+const ready=await fetch(new URL('/ready',base),{headers:{Authorization:`Bearer ${key}`},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+assert.equal(ready.status,200);
+const capabilities=await ready.json();
+assert.equal(capabilities.mix,3);assert.equal(capabilities.review,2);
+assert.equal(capabilities.indexedAudio,true);assert.equal(capabilities.frames,true);
+assert.equal(capabilities.busy,false,'Wait for the staging renderer to become idle');
 const project = { width: 320, height: 180, duration: 1, audio: [], tracks: [] };
 async function request(path, input, type) {
   const result = await fetch(new URL(path, base), {
@@ -41,8 +47,12 @@ for (const [kind, preview] of [["svg", first], ["html", second]]) {
   const { frames } = await snapshots.json();
   assert.equal(frames.length, 2);
   assert(frames.every(image => image.startsWith("/9j/")) && frames[0] !== frames[1], `${kind} keyframes did not move`);
-  const sound = kind === "html" ? { audio: [tone()], tracks: [{ start: 0, length: 1, volume: 0.5, loop: false }] } : {};
+  const sound = kind === "html" ? { audio: [tone()], tracks: [
+    {kind:"voice",input:0,start:0,length:1,volume:.5,loop:false},
+    {kind:"music",input:0,start:0,length:1,volume:.08,loop:true,offset:.3,region:{from:.25,to:.75},ducking:[[0,1]]},
+  ] } : {};
   const mp4 = await request("/mp4", { preview, ...sound }, "video/mp4");
+  assert.equal(mp4.headers.get('x-film-mix'),'3');assert.equal(mp4.headers.get('x-film-review'),'2');
   const input = Buffer.from(await mp4.arrayBuffer());
   assert.equal(input.length, Number(mp4.headers.get("content-length")));
   const { streams } = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", "pipe:0"], {

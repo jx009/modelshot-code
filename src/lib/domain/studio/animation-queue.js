@@ -22,7 +22,7 @@ export async function advanceAnimationQueue() {
   }
   try {
     assertCreationAccess(await getCreationEnv(run.userId), { kind: "animation", runs: true });
-    await stepAnimationSession(run.userId, { sessionId: run.sessionId, runId: run.id, steps: run.eventSequence });
+    await stepAnimationSession(run.userId, { sessionId: run.sessionId, runId: run.id, steps: run.eventSequence,workerRevision:run.updatedAt.getTime() });
   } catch (error) {
     if (error.code === "ANIMATION_RUN_BUSY") return;
     console.error("[ANIMATION_BACKGROUND_FAILED]", { runId: run.id, code: error.code });

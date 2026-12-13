@@ -1,4 +1,4 @@
-import { getCosConfig } from "./cos-config.js";
+import { cosConfigSchema, getCosConfig } from "./cos-config.js";
 import { cosStorage } from "./cos.js";
 import { AppError } from "../../http.js";
 import { ASSET_CDN_ORIGIN, validObjectPath } from "../../asset-cdn.js";
@@ -38,6 +38,14 @@ export function cosPrimaryKeyFilters() {
 export async function primaryCos(value, config) {
   const object = parseCosObjectKey(value);
   if (!object) return null;
+  // A remote exporter may receive a dedicated, bucket-restricted read grant
+  // instead of the application's configuration decryption key. Never send it
+  // to the renderer or use it to write new images.
+  if (!config && process.env.CREATION_EXPORT_ISOLATED==="true" && process.env.COS_EXPORT_READ_CONFIG) {
+    try {config=cosConfigSchema.parse(JSON.parse(process.env.COS_EXPORT_READ_CONFIG));}
+    catch {throw new AppError("COS_EXPORT_CONFIG_INVALID",503);}
+    if (!config.enabled || !object.key.startsWith(`${config.prefix}/`)) throw new AppError("COS_PRIMARY_BUCKET_CHANGED",503);
+  }
   config ||= await getCosConfig();
   // Never reinterpret an old key in a new bucket. Credential rotation is allowed.
   if (!matchesCosTarget(object, config)) throw new AppError("COS_PRIMARY_BUCKET_CHANGED", 503);

@@ -21,6 +21,10 @@ export function objectStorage() {
     async put(key, body, contentType) {
       await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }), { abortSignal: AbortSignal.timeout(30_000) });
     },
+    async putStream(key, body, length, contentType, signal) {
+      await client.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:body,ContentLength:length,ContentType:contentType}),
+        {abortSignal:AbortSignal.any([signal,AbortSignal.timeout(120000)])});
+    },
     async putImage(key, body, contentType) {
       const config = await getCosConfig();
       if (config.enabled) {

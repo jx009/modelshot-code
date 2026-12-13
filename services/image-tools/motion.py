@@ -28,7 +28,34 @@ def run(args, timeout=60):
         lines = [row.strip() for row in output.decode("utf-8", "replace").strip().splitlines() if row.strip()]
         raise HTTPException(422, "Media processing failed: " + (lines[-1][:300] if lines else type(exc).__name__)) from exc
 
-def inspect_media(path):
+def speech_profile(samples, stream):
+    # 20 ms windows over the already decoded PCM, not another inference job.
+    # These are acoustic pause candidates, never word recognition results.
+    quiet, pauses, active = None, [], 0
+    for i in range(0, len(samples), 160):
+        if max(map(abs, samples[i:i+160])) <= 130:
+            if quiet is None:
+                quiet = i
+        else:
+            if quiet and i - quiet >= 800 and len(pauses) < 96:
+                pauses.append(round((quiet + i) / 16000, 3))
+            quiet = None
+            active += 1
+    return {"audible": True, "sampleRate": int(stream.get("sample_rate") or 0),
+            "channels": int(stream.get("channels") or 0), "pauses": pauses,
+            "activeSeconds": min(len(samples) / 8000, active * .02)}
+
+
+def display_peaks(samples):
+    if len(samples) < 96:
+        raise HTTPException(422, "Empty audio")
+    peaks = [max(map(abs, samples[len(samples)*i//96:len(samples)*(i+1)//96])) for i in range(96)]
+    if max(peaks) < 100:
+        raise HTTPException(422, "Silent audio")
+    return [round(100*x/32768) for x in peaks]
+
+
+def inspect_media(path, speech=False, waveform=False):
     with path.open("rb") as source: header = source.read(16)
     # Reject playlists and text manifests before ffprobe can follow local paths.
     if not (header[4:8] == b"ftyp" or header[:3] == b"ID3" or header[:4] in (b"RIFF", b"fLaC", b"OggS") or len(header) >= 2 and header[0] == 255 and header[1] & 224 == 224):
@@ -47,8 +74,79 @@ def inspect_media(path):
         raise HTTPException(415, "Use MP4 or MOV video")
     if not video and not formats.intersection({"mp3", "wav", "mov", "mp4", "aac", "flac", "ogg"}):
         raise HTTPException(415, "Unsupported audio")
-    return {"type": "video" if video else "audio", "duration": duration, "width": video.get("width", 0) if video else 0, "height": video.get("height", 0) if video else 0, "hasAudio": audio,
+    profile = {}
+    if speech:
+        if video or not audio or "mp3" not in formats or duration > 181:
+            raise HTTPException(422, "Expected a short MP3 speech track")
+        # Decode end-to-end, including the tail. A container header or a silent
+        # track alone is not a usable take. Intelligibility still needs review.
+        pcm = run(["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1",
+                   "-protocol_whitelist", "file,pipe", "-i", str(path), "-map", "0:a:0",
+                   "-t", "181", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"], 20).stdout
+        samples = memoryview(pcm).cast("h")
+        if len(samples) < 640 or sum(abs(x) > 90 for x in samples) < 160:
+            raise HTTPException(422, "No audible speech")
+        if len(samples) >= 181 * 8000:
+            raise HTTPException(422, "Speech exceeds the inspection window")
+        duration = len(samples) / 8000
+        profile = speech_profile(samples, next(s for s in streams if s.get("codec_type") == "audio"))
+    if waveform:
+        if not speech:
+            if video or not audio or "mp3" not in formats:
+                raise HTTPException(422, "Expected MP3 audio")
+            # At most 7.2 MB, and only under the media service's serial lock.
+            pcm = run(["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1",
+                       "-protocol_whitelist", "file,pipe", "-i", str(path), "-map", "0:a:0",
+                       "-t", "1801", "-ac", "1", "-ar", "2000", "-f", "s16le", "pipe:1"], 25).stdout
+            samples = memoryview(pcm).cast("h")
+            seconds = len(samples) / 2000
+            if seconds > 1800 or abs(seconds - duration) > .3:
+                raise HTTPException(422, "Incomplete decoded audio")
+            duration = seconds
+        profile["peaks"] = display_peaks(samples)
+    return {**profile, "type": "video" if video else "audio", "duration": duration, "width": video.get("width", 0) if video else 0, "height": video.get("height", 0) if video else 0, "hasAudio": audio,
             "contentType": "video/quicktime" if video and path.suffix == ".mov" else "video/mp4" if video else "audio/mpeg" if "mp3" in formats else "audio/wav" if "wav" in formats else "audio/mp4" if formats.intersection({"mov", "mp4"}) else "audio/aac" if "aac" in formats else "audio/flac" if "flac" in formats else "audio/ogg"}
+
+def music_master(path):
+    """Normalize the delivery codec, retaining the full recording and native dynamics."""
+    info = inspect_media(path)
+    if info["type"] != "audio" or info["duration"] > 600:
+        raise HTTPException(422, "Expected at most ten minutes of audio")
+    target = path.with_name("master.mp3")
+    run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1",
+         "-protocol_whitelist", "file,pipe", "-i", str(path), "-map", "0:a:0", "-map_metadata", "-1",
+         "-ac", "2", "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", "-t", "601", str(target)], 60)
+    master = inspect_media(target)
+    if abs(master["duration"] - info["duration"]) > .3:
+        raise HTTPException(422, "Incomplete audio")
+    # Measure the delivered stereo MP3, not the downsampled display waveform.
+    # Discard the filter's normalized output: never alter the uploaded dynamics.
+    decoded = run(["ffmpeg", "-nostdin", "-nostats", "-v", "info", "-xerror", "-threads", "1",
+                   "-protocol_whitelist", "file,pipe", "-i", str(target), "-filter_complex_threads", "1",
+                   "-filter_complex", "[0:a:0]asplit=2[wave][meter];[meter]loudnorm=print_format=json[discard]",
+                   "-map", "[wave]", "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1",
+                   "-map", "[discard]", "-f", "null", "-"], 40)
+    pcm = decoded.stdout
+    report = decoded.stderr.decode("utf-8", "replace")
+    try:
+        meter, _ = json.JSONDecoder().raw_decode(report[report.rindex("{"):])
+        peak, integrated = float(meter["input_tp"]), float(meter["input_i"])
+        if not math.isfinite(peak) or not -150 <= peak <= 30:
+            raise ValueError("Invalid peak")
+        # Sub-400ms accents may be too short for gated integrated loudness.
+        if integrated == -math.inf:
+            integrated = None
+        elif not math.isfinite(integrated) or not -150 <= integrated <= 30:
+            raise ValueError("Invalid loudness")
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(422, "Invalid loudness measurement") from exc
+    samples = memoryview(pcm).cast("h")
+    peaks = display_peaks(samples)
+    duration = len(samples) / 4000
+    if abs(duration - master["duration"]) > .3:
+        raise HTTPException(422, "Incomplete decoded audio")
+    return target.read_bytes(), duration, peaks, {"lufs": integrated, "truePeak": peak}
+
 
 def number(value, low, high):
     if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or not low <= value <= high:

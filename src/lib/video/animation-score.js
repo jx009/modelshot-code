@@ -26,13 +26,16 @@ export function cleanScore(cues, duration) {
 // A fixed seed makes a re-export repeatable, including the noise transients.
 function voice(samples, cue, seed) {
   const { sound, start, duration, gain, note, endNote } = cue;
-  const first = Math.round(start * rate), length = Math.min(samples.length - first, Math.round(duration * rate));
+  const first=Math.round(start*rate),skip=Math.round((cue.skip || 0)*rate);
+  const length=Math.round((cue.original || duration)*rate);
+  const stop=Math.min(length,skip+Math.round(duration*rate),skip+samples.length-first);
+  seed=cue.seed || seed;
   const hz = n => 440 * 2 ** ((n - 69) / 12);
   const tau = 2 * Math.PI, step = hz(note) * tau / rate, slide = (hz(endNote) - hz(note)) * tau / rate;
   const attack = Math.min(length / 3, rate * (sound === "pad" ? .26 : .004));
   const release = Math.min(length / 2, rate * (sound === "pad" ? .45 : .03));
   let phase = 0, noise = 0;
-  for (let i = 0; i < length; i++) {
+  for (let i = 0; i < stop; i++) {
     const p = i / length, t = i / rate, fade = 1 - p;
     const env = Math.min(1, i / attack, (length - i - 1) / release);
     phase += step + slide * p;
@@ -62,7 +65,7 @@ function voice(samples, cue, seed) {
         break;
       }
     }
-    samples[first + i] += .33 * gain * env * wave;
+    if (i>=skip) samples[first+i-skip] += .33 * gain * env * wave;
   }
 }
 
@@ -70,8 +73,10 @@ export function renderScore(cues, duration) {
   if (!cues?.length) return null;
   if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || cues.length > 12 * 64) throw new Error("Invalid score duration or size");
   const samples = new Float32Array(Math.round(duration * rate));
-  let work = 0;
+  let work = 0,decode=0;
   for (const [i, cue] of cues.entries()) {
+    decode+=cue.duration+(cue.skip || 0);
+    if (!Number.isFinite(decode) || decode>960) throw new Error("Invalid score windows");
     work += cue.duration;
     if (!Number.isFinite(work) || work > 4 * duration + .02) throw new Error("Invalid sound layers");
     voice(samples, cue, i + 1);
@@ -87,4 +92,11 @@ export function renderScore(cues, duration) {
     view.setInt16(44 + i * 2, Math.round(32767 * x / (1 + Math.abs(x))), true);
   }
   return bytes;
+}
+
+// Pitch and effects are independent PCM stems for new timelines. A storyboard
+// with both enabled must have room for both before the first paid recording.
+export function plannedScoreBytes(sound,duration) {
+  if (!sound) return scoreBytes(duration); // legacy single, pre-ducked master
+  return scoreBytes(duration)*(Number(sound.music==='original')+Number(!!sound.effects));
 }

@@ -50,8 +50,8 @@ function MasonryGallery({ items, layout, zh }) {
 export default function InspirationGallery(props) {
   return <Suspense fallback={null}><Gallery {...props} /></Suspense>;
 }
-function Gallery({ zh }) {
-  const pageVisible = usePageVisible();
+function Gallery({ zh, hidden }) {
+  const pageVisible = usePageVisible() && !hidden;
   const params = useSearchParams();
   const [gallery, setGallery] = useState(null), [error, setError] = useState(false), [reload, setReload] = useState(0), [category, setCategory] = useState(() => INSPIRATION_CATEGORIES.some(c => c[0] === params.get("category")) ? params.get("category") : "all"), [query, setQuery] = useState("");
   const mixedItems = useMemo(() => mixInspirationItems(gallery?.items || []), [gallery?.items]);
@@ -110,6 +110,7 @@ function Gallery({ zh }) {
     previousCategory.current = requestedCategory;
     setCategory(INSPIRATION_CATEGORIES.some(category => category[0] === requestedCategory) ? requestedCategory : "all");
   }, [pageVisible, requestedCategory]);
+  if (hidden) return null;
   if (!gallery) return <section id="inspiration" className="ig-section"><p role={error ? "alert" : "status"}>{zh ? (error ? "灵感库暂时无法加载。" : "正在加载灵感作品…") : (error ? "The gallery is unavailable." : "Loading inspiration…")}</p>{error && <button onClick={() => setReload(v => v + 1)}>{zh ? "重试" : "Try again"}</button>}</section>;
   const visible = (category === "all" ? mixedItems : gallery.items).filter(i => (category === "all" || i.category === category) && `${i.title} ${i.titleEn} ${i.description} ${i.prompt}`.toLowerCase().includes(query.toLowerCase().trim()));
   const { layout } = gallery;

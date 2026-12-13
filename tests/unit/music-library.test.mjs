@@ -35,3 +35,10 @@ it("parses older motion projects without storyboard fields", () => {
 it("exposes a preview url but no storage details to users", () => {
   expect(presentTrack(track)).toEqual({ id: "track_1", name: "轻快清晨", mood: "欢快", duration: 60, assetId: "track_asset", previewUrl: "/api/video/music/track_1/audio" });
 });
+
+it('only publishes a valid loop window with two numeric fields',()=>{
+  const present=region=>presentTrack({...track,analysis:{region}}).region;
+  expect(present({from:1,to:4,notes:'internal'})).toEqual({from:1,to:4});
+  expect(present({from:58,to:61})).toBeUndefined();
+  expect(present({from:'1',to:3})).toBeUndefined();
+});

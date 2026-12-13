@@ -9,10 +9,29 @@ import unittest
 
 from fastapi import HTTPException
 from PIL import Image
-from motion import render, inspect_media, inspect_video_poster
+from motion import music_master, render, inspect_media, inspect_video_poster
 
 
 class MotionExportTest(unittest.TestCase):
+    def test_music_meter_uses_decoded_master_and_accepts_short_effects(self):
+        for length in (.2, 2):
+            with self.subTest(length=length), tempfile.TemporaryDirectory() as folder:
+                source = Path(folder) / "input.wav"
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                f"sine=frequency=470:duration={length}", str(source)], check=True)
+                master, duration, peaks, levels = music_master(source)
+                self.assertTrue(master)
+                self.assertAlmostEqual(duration, length, delta=.01)
+                self.assertEqual(len(peaks), 96)
+                for speech in (True, False):
+                    profile = inspect_media(source.with_name("master.mp3"), speech=speech, waveform=True)
+                    self.assertAlmostEqual(profile["duration"], length, delta=.01)
+                    self.assertEqual(len(profile["peaks"]), 96)
+                    self.assertGreater(max(profile["peaks"]), 0)
+                self.assertTrue(-40 < levels["truePeak"] < 0)
+                if length >= 1:
+                    self.assertTrue(-40 < levels["lufs"] < 0)
+
     def test_multiscene_animation_exports_playable_video_and_audio(self):
         scenes = [dict(id=str(i), name=effect, duration=1, title="开始流动", subtitle="Preview export",
                        background="#111827", color="#ffffff", fontSize=64, align="center",

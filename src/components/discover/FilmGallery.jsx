@@ -1,0 +1,226 @@
+"use client";
+
+import {variableDescription} from "@/lib/video/film-variables";
+import {useEffect,useMemo,useRef,useState} from "react";
+import { ArrowUpRight, Bookmark, BookOpen, ChartColumn, Clapperboard, GraduationCap, Orbit, Search, ShoppingBag, Sparkles, X } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { useNavigationRouter } from "@/hooks/useNavigationRouter";
+import { useVideoDrafts, useVideoMode } from "@/components/video/VideoDrafts";
+import { api, requestKey } from "@/lib/client-api";
+import FilmRemix,{filmOptions} from "./FilmRemix";
+import {remixDefaults,remixProblem} from "@/lib/video/film-remix";
+import {filmPreview} from "@/lib/video/film-art";
+import {filmGenres,filmTemplates,recipeDraft,recipeText,templateDirection} from "@/lib/video/film-templates";
+import { animationMessage } from "@/components/animation/messages";
+import { Choice } from "@/components/animation/DirectorControls";
+import AnimationPreview from "@/components/animation/AnimationPreview";
+import Modal from "@/components/ui/Modal";
+import FilmTile, { useFilmPreview } from "./FilmTile";
+import "./film-gallery.css";
+
+const icons = {history:BookOpen, explain:GraduationCap, product:ShoppingBag, story:Clapperboard, data:ChartColumn, motion:Orbit, class:GraduationCap, brand:Sparkles};
+const genreOf = (item,zh) => filmGenres.find(([id]) => id === item.genre)?.[zh?1:2];
+const filters = [["all","全部","All"],["featured","精选","Featured"],["recent","最近使用","Recent"],["saved","收藏","Saved"]];
+const ratioOf = item => item.ratio.replace(":","/");
+function readList(key) {
+  try {
+    const ids = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(ids)) return ids.filter(id => filmTemplates.some(f => f.id === id));
+  } catch { /* Private browsing: fall back to memory. */ }
+  return [];
+}
+function useShelf(key) {
+  const [owner,bind]=useState(key);
+  const [ids,setIds] = useState(() => readList(key));
+  if (owner!==key) {bind(key);setIds(readList(key));}
+  return [ids, (id,remove=false) => {
+    const rest = ids.filter(value => value !== id);
+    const next = remove ? rest : [id,...rest];
+    setIds(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* Session only. */ }
+  }];
+}
+
+function FilmDetail({item, zh, busy, error, close, copy, style, saved, favorite, enabled,account,pending,login,inStudio}) {
+  const t = (cn,en) => zh ? cn : en;
+  const [retry,setRetry] = useState(0);
+  const title = t(item.title,item.titleEn);
+  const player=useRef(null),sidebar=useRef(null);
+  const [draft,update]=useState(()=>pending || remixDefaults(item,zh));
+  const [applied,preview]=useState(()=>pending || remixDefaults(item,zh));
+  const [editing,edit]=useState(!!pending);
+  const original=useFilmPreview(item,zh,false,false,retry);
+  const modified=JSON.stringify(filmOptions(draft))!==JSON.stringify(filmOptions(applied));
+  const ready=!!original?.film;
+  const result=useMemo(()=>{
+    if (!ready) return null;
+    if (JSON.stringify(applied)===JSON.stringify(remixDefaults(item,zh))) return original.film;
+    return filmPreview(item,zh,original.film.pictures,applied);
+  },[ready,original,item,zh,applied]);
+  const pauseSample=()=>sidebar.current?.querySelectorAll("audio").forEach(node=>node.pause());
+  const beats=applied.shots?.map(s=>s.title) || t(item.beats,item.beatsEn);
+  const canCopy=ready && !modified && !remixProblem(item,draft) && !busy && enabled;
+  return <Modal label={title} className="film-dialog" onClose={close}>
+    <button className="film-close" aria-label={t("关闭","Close")} disabled={busy} onClick={close}><X size={18}/></button>
+    <div className="film-detail">
+      {result?<AnimationPreview key={JSON.stringify(applied)} {...result} ref={player} onStart={pauseSample}/>:
+        <div className="film-loading" role="status">{original?.error ? <button onClick={()=>setRetry(n=>n+1)}>{t("素材加载失败，重试","Media unavailable. Retry")}</button> : t("正在读取样片…","Loading film…")}</div>}
+      <aside ref={sidebar}>
+        <small>{genreOf(item,zh)}　·　{item.kind.toUpperCase()}　·　{applied.ratio}　·　{applied.duration}s</small>
+        <h2>{applied.title}</h2><p>{applied.variant?variableDescription(applied.variant,zh):applied.chart?`${applied.chart.unit} · ${applied.chart.source}`:t(item.motif,item.motifEn)}</p>
+        <button className="film-configure" type="button" aria-expanded={editing} onClick={()=>{pauseSample();edit(!editing);}}>{editing?t("查看分镜节奏","View sequence"):t("改成我的内容 · 先预览","Customize & preview")}</button>
+        {editing?<FilmRemix {...{item,zh,account,busy,draft,update,player,modified}} login={()=>login(draft)} apply={()=>{
+          pauseSample();preview(filmOptions(draft));
+          if (window.matchMedia("(max-width:780px)").matches) sidebar.current.closest(".film-dialog").scrollTop=0;
+        }}/>:<>
+          <h3>{item.kind === "svg" ? t("循环设计","Loop design") : t("分镜节奏","Shot sequence")}</h3>
+          <ol>{beats.map((line,i)=><li key={i}>{item.kind === "html" ? <button className="film-jump" onClick={()=>player.current?.seek(i*applied.duration/beats.length)}><time>{(i*applied.duration/beats.length).toFixed(1)}s</time>{line}</button>:line}</li>)}</ol>
+          {applied.shots && <details><summary>{t("可编辑旁白稿 · 未录制","Editable narration · not yet voiced")}</summary>
+            {applied.shots.map((s,i)=><p key={i}>{s.narration}</p>)}
+          </details>}
+        </>}
+        <h3>{t("原样片公开提示词","Original public prompt")}</h3><p>{recipeText(item,zh)}</p>
+        <p>{t("团队制作 · 复制当前预览的画面与声音方案，不含人声，不消耗积分。","Studio-made · Copies the preview and sound settings without recorded speech or charges.")}</p>
+        <p>{item.kind === "svg" ? t("可替换矢量图形与节奏。SVG 源文件无声。","Replace vector shapes and timing. SVG source is silent.") : t("可替换主题、文案、素材和配音。只用风格会保留当前讲稿。","Replace topic, copy, assets and speech. Style only keeps your draft.")}</p>
+        <p>{item.author} · {item.license} {item.attribution}</p>
+        {item.icon && <a href="/video/fluent/LICENSE.txt" target="_blank" rel="noreferrer">Microsoft Fluent Emoji · MIT</a>}
+        {!enabled && <p role="status">{t("此账号尚未开放该制作方式。","This mode is unavailable on your account.")}</p>}
+        {error && <p role="alert">{error}</p>}
+        {modified && <p role="status">{t("请先预览修改，再复制到新工程。","Preview your changes before copying.")}</p>}
+        <footer><button disabled={!canCopy} onClick={()=>{pauseSample();if(account)copy(filmOptions(applied));else login(draft);}}>{busy ? t("正在复制…","Copying…") : inStudio?t("新建同款工程","New project"):t("做同款","Remix")}<ArrowUpRight size={15}/></button>
+          <button disabled={busy || !enabled || !ready} onClick={()=>{pauseSample();style();}}>{t("只用风格","Style only")}</button>
+          <button onClick={favorite} aria-pressed={saved} aria-label={t("收藏","Save")}><Bookmark size={16} fill={saved?"currentColor":"none"}/></button></footer>
+      </aside>
+    </div>
+  </Modal>;
+}
+export default function FilmGallery({films,zh,account,modes,onDetail,selected,visible,hidden=false}) {
+  const t = (cn,en) => zh ? cn : en;
+  const auth=useAuth(), router=useNavigationRouter(), drafts=useVideoDrafts(), {mode,setMode}=useVideoMode();
+  const [active,hover]=useState("");
+  const [query,search]=useState(""),[genre,category]=useState("all"),[shelf,filter]=useState("all");
+  const [kind,setKind]=useState(""),[ratio,setRatio]=useState(""),[length,setLength]=useState("");
+  const [limit,more]=useState(12),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [saved,favorite]=useShelf(`film:saved:${account||"guest"}`);
+  const [recent,remember]=useShelf(`film:recent:${account||"guest"}`);
+  const item=films.find(row=>row.id===selected);
+  const featured=films.filter(f=>f.featured);
+  const starters=films.filter(f=>f.starter).filter((f,i,all)=>i===all.findIndex(other=>other.genre===f.genre)).slice(0,6);
+  const candidates=shelf==="recent"?recent.map(id=>films.find(f=>f.id===id)).filter(Boolean):shelf==="featured"?featured:films;
+  const results=candidates.filter(row=> (shelf!=="saved"||saved.includes(row.id)) && (genre==="all"||row.genre===genre) && (!kind||kind===row.kind) && (!ratio||ratio===row.ratio) && (!length||(length==="short"?row.duration<=15:row.duration>15)) &&
+    [recipeText(row,true),recipeText(row,false),genreOf(row,true),genreOf(row,false),row.kind,row.style].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  function card(row,key) {
+    return { type:"button",onMouseEnter:()=>hover(key),onMouseLeave:()=>hover(""),onFocus:()=>hover(key),onBlur:()=>hover(""),
+      onClick:()=>{setError("");hover("");onDetail(row.id);} };
+  }
+  function style() {
+    // A style can travel across formats. Do not switch away from the user's existing script.
+    const target = ["html","svg"].includes(mode) && modes.includes(mode) && drafts.draft(mode).prompt ? mode : item.kind;
+    drafts.edit(target,recipeDraft(item,zh,true)); setMode(target); remember(item.id); onDetail(null);
+    router.push(`/video?mode=${target}`);
+  }
+  const remix=useRemix({item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy});
+  if (hidden) return null;
+  return <>
+    {starters.length>0 && <section className="lh-scenes" aria-labelledby="film-start">
+      <header><div><p className="lh-kicker">{t("快速上手","Start here")}</p><h2 id="film-start">{t("从这些场景开始","Pick a starting point")}</h2></div>
+        <button type="button" className="lh-more" onClick={()=>{search("");filter("all");setKind("");setRatio("");setLength("");document.getElementById("film-inspiration")?.scrollIntoView();}}>{t("浏览全部作品","Browse all works")}<ArrowUpRight size={14}/></button></header>
+      <div className="lh-scene-row">{starters.map((row,i)=>{
+        const Icon=icons[row.genre] || Sparkles,key=`start-${row.id}`;
+        return <button key={key} {...card(row,key)} className="lh-scene" style={{"--i":i}}>
+          <span className="lh-scene-art"><FilmTile item={row} zh={zh} portrait playing={!item && active===key}/><span className="lh-scene-go">{t("做同款","Remix")}<ArrowUpRight size={13}/></span></span>
+          <span className="lh-scene-label"><Icon size={15}/>{genreOf(row,zh)}</span></button>;
+      })}</div>
+    </section>}
+    <section id="film-inspiration" className="cr-inspiration ig-section">
+      <div className="cr-section-heading"><div><h2><Sparkles size={18}/>{t("灵感发现","Discover")}</h2><p>{t("完整播放样片，带着分镜和配乐开始创作。","Watch a complete film and start with its scenes and score.")}</p></div></div>
+      <div className="cr-filter-bar"><div className="cr-categories">{[["all","全部场景","All topics"],...filmGenres].map(([id,cn,en])=><button key={id} className={genre===id?"active":""} aria-pressed={genre===id} onClick={()=>category(id)}>{t(cn,en)}</button>)}</div>
+        <label className="cr-search"><Search size={15}/><input type="search" value={query} onChange={e=>search(e.target.value)} aria-label={t("搜索视频","Search films")} placeholder={t("搜索作品或提示词","Search films or prompts")}/></label></div>
+      <div className="film-filters">{filters.map(([id,cn,en])=><button key={id} aria-pressed={shelf===id} onClick={()=>filter(id)}>{t(cn,en)}</button>)}
+        <Choice zh={zh} value={kind} onChange={e=>setKind(e.target.value)}><option value="">{t("全部方式","All formats")}</option><option value="html">HTML</option><option value="svg">SVG</option></Choice>
+        <Choice zh={zh} value={ratio} onChange={e=>setRatio(e.target.value)}><option value="">{t("画幅","Frame")}</option>{["16:9","9:16","1:1","4:3"].map(r=><option key={r}>{r}</option>)}</Choice>
+        <Choice zh={zh} value={length} onChange={e=>setLength(e.target.value)}><option value="">{t("时长","Duration")}</option><option value="short">≤ 15s</option><option value="long">&gt; 15s</option></Choice>
+      </div>
+      <div className="film-grid">{results.slice(0,limit).map(row=><button key={row.id} {...card(row,row.id)} className="ig-card" aria-label={`${t(row.title,row.titleEn)} · ${row.duration}s`}>
+        <span className="ig-cover" style={{aspectRatio:ratioOf(row)}}><FilmTile item={row} zh={zh} playing={!item && active===row.id}/><small>{row.kind.toUpperCase()} · {row.duration}s</small></span>
+        <span>{t(row.title,row.titleEn)}</span></button>)}</div>
+      {!results.length && <div className="cr-no-results">{t("没有匹配的视频。","No matching films.")}<button onClick={()=>{search("");filter("all");category("all");setKind("");setLength("");setRatio("");}}>{t("查看全部","Show all")}</button></div>}
+      {results.length>limit && <button className="film-more" onClick={()=>more(limit+12)}>{t("加载更多视频","More films")}</button>}
+    </section>
+    {item && visible && <FilmDetail key={`${item.id}:${item.version}:${zh}`} {...{item,zh,busy,error,style,account}} {...remix} enabled={modes.includes(item.kind)} saved={saved.includes(item.id)} favorite={()=>favorite(item.id,saved.includes(item.id))} close={()=>{if(!busy)onDetail(null);}}/>}
+  </>;
+}
+
+function useRemix({item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy,origin="home"}) {
+  const {handoff}=useVideoMode();
+  const operation=useRef(null),lock=useRef(false);
+  const resume=item && drafts.draft(item.kind).filmRemix;
+  const pending=resume && resume.id===item.id && resume.version===item.version && resume.zh===zh ? resume.draft:null;
+  function login(value) {
+    if (!remixProblem(item,value)) drafts.edit(item.kind,{filmRemix:{id:item.id,version:item.version,zh,draft:value}});
+    handoff(origin,item.kind,item.id);auth.open();
+  }
+  async function copy(remix) {
+    if (lock.current) return;
+    if (!account) return login(remix);
+    const body={template:item.id,version:item.version,zh,remix};
+    const digest=JSON.stringify(body);
+    if (operation.current?.digest!==digest) operation.current={digest,key:requestKey()};
+    lock.current=true; setBusy(true); setError("");
+    try {
+      const {sessionId}=await api("/api/animation/agent?action=template",{method:"POST",key:operation.current.key,body});
+      operation.current=null; drafts.edit(item.kind,{filmRemix:null});remember(item.id); setMode(item.kind); onDetail(null);
+      router.push(`/animation/${sessionId}`);
+    } catch (failure) { setError(animationMessage(failure.code||failure.message,zh)); }
+    finally {lock.current=false;setBusy(false);}
+  }
+  return {pending,login,copy};
+}
+
+// The shelf loads only when opened. No project data is sent to the public
+// catalog. A complete remix creates a separate project, never overwrites one.
+export function StudioTemplates({account,zh,kind,close,applyStyle,guest=false,initial=null,modes=["html","svg"]}) {
+  const t=(cn,en)=>zh?cn:en;
+  const drafts=useVideoDrafts(),auth=useAuth(),router=useNavigationRouter(),{setMode}=useVideoMode();
+  const [films,show]=useState(null),[attempt,retry]=useState(0),[selected,onDetail]=useState(initial);
+  const [saved,favorite]=useShelf(`film:saved:${account||"guest"}`),[recent,remember]=useShelf(`film:recent:${account||"guest"}`);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[active,hover]=useState(null),[query,search]=useState("");
+  const [shelf,filter]=useState("all"),[genre,category]=useState("all"),[format,formatAs]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();
+    api("/api/animation/templates",{signal:controller.signal}).then(({items})=>{
+      if (!controller.signal.aborted) show(items.flatMap(row=>{
+        const recipe=filmTemplates.find(f=>row.id===f.id && row.version===f.version);
+        return recipe?[{...recipe,...row}]:[];
+      }));
+    }).catch(()=>{if(!controller.signal.aborted)show(false);});
+    return ()=>controller.abort();
+  },[attempt]);
+  const item=films && films.find(f=>f.id===selected);
+  const remix=useRemix({origin:"studio",item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy});
+  const title=t("模板与风格","Templates & styles");
+  if (item) return <FilmDetail {...{item,zh,busy,error,account}} {...remix} inStudio enabled={(guest || !!account) && modes.includes(item.kind)} saved={saved.includes(item.id)}
+    favorite={()=>favorite(item.id,saved.includes(item.id))} close={()=>{if(!busy)onDetail(null);}}
+    style={()=>{remember(item.id);applyStyle(templateDirection(item),item);}}/>;
+  const rows=(films || []).filter(f=>(genre==="all" || f.genre===genre) && (!format || f.kind===format) &&
+    (shelf==="all" || shelf==="recent" && recent.includes(f.id) || shelf==="saved" && saved.includes(f.id) || shelf==="featured" && f.featured) &&
+    [recipeText(f,zh),recipeText(f,!zh),genreOf(f,zh),f.kind,f.style].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b)=>shelf==="recent"?recent.indexOf(a.id)-recent.indexOf(b.id):Number(b.kind===kind)-Number(a.kind===kind));
+  return <Modal className="film-dialog film-shelf" label={title} onClose={close}>
+    <button type="button" className="film-close" aria-label={t("关闭","Close")} onClick={close}><X size={18}/></button>
+    <h2>{title}</h2>
+    <p>{t("做同款会创建独立工程。只用风格不会替换讲稿、画幅或声音。","Remix creates a separate project. Style only keeps your script, frame and sound.")}</p>
+    <input type="search" aria-label={title} value={query} onChange={e=>search(e.target.value)} placeholder={t("查找主题、场景或方式","Search by subject or format")}/>
+    <div className="film-shelf-filters">
+      <Choice zh={zh} aria-label={t("片单","Collection")} value={shelf} onChange={e=>filter(e.target.value)}>{filters.map(([id,cn,en])=><option value={id} key={id}>{t(cn,en)}</option>)}</Choice>
+      <Choice zh={zh} aria-label={t("题材","Genre")} value={genre} onChange={e=>category(e.target.value)}><option value="all">{t("全部场景","All topics")}</option>{filmGenres.map(([id,cn,en])=><option value={id} key={id}>{t(cn,en)}</option>)}</Choice>
+      <Choice zh={zh} aria-label={t("方式","Format")} value={format} onChange={e=>formatAs(e.target.value)}><option value="">{t("全部方式","All formats")}</option><option value="html">HTML</option><option value="svg">SVG</option></Choice>
+    </div>
+    {selected && films && !item && <p role="alert">{t("之前选择的模板已撤下，请选择替代作品。","The previous template was removed. Choose another film.")}</p>}
+    {films===null?<p role="status">{t("正在加载…","Loading…")}</p>:!films?.length?<p>{t("暂时没有可用模板。","No templates available.")} <button type="button" onClick={()=>retry(n=>n+1)}>{t("重试","Retry")}</button></p>:!rows.length?<p>{t("没有匹配的模板。","No matching templates.")}</p>:null}
+    <div className="film-shelf-grid">{rows.map(f=><button type="button" key={f.id} onFocus={()=>hover(f.id)} onBlur={()=>hover(null)} onMouseEnter={()=>hover(f.id)} onMouseLeave={()=>hover(null)} onClick={()=>{hover(null);setError("");onDetail(f.id);}}>
+      <span><FilmTile item={f} zh={zh} playing={f.id===active}/></span>
+      <b>{t(f.title,f.titleEn)}</b><small>{f.kind.toUpperCase()} · {f.ratio} · {f.duration}s</small>
+    </button>)}</div>
+  </Modal>;
+}

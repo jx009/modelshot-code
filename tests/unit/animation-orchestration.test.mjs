@@ -38,6 +38,7 @@ beforeEach(async () => {
   Object.assign(db, {
     $transaction: callback => callback(db),
     modelProvider: { findMany: async () => [{ name: channel.name, config: JSON.stringify(channel) }] },
+    videoOperation: {create:vi.fn().mockResolvedValue({id:"op"}),update:vi.fn(),updateMany:vi.fn().mockResolvedValue({count:1})},
     animationSession: { findFirst: async () => session, update: vi.fn() },
     animationRun: {
       findFirst: async () => run, findUnique: async () => ({ status: run.status }),
@@ -146,6 +147,14 @@ it("retires only the observed stale lease if the background worker can no longer
   expect(provider).not.toHaveBeenCalled();
 });
 
+async function useVerifiedNative() {
+  const verified={...channel,animationAudioVoice:"verified"};
+  db.modelProvider.findMany=async()=>[{name:verified.name,config:JSON.stringify(verified)}];
+  config.mockResolvedValue({animationChannel:verified});
+  const [entry]=await animationCatalog("owner");
+  run.tokenUsage.terms=entry.terms;
+}
+
 function openingVoice() {
   run.tokenUsage = { ...run.tokenUsage, duration:4, nativeVoice:true, voiceLead:true, voicePending:true };
   db.animationFile.findMany = async () => [{ path:"timeline.json",content:JSON.stringify({ scenes:[{ title:"Intro", description:"Chart", duration:4, narration:"山河往事。" }] }) }];
@@ -154,14 +163,22 @@ function openingVoice() {
   db.asset = { create:vi.fn() };
 }
 
-it("requests native audio without a voice ID and reuses the opening clip instead of finishing before visuals", async () => {
+it("does not send speech to an unverified director when the legacy run had no speaker",async()=>{
+  openingVoice();
+  await stepAnimationSession("owner",cursor);
+  expect(provider).not.toHaveBeenCalled();
+  expect(db.animationRun.updateMany.mock.calls.at(-1)[0].data).toMatchObject({status:"paused",errorCode:"ANIMATION_LIBRARY_CHANGED"});
+});
+
+it("reuses verified native speech without finishing before visuals", async () => {
+  await useVerifiedNative();
   openingVoice();
   provider.mockResolvedValueOnce({ ...response, choices:[{ finish_reason:"stop",message:{ audio:{ data:"SUQz" } } }] });
   await stepAnimationSession("owner",cursor);
   expect(provider).toHaveBeenCalledTimes(1);
   const request = provider.mock.calls[0][0];
   expect(request).toMatchObject({ model:channel.model,modalities:["text","audio"], audio:{format:"mp3"} });
-  expect(request.audio).not.toHaveProperty("voice");
+  expect(request.audio.voice).toBe("verified");
   expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
   const saved = JSON.parse(db.animationFile.createMany.mock.calls[0][0].data[0].content);
   expect(saved.scenes[0].voiceId).toBe(db.asset.create.mock.calls[0][0].data.id);
@@ -169,6 +186,7 @@ it("requests native audio without a voice ID and reuses the opening clip instead
 });
 
 it("pauses a text-only response, then resumes visuals on explicit skip without billing for a retry", async () => {
+  await useVerifiedNative();
   openingVoice();
   await stepAnimationSession("owner",cursor);
   const held = db.animationRun.updateMany.mock.calls.at(-1)[0].data;
@@ -184,11 +202,15 @@ it("coalesces a paid sample, replays its receipt and rejects a different voice o
   vi.stubEnv("STUDIO_TOOLS_URL","https://example.invalid");
   vi.stubEnv("STUDIO_TOOLS_KEY","fixture");
   try {
-    let asset = null;
+    let asset = null,sampleRow=null;
+    db.speechAudition={findUnique:async()=>sampleRow,findFirst:async()=>sampleRow,
+      createMany:async({data})=>{sampleRow=data[0];return {count:1};},
+      updateMany:async({data})=>{Object.assign(sampleRow,data);return {count:1};},update:async({data})=>Object.assign(sampleRow,data)};
     db.asset = { findUnique:async () => asset, create:async ({data}) => { asset = { ...data,status:"active" }; } };
     db.creditTransaction.findUnique = async () => ({ amount:-2 });
     provider.mockResolvedValueOnce({ ...response,choices:[{ finish_reason:"stop",message:{ audio:{ data:"SUQz" } } }] });
-    const sound = { voice:{ mode:"auto" }, tone:"auto", music:"off", effects:false, captions:"off" };
+    await useVerifiedNative();
+    const sound = { voice:{ mode:"native",id:"verified" }, tone:"auto", music:"off", effects:false, captions:"off" };
     const request = { model:channel.name,terms:run.tokenUsage.terms,zh:true,sound };
     const sample = data => auditionVoice("owner",data,"one-sample-key-for-replay");
     const [a,b] = await Promise.all([sample(request),sample(request)]);
@@ -198,4 +220,41 @@ it("coalesces a paid sample, replays its receipt and rejects a different voice o
     expect(provider).toHaveBeenCalledTimes(1);
     expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
   } finally { vi.unstubAllEnvs(); }
+});
+
+it('does not dispatch a stale background claim after the user withdrew permission',async()=>{
+  const workerRevision=run.updatedAt.getTime();
+  run.tokenUsage.background=false;
+  await stepAnimationSession('owner',{...cursor,workerRevision});
+  expect(provider).not.toHaveBeenCalled();
+  run.tokenUsage.background=true;
+  await stepAnimationSession('owner',{...cursor,workerRevision:workerRevision-1});
+  expect(provider).not.toHaveBeenCalled();
+  expect(db.animationRun.updateMany).not.toHaveBeenCalled();
+});
+
+it('retiring an expired paused step does not immediately resubmit or silently start the next call',async()=>{
+  run.status='paused';run.lockedUntil=new Date(1);
+  await controlAnimation('owner',{...cursor,revision:run.updatedAt.getTime()},'resume');
+  expect(db.animationRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{lockedUntil:null,errorCode:'ANIMATION_INTERRUPTED'}}));
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it('does not submit a chargeable director request after the final dispatch guard loses its lease',async()=>{
+  db.videoOperation.updateMany.mockResolvedValueOnce({count:0});
+  await stepAnimationSession('owner',cursor);
+  expect(provider).not.toHaveBeenCalled();
+  expect(db.animationCharge.create).not.toHaveBeenCalled();
+  expect(db.videoOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({id:'op',submittedAt:null,run:expect.objectContaining({status:'running'})})}));
+  expect(db.videoOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({status:'not_submitted'})}));
+});
+
+it('leaves native backfill in comparison rather than applying the take automatically',async()=>{
+  await useVerifiedNative();openingVoice();
+  Object.assign(run.tokenUsage,{voiceLead:false,voiceBudget:50000,operation:'nativeBackfill',fromVersion:1});
+  provider.mockResolvedValueOnce({...response,choices:[{finish_reason:'stop',message:{audio:{data:'SUQz'}}}]});
+  await stepAnimationSession('owner',cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationRun.update.mock.calls[0][0].data).toMatchObject({status:'candidate',tokenUsage:{voicePending:false}});
+  expect(db.videoOperation.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({shots:[1],respondedAt:expect.any(Date)})}));
 });

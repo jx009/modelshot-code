@@ -1,3 +1,5 @@
+import {sentenceChunks,wordAligned} from "./speech-timing.js";
+import {defaultBed,recordingWindow} from "./audio-plan.js";
 // Shared defaults for the launcher, the studio and the server-side director.
 export function directBrief(text = "") {
   const history = /朝代|朝政|王朝|历史|秦汉|dynast|history|historical/i.test(text);
@@ -49,10 +51,22 @@ export function soundFlags(sound) {
   return { sound, autoSound: generatedScore(sound), nativeVoice: generatedSpeech(sound) };
 }
 export function applySound(plan, sound, voices = []) {
-  const result = { ...plan, captions: sound.captions, music: sound.music === "library" ? sound.trackId : null,
+  const bed=["library","upload"].includes(sound.music) && sound.region?{...defaultBed,region:sound.region,offset:sound.region.from}:
+    plan.bed?.region?{...defaultBed}:plan.bed || {...defaultBed};
+  const result = { ...plan,bed,captions: sound.captions, music: sound.music === "library" ? sound.trackId : null,
     musicAsset: sound.music === "upload" ? sound.trackId : null,
     speechAsset: sound.voice.mode === "upload" ? sound.voice.id : null,
     originalMusic: sound.music === "original", effects: sound.effects };
+  if (result.musicAsset && sound.trackSeconds) result.musicDuration=sound.trackSeconds;
+  else delete result.musicDuration;
+  delete result.speechStart;delete result.speechTempo;delete result.speechSourceOffset;delete result.speechDuration;
+  delete result.speechReview;
+  if (result.speechAsset && sound.voice.seconds) {
+    result.speechReview=true;
+    const duration=Math.round(plan.scenes.reduce((total,s)=>total+s.duration,0));
+    const fit=recordingWindow(sound.voice.seconds,duration,sound.voice.fit);
+    if (fit && !fit.extend) Object.assign(result,{speechSourceOffset:fit.offset,speechTempo:fit.tempo,speechDuration:fit.duration});
+  }
   // An agent may suggest only a whitelisted native voice. Never a TTS provider or a user's asset.
   const chosen = sound.voice.mode === "native" ? sound.voice.id : sound.voice.mode === "auto" ? plan.suggestedVoice : null;
   result.voice = voices.some(item => item.id === chosen) ? chosen : null;
@@ -85,18 +99,34 @@ export function captionChunks(narration, width) {
   return chunks;
 }
 
+// A manual track is shot-relative. A reorder moves it without modifying cues;
+// a corrected subtitle never changes the text sent to the voice provider.
+export function shotCaptions(scene,width) {
+  if (Array.isArray(scene.subtitles)) return scene.subtitles;
+  const offset=scene.voiceId ? scene.voiceOffset || 0 : 0;
+  let start=offset;
+  const duration=Math.min(scene.duration-offset,scene.voiceDuration || scene.duration);
+  const size=scene.captionStyle?.size || 32;
+  const chunks=sentenceChunks(scene,width*32/size,captionChunks) || captionChunks(scene.narration,width*32/size);
+  return wordAligned(chunks,scene.voiceReview).map(({until,text})=>{
+    const end=Math.round((offset+duration*until)*1000)/1000;
+    const cue={start,end,text}; start=end; return cue;
+  });
+}
+export function validCaptions(cues,duration) {
+  return cues==null || (cues.length<=48 && cues.every(({start,end,text},i)=>
+    Number.isFinite(start) && Number.isFinite(end) && start>=0 && end>start && end<=duration+.001 &&
+    (!i || start>=cues[i-1].end) && text.trim() && text.length<=400) && cues.reduce((n,c)=>n+c.text.length,0)<=800);
+}
 export function subtitleFile(scenes, width) {
   const stamp = seconds => new Date(Math.round(seconds * 1000)).toISOString().slice(11, 23).replace(".", ",");
-  let start = 0;
+  let offset = 0;
   const cues = [];
-  for (const { duration, narration } of scenes) {
-    let from = start;
-    for (const { until, text } of captionChunks(narration, width)) {
-      const to = start + duration * until;
-      cues.push(`${cues.length + 1}\n${stamp(from)} --> ${stamp(to)}\n${text}`);
-      from = to;
+  for (const scene of scenes) {
+    for (const { start, end, text } of shotCaptions(scene,width)) {
+      cues.push(`${cues.length + 1}\n${stamp(offset+start)} --> ${stamp(offset+end)}\n${text}`);
     }
-    start += duration;
+    offset += scene.duration;
   }
   return cues.join("\n\n") + "\n";
 }

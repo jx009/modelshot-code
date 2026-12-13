@@ -17,7 +17,7 @@ export async function GET(request) {
     const query = new URL(request.url).searchParams;
     const imageOnly = query.get("scope") === "images";
     const [caps, env] = await Promise.all([
-      capabilities(undefined, undefined, query.get("imageProvider") || undefined, { imageOnly }),
+      capabilities(undefined, undefined, query.get("imageProvider") || undefined, { imageOnly,userId:user.id }),
       getCreationEnv(user.id),
     ]);
     const creationEnabled = env.CREATION_RUNS_ENABLED === "true" && env.CREATION_WORKSPACE_ENABLED === "true" && caps.planningAvailable;

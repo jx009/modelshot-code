@@ -28,6 +28,7 @@ import ImageSizePicker from "@/components/ui/ImageSizePicker";
 import CreationLauncher from "./CreationLauncher";
 import AnimationLauncher from "@/components/video/AnimationLauncher";
 import { isAnimationMode, videoModes as availableVideoModes } from "@/lib/video/entry-modes";
+import { filmTemplates } from "@/lib/video/film-templates";
 import { useVideoMode } from "@/components/video/VideoDrafts";
 import dynamic from "next/dynamic";
 import "./home-composer.css";
@@ -43,6 +44,7 @@ const VideoLauncher = dynamic(() => import("@/components/video/VideoLauncher"), 
   loading: () => <BrandLoader variant="panel" label="正在打开视频工具" />,
 });
 const CommerceLauncher = dynamic(() => import("./CommerceLauncher"));
+const FilmGallery = dynamic(() => import("./FilmGallery"));
 const InspirationGallery = dynamic(() => import("./InspirationGallery"), {
   loading: () => <section id="inspiration" className="cr-inspiration ig-section" aria-hidden="true"><BrandLoader variant="panel" label="正在加载灵感作品" /></section>,
 });
@@ -72,8 +74,8 @@ export default function DiscoverHome() {
   const { status, data: session } = useSession(), uploadInput = useRef(null);
   const guestPrompt = useContext(HomeGuestPromptContext);
   const [mode, setMode] = useState("chat"), [prompt, setPrompt] = useState(() => session?.user?.id ? guestPrompt?.text || "" : "");
-  const [creationTypeState, setCreationType] = useState("image");
-  const { mode: preferredMode, setMode: selectVideoMode } = useVideoMode() || {};
+  const {mode:preferredMode,setMode:selectVideoMode,resume,consume}=useVideoMode() || {};
+  const [creationTypeState,setCreationType]=useState(()=>resume?.origin==="home"?"video":"image");
   const [creationDrafts, setCreationDrafts] = useState({});
   const { items: uploads, start: startUploads, dismiss: dismissUpload } = useUploadFeedback(session?.user?.id || status);
   const composer = useRef(null);
@@ -218,7 +220,33 @@ export default function DiscoverHome() {
   const estimatedCost = selectedOffer ? imageCreditCost(selectedOffer, size) * count : "—";
   const commerce = mode === "commerce";
   const activeKind = commerce ? "commerce" : creationType;
+  const videoHome = activeKind === "video";
+  const [filmDetail,setFilmDetail]=useState(()=>resume?.origin==="home"?resume.template:null);
+  useEffect(()=>{if (visible && resume?.origin==="home") consume("home");},[visible,resume,consume]);
+  const [films,setFilms]=useState(null), [filmRevision,reloadFilms]=useState(0);
+  const [refreshFailed,markFailed]=useState(false);
+  useEffect(()=>{
+    if (!videoHome || !visible) return;
+    const controller=new AbortController();
+    let loading=false;
+    const refresh=()=>{
+      if (document.hidden || loading) return;
+      loading=true;
+      api("/api/animation/templates",{signal:controller.signal}).then(({items})=>{
+        if (controller.signal.aborted) return;
+        const list=items.flatMap(info=>{
+          const item=filmTemplates.find(t=>t.id===info.id && t.version===info.version);
+          return item ? [{...item,...info}] : [];
+        });
+        setFilms(old=>JSON.stringify(old)===JSON.stringify(list)?old:list);
+        markFailed(false);
+      }).catch(()=>{if(!controller.signal.aborted){markFailed(true);setFilms(old=>old || false);}}).finally(()=>{loading=false;});
+    };
+    refresh();window.addEventListener("focus",refresh);
+    return ()=>{controller.abort();window.removeEventListener("focus",refresh);};
+  },[visible,videoHome,filmRevision]);
   const chooseKind = kind => {
+    setFilmDetail(null);
     if (kind === "commerce") { setMode("commerce"); setCommerceOpened(true); return; }
     setMode("chat"); setCreationType(kind);
   };
@@ -235,7 +263,7 @@ export default function DiscoverHome() {
   const kinds = [...HOME_KINDS.filter(([kind]) => kindVisible(kind)), ["commerce", ShoppingBag, "电商套图", "Commerce"]];
   return <>
   <section className="cr-creation-hero lh-hero" ref={hero.ref} onPointerMove={hero.onPointerMove} onPointerLeave={hero.onPointerLeave}>
-    <HeroWall />
+    <HeroWall video={videoHome} films={films ? films.filter(f=>f.wall) : []} zh={zh} paused={!!films?.some?.(f=>f.id===filmDetail)} />
     <div className="lh-veil" aria-hidden="true" />
     <div className="lh-hero-inner">
       <p className="lh-eyebrow"><Sparkles size={13} />{zh ? "图像 · 视频 · 演示文稿 · 电商套图" : "Images · Video · Slides · Commerce"}</p>
@@ -288,7 +316,14 @@ export default function DiscoverHome() {
     </div>
     <div className="lh-scroll-hint" aria-hidden="true"><span>{zh ? "更多灵感" : "More inspiration"}</span><ChevronDown size={16} /></div>
   </section>
-  <section className="lh-scenes" aria-labelledby="lh-scenes-title">
+  {videoHome && (!films || !films.length) && <section className="lh-scenes" role="status">
+    {films===null ? (zh?"正在加载视频作品…":"Loading films…") : films===false ? (zh?"暂时无法加载视频。":"Films unavailable.") : (zh?"视频作品正在审核中。你可以从上方输入创意开始制作。":"Films are under review. Start with your own idea above.")}
+    {films!==null && <button type="button" className="ml-3 text-primary" onClick={()=>reloadFilms(v=>v+1)}>{zh?"刷新":"Refresh"}</button>}
+  </section>}
+  {videoHome && refreshFailed && !!films?.length && <p className="lh-error" role="status">{zh?"作品库刷新失败，保留当前选择和修改。":"Could not refresh the library. Your selection and edits are kept."}<button type="button" onClick={()=>reloadFilms(n=>n+1)}>{zh?"重试":"Retry"}</button></p>}
+  {videoHome && filmDetail && Array.isArray(films) && !films.some(f=>f.id===filmDetail) && <p className="lh-error" role="alert">{zh?"选中的作品已撤下或版本变更，请重新选片。":"This film was withdrawn or changed. Choose a replacement."}<button type="button" onClick={()=>setFilmDetail(null)}>{zh?"知道了":"Dismiss"}</button></p>}
+  {!!films?.length && <FilmGallery films={films} hidden={!videoHome} key={session?.user?.id || "guest"} zh={zh} modes={videoModes} account={session?.user?.id} onDetail={setFilmDetail} selected={filmDetail} visible={visible} />}
+  {!videoHome && <section className="lh-scenes" aria-labelledby="lh-scenes-title">
     <header>
       <div><p className="lh-kicker">{zh ? "快速上手" : "Start here"}</p><h2 id="lh-scenes-title">{zh ? "从这些场景开始" : "Pick a starting point"}</h2></div>
       <Link href="/#inspiration" className="lh-more">{zh ? "浏览全部作品" : "Browse all works"}<ArrowUpRight size={14} /></Link>
@@ -300,7 +335,7 @@ export default function DiscoverHome() {
       </span>
       <span className="lh-scene-label"><scene.Icon size={15} />{zh ? scene.label : scene.labelEn}</span>
     </button>)}</div>
-  </section>
-  <div className="lh-error-slot">{modelsError && <p className="lh-error" role="alert">{zh ? "模型列表刷新失败，页面仍可使用。" : "Could not refresh models. You can still use this page."}<button type="button" aria-label={zh ? "重试加载模型" : "Retry models"} onClick={() => { clearImageCapabilities(); setModelsRevision(value => value + 1); }}>{zh ? "重试" : "Retry"}</button></p>}</div>
-    <InspirationGallery zh={zh} /></>;
+  </section>}
+  <div className="lh-error-slot" hidden={videoHome}>{modelsError && <p className="lh-error" role="alert">{zh ? "模型列表刷新失败，页面仍可使用。" : "Could not refresh models. You can still use this page."}<button type="button" aria-label={zh ? "重试加载模型" : "Retry models"} onClick={() => { clearImageCapabilities(); setModelsRevision(value => value + 1); }}>{zh ? "重试" : "Retry"}</button></p>}</div>
+    <InspirationGallery zh={zh} hidden={videoHome} /></>;
 }

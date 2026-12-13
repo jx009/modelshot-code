@@ -10,7 +10,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fonts-noto-cjk \
     && chmod -R a+rX /opt/animation-browsers \
     && rm -rf /var/lib/apt/lists/*
-COPY src/workers/animation-render.mjs ./src/workers/animation-render.mjs
+COPY src/workers/animation-render.mjs src/workers/animation-audio.mjs ./src/workers/
 USER node
 EXPOSE 8094
 ENTRYPOINT ["node", "src/workers/animation-render.mjs"]

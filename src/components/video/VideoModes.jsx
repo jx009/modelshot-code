@@ -1,5 +1,7 @@
 "use client";
 
+import {useState,useEffect,useMemo,useRef} from "react";
+import {animationStudy} from "@/components/animation/animation-study";
 import Image from "@/components/studio/AssetImage";
 import { sceneImage } from "@/components/discover/hero-wall";
 import { Check } from "lucide-react";
@@ -20,13 +22,37 @@ const covers = {
   motion: sceneImage("film-morning-market.4ce00a57e01e"),
 };
 
+function ModeClip({kind,zh}) {
+  const frame=useRef(null);
+  const study=useMemo(()=>animationStudy(kind,"16:9",kind==="svg"?6:12,zh,kind==="svg"?"orbit":"sound"),[kind,zh]);
+  useEffect(()=>{
+    const node=frame.current;
+    const resize=new ResizeObserver(([{contentRect:r}])=>{
+      node.style.transform=`translate(-50%,-50%) scale(${Math.max(r.width/study.width,r.height/study.height)})`;
+    });
+    resize.observe(node.parentElement);
+    const send=type=>node.contentWindow?.postMessage({type,time:0},"*");
+    const receive=event=>{
+      if (event.source===node.contentWindow && event.data?.source==="animation-preview" && (event.data.type==="ready" || event.data.ended) && !document.hidden) send("play");
+    };
+    const visibility=()=>send(document.hidden?"pause":"play");
+    window.addEventListener("message",receive);document.addEventListener("visibilitychange",visibility);send("probe");
+    return ()=>{resize.disconnect();window.removeEventListener("message",receive);document.removeEventListener("visibilitychange",visibility);};
+  },[study]);
+  return <iframe ref={frame} title={kind} sandbox="allow-scripts" tabIndex={-1} referrerPolicy="no-referrer" srcDoc={study.preview} width={study.width} height={study.height}/>;
+}
+
 export default function VideoModes({ mode, modes, onMode, disabled, zh }) {
+  const [active,preview]=useState("");
+  function start(kind) {
+    if (["html","svg"].includes(kind) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) preview(kind);
+  }
   return <div className="vx-modes" role="group" aria-label={zh ? "视频创作方式" : "Video mode"}>
     <div className="vx-options" data-count={modes.length}>
       {modes.map(key => {
         const [cn, en, desc, detail] = VIDEO_LABELS[key];
-        return <button key={key} type="button" aria-label={zh ? cn : en} title={zh ? desc : detail} disabled={disabled} aria-pressed={mode === key} onClick={() => { if (mode !== key) onMode?.(key); }}>
-          <span className="vx-art" aria-hidden="true"><Image src={covers[key]} width={336} height={200} unoptimized alt=""/></span>
+        return <button key={key} type="button" onMouseEnter={()=>start(key)} onFocus={()=>start(key)} onMouseLeave={()=>preview("")} onBlur={()=>preview("")} aria-label={zh ? cn : en} title={zh ? desc : detail} disabled={disabled} aria-pressed={mode === key} onClick={() => { if (mode !== key) onMode?.(key); }}>
+          <span className="vx-art" aria-hidden="true"><Image src={covers[key]} width={336} height={200} unoptimized alt=""/>{active===key && !disabled && <ModeClip kind={key} zh={zh}/>}</span>
           <span className="vx-label"><strong>{zh ? cn : en}</strong><small>{zh ? desc : detail}</small></span>
           {mode === key && <i aria-hidden="true"><Check size={10} strokeWidth={3}/></i>}
         </button>;

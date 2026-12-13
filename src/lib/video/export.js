@@ -5,7 +5,7 @@ export function recordingType(audio = false) {
   return ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
 }
 
-export async function recordStage({ stage, type, duration, signal, play, audio }) {
+export async function recordStage({ stage, type, duration, signal, play, audio, complete }) {
   const stream = await navigator.mediaDevices.getDisplayMedia({ preferCurrentTab: true, selfBrowserSurface: "include", surfaceSwitching: "exclude", video: { frameRate: 30 }, audio: false });
   const release = () => { for (const track of stream.getTracks()) track.stop(); };
   signal.addEventListener("abort", release, { once: true });
@@ -20,9 +20,15 @@ export async function recordStage({ stage, type, duration, signal, play, audio }
     if (type === "image/gif") {
       const { captureGif } = await import("./animation-gif.js");
       signal.throwIfAborted();
-      return await captureGif(stream, duration, signal, play);
+      const gif=await captureGif(stream, duration, signal, play);
+      if (complete && !complete()) throw new Error("CAPTURE_INTERRUPTED");
+      return gif;
     }
-    if (audio) for (const sound of audio.getAudioTracks()) stream.addTrack(sound.clone());
+    if (audio) {
+      const sounds=audio.getAudioTracks();
+      if (!sounds.length || sounds.some(t=>!t.enabled || t.readyState!=="live")) throw new Error("CAPTURE_INTERRUPTED");
+      for (const sound of sounds) stream.addTrack(sound.clone());
+    }
     const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 5000000 });
     return await new Promise((resolve, reject) => {
       const parts = [];
@@ -42,7 +48,8 @@ export async function recordStage({ stage, type, duration, signal, play, audio }
       recorder.start(1000);
       play();
       timer = setTimeout(() => {
-        if (recorder.state !== "recording") return interrupt();
+        if (recorder.state !== "recording" || document.hidden || !stage.isConnected || track.readyState!=="live" ||
+            stream.getAudioTracks().some(t=>t.readyState!=="live" || t.muted) || (complete && !complete())) return interrupt();
         finished = true;
         recorder.stop();
       }, duration * 1000);

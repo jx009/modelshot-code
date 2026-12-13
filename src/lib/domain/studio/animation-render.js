@@ -1,3 +1,9 @@
+import {verifiedFilmAudio} from "./film-audio-integrity.js";
+import {usedStickers} from "../../video/stickers.js";
+import {filmNotices} from "./film-notices.js";
+import {visualSources} from "../../video/clip-sources.js";
+import {mixPlan,publicTrack,playbackTracks,sourceKey} from "../../video/audio-plan.js";
+import { filmImage } from "../../video/film-templates.js";
 import { captionMode } from "../../video/animation-director.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -24,7 +30,7 @@ export function animationEngine() {
 export const rendererEnabled = () => Boolean(process.env.ANIMATION_RENDER_URL && process.env.ANIMATION_RENDER_KEY?.length >= 32);
 
 // Only validated declarative scenes / SMIL are eligible for offline rendering. Never accept HTML from the request.
-async function renderInputs(userId, session, files, times) {
+async function renderInputs(userId, session, files, times,signal) {
   const mode = projectMode(session, files);
   if (!["scenes", "svg"].includes(mode)) throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503);
   try { checkProject(session, files); } catch { throw new AppError("ANIMATION_INVALID_FILE", 422); }
@@ -36,38 +42,58 @@ async function renderInputs(userId, session, files, times) {
     if (remaining < 0) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
     return bytes.toString("base64");
   }
-  async function addTrack(asset, start, length, volume, loop) {
-    if (asset.bytes > remaining || !asset.contentType.startsWith("audio/")) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
-    audio.push(encode(await objectStorage().get(asset.objectKey)));
-    tracks.push({ start, length, volume, loop, type: asset.contentType });
-  }
-  for (const scene of scenes) {
-    const { imageId, voiceId } = scene;
+  for (const scene of scenes.flatMap(visualSources)) {
+    const { imageId } = scene;
+    if (scene.film) for (const slot of ["art","icon"]) {
+      const path = filmImage(scene.film,slot), key=`film:${scene.film}:${slot}`;
+      if (path && !pictures[key]) {
+        const bytes=await readFile(join(process.cwd(),"public",path));
+        pictures[key]=`data:image/${slot==="icon" ? "png" : "webp"};base64,${encode(bytes)}`;
+      }
+    }
     if (imageId && !Object.hasOwn(pictures, imageId)) {
       const asset = await ownedAsset(userId, imageId);
       pictures[imageId] = `data:image/webp;base64,${encode(await imagePreview(asset, 1280, objectStorage()))}`;
     }
-    if (!times && voiceId) await addTrack(await ownedAsset(userId, voiceId), scene.start, scene.duration, 1, false);
   }
-  if (!times && plan?.speechAsset) await addTrack(await ownedAsset(userId,plan.speechAsset),0,duration,1,false);
-  if (!times && plan?.musicAsset) await addTrack(await ownedAsset(userId,plan.musicAsset),0,duration,plan.volume,true);
-  if (!times && plan?.music) await addTrack((await activeTrack(plan.music)).asset, 0, duration, plan.volume, true);
-  if (!times && plan?.scoreVolume !== 0) {
-    const pcm = renderScore(projectScore(files, duration), duration);
-    if (pcm) {
-      audio.push(encode(Buffer.from(pcm.buffer)));
-      tracks.push({ type: "audio/wav", start: 0, length: duration, volume: plan?.scoreVolume ?? 1, loop: false });
+  for (const {key,src,bytes} of usedStickers(scenes)) {
+    const image=await readFile(join(process.cwd(),"public",src));
+    if (image.length!==bytes) throw new AppError("ANIMATION_MEDIA_MISSING",422);
+    pictures[key]=`data:image/png;base64,${encode(image)}`;
+  }
+  const sources=new Map();
+  if (!times) for (const spec of playbackTracks(mixPlan(plan || {},scenes,projectScore(files,duration),duration))) {
+    const key=sourceKey(spec);
+    const {duration:length,...track}=publicTrack(spec);
+    if (key && sources.has(key)) {
+      tracks.push({...track,length,...sources.get(key)});
+      continue;
     }
+    const input=audio.length;
+    let type="audio/wav";
+    if (spec.cues) {
+      audio.push(encode(Buffer.from(renderScore(spec.cues,spec.duration).buffer)));
+    } else if (spec.builtin) {
+      type="audio/mpeg";
+      audio.push(encode(await readFile(join(process.cwd(),"public",spec.builtin.src))));
+    } else {
+      const asset=spec.library?(await activeTrack(spec.library)).asset:await ownedAsset(userId,spec.asset);
+      type=asset.contentType;
+      audio.push(encode(await verifiedFilmAudio(asset,objectStorage(),remaining,signal)));
+    }
+    if (key) sources.set(key,{input,type});
+    tracks.push({...track,type,length,input});
   }
   const content = mode === "svg" ? files.get("animation.svg") : sceneDocument(scenes.map(scene => ({ ...scene, ...JSON.parse(files.get(scenePath(scene.index))) })), width, height, duration, captionMode(plan), pictures);
-  return { preview: previewDocument(session.kind, content, false, mode === "svg" ? "" : await animationEngine(), duration), width, height, duration, times, audio, tracks };
+  const notices=times?"":await filmNotices(files,plan);
+  return { notices,preview: previewDocument(session.kind, content, false, mode === "svg" ? "" : await animationEngine(), duration), width, height, duration, times, audio, tracks };
 }
 
 export async function sharedDocument(userId, session, files) {
-  const { preview, width, height, tracks, audio } = await renderInputs(userId, session, files);
-  return standaloneDocument(preview, width, height, tracks.map(({ type, start, length, volume, loop }, i) => ({
-    src: `data:${type};base64,${audio[i]}`, start, duration: length, volume, loop,
-  })));
+  const { preview, width, height, tracks, audio,notices } = await renderInputs(userId, session, files);
+  return standaloneDocument(preview, width, height, tracks.map(({ type, length,input, ...track }) => ({
+    ...track,src: `data:${type};base64,${audio[input]}`,duration:length,
+  })),notices);
 }
 
 // MP4 response headers arrive only after all frames are encoded. Use the job
@@ -76,8 +102,14 @@ function requestVideo(url, body, headers, signal) {
   return new Promise((resolve, reject) => {
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
     const request = send(url, { method: "POST", signal, agent: false, headers: { ...headers, "Content-Length": Buffer.byteLength(body) } }, response => {
+      if (response.statusCode===503) {
+        response.destroy(); reject(new AppError("ANIMATION_RENDER_BUSY",503)); return;
+      }
+      if (response.statusCode===422 && response.headers["x-film-error"]==="ANIMATION_MIX_MISMATCH") {
+        response.destroy();reject(new AppError("ANIMATION_MIX_MISMATCH",422));return;
+      }
       const size = Number(response.headers["content-length"]);
-      if (response.statusCode !== 200 || response.headers["content-type"] !== "video/mp4" ||
+      if (response.statusCode !== 200 || response.headers["x-film-mix"] !== "3" || response.headers["x-film-review"] !== "2" || response.headers["content-type"] !== "video/mp4" ||
           !Number.isSafeInteger(size) || size <= 0 || size > 128000000) {
         response.destroy();
         reject(new Error("Invalid renderer response"));
@@ -87,17 +119,26 @@ function requestVideo(url, body, headers, signal) {
     });
     request.on("error", reject);
     request.end(body);
-  }).catch(() => { throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503); });
+  }).catch(error => { if (["ANIMATION_RENDER_BUSY","ANIMATION_MIX_MISMATCH"].includes(error?.code)) throw error; throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503); });
 }
 
-export async function renderProject(userId, session, files, times, signal) {
+export async function renderProgress(id) {
+  const response=await fetch(new URL("/progress",process.env.ANIMATION_RENDER_URL),{redirect:"error",cache:"no-store",signal:AbortSignal.timeout(2500),
+    headers:{Authorization:`Bearer ${process.env.ANIMATION_RENDER_KEY}`,"X-Export-Id":id}});
+  if (!response.ok) return null;
+  const {progress}=await response.json();
+  return Number.isInteger(progress) && progress>=0 && progress<=96 ? progress : null;
+}
+
+export async function renderProject(userId, session, files, times, signal, jobId) {
   if (!rendererEnabled()) throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503);
-  const inputs = await renderInputs(userId, session, files, times);
+  const inputs = await renderInputs(userId, session, files, times,signal);
   const timeout = AbortSignal.timeout(times ? 22000 : 600000);
   const body = JSON.stringify(inputs);
   if (Buffer.byteLength(body) > 26000000) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
   const url = new URL(times ? "/frames" : "/mp4", process.env.ANIMATION_RENDER_URL);
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${process.env.ANIMATION_RENDER_KEY}` };
+  if (jobId) headers["X-Export-Id"]=jobId;
   const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (!times) return requestVideo(url, body, headers, deadline);
   const response = await fetch(url, { method: "POST", redirect: "error", signal: deadline, headers, body })

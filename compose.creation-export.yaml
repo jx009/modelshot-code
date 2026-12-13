@@ -30,3 +30,13 @@ services:
       S3_BUCKET: ${S3_BUCKET:?Set the private bucket}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set storage credentials}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set storage credentials}
+      # Optional film queue. Keep blank for an Office-only worker. No TTS,
+      # language provider or payment keys are needed by this process.
+      ANIMATION_RENDER_URL: ${ANIMATION_RENDER_URL:-}
+      ANIMATION_RENDER_KEY: ${ANIMATION_RENDER_KEY:-}
+      CREATION_ACCESS_CONFIG: ${CREATION_ACCESS_CONFIG:-}
+      CREATION_WORKSPACE_ENABLED: ${CREATION_WORKSPACE_ENABLED:-false}
+      CREATION_RUNS_ENABLED: ${CREATION_RUNS_ENABLED:-false}
+      CREATION_ANIMATION_ENABLED: ${CREATION_ANIMATION_ENABLED:-false}
+      # Optional scoped COS configuration for deployments with primary COS assets.
+      COS_EXPORT_READ_CONFIG: ${COS_EXPORT_READ_CONFIG:-}

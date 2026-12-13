@@ -1,6 +1,7 @@
+import "dotenv/config";
+import {animationWorkerId} from "../lib/domain/studio/animation-heartbeat.js";
 import { AGENT_PIPELINE_VERSION, AGENT_LANGUAGE_HEARTBEAT } from "../lib/creation/contracts/agent.js";
 import { HTML_PIPELINE_VERSION, HTML_LANGUAGE_HEARTBEAT } from "../lib/creation/contracts/html-runtime.js";
-import "dotenv/config";
 import { Worker } from "bullmq";
 import { prisma } from "../lib/prisma.js";
 import { queueConnection, CREATION_LANGUAGE_QUEUE_NAME } from "../lib/infra/queue/index.js";
@@ -34,6 +35,8 @@ async function heartbeat() {
       await prisma.serviceHeartbeat.upsert({ where: { id: POSTER_IMAGE_LANGUAGE_HEARTBEAT },
       create: { id: POSTER_IMAGE_LANGUAGE_HEARTBEAT, details: { version: POSTER_IMAGE_PIPELINE_VERSION } },
       update: { updatedAt: new Date(), details: { version: POSTER_IMAGE_PIPELINE_VERSION } } });
+    if (stopAnimationQueue) await prisma.serviceHeartbeat.upsert({where:{id:animationWorkerId},
+      create:{id:animationWorkerId,details:{concurrency:1}},update:{updatedAt:new Date()}});
     await prisma.serviceHeartbeat.upsert({ where: { id: "creation-language-worker" },
       create: { id: "creation-language-worker", details: { queue: CREATION_LANGUAGE_QUEUE_NAME, concurrency } },
       update: { updatedAt: new Date(), details: { queue: CREATION_LANGUAGE_QUEUE_NAME, concurrency } } });

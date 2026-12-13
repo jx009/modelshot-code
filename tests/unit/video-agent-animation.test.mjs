@@ -1,3 +1,4 @@
+import {mixGain,mixPlan} from "../../src/lib/video/audio-plan.js";
 import { describe, expect, it, vi } from "vitest";
 import { directorCatalog, directorHistory, directorInputSchema, directorRequest, directorResultSchema, resolveProposal } from "../../src/lib/video/director.js";
 import { collectAnimationStream } from "../../src/lib/domain/studio/animation-stream.js";
@@ -5,7 +6,7 @@ import { animationChannelReady, animationCharge } from "../../src/lib/studio/ani
 import { sceneRequest, waveform } from "../../src/lib/video/animation-media.js";
 import { checkSvg, checkScene } from "../../src/lib/domain/studio/animation-checks.js";
 import { cleanScore, renderScore, scoreBytes } from "../../src/lib/video/animation-score.js";
-import { directBrief, captionMode, scriptLimit, soundDefaults, soundFlags, applySound, deliveryBrief, narrationFits, captionChunks, subtitleFile } from "../../src/lib/video/animation-director.js";
+import { directBrief, captionMode, scriptLimit, soundDefaults, soundFlags, applySound, deliveryBrief, narrationFits, captionChunks, shotCaptions, subtitleFile } from "../../src/lib/video/animation-director.js";
 import { nativeNarration, narrationChannel, audioRequest } from "../../src/lib/domain/studio/animation-voice.js";
 import { projectScore, applyToolCalls, checkProject, MANIFEST, reuseSceneImage, nextUsage, publicUsage, settledAnimationStep, researchSources, reviewSamples, scenePath, timeline, validatedPlan } from "../../src/lib/domain/studio/animation-project.js";
 import { animationStudy } from "../../src/components/animation/animation-study.js";
@@ -111,7 +112,7 @@ describe("automatic sound design", () => {
     const clip = await nativeNarration(channel, scene, model, 500, inspect);
     expect(clip.tokens).toEqual(usage);
     expect(model).toHaveBeenCalledWith(channel, [expect.anything(), { role: "user", content: "Hello" }], null, 500, "sample");
-    expect(inspect).toHaveBeenCalledWith(Buffer.from("ID3"), "mp3");
+    expect(inspect).toHaveBeenCalledWith(Buffer.from("ID3"), "mp3", {speech:true});
     inspect.mockResolvedValueOnce({ type: "audio", contentType: "audio/mpeg", duration: 3 });
     await expect(nativeNarration(channel, scene, model, 500, inspect)).rejects.toThrow();
     model.mockResolvedValueOnce({ usage, message: { content: "No audio" } });
@@ -401,10 +402,15 @@ describe("spoken explainer direction", () => {
     const plan = applySound(script,choice);
     expect(plan).toMatchObject({ speechAsset:"speech",musicAsset:"track",originalMusic:false,music:null,captions:"off" });
     expect(soundFlags(choice)).toMatchObject({ nativeVoice:false, autoSound:true });
-    const files = new Map([[MANIFEST,JSON.stringify(plan)],[scenePath(1),JSON.stringify({ ...shot,score:["air","bell"].map(sound => ({ sound,start:0,gain:.5 })) })]]);
-    expect(projectScore(files,4)).toMatchObject([{ sound:"air", gain:.19 }]);
+    const files = new Map([[MANIFEST,JSON.stringify(plan)],[scenePath(1),JSON.stringify({ ...shot,score:["air","bell"].map(sound => ({ sound,start:0,duration:1,gain:.5 })) })]]);
+    // New projects duck at playback time, not twice (in the notes AND on the bus).
+    const fx=mixPlan(plan,timeline(files),projectScore(files,4),4).find(t=>t.kind==="effects");
+    expect(fx.cues).toMatchObject([{sound:"air",gain:.5}]);
+    expect(fx.cues[0].gain*mixGain(fx,.5)).toBeCloseTo(.19);
     files.set(MANIFEST,JSON.stringify({ ...plan,originalMusic:true,effects:false }));
-    expect(projectScore(files,4)).toMatchObject([{ sound:"bell", gain:.19 }]);
+    const music=mixPlan(plan,timeline(files),projectScore(files,4),4).find(t=>t.kind==="score");
+    expect(music.cues).toMatchObject([{sound:"bell",gain:.5}]);
+    expect(music.cues[0].gain*mixGain(music,.5)).toBeCloseTo(.19);
   });
   it("preserves silent time and the same caption cuts in the SRT and preview", () => {
     const narration = "漫长的历史中，王朝为何更替？";
@@ -416,7 +422,10 @@ describe("spoken explainer direction", () => {
     expect(cues.length).toBeGreaterThan(1);
     expect(srt).toContain("00:00:01,250 --> ");
     expect(srt).toContain(" --> 00:00:06,250");
-    expect(sceneDocument(scenes,400,300,6.25,"outline")).toContain(JSON.stringify(cues));
+    const timed=shotCaptions(scenes[1],400);
+    expect(timed.map(c=>c.text)).toEqual(cues.map(c=>c.text));
+    expect(timed.at(-1).end).toBe(5);
+    expect(sceneDocument(scenes,400,300,6.25,"outline")).toContain(JSON.stringify(timed));
     for (const cue of cues) expect(srt).toContain(cue.text);
   });
   it("requires spoken copy and does not couple captions to audio availability", () => {

@@ -10,6 +10,9 @@ export async function deleteAsset(userId, id, db = prisma) {
     const asset = await tx.asset.findFirst({ where: { id, userId, status: "active" }, include: { _count: { select: { references: true } } } });
     if (!asset) throw new AppError("ASSET_NOT_FOUND", 404);
     if (asset._count.references) throw new AppError("ASSET_IN_USE", 409);
+    const drafts=await tx.animationDraft.findMany({where:{assetIds:{has:id},run:{userId,status:{in:["completed","waiting_input"]}}},
+      select:{run:{select:{version:true,session:{select:{currentVersion:true}}}}}});
+    if (drafts.some(({run})=>run.version===run.session.currentVersion)) throw new AppError("ASSET_IN_USE",409);
     await tx.asset.update({ where: { id }, data: { status: "deleted", deletedAt: new Date() } });
     return { ok: true };
   });

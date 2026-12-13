@@ -18,20 +18,37 @@ function checkAttribute(key, value) {
 }
 
 // XML 下载和 HTML 嵌入是两种不同的解析环境，两个都要检查。
-function inspectMarkup(content, legacy = false, scene = false, requireLabel = false) {
+function inspectMarkup(content, legacy = false, scene = false, requireLabel = false, pictures=null) {
   const root = legacy ? parse(content) : parseFragment(content);
-  const todo = [[root, 0]], selectors = new Map();
+  const todo = [[root, 0, false]], selectors = new Map();
+  const ids=pictures?new Map():null;
   const addTarget = key => {
     if (!selectors.has(key)) selectors.set(key, []);
     selectors.get(key).push(nodes);
   };
   let nodes = 0, graphics = 0, labeled = false;
   while (todo.length) {
-    const [node, depth] = todo.pop();
+    const [node, depth, ignored] = todo.pop();
+    const hidden=ignored || ["title","desc","defs","clipPath","mask","symbol","pattern","marker"].includes(node.tagName) ||
+      node.attrs?.some(a=>a.name==="hidden" || a.name==="display" && a.value==="none" || a.name==="visibility" && a.value==="hidden" ||
+        a.name==="style" && /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(a.value));
     if (++nodes > 6000 || depth > 64) fail("Too many nodes or too deeply nested");
-    if (requireLabel && node.nodeName === "#text" && /[\p{L}\p{N}]/u.test(node.value) && !["title","desc","defs"].includes(node.parentNode?.tagName)) labeled = true;
+    if (ids) ids.set(node,nodes);
+    if (requireLabel && !hidden && node.nodeName === "#text" && /[\p{L}\p{N}]/u.test(node.value) && !["title","desc","defs"].includes(node.parentNode?.tagName)) labeled = true;
     const tag = node.tagName;
     if (tag) {
+      if (pictures && !hidden) {
+        const vector=/^(path|polygon|polyline|line|ellipse|circle|rect|use)$/.test(tag);
+        const block=HTML_ELEMENTS.has(tag) && (!node.childNodes?.length || node.attrs.some(a=>a.name==="style" && /background|clip-path|border/i.test(a.value)));
+        if (vector || block) {
+          // Motion of a group counts as motion of its descendants. A sibling
+          // heading over an unmoving diagram does not count as animation.
+          let ancestor=node;
+          while (ancestor && !pictures.has(ids.get(ancestor))) {
+            pictures.add(ids.get(ancestor));ancestor=ancestor.parentNode;
+          }
+        }
+      }
       if (scene && MOTION.has(tag)) fail("Use timeline tracks instead of independent SVG clocks");
       if (legacy && ["html", "head", "body", "title", "style", "script", "meta", "canvas"].includes(tag)) {
         if (tag === "meta" && node.attrs.some(attr => attr.name === "http-equiv")) fail("Unsupported metadata");
@@ -49,7 +66,7 @@ function inspectMarkup(content, legacy = false, scene = false, requireLabel = fa
       }
     }
     // Match querySelectorAll order for per-element stagger calculations.
-    for (let i = (node.childNodes?.length || 0) - 1; i >= 0; i--) todo.push([node.childNodes[i], depth + 1]);
+    for (let i = (node.childNodes?.length || 0) - 1; i >= 0; i--) todo.push([node.childNodes[i], depth + 1,hidden]);
   }
   if (!graphics) fail("Empty scene");
   if (requireLabel && !labeled) fail("Add a short visible keyword, date or name to this explainer shot, separate from subtitles");
@@ -87,9 +104,11 @@ export function checkLegacyHtml(content) {
   inspectMarkup(content, true);
 }
 
-export function checkScene(scene, duration, requireLabel = false) {
+export function checkScene(scene, duration, requireLabel = false, inspectMotion=false) {
   if (typeof scene.html !== "string" || !scene.html.trim() || scene.html.length > 40000 || typeof scene.css !== "string" || scene.css.length > 16000 || unsafeStyle(scene.css) || /[<>]/.test(scene.css)) fail("Use a short HTML fragment and local CSS only");
-  const selectors = inspectMarkup(scene.html, false, true, requireLabel);
+  const pictures=inspectMotion?new Set():null;
+  const selectors = inspectMarkup(scene.html, false, true, requireLabel,pictures);
+  const movement=inspectMotion?new Map():null;
   if (!Array.isArray(scene.tracks) || !scene.tracks.length || scene.tracks.length > 80) fail("Add 1–80 motion tracks");
   const used = new Map();
   let targets = 0;
@@ -103,6 +122,10 @@ export function checkScene(scene, duration, requireLabel = false) {
     if (!["linear", "inOut", "in", "out"].includes(ease)) fail("Unsupported easing");
     if (!Number.isFinite(stagger) || stagger < 0) fail("Use a non-negative stagger in seconds");
     const delay = (matched.length - 1) * stagger;
+    if (movement) {
+      const last=matched.findLastIndex(id=>pictures.has(id));
+      if (last>=0) movement.set(track,track.start+track.duration+last*stagger);
+    }
     if (![track.start, track.duration].every(Number.isFinite) || track.start < 0 || track.duration <= 0 || track.start + track.duration + delay > duration + 0.001) fail(`Track outside scene duration (${duration}s)`);
     for (const frame of [track.from, track.to]) {
       if (frame && (frame.opacity < 0 || frame.opacity > 1 || Math.abs(frame.scale) > 100)) fail("Opacity must be 0–1 and scale within ±100");
@@ -121,4 +144,5 @@ export function checkScene(scene, duration, requireLabel = false) {
       }
     }
   }
+  return movement;
 }

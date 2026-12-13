@@ -1,0 +1,15 @@
+CREATE TABLE "FilmListing" (
+  "id" TEXT PRIMARY KEY,
+  "version" INTEGER NOT NULL,
+  "published" BOOLEAN NOT NULL DEFAULT FALSE,
+  "wall" BOOLEAN NOT NULL DEFAULT FALSE,
+  "featured" BOOLEAN NOT NULL DEFAULT FALSE,
+  "starter" BOOLEAN NOT NULL DEFAULT FALSE,
+  "position" INTEGER NOT NULL,
+  "source" TEXT NOT NULL,
+  "author" TEXT NOT NULL,
+  "license" TEXT NOT NULL,
+  "attribution" TEXT NOT NULL,
+  "approved" BOOLEAN NOT NULL DEFAULT FALSE,
+  "updatedAt" TIMESTAMP(3) NOT NULL
+);

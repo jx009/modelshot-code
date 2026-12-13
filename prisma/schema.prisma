@@ -283,6 +283,7 @@ model AssetUpload {
 }
 
 model Asset {
+  audioProfile Json?
   id String @id @default(cuid())
   userId String
   objectKey String @unique
@@ -310,6 +311,11 @@ model MusicTrack {
   assetId String @unique
   name String
   mood String @default("")
+  category String @default("music")
+  rights Json?
+  analysis Json?
+  sourceHash String?
+  @@index([sourceHash])
   duration Float
   isActive Boolean @default(true)
   sortOrder Int @default(0)
@@ -690,6 +696,17 @@ model CreationEvent {
 
 // 动画 Agent 运行：HTML 视频与 SVG 动画的工程文件、版本、事件流。
 // 一个项目（session）包含多个版本，每个版本一次完整的 Agent 运行。
+model AnimationDraft {
+  runId String @id
+  assetIds String[] @default([])
+  cursor String
+  payload Json
+  updatedAt DateTime @updatedAt
+  run AnimationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  @@index([assetIds], type: Gin)
+  @@index([updatedAt])
+}
+
 model AnimationRun {
   id String @id @default(cuid())
   sessionId String
@@ -698,6 +715,7 @@ model AnimationRun {
   status String @default("running")
   eventSequence Int @default(0)
   tokenUsage Json?
+  pendingEdit Json?
   // 模型侧对话记录（含 tool_calls 与工具结果），用于跨请求续跑 Agent 循环。
   transcript Json @default("[]")
   // 单步执行租约：防止同一版本被并发推进而重复调用模型、重复扣费。
@@ -708,8 +726,11 @@ model AnimationRun {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   session AnimationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  draft AnimationDraft?
   files AnimationFile[]
+  operations VideoOperation[]
   charges AnimationCharge[]
+  @@index([createdAt, id])
   @@unique([sessionId, version])
   @@index([userId, createdAt])
   @@index([status, updatedAt])
@@ -738,6 +759,8 @@ model AnimationCharge {
   cachedInputTokens Int @default(0)
   outputTokens Int
   creditsCharged Int
+  allocations Json?
+  refundedAt DateTime?
   channelName String
   createdAt DateTime @default(now())
   run AnimationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
@@ -1048,4 +1071,103 @@ model VerificationToken {
   expires    DateTime
 
   @@unique([identifier, token])
+}
+
+// Metadata only: no private requests, response payloads or temporary asset URLs.
+model VideoOperation {
+  id String @id @default(cuid())
+  auditionId String?
+  runId String
+  step Int?
+  stage String
+  status String
+  provider String?
+  model String?
+  voice String?
+  shot Int?
+  shots Int[] @default([])
+  submittedAt DateTime?
+  respondedAt DateTime?
+  requestId String?
+  units Int?
+  audioMs Int?
+  billingUnit String?
+  billingRate Int?
+  credits Int?
+  costUsd Float?
+  errorCode String?
+  saved Boolean @default(false)
+  progress Int?
+  resultBytes Int?
+  resultHash String?
+  leaseUntil DateTime?
+  attempt Int @default(0)
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+  endedAt DateTime?
+  run AnimationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  @@index([runId, createdAt])
+  @@index([stage, createdAt])
+  @@index([stage, status, createdAt])
+  @@index([auditionId])
+  @@index([requestId])
+}
+
+// Publishing metadata only. The editable recipe itself is version-controlled.
+model FilmListing {
+  id String @id
+  posters Json?
+  version Int
+  published Boolean @default(false)
+  wall Boolean @default(false)
+  featured Boolean @default(false)
+  starter Boolean @default(false)
+  position Int
+  source String
+  author String
+  license String
+  attribution String
+  approved Boolean @default(false)
+  updatedAt DateTime @updatedAt
+}
+
+model SpeechCapacity {
+  provider String
+  day String
+  characters Int @default(0)
+  requests Int @default(0)
+  @@id([provider,day])
+}
+
+model SpeechLease {
+  id String @id @default(cuid())
+  provider String
+  expiresAt DateTime
+  @@index([provider,expiresAt])
+}
+
+model SpeechAudition {
+  timing Json?
+  id String @id
+  userId String
+  digest String
+  provider String
+  voice String
+  requestId String?
+  costUsd Float?
+  audioMs Int?
+  characters Int?
+  billingUnit String?
+  billingRate Int?
+  model String?
+  errorCode String?
+  submittedAt DateTime?
+  credits Int?
+  status String
+  receipt Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([userId,createdAt])
+  @@index([userId,status,createdAt])
+  @@index([status,updatedAt])
 }

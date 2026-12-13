@@ -86,7 +86,7 @@ export async function submitStoryboardStep(userId, runId, stepId, sequence, { db
   assertCreationAccess(await getCreationEnv(userId, { db }), { kind: "motion", runs: true });
   const provider = planned?.params?.provider;
   const config = planned?.tool === "generate" ? await studioConfig(db, provider, "image", "generate", { pinned: Boolean(provider), skipPreview: true })
-    : planned?.tool === "tts" ? await studioConfig(db, provider, "voice", "tts", { pinned: true }) : undefined;
+    : planned?.tool === "tts" ? await studioConfig(db, provider, "voice", "tts", { pinned: true,userId }) : undefined;
   return db.$transaction(async tx => {
     const run = await lockRun(tx, userId, runId), step = run.steps.find(item => item.id === stepId);
     if (run.kind !== "storyboard" || !["generate", "tts", "motion-render"].includes(step?.tool)) throw new AppError("CREATION_STEP_CHANGED", 409);
@@ -151,7 +151,7 @@ export async function submitCreationPosterImageStep(userId, runId, stepId, seque
 async function submitAdmittedJob(userId, data, key, db, deps, posterContext = null) {
   if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key || "")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED");
   const requestId = createHash("sha256").update(`studio:${userId}:${key}`).digest("hex");
-  const digest = digestJson({ ...data, ...(deps.animationRunId ? { animationRunId: deps.animationRunId } : {}), documentVersion: undefined, expectedCost: undefined });
+  const digest = digestJson({ ...data, ...(deps.animationRunId ? { animationRunId: deps.animationRunId } : {}),...(deps.voiceRevision?{voiceRevision:deps.voiceRevision}:{}),documentVersion: undefined, expectedCost: undefined });
   // Recover an admitted task even if its channel was disabled or changed since.
   // The locked lookup below still resolves concurrent first submissions.
   const replay = await (deps.transaction || db).tryOn.findUnique({ where: { requestId } });
@@ -159,9 +159,14 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
     if (replay.userId !== userId || replay.snapshot?.digest !== digest) throw new AppError("IDEMPOTENCY_CONFLICT", 409);
     return presentJob(replay);
   }
-  let config = deps.config || await studioConfig(db, data.provider, data.tool === "video" ? "video" : data.tool === "tts" ? "voice" : "image", data.tool, { skipPreview: Boolean(data.maskId) });
-  if (deps.animationRunId && data.tool === "tts" && (config.voiceChannel?.name !== data.provider ||
-    !config.voiceChannel?.voiceOptions?.voices?.some(item => item.id === data.params.voice))) throw new AppError("INVALID_INPUT", 422);
+  let config = deps.config || await studioConfig(db, data.provider, data.tool === "video" ? "video" : data.tool === "tts" ? "voice" : "image", data.tool, { skipPreview: Boolean(data.maskId),userId });
+  if (data.tool==="tts") {
+    const channel=config.voiceChannel;
+    if (!channel || (data.provider && channel.name!==data.provider) || channel.voiceOptions?.meter ||
+      !channel.voiceOptions?.voices?.some(v=>!v.hidden && v.id===data.params.voice)) throw new AppError("VOICE_UNSUPPORTED",422);
+    if (Array.from(data.params.prompt.trim()).length>(channel.voiceOptions.textLimit || 400)) throw new AppError("SPEECH_TEXT_LIMIT",422);
+    if (deps.animationRunId && (!deps.voiceRevision || channel.voiceRevision!==deps.voiceRevision)) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
+  }
   if (deps.videoRunStep && data.tool === "video" && (config.videoProvider || null) !== (data.provider || null)) throw new AppError("PROVIDER_CONFIGURATION_CHANGED", 409);
   if (data.tool === "video") {
     const selection = selectVideoVariant(config.videoOptions || videoModelOptions(config.videoKind), data.params.videoVariant);
@@ -194,7 +199,7 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
     }
   }
   if (data.tool === "inpaint" && config.imageKind === "dashscope" && data.referenceAssetIds?.length > 1) throw new AppError("TOO_MANY_EDIT_REFERENCES", 422);
-  const caps = deps.capabilities || await capabilities(db, config);
+  const caps = deps.capabilities || await capabilities(db,config,undefined,{userId});
   const sourceProviders = data.tool === "video" && config.videoOptions?.fields?.some(field => ["sourceTaskId", "video_id"].includes(field.key)) ? await sourceProviderNames(config, db) : [];
   // A replay may follow an unrelated document save; the immutable source and
   // actual operation still must match. Document version is an admission check.
@@ -248,8 +253,8 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
     // persisted run; request JSON cannot opt out of canvas admission checks.
     let creation;
     if (deps.animationRunId) {
-      const run = await tx.animationRun.findFirst({ where: { id: deps.animationRunId, userId, status: "completed", session: { kind: "html" } }, select: { sessionId: true } });
-      if (!run || data.documentId !== run.sessionId || !["tts", "generate"].includes(data.tool)) throw new AppError("ANIMATION_RUN_NOT_FOUND", 404);
+      const run = await tx.animationRun.findFirst({ where: { id: deps.animationRunId, userId, status: "completed", session: { kind: "html",userId } }, select: {sessionId:true,version:true,session:{select:{currentVersion:true}}} });
+      if (!run || run.version!==run.session.currentVersion || data.documentId !== run.sessionId || !["tts", "generate"].includes(data.tool)) throw new AppError("ANIMATION_RUN_NOT_FOUND", 404);
       creation = { animationRunId: deps.animationRunId };
     } else if (posterContext) {
       const { run, step } = posterContext;
@@ -329,7 +334,7 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
     if (data.tool === "video") creation = { ...creation, ...(document?.content.video?.canvasOrigin ? { canvasOrigin: document.content.video.canvasOrigin } : {}), videoProvider: config.videoProvider || null, videoBaseURL: config.videoURL || null, videoKind: config.videoKind || "volcengine", videoOptions: config.videoOptions || videoModelOptions(config.videoKind) };
     const channel = data.tool === "video" ? { name: config.videoProvider, kind: config.videoKind, model: config.videoModel, baseURL: config.videoURL } : ["split", "ocr", "upscale"].includes(data.tool) ? config[`${data.tool}Channel`] : data.tool === "tts" ? config.voiceChannel : getTool(data.tool).dependency === "vision" ? { name: config.plannerProvider, kind: config.plannerKind, model: config.chatModel, baseURL: config.visionBaseURL } : null;
     const output = await tx.tryOn.create({ data: { id: randomUUID(), userId, requestId, personImage: "", clothesImage: inputAsset ? `/api/assets/${inputAsset.id}` : "", prompt: data.params.prompt, provider: data.tool === "video" ? "ark" : channel?.name || config.imageProvider || "studio", creditCost: cost, billingType: "credits",
-      snapshot: { kind: "studio", ...data, ...creation, ...(GUIDED_EDIT_TOOLS.includes(data.tool) ? { imageEditStrategy: imageEditStrategy(config) } : {}), provider: channel?.name || config.imageProvider, providerKind: channel?.kind || config.imageKind || "openai", providerBaseURL: (channel ? channel.baseURL : config.baseURL) || null, digest, checksum: inputAsset?.checksum || null, price: cost, priceVersion: data.tool === "video" ? "studio-video-variant-v1" : "studio-base-plus-resolution-v3", pricing: data.tool === "video" ? { mode: data.params.videoVariant ? "video-variant" : "fixed", variant: data.params.videoVariant || null, duration: data.params.duration, ratio: data.params.ratio, resolution: config.videoResolution || data.params.resolution || null, unitPrice: cost } : { mode: tool.resolutionSurcharges ? "base-plus-resolution" : "fixed", basePrice: tool.cost, resolutionSurcharge: cost - tool.cost, resolution: billingResolution(tool, data.params.size), requestedResolution: imageSizeChoice(data.params.size).resolution, unitPrice: cost }, imageModel: channel?.model || config.imageModel, chatModel: config.chatModel || null, videoModel: config.videoModel || null } } });
+      snapshot: { kind: "studio", ...data, ...creation,...(data.tool==="tts"?{voiceRevision:channel.voiceRevision}:{}), ...(GUIDED_EDIT_TOOLS.includes(data.tool) ? { imageEditStrategy: imageEditStrategy(config) } : {}), provider: channel?.name || config.imageProvider, providerKind: channel?.kind || config.imageKind || "openai", providerBaseURL: (channel ? channel.baseURL : config.baseURL) || null, digest, checksum: inputAsset?.checksum || null, price: cost, priceVersion: data.tool === "video" ? "studio-video-variant-v1" : "studio-base-plus-resolution-v3", pricing: data.tool === "video" ? { mode: data.params.videoVariant ? "video-variant" : "fixed", variant: data.params.videoVariant || null, duration: data.params.duration, ratio: data.params.ratio, resolution: config.videoResolution || data.params.resolution || null, unitPrice: cost } : { mode: tool.resolutionSurcharges ? "base-plus-resolution" : "fixed", basePrice: tool.cost, resolutionSurcharge: cost - tool.cost, resolution: billingResolution(tool, data.params.size), requestedResolution: imageSizeChoice(data.params.size).resolution, unitPrice: cost }, imageModel: channel?.model || config.imageModel, chatModel: config.chatModel || null, videoModel: config.videoModel || null } } });
     if (cost) {
       const allocations = await reserveCreditLots(tx, user, cost);
       await tx.creditReservation.create({ data: { userId, tryOnId: output.id, channel: "credits", amount: cost, allocations } });

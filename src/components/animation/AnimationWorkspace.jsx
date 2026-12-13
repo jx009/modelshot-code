@@ -33,18 +33,41 @@ export function Flyout({ label, icon, children, align = "right", up, primary }) 
   </details>;
 }
 
-export default function AnimationWorkspace({ zh, title, kind, version, children, mobilePreview, setMobilePreview, actions, locked, collapsed, setCollapsed }) {
+export default function AnimationWorkspace({ zh, title, kind, version, children, mobilePreview, setMobilePreview, actions, locked, collapsed, setCollapsed,views }) {
   const t = (cn, en) => zh ? cn : en;
   const projects = t("我的动画", "My animations");
   const toggle = collapsed ? t("展开对话", "Show chat") : t("收起对话", "Hide chat");
-  return <main className="an-work" data-collapsed={collapsed} data-preview={mobilePreview}>
+  const workspace=useRef(null);
+  useEffect(()=>{
+    const node=workspace.current,viewport=window.visualViewport;
+    if (!viewport) return;
+    let frame;
+    const measure=()=>{
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>{
+        const keyboard=window.innerWidth<=820 && viewport.scale===1 && node.contains(document.activeElement) && window.innerHeight-viewport.height>110;
+        if (!keyboard) node.style.removeProperty("--an-keyboard-height");
+        else node.style.setProperty("--an-keyboard-height",`${Math.max(185,viewport.height+viewport.offsetTop-node.getBoundingClientRect().top)}px`);
+      });
+    };
+    viewport.addEventListener("resize",measure);viewport.addEventListener("scroll",measure);
+    node.addEventListener("focusin",measure);node.addEventListener("focusout",measure);
+    return ()=>{cancelAnimationFrame(frame);viewport.removeEventListener("resize",measure);viewport.removeEventListener("scroll",measure);
+      node.removeEventListener("focusin",measure);node.removeEventListener("focusout",measure);};
+  },[]);
+  return <main ref={workspace} className="an-work" data-collapsed={collapsed} data-preview={mobilePreview}>
     <WorkspaceHeader title={<>
       <Link className="an-project" href="/animation/sessions" aria-label={`${title} · ${projects}`} title={projects}>
         <Clapperboard size={17} /><span><strong>{title}</strong><small>{kind.toUpperCase()} · {version ? `V${version}` : t("新项目", "New project")}</small></span><ChevronDown size={14}/>
       </Link>
       {version && <Link href={`/video?mode=${kind}`} className="an-history" title={t("新建动画", "New animation")} aria-label={t("新建动画", "New animation")}><Plus size={17}/></Link>}
     </>} actions={actions} />
-    <nav className="an-mobile">{[false,true].map(value => <button disabled={locked} key={String(value)} type="button" aria-pressed={mobilePreview === value} onClick={() => setMobilePreview(value)}>{value ? t("画布与时间轴", "Canvas & timeline") : t("创作对话", "Chat")}</button>)}</nav>
+    <nav className="an-mobile" aria-label={t("工作区","Workspace")}>
+      <button disabled={locked} type="button" aria-pressed={!mobilePreview} onClick={()=>{views?.leave();setMobilePreview(false);}}>{t("创作对话","Chat")}</button>
+      {views?views.items.map(item=><button type="button" key={item.id} disabled={locked || item.disabled} aria-pressed={mobilePreview && views.active===item.id}
+        onClick={()=>{setMobilePreview(true);item.open();}}>{item.title}</button>):
+        <button disabled={locked} type="button" aria-pressed={mobilePreview} onClick={()=>setMobilePreview(true)}>{t("画布与时间轴","Canvas & timeline")}</button>}
+    </nav>
     <button type="button" disabled={locked} className="an-collapse" title={toggle} aria-label={toggle} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={16}/> : <PanelLeftClose size={16}/>}</button>
     {children}
   </main>;

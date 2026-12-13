@@ -15,7 +15,7 @@ import { allowedProviderBaseURL, channelCapability, channelScope, validChannel }
 import sharp from "sharp";
 import { recognizeText } from "../../../../lib/domain/studio/ocr.js";
 import { upscaleVolcImage } from "../../../../lib/domain/studio/upscale.js";
-import { synthesizeSpeech } from "../../../../lib/domain/studio/voice.js";
+import { currentProofs, proofUrl, speechPublished } from "../../../../lib/domain/studio/speech-proof.js";
 import { VIDEO_DURATIONS, videoModelOptions } from "../../../../lib/video/model-protocols.js";
 import { GPTBEST_VIDEO_APIS, validVideoParameters } from "../../../../lib/video/gptbest-catalog.js";
 import { videoVariantsSchema, videoFieldChoicesSchema } from "../../../../lib/video/variants.js";
@@ -42,7 +42,18 @@ async function copyConnection(tx, sourceId, config) {
   if (origin.accessKeyIdEnc && origin.secretAccessKeyEnc) { config.accessKeyIdEnc = origin.accessKeyIdEnc; config.secretAccessKeyEnc = origin.secretAccessKeyEnc; config.reusedFrom = sourceId; }
 }
 const channelFields = { scope: z.enum(["public", "tool", "language"]).optional(), studioCapability: z.enum(["image", "video", "segment", "split", "language", "animation", "ocr", "upscale", "voice"]).optional(),
-  voiceOptions: z.object({ voices: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/), label: z.string().trim().min(1).max(40) }).strict()).min(1).max(30) }).strict().optional(), imageMode: z.enum(["both", "generate", "edit"]).optional(), studioDefault: z.boolean().optional(),
+  voiceOptions: z.object({
+    protocol:z.enum(["compatible","google","volc","kokoro"]).optional(),appId:z.string().regex(/^[a-zA-Z0-9_-]{0,80}$/).optional(),
+    version:z.string().trim().max(48).optional(),language:z.string().regex(/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$/).optional(),
+    rollout:z.number().int().min(0).max(100).optional(),concurrency:z.number().int().min(1).max(32).optional(),
+    dailyCharacters:z.number().int().min(0).max(100000000).optional(),dailyRequests:z.number().int().min(0).max(1000000).optional(),
+    identity:z.string().trim().max(96).optional(),dataScope:z.string().trim().max(100).optional(),backup:z.string().trim().max(128).optional(),
+    meter:z.object({unit:z.enum(["seconds","characters"]),rate:z.number().int().min(1).max(100000)}).strict().optional(),
+    supplierUSD:z.number().nonnegative().max(10000).optional(),supplierUnit:z.enum(["clip","thousandCharacters","minute"]).optional(),
+    tier:z.enum(["standard","premium"]).optional(),speed:z.boolean().optional(),textLimit:z.number().int().min(1).max(400).optional(),
+    region:z.string().trim().max(60).optional(),scenarios:z.string().trim().max(100).optional(),
+    defaultVoice:z.string().max(64).optional(),timeout:z.number().int().min(5).max(120).optional(),
+    voices: z.array(z.object({ hidden:z.boolean().optional(),traits:z.string().trim().max(80).optional(),id: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/), label: z.string().trim().min(1).max(40) }).strict()).min(1).max(30) }).strict().optional(), imageMode: z.enum(["both", "generate", "edit"]).optional(), studioDefault: z.boolean().optional(),
   videoVariants: videoVariantsSchema.optional(), videoFieldChoices: videoFieldChoicesSchema.optional(), videoPricing: videoPricingSchema,
   videoApi: z.enum(GPTBEST_VIDEO_APIS.map(api => api.id)).optional(), videoParameters: z.record(z.string(), z.json()).refine(validVideoParameters).optional(),
   videoInputMode: z.enum(["text", "image", "both"]).optional(), videoReferenceMode: z.enum(["first_frame", "reference_images"]).optional(), videoDurations: z.array(z.union(VIDEO_DURATIONS.map(value => z.literal(value)))).min(1).max(VIDEO_DURATIONS.length).refine(values => new Set(values).size === values.length).optional(),
@@ -99,7 +110,9 @@ function safeConfig(configStr, row) {
       ...(row.kind === "zzshu" ? { videoReferenceMode: videoModelOptions(row.kind, cfg).referenceMode } : {}),
       // 按秒计费：回传已配置的每秒价，管理端据此显示每档清晰度的实际单价。
       ...(cfg.videoPricing ? { videoPricing: cfg.videoPricing, perSecond: Object.fromEntries(RESOLUTIONS.map(resolution => [resolution, perSecondCredits(cfg.videoPricing, resolution)])) } : {}) } : {}),
-    ...(channelCapability(row, cfg) === "voice" ? { voiceOptions: cfg.voiceOptions || { voices: [] } } : {}),
+    ...(channelCapability(row, cfg) === "voice" ? { voiceOptions: cfg.voiceOptions || { voices: [] },
+      speechRollback:cfg.speechRollback?{at:cfg.speechRollback.at,creditCost:cfg.speechRollback.creditCost}:null,
+      speechProofs:currentProofs(row.kind,cfg).map(({id,voice,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,sha256,costUsd,requestId})=>({id,voice,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,hashed:!!sha256,costUsd,requestId:/^[a-zA-Z0-9_.:-]{1,160}$/.test(requestId || "")?requestId:null,src:proofUrl(row.name,{id},true)})) } : {}),
     ...(channelCapability(row, cfg) === "animation" ? {
       animationPricing: cfg.animationPricing,
       animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
@@ -152,6 +165,9 @@ export async function GET(req) {
     if (auth.response) return finish(auth.response);
     stage = "query";
     const providers = await prisma.modelProvider.findMany({ orderBy: { priority: "asc" } });
+    const names=providers.filter(p=>channelCapability(p)==="voice").map(p=>p.name);
+    const counts=names.length ? await prisma.speechCapacity.findMany({where:{provider:{in:names},day:new Date().toISOString().slice(0,10)}}) : [];
+    const usage=new Map(counts.map(item=>[item.provider,item]));
     completeStage();
     stage = "serialize";
     const response = NextResponse.json(providers.map(provider => ({
@@ -165,7 +181,7 @@ export async function GET(req) {
       priority: provider.priority,
       creditCost: provider.creditCost,
       costPerImage: provider.costPerImage,
-      config: safeConfig(provider.config, provider),
+      speechUsage:usage.get(provider.name),updatedAt: provider.updatedAt, config: safeConfig(provider.config, provider),
     })));
     completeStage();
     return finish(response);
@@ -209,7 +225,7 @@ export async function PATCH(req) {
   try {
     const auth = await requireAdmin(req, "root");
     if (auth.response) return auth.response;
-    const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,id: z.string().min(1).max(128), kind: kindSchema.optional(), isActive: z.boolean().optional(), isDefault: z.boolean().optional(), isPlanner: z.boolean().optional(), priority: z.number().int().min(0).max(1000).optional(), displayName: z.string().min(1).max(100).optional(), creditCost: z.number().int().min(0).max(100000).optional(), costPerImage: z.number().min(0).max(1000).optional(), apiKey: z.string().max(4096).optional(), baseURL: z.string().trim().max(500).optional(), model: z.string().max(128).optional(), chatModel: z.string().max(128).optional(), reason: z.string().min(3).max(500) }).strict());
+    const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,rollbackSpeech:z.string().datetime().optional(),id: z.string().min(1).max(128), kind: kindSchema.optional(), isActive: z.boolean().optional(), isDefault: z.boolean().optional(), isPlanner: z.boolean().optional(), priority: z.number().int().min(0).max(1000).optional(), displayName: z.string().min(1).max(100).optional(), creditCost: z.number().int().min(0).max(100000).optional(), costPerImage: z.number().min(0).max(1000).optional(), apiKey: z.string().max(4096).optional(), baseURL: z.string().trim().max(500).optional(), model: z.string().max(128).optional(), chatModel: z.string().max(128).optional(), reason: z.string().min(3).max(500) }).strict());
     if (!allowedProviderBaseURL(input.baseURL)) throw new AppError("PROVIDER_BASE_URL_INVALID");
     const probe = await preflightAnimation(input, auth.user.id, req.headers.get("idempotency-key"));
     const result = await auditedOperation(auth.user.id, req.headers.get("idempotency-key"), "UPDATE_PROVIDER", input, async tx => {
@@ -217,6 +233,22 @@ export async function PATCH(req) {
       const existing = await tx.modelProvider.findUnique({ where: { id: input.id } });
       if (!existing) throw new AppError("PROVIDER_NOT_FOUND", 404);
       const cfg = JSON.parse(existing.config || "{}");
+      if (input.rollbackSpeech) {
+        const prior=cfg.speechRollback;
+        if (Object.keys(input).some(k=>!["rollbackSpeech","id","reason"].includes(k)) || cfg.studioCapability!=="voice" || !prior || existing.updatedAt.toISOString()!==input.rollbackSpeech) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
+        // Never restore secrets, a different endpoint, or a prior authorization
+        // to publish. Recheck fingerprints against the current connection.
+        cfg.voiceOptions=prior.options;
+        cfg.speechProofs=currentProofs(existing.kind,{...cfg,speechProofs:prior.proofs});
+        delete cfg.speechRollback;
+        cfg.studioDefault=false;
+        const changed=await tx.modelProvider.updateMany({where:{id:existing.id,updatedAt:existing.updatedAt},data:{isActive:false,creditCost:prior.creditCost,config:JSON.stringify(cfg)}});
+        if (!changed.count) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
+        return {audit:{provider:existing.name,restored:prior.at,active:false}};
+      }
+      if (cfg.studioCapability==="voice" && cfg.voiceOptions && (input.voiceOptions && JSON.stringify(input.voiceOptions)!==JSON.stringify(cfg.voiceOptions) || input.creditCost!=null && existing.creditCost!==input.creditCost)) {
+        cfg.speechRollback={at:existing.updatedAt.toISOString(),options:cfg.voiceOptions,creditCost:existing.creditCost,proofs:currentProofs(existing.kind,cfg)};
+      }
       // A legacy channel with incomplete pricing must still be possible to turn off.
       if (cfg.studioCapability === "animation" && input.isActive === false && Object.keys(input).every(key => ["id", "reason", "isActive"].includes(key))) {
         await tx.modelProvider.update({ where: { id: input.id }, data: { isActive: false } });
@@ -233,7 +265,15 @@ export async function PATCH(req) {
       for (const field of Object.keys(channelFields)) if (input[field] !== undefined) cfg[field] = input[field];
       if (kind !== "zzshu" || cfg.studioCapability !== "video") delete cfg.videoReferenceMode;
       if (kind !== "gptbest" || cfg.studioCapability !== "video") { delete cfg.videoApi; delete cfg.videoParameters; delete cfg.videoVariants; delete cfg.videoFieldChoices; }
-      if (cfg.studioCapability !== "voice") delete cfg.voiceOptions;
+      if (cfg.studioCapability !== "voice") { delete cfg.voiceOptions; delete cfg.speechProofs;delete cfg.speechRollback; }
+      else {
+        cfg.speechProofs=currentProofs(kind,cfg);
+        if (cfg.voiceOptions?.defaultVoice && !cfg.voiceOptions.voices.some(v=>!v.hidden && v.id===cfg.voiceOptions.defaultVoice)) throw new AppError("VOICE_UNSUPPORTED",422);
+        if (input.isActive===true && !speechPublished(kind,cfg)) throw new AppError("VOICE_PROBE_REQUIRED",422);
+        if (!speechPublished(kind,cfg)) input.isActive=false;
+        if (input.studioDefault && !(input.isActive ?? existing.isActive)) throw new AppError("VOICE_PROBE_REQUIRED",422);
+        if (input.isActive===false) cfg.studioDefault=false;
+      }
       if (cfg.studioCapability !== "video") { delete cfg.videoPricing; delete cfg.videoParamMode; delete cfg.videoResolutionModels; }
       if (input.pexelsKey) cfg.pexelsKeyEnc = encryptSecret(input.pexelsKey);
       if (cfg.animationPexels && !cfg.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
@@ -300,7 +340,7 @@ export async function PUT(req) {
       assertProbed(input.kind, config, probe);
       assertVideoSettings(input.kind, config);
       if (input.scope === "language") await tx.modelProvider.updateMany({ data: { isPlanner: false } });
-      const row = await tx.modelProvider.create({ data: { isPlanner: input.scope === "language", name: `${input.kind}-${randomUUID().slice(0, 12)}`, kind: input.kind, displayName: input.displayName, priority: priority + 1, creditCost: input.creditCost, costPerImage: input.costPerImage, config: JSON.stringify(config) } });
+      const row = await tx.modelProvider.create({ data: { ...(config.studioCapability==="voice"?{isActive:false}:{}), isPlanner: input.scope === "language", name: `${input.kind}-${randomUUID().slice(0, 12)}`, kind: input.kind, displayName: input.displayName, priority: priority + 1, creditCost: input.creditCost, costPerImage: input.costPerImage, config: JSON.stringify(config) } });
       return { response: { id: row.id }, audit: { provider: row.name, kind: row.kind, displayName: row.displayName, keyConfigured: Boolean(input.apiKey || input.accessKeyId && input.secretAccessKey) } };
     }, prisma, "root");
     invalidateProviderConfig();
@@ -327,12 +367,7 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, provider: provider.name, mode: "animation", durationMs: Date.now() - started });
     }
 
-    if (channelCapability(provider) === "voice") {
-      // 真实合成一句很短的旁白，验证地址、密钥、模型与第一个音色。
-      const config = await studioConfig(prisma, provider.name, "voice", null, { pinned: true });
-      const bytes = await synthesizeSpeech(config.voiceChannel, { text: "测试配音。", voice: config.voiceChannel?.voiceOptions?.voices?.[0]?.id, signal: AbortSignal.timeout(60000) });
-      return NextResponse.json({ ok: true, provider: provider.name, mode: "voice", bytes: bytes.length, durationMs: Date.now() - started });
-    }
+    if (channelCapability(provider) === "voice") throw new AppError("VOICE_PROBE_REQUIRED",422);
     if (mode === "planner" || channelCapability(provider) === "language") {
       const config = await studioConfig(prisma, provider.name, "language", null, { pinned: true });
       await vision(config, { instruction: "Return only the word OK.", messages: [{ role: "user", text: "Connection test" }], maxTokens: 8, signal: AbortSignal.timeout(30000) });

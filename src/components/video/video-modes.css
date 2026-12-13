@@ -46,7 +46,7 @@
 .cr-shell.ls .lh-composer .vx-modes { padding: 11px 3px 2px; }
 .cr-shell.ls .lh-composer .vx-launch textarea.lh-prompt { height: 92px; line-height: 1.65; padding-top: 15px; }
 .cr-shell.ls .lh-composer .vx-tools { display: flex; gap: 7px; align-items: center; padding: 2px 3px 4px; flex-wrap: wrap; }
-.cr-shell.ls .lh-composer .vx-tools :is(label,button) {
+.cr-shell.ls .lh-composer .vx-tools :is(label,button:not([role=option])) {
   position: relative; display: inline-flex; align-items: center; gap: 6px; height: 35px; padding: 0 12px; margin: 0;
   border: 1px solid var(--divider); border-radius: 999px; color: var(--primary-text); font-size: 13px; font-weight: 500; cursor: pointer;
 }
@@ -58,7 +58,7 @@
 .cr-shell.ls .lh-composer .vx-tools button.vx-open:hover { background: var(--primary-hover); }
 @media (max-width: 540px) {
   .cr-shell.ls .lh-composer .vx-tools { gap: 4px; padding-inline: 0; }
-  .cr-shell.ls .lh-composer .vx-tools :is(label,button), .cr-shell.ls .lh-composer .vx-tools button.vx-open { gap: 4px; padding: 0 9px; font-size: 12px; }
+  .cr-shell.ls .lh-composer .vx-tools :is(label,button:not([role=option])), .cr-shell.ls .lh-composer .vx-tools button.vx-open { gap: 4px; padding: 0 9px; font-size: 12px; }
   .vx-tools .vx-try span, .vx-tools label > svg:last-of-type { display: none; }
 }
 @media (max-width: 370px) { .vx-tools label > svg { display: none; } }
@@ -76,3 +76,5 @@
   .vx-shot-stage img { transition: transform .5s ease; }
   .vx-shot-stage button:hover img { transform: scale(1.06); }
 }
+.vx-options .vx-art { position:relative; }
+.vx-options .vx-art iframe { position:absolute; top:50%; left:50%; transform:scale(0); border:none; max-width:none; max-height:none; pointer-events:none; }

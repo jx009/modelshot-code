@@ -1,17 +1,49 @@
+import {musicPosition} from "./music-region.js";
+import {usedStickers} from "./stickers.js";
+import {locateFailure} from "./media-locations.js";
+import {readMention,mentionedImage} from "./image-references.js";
+import {visualSources} from "./clip-sources.js";
+import {mixPlan,mixGain,publicTrack,playbackTracks} from "./audio-plan.js";
+import { filmImage } from "./film-templates.js";
 import { renderScore } from "./animation-score.js";
 import { ANIMATION_MEDIA_BYTES, previewDocument, sceneDocument, standaloneDocument } from "../domain/studio/animation-templates.js";
 
 // Only owned resources from the application's authenticated media routes enter a project.
 async function dataUrl(url, signal, budget, kind) {
-  const response = await fetch(url, { signal, redirect: "error" });
-  if (Number(response.headers.get("content-length")) > budget.left) {
+  const privateAudio=kind==="audio" && url.startsWith("/api/");
+  const response = await fetch(url, { signal, redirect: "error",...(privateAudio?{cache:"no-store"}:{}) });
+  const length=Number(response.headers.get("content-length"));
+  const type=response.headers.get("content-type") || "";
+  const error=code=>Object.assign(new Error(),{code});
+  if (!response.ok || !type.startsWith(kind+"/") || length>budget.left || !response.body) {
     await response.body?.cancel();
-    throw Object.assign(new Error(), { code: "ANIMATION_MEDIA_LIMIT" });
+    throw error(length>budget.left?"ANIMATION_MEDIA_LIMIT":"ANIMATION_MEDIA_MISSING");
   }
-  const blob = await response.blob();
-  budget.left -= blob.size;
-  if (budget.left < 0) throw Object.assign(new Error(), { code: "ANIMATION_MEDIA_LIMIT" });
-  if (!response.ok || !blob.size || !blob.type.startsWith(kind + "/")) throw Object.assign(new Error(), { code: "ANIMATION_MEDIA_MISSING" });
+  // Content-Length may be absent after a proxy. Enforce the budget on actual
+  // bytes before allocating a data URL or accepting a complete media source.
+  const reader=response.body.getReader(),parts=[];
+  try {
+    while (true) {
+      const {value,done}=await reader.read();
+      if (done) break;
+      budget.left-=value.byteLength;
+      if (budget.left<0) {await reader.cancel();throw error("ANIMATION_MEDIA_LIMIT");}
+      parts.push(value);
+    }
+  } finally {reader.releaseLock();}
+  const blob=new Blob(parts,{type});
+  if (!blob.size || (length && !response.headers.has("content-encoding") && blob.size!==length)) throw error("ANIMATION_MEDIA_MISSING");
+  if (privateAudio) {
+    // Immutable asset and library endpoints return the SHA-256 as a strong
+    // ETag. Some proxies strip ETags; server delivery still verifies storage.
+    const hash=response.headers.get("etag")?.match(/^"([a-f0-9]{64})"$/i)?.[1];
+    if (hash && globalThis.crypto?.subtle) {
+      const digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+      const hex=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+      if (hex!==hash.toLowerCase()) throw error("ANIMATION_MEDIA_MISSING");
+    }
+  }
+  signal?.throwIfAborted();
   return blobUrl(blob);
 }
 
@@ -24,29 +56,78 @@ function blobUrl(blob) {
   });
 }
 
+export async function filmPictures(id, signal, thumb=false, pictures={}, budget={ left:ANIMATION_MEDIA_BYTES }) {
+  for (const slot of ["art","icon"]) {
+    const path=filmImage(id,slot,thumb), key=`film:${id}:${slot}`;
+    if (path && !pictures[key]) pictures[key]=await dataUrl(path,signal,budget,"image");
+  }
+  return pictures;
+}
+
+async function stickerPictures(file,scenes,pictures,budget,signal) {
+  for (const {id,key,src} of usedStickers(scenes)) {
+    try {
+      pictures[key]=file.pictures?.[key] || await dataUrl(src,signal,budget,"image");
+    } catch (error) {
+      signal?.throwIfAborted();throw locateFailure(error,file,{kind:'image',sticker:id});
+    }
+  }
+}
+
+// Load at most one shot. Do not decode the whole soundtrack on each drag.
+export async function layerDocument(file,scene,width,height,captions,signal) {
+  const pictures={},budget={left:ANIMATION_MEDIA_BYTES};
+  const source=JSON.parse(file.sources[`scenes/${scene.index}.json`]);
+  const original=file.scenes[scene.index-1];
+  const panels=original.panels?.map((panel,i)=>({...panel,...scene.panels?.[i]}));
+  const shot={...scene,...source,panels,ready:false,start:0};
+  for (const {imageId,film} of visualSources(shot)) {
+    if (film) {
+      for (const slot of ['art','icon']) {
+        const key=`film:${film}:${slot}`;
+        if (file.pictures?.[key]) pictures[key]=file.pictures[key];
+      }
+      await filmPictures(film,signal,false,pictures,budget);
+    }
+    if (imageId && !Object.hasOwn(pictures,imageId)) pictures[imageId]=file.pictures?.[imageId] ||
+      await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`,signal,budget,'image');
+  }
+  await stickerPictures(file,[shot],pictures,budget,signal);
+  return previewDocument('html',sceneDocument([shot],width,height,scene.duration,captions,pictures,true),false,'',scene.duration,0);
+}
+
 export async function prepareAnimation(file, session, signal) {
   if (!file.preview || !["scenes", "svg"].includes(file.mode)) return file;
   const pictures = {}, tracks = [], budget = { left: ANIMATION_MEDIA_BYTES };
   const { width, height, duration } = session;
-  for (const scene of file.scenes) {
-    const { voiceId, imageId, start, duration } = scene;
-    if (imageId && !Object.hasOwn(pictures, imageId)) pictures[imageId] = await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`, signal, budget, "image");
-    if (!voiceId) continue;
-    const src = await dataUrl(`/api/assets/${encodeURIComponent(voiceId)}`, signal, budget, "audio");
-    tracks.push({ src, start, duration, volume: 1, loop: false });
+  for (const scene of file.scenes.flatMap(visualSources)) {
+    const { imageId } = scene;
+    if (scene.film) await filmPictures(scene.film,signal,false,pictures,budget).catch(error=>{
+      signal?.throwIfAborted();throw locateFailure(error,file,{kind:'image',film:scene.film});
+    });
+    if (imageId && !Object.hasOwn(pictures, imageId)) pictures[imageId] = await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`, signal, budget, "image").catch(error=>{
+      signal?.throwIfAborted();throw locateFailure(error,file,{kind:'image',asset:imageId});
+    });
   }
-  for (const [id, loop] of [[file.speechAsset, false], [file.musicAsset, true]]) {
-    if (!id) continue;
-    const src = await dataUrl(`/api/assets/${encodeURIComponent(id)}`, signal, budget, "audio");
-    tracks.push({ kind:loop ? "music" : "speech", src, start:0, duration, volume:loop ? file.volume : 1, loop });
-  }
-  if (file.music) tracks.push({ src: await dataUrl(`/api/video/music/${encodeURIComponent(file.music)}/audio`, signal, budget, "audio"), start: 0, duration, volume: file.volume, loop: true });
-  if (file.scoreVolume !== 0 && file.score?.length) {
+  await stickerPictures(file,file.scenes,pictures,budget,signal);
+  const sounds=new Map();
+  const specs=mixPlan(file,file.scenes,file.score || [],duration);
+  for (const spec of specs) {
     signal?.throwIfAborted();
-    const pcm = renderScore(file.score, duration);
-    if (pcm.length > budget.left) throw Object.assign(new Error(), { code: "ANIMATION_MEDIA_LIMIT" });
-    const src = await blobUrl(new Blob([pcm], { type: "audio/wav" }));
-    tracks.push({ kind: "score", src, start: 0, duration, volume: file.scoreVolume ?? 1, loop: false });
+    let src;
+    if (spec.cues) {
+      const pcm=renderScore(spec.cues,spec.duration);
+      budget.left-=pcm.length;
+      if (budget.left<0) throw locateFailure({code:"ANIMATION_MEDIA_LIMIT"},file,spec,specs);
+      src=await blobUrl(new Blob([pcm],{type:"audio/wav"}));
+    } else {
+      const path=spec.builtin ? spec.builtin.src : spec.library ? `/api/video/music/${encodeURIComponent(spec.library)}/audio` : `/api/assets/${encodeURIComponent(spec.asset)}`;
+      if (!sounds.has(path)) sounds.set(path,await dataUrl(path,signal,budget,"audio").catch(error=>{
+        signal?.throwIfAborted();throw locateFailure(error,file,spec,specs);
+      }));
+      src=sounds.get(path);
+    }
+    tracks.push({...publicTrack(spec),src});
   }
   if (file.mode === "svg") return { ...file, tracks };
   let preview = file.preview;
@@ -55,7 +136,7 @@ export async function prepareAnimation(file, session, signal) {
     const engine = file.preview.match(/<script data-engine>([\s\S]*?)<\/script>/)?.[1] || "";
     preview = previewDocument("html", sceneDocument(parts, width, height, duration, file.captions, pictures), false, engine);
   }
-  return { ...file, preview, pictures, tracks, content: file.content ? standaloneDocument(preview, width, height, tracks) : undefined };
+  return { ...file, preview, pictures, tracks, content: file.content ? standaloneDocument(preview, width, height, tracks,file.notices) : undefined };
 }
 
 // A private Web Audio bus records only project audio, never tab or microphone audio.
@@ -64,26 +145,44 @@ export function soundtrack(tracks, onFailure) {
   // Muting the monitor must never strip the recorded soundtrack.
   const monitor = context.createGain();
   monitor.connect(context.destination);
-  const nodes = tracks.map(track => {
+  const nodes = playbackTracks(tracks).map(track => {
     const local = track.cues ? URL.createObjectURL(new Blob([renderScore(track.cues, track.duration)], { type: "audio/wav" })) : null;
     const audio = new Audio(local || track.src);
-    audio.loop = track.loop;
+    audio.loop = track.loop && !track.region;
     const source = context.createMediaElementSource(audio), gain = context.createGain();
     gain.gain.value = track.volume;
-    source.connect(gain); gain.connect(output); gain.connect(monitor);
-    return { ...track, audio, local };
+    const listening=context.createGain();
+    source.connect(gain); gain.connect(output); gain.connect(listening); listening.connect(monitor);
+    return { ...track, audio, local, gain, listening };
   });
   return {
     stream: output.stream,
+    recorded() {
+      if (context.state!=="running" || !output.stream.getAudioTracks().some(t=>t.readyState==="live" && !t.muted)) return false;
+      return nodes.every(track=>!track.volume || playedWindow(track,track.audio.played));
+    },
     unlock() { return context.resume(); },
     mute(value) { monitor.gain.value = value ? 0 : 1; },
+    listen(mutes=[],solo=null) {
+      for (const {kind, listening} of nodes) {
+        const lane=kind==="speech"?"voice":kind;
+        listening.gain.value=solo ? Number(lane===solo) : Number(!mutes.includes(lane));
+      }
+    },
     sync(time, playing, speed = 1) {
-      for (const { audio, start, duration, loop } of nodes) {
+      for (const node of nodes) {
+        const { audio,start,duration,loop,gain }=node;
         if (!playing || time < start || time >= start + duration) { audio.pause(); continue; }
-        if (audio.playbackRate !== speed) audio.playbackRate = speed;
-        const position = loop && audio.duration ? (time - start) % audio.duration : time - start;
+        const tempo=node.tempo || 1;
+        if (audio.playbackRate !== speed*tempo) audio.playbackRate = speed*tempo;
+        const position=musicPosition(node,(time-start)*tempo,audio.duration);
+        const level=mixGain(node,time);
+        gain.gain.cancelScheduledValues(context.currentTime);
+        gain.gain.setValueAtTime(level,context.currentTime);
+        const lookAhead=Math.min(.025*speed,start+duration-time);
+        gain.gain.linearRampToValueAtTime(mixGain(node,time+lookAhead-.00001),context.currentTime+lookAhead/speed);
         if (!loop && position >= audio.duration) { audio.pause(); continue; }
-        if (audio.paused || Math.abs(position - audio.currentTime) > 0.2) audio.currentTime = position;
+        if (audio.paused || (node.region && audio.currentTime>=node.region.to) || Math.abs(position - audio.currentTime) > 0.2) audio.currentTime = position;
         if (audio.paused) audio.play().catch(error => {
           if (error.name !== "AbortError" && context.state !== "closed") onFailure?.();
         });
@@ -107,26 +206,42 @@ export function sceneRequest(text, scenes, selected) {
   const index = match ? Number(match[1]) : selected;
   if (selected && selected !== index) return null;
   const rest = text.trim().slice(match?.[0].length || 0).trim();
-  const image = rest.match(/^@(?:素材|image)\s*(\d+)\s*[:：,，]?\s*/i);
-  const prompt = rest.slice(image?.[0].length || 0).trim();
+  const image=readMention(rest);
+  if (!image && /^@(?:素材|image)/i.test(rest)) return null;
+  const prompt=rest.slice(image?.tag.length || 0).trim();
   if (!prompt || /@(?:分镜|素材|scene\b|image\b|scene\d|image\d)/i.test(prompt)) return null;
   if ((match || selected) && !scenes?.some(item => item.index === index && item.ready)) return null;
-  if (image && (!index || !scenes?.some(item => item.index === Number(image[1]) && item.ready && item.imageId))) return null;
-  return { text: prompt, ...(index ? { scene: index } : {}), ...(image ? { imageFrom: Number(image[1]) } : {}) };
+  if (image && (!index || !scenes?.some(item=>item.index===image.index && item.ready && mentionedImage(item,image.slot)))) return null;
+  return {text:prompt,...(index?{scene:index}:{}),...(image?{imageFrom:image.index}:{}),...(image?.slot?{imageSlot:image.slot}:{})};
 }
 
 // Sample only the audible portion; short non-looping clips leave actual silence at the end.
-export function waveform(samples, sampleRate, duration, loop, bins = 72) {
+export function waveform(samples, sampleRate, duration, loop, bins = 72, offset=0,region) {
   const length = Math.ceil(sampleRate * duration);
+  const first=region?Math.round(region.from*sampleRate):0;
+  const period=region?Math.max(1,Math.round(region.to*sampleRate)-first):samples.length;
   const peaks = Array.from({ length: bins }, (_, i) => {
     let peak = 0;
     const end = Math.floor((i + 1) * length / bins);
     for (let n = Math.floor(i * length / bins); n < end; n++) {
-      if (!loop && n >= samples.length) break;
-      peak = Math.max(peak, Math.abs(samples[n % samples.length] || 0));
+      const position=n+Math.round(offset*sampleRate);
+      const source=region?first+(position-first)%period:position;
+      if (!loop && source >= samples.length) break;
+      peak = Math.max(peak, Math.abs(samples[source % samples.length] || 0));
     }
     return peak;
   });
   const max = Math.max(0.001, ...peaks);
   return peaks.map(peak => Math.round(peak / max * 14));
+}
+
+// A local capture cannot prove the encoded contents the way the server can.
+// Reject known gaps before offering the file, including a silent/missing take.
+export function playedWindow(track,ranges) {
+  if (!ranges?.length) return false;
+  if (track.kind!=="voice" && track.kind!=="speech") return true;
+  const from=track.offset || 0,length=track.duration*(track.tempo || 1),end=from+length;
+  let covered=0;
+  for (let i=0;i<ranges.length;i++) covered+=Math.max(0,Math.min(ranges.end(i),end)-Math.max(ranges.start(i),from));
+  return covered>0 && length-covered<=Math.min(.12,length*.12);
 }

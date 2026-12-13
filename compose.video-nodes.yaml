@@ -1,0 +1,86 @@
+# One profile per isolated machine. No host ports, no outbound network. Attach
+# only the private TLS gateway to the corresponding internal service network.
+# Use a SHA from a successful release, never an automatically advancing tag.
+x-private-node: &private-node
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 45s
+  pids_limit: 128
+  cpus: 1.0
+  mem_limit: 2g
+  memswap_limit: 2g
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "2"}
+
+services:
+  animation-render:
+    <<: *private-node
+    profiles: [render]
+    image: ${VIDEO_NODE_REPOSITORY:?Set the release repository}:animation-render-sha-${VIDEO_NODE_SHA:?Set a tested release SHA}
+    networks: [film-render]
+    environment:
+      ANIMATION_RENDER_ISOLATED: ${ANIMATION_RENDER_ISOLATED:-false}
+      ANIMATION_RENDER_HOST: 0.0.0.0
+      ANIMATION_RENDER_KEY: ${ANIMATION_RENDER_KEY:-}
+      HOME: /tmp
+    pids_limit: 512
+    cpus: 2.0
+    mem_limit: 3g
+    memswap_limit: 3g
+    shm_size: 256m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=640m,mode=1777
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8094/ready',{headers:{Authorization:'Bearer '+process.env.ANIMATION_RENDER_KEY}}).then(r=>r.json()).then(r=>{if(r.mix!==3||r.review!==2||!r.indexedAudio||!r.frames)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 8s
+      retries: 3
+  speech:
+    <<: *private-node
+    profiles: [speech]
+    image: ${VIDEO_NODE_REPOSITORY:?Set the release repository}:speech-sha-${VIDEO_NODE_SHA:?Set a tested release SHA}
+    networks: [film-speech]
+    environment:
+      SPEECH_SERVICE_KEY: ${SPEECH_SERVICE_KEY:-}
+      KOKORO_SPEAKERS: ${KOKORO_SPEAKERS:-}
+    volumes:
+      - type: bind
+        source: ${KOKORO_WEIGHTS:-/models/kokoro}
+        target: /models/kokoro
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,os,urllib.request as u; req=u.Request('http://127.0.0.1:8310/ready',headers={'Authorization':'Bearer '+os.environ['SPEECH_SERVICE_KEY']}); data=json.load(u.urlopen(req,timeout=5)); raise SystemExit(0 if data.get('engine')=='kokoro' and data.get('voices') else 1)"]
+      start_period: 120s
+      interval: 60s
+      timeout: 8s
+      retries: 3
+  speech-review:
+    <<: *private-node
+    profiles: [review]
+    image: ${VIDEO_NODE_REPOSITORY:?Set the release repository}:speech-review-sha-${VIDEO_NODE_SHA:?Set a tested release SHA}
+    networks: [film-review]
+    environment:
+      SPEECH_REVIEW_KEY: ${SPEECH_REVIEW_KEY:-}
+    volumes:
+      - type: bind
+        source: ${WHISPER_WEIGHTS:-/models/whisper}
+        target: /models/whisper
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,os,urllib.request as u; req=u.Request('http://127.0.0.1:8310/ready',headers={'Authorization':'Bearer '+os.environ['SPEECH_REVIEW_KEY']}); data=json.load(u.urlopen(req,timeout=5)); raise SystemExit(0 if data.get('engine')=='faster-whisper' and data.get('marks')=='word' else 1)"]
+      start_period: 120s
+      interval: 60s
+      timeout: 8s
+      retries: 3
+networks:
+  film-render: {internal: true}
+  film-speech: {internal: true}
+  film-review: {internal: true}

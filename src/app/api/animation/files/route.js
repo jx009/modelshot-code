@@ -13,8 +13,10 @@ export async function GET(request) {
   try {
     const user = await requireUser();
     assertCreationAccess(await getCreationEnv(user.id), { kind: "animation" });
-    const sessionId = new URL(request.url).searchParams.get("sessionId");
+    const query=new URL(request.url).searchParams;
+    const sessionId=query.get("sessionId"),version=query.has("version") ? Number(query.get("version")) : undefined;
+    if (version!==undefined && (!Number.isInteger(version) || version<1 || version>2147483647)) throw new AppError("INVALID_INPUT",422);
     if (!sessionId) throw new AppError("INVALID_INPUT", 400);
-    return Response.json(await animationFile(user.id, sessionId, new URL(request.url).searchParams.get("fileId")), { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json(await animationFile(user.id, sessionId, query.get("fileId"), version), { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return errorResponse(error); }
 }

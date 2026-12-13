@@ -1,3 +1,4 @@
+import {compositions} from "../../video/shot-composition.js";
 import { instruments } from "../../video/animation-score.js";
 
 // 只注册运行时实际支持的工具。新 HTML 工程用独立分镜，旧版仍可读写 index.html。
@@ -52,6 +53,10 @@ const script = tool("confirm_script", "Propose 1–12 scenes for approval. Inclu
   audience: { type:"string", description:"Intended viewer in the user's language. Max 60 characters." },
   delivery: { type:"string", description:"One consistent vocal performance direction, without spoken text, max 140 characters." },
   voice: { type:"string", description:"Best matching native voice ID from the supplied roster; empty if unavailable." }, scenes: array(object({ title: string, description: string, duration: number, narration: string,
+    intent:{type:"string",description:"What new idea this shot demonstrates, in the audience language. Not dialogue or code. Up to 120 characters."},
+    handoff:{type:"string",description:"Last pose and visual element carried into the next shot, in the audience language, up to 100 characters."},
+    sources:{type:"array",items:{type:"integer",minimum:1,maximum:6},maxItems:6,description:"Optional one-based citations into the supplied research source list. Omit when not supported."},
+    composition:{type:"string",enum:compositions.map(([id])=>id),description:"Pick a shot composition appropriate to the explanation and vary it across the film."},
     transition: { type: "string", enum: ["cut", "fade", "slide"] } }, ["title", "description", "duration"])),
 }, ["title", "style", "scenes"]);
 const score = { type: "array", maxItems: 64,

@@ -1,3 +1,4 @@
+import {withSpeechSlot,supplierCost} from "./speech-capacity.js";
 import { createHash } from "node:crypto";
 import { MOTION_INSTRUCTION, parseMotionResult, renderMotion } from "./motion.js";
 import { MOTION_SCENARIO_PRESETS } from "../../video/scenarios.js";
@@ -88,11 +89,14 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
     }
     const dependency = getTool(snapshot.tool)?.dependency;
     const modelTool = ["image", "vision", "split", "ocr", "upscale", "voice"].includes(dependency);
-    const selectedConfig = supplied || (dependency === "local" ? {} : await studioConfig(db, dependency === "video" ? snapshot.videoProvider || undefined : modelTool ? snapshot.provider : undefined, dependency === "video" ? "video" : ["split", "ocr", "upscale", "voice"].includes(dependency) ? dependency : dependency === "vision" ? "language" : "image", null, { pinned: modelTool || dependency === "video", skipPreview: true }));
+    const selectedConfig = supplied || (dependency === "local" ? {} : await studioConfig(db, dependency === "video" ? snapshot.videoProvider || undefined : modelTool ? snapshot.provider : undefined, dependency === "video" ? "video" : ["split", "ocr", "upscale", "voice"].includes(dependency) ? dependency : dependency === "vision" ? "language" : "image", null, { pinned: modelTool || dependency === "video", skipPreview: true,userId:output.userId }));
     const config = { ...selectedConfig, imageModel: snapshot.imageModel, chatModel: snapshot.chatModel, videoModel: snapshot.videoModel, videoOptions: snapshot.videoOptions || selectedConfig.videoOptions };
     if (dependency === "video" && snapshot.videoBaseURL && (snapshot.videoBaseURL !== config.videoURL || snapshot.videoKind !== config.videoKind)) throw new AppError("PROVIDER_CONFIGURATION_CHANGED", 422);
     const channel = ["split", "ocr", "upscale", "voice"].includes(dependency) ? config[`${dependency}Channel`] : dependency === "vision" ? { kind: config.plannerKind, baseURL: config.visionBaseURL } : { kind: config.imageKind || "openai", baseURL: config.baseURL };
     if (modelTool && snapshot.providerKind && (snapshot.providerKind !== channel?.kind || snapshot.providerBaseURL !== (channel?.baseURL || null))) throw new AppError("PROVIDER_CONFIGURATION_CHANGED", 422);
+    if (dependency==="voice" && (!channel || channel.voiceOptions?.meter ||
+        snapshot.voiceRevision && snapshot.voiceRevision!==channel.voiceRevision ||
+        snapshot.imageModel && snapshot.imageModel!==channel.model)) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",422);
     if (["split", "ocr", "upscale", "voice"].includes(dependency) && channel) config[`${dependency}Channel`] = { ...channel, model: snapshot.imageModel };
     // 轮询窗口到期时给出能看懂的原因：一直在排队是处理超时，已出片但始终取不回文件是下载失败。
     const expiredError = output.errorCode === "VIDEO_DOWNLOAD_PENDING" ? "VIDEO_DOWNLOAD_FAILED"
@@ -104,8 +108,8 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
     const current = await db.tryOn.findUnique({ where: { id } });
     if (current.fence !== output.fence) return;
     if (current.cancelRequestedAt) { await finishOutput(id, output.fence, { cancelled: true }, db); return; }
-    await db.generationAttempt.update({ where: { id: attempt.id }, data: { state: "submitted" } });
-    let result;
+    if (snapshot.tool!=="tts") await db.generationAttempt.update({ where: { id: attempt.id }, data: { state: "submitted" } });
+    let result,voiceCost;
     if (snapshot.tool === "motion-plan") {
       // 规划只参考用户上传的素材；已生成的首帧、片段与配音由服务端在方案间沿用。
       const userMedia = (snapshot.params.media || []).filter(item => !/_studio_(?:\d+|video|voice)$/.test(item.id));
@@ -133,9 +137,27 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
       const asset = await db.asset.upsert({ where: { id: assetId }, create: { id: assetId, userId: output.userId, objectKey, kind: "original", contentType: "video/mp4", width: ratio[0], height: ratio[1], bytes: bytes.length, checksum: createHash("sha256").update(bytes).digest("hex") }, update: {} });
       result = { assets: [assetSummary(asset)] };
     } else if (snapshot.tool === "tts") {
-      const bytes = await (adapters.synthesizeSpeech || synthesizeSpeech)(config.voiceChannel, { text: snapshot.params.prompt, voice: snapshot.params.voice, signal: controller.signal });
-      const info = await (adapters.inspectMedia || inspectMediaBytes)(bytes, "mp3", { toolsURL: config.toolsURL, toolsKey: config.toolsKey, signal: controller.signal });
+      let requestId;
+      const submit=async()=>{
+        controller.signal.throwIfAborted();
+        const active=await db.tryOn.findFirst({where:{id,fence:output.fence,status:"running",cancelRequestedAt:null},select:{id:true}});
+        if (!active) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
+        await db.generationAttempt.update({where:{id:attempt.id},data:{state:"submitted"}});
+      };
+      const render=()=> (adapters.synthesizeSpeech || synthesizeSpeech)(config.voiceChannel,{text:snapshot.params.prompt,voice:snapshot.params.voice,
+        onReceipt:value=>{requestId=value;},signal:AbortSignal.any([controller.signal,AbortSignal.timeout((config.voiceChannel?.voiceOptions?.timeout || 120)*1000)])});
+      let bytes;
+      try {
+        if (adapters.synthesizeSpeech) {
+          await db.generationAttempt.update({where:{id:attempt.id},data:{state:"submitted"}});
+          bytes=await render();
+        } else bytes=await withSpeechSlot(config.voiceChannel,snapshot.params.prompt,render,db,submit);
+      } finally {
+        if (requestId) await db.generationAttempt.update({where:{id:attempt.id},data:{requestId}});
+      }
+      const info = await (adapters.inspectMedia || inspectMediaBytes)(bytes, "mp3", { speech:true,toolsURL: config.toolsURL, toolsKey: config.toolsKey, signal: controller.signal });
       if (info.type !== "audio") throw new AppError("VOICE_RESULT_INVALID", 502);
+      voiceCost=supplierCost(config.voiceChannel?.voiceOptions,snapshot.params.prompt,info.duration);
       const assetId = `${id}_studio_voice`, objectKey = `${output.userId}/original/${assetId}.mp3`;
       await store.put(objectKey, bytes, info.contentType);
       const asset = await db.asset.upsert({ where: { id: assetId }, create: { id: assetId, userId: output.userId, objectKey, kind: "original", contentType: info.contentType, width: 0, height: 0, bytes: bytes.length, checksum: createHash("sha256").update(bytes).digest("hex") }, update: {} });
@@ -210,7 +232,7 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
     // finish billing without calling a paid provider again after this commit.
     const saved = await db.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${output.userId} FOR UPDATE`;
-      const count = await tx.tryOn.updateMany({ where: { id, fence: output.fence, status: { in: ["running", "reconciling"] }, cancelRequestedAt: null }, data: { resultData: result } });
+      const count = await tx.tryOn.updateMany({ where: { id, fence: output.fence, status: { in: ["running", "reconciling"] }, cancelRequestedAt: null }, data: { resultData: result,...(voiceCost!=null?{costUsd:voiceCost}:{}) } });
       if (!count.count) return false;
       for (const asset of result.assets || []) await tx.assetReference.upsert({ where: { assetId_entityId_kind: { assetId: asset.id, entityId: id, kind: "generation_output" } }, create: { assetId: asset.id, entityId: id, kind: "generation_output" }, update: {} });
       return true;

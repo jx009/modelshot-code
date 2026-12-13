@@ -21,9 +21,9 @@
 | `npm run worker:creation-language` | 保留现有语言队列，并串行轮询明确授权后台生成的工程。可设 `ANIMATION_BACKGROUND_DISABLED=true` 并重启该进程，仅关闭后台接管，不会停止前台。 |
 | `npm run worker:animation-render` | 必须部署在单独、非 root、限制 CPU/内存/临时盘和进程数、禁止外网出口的环境。独立镜像打包 `playwright-core` 和匹配的 Chromium，运行环境需提供可用的 Chromium sandbox。镜像还包含 FFmpeg（libx264/AAC）和中英文字体。不要部署到当前小服务器。 |
 
-在 CI 从仓库根目录执行 `docker build -f Dockerfile.animation-render -t modelshot-animation-render:$GIT_SHA .`，`GIT_SHA` 取当前提交。独立依赖锁位于 `docker/animation-render/`。Web 镜像没有完整渲染环境。容器使用非 root 用户，部署时允许 Chromium 沙箱所需的用户命名空间，禁止通过关闭沙箱解决启动失败。跨容器访问时设置 `ANIMATION_RENDER_HOST=0.0.0.0`，仅允许 Web 和语言 Worker 通过私网访问端口 8094 的 `/frames` 和 `/mp4`。
+在 CI 从仓库根目录执行 `docker build -f Dockerfile.animation-render -t modelshot-animation-render:$GIT_SHA .`，`GIT_SHA` 取当前提交。独立依赖锁位于 `docker/animation-render/`。Web 镜像没有完整渲染环境。容器使用非 root 用户，部署时允许 Chromium 沙箱所需的用户命名空间，禁止通过关闭沙箱解决启动失败。跨容器访问时设置 `ANIMATION_RENDER_HOST=0.0.0.0`，仅允许 Web、语言和导出 Worker 通过私网访问端口 8094 的 `GET /ready`、`GET /progress`、`POST /frames` 和 `POST /mp4`。代理保留 `X-Export-Id`、`X-Film-Mix: 3`、`X-Film-Review: 2`、`X-Film-Error` 和 `Content-Length`。
 
-渲染服务与 Web/语言 Worker 共用随机 `ANIMATION_RENDER_KEY`（至少 32 字符，由密钥系统注入）；调用方设置 `ANIMATION_RENDER_URL` 指向私网服务根地址。仅在容器实际隔离后设置渲染端 `ANIMATION_RENDER_ISOLATED=true`。默认监听 `127.0.0.1:8094`，独立容器通过 `ANIMATION_RENDER_HOST` 和 `PORT` 覆盖，限制仅可信调用方可达。使用私网加密或受保护的服务网格，不向公网暴露。未配置时不提供服务端 MP4 或截图自查。
+渲染服务与 Web/语言/导出 Worker 共用随机 `ANIMATION_RENDER_KEY`（至少 32 字符，由密钥系统注入）；调用方设置 `ANIMATION_RENDER_URL` 指向私网服务根地址。仅在容器实际隔离后设置渲染端 `ANIMATION_RENDER_ISOLATED=true`。默认监听 `127.0.0.1:8094`，独立容器通过 `ANIMATION_RENDER_HOST` 和 `PORT` 覆盖，限制仅可信调用方可达。使用私网加密或受保护的服务网格，不向公网暴露。未配置时不提供服务端 MP4 或截图自查。
 
 - 当前渲染并发为每进程 1，繁忙返回 503。素材总量 16,000,000 字节，传输 JSON 上限 26,000,000 字节，成片严格小于 128,000,000 字节。自查及 MP4 调用超时分别为 22 秒与 600 秒；代理需要有足够余量，长导出必须支持连接中断传播。MP4 为 24fps，浏览器录制是另一条按预览尺寸录制的链路。
 - 旧脚本 HTML 仅保留沙箱兼容预览和下载，不进入公开分享及服务器渲染。新版 HTML 限定声明式分镜；SVG 限定原生 SMIL。浏览器录制需要安全上下文和当前标签页裁剪能力，不能以整个屏幕代替。链接是 7 天有效的持有者访问凭证，撤销无法收回已下载副本。不要记录分享表单体。

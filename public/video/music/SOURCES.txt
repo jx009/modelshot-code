@@ -1,0 +1,5 @@
+Original MP3 files from OpenGameArt.org, CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+No edits to audio. Local filenames changed.
+jrpg-piano.mp3 | joth | https://opengameart.org/content/jrpg-piano | https://opengameart.org/sites/default/files/JRPG%20Piano.mp3 | SHA256 87A99F62E901B8365F1B868CD53BC015D2BF9F887E4C8A89A4FAD11A36A62C16
+calm-loop.mp3 | wipics | https://opengameart.org/content/calm-loop | https://opengameart.org/sites/default/files/Relaxing_0.mp3 | SHA256 1D7E386C079D4ADD6B3B1592054846E4977035F26844466E409467C6DC7BDBDE
+mystical-piano.mp3 | indieteur | https://opengameart.org/content/mystical-piano | https://opengameart.org/sites/default/files/Mystical%20Piano_0.mp3 | SHA256 B19C57BA33E90DF581006F954DBA35201ED31F5F8E7018C74FC0153F387A66F6

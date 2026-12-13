@@ -39,9 +39,14 @@ export function AnimationSource({ sources, zh }) {
   </div>;
 }
 
-export default function AnimationMixer({ combined,correctVoice,recovered,file, width, height, locate, seek, playhead, review, sessionId, runId, usage, zh, save, disabled, onState, active, index, setIndex, targetLane }) {
+export function mixerSection(lane) {
+  return lane==="text"?"captions":["voice","speech"].includes(lane)?"voice":lane==="effects"?"effects":["music","score"].includes(lane)?"music":"assets";
+}
+
+export default function AnimationMixer({ openVoices,combined,correctVoice,recovered,file, width, height, locate, seek, playhead, review, sessionId, runId, usage, zh, save, disabled, onState, active, index, setIndex, targetLane }) {
   const [ask,decision] = useDecision(zh);
   const t = (cn, en) => zh ? cn : en;
+  const section=mixerSection(targetLane?.lane);
   const [original] = useState(() => file.scenes.map(scene => ({ labels:[],voiceFade:scene.voiceFade,panels:scene.panels?.map(p=>({imageId:p.imageId ?? null})),layers:scene.layers || [],imageLayout:scene.imageLayout,voiceOffset:scene.voiceOffset||0, voiceGain:scene.voiceGain??1,fx:scene.fx||[], subtitles:scene.subtitles ?? null,captionStyle:scene.captionStyle ?? null,captionsLocked:!!scene.captionsLocked,narration: scene.narration || "", imageId: scene.imageId || null, voiceId: scene.voiceId || null, transition: scene.transition || "cut" })));
   const [history,dispatch]=useReducer(mixReducer,null,()=>mixHistory({scenes:original,captions:file.captions,speechFade:file.speechFade,
     scoreVolume:file.scoreVolume ?? 1,bed:file.bed || defaultBed,fxVolume:file.fxVolume ?? 1,voiceVolume:file.voiceVolume ?? 1,
@@ -77,13 +82,16 @@ export default function AnimationMixer({ combined,correctVoice,recovered,file, w
   const dirty=history.present!==history.base;
   useEffect(()=>{onState({id:file.id,busy,dirty,draft:dirty?history.present:null});},[busy,dirty,file.id,onState,history.present]);
   useEffect(() => {
-    if (!active) panel.current?.querySelectorAll("audio").forEach(audio => audio.pause());
-  }, [active]);
+    const container=panel.current;
+    if (active) container.scrollTop=0;
+    return ()=>{for(const audio of container.querySelectorAll("audio"))audio.pause();};
+  }, [active,section]);
   useEffect(() => {
     if (!active || !targetLane || (targetLane.index && targetLane.index!==index+1)) return;
-    const key=targetLane.lane==="text"?`caption-${targetLane.slot || 0}`:targetLane.lane==="layer"?`layer-${targetLane.layerId}`:targetLane.lane==="label"?`label-${targetLane.slot || 0}`:targetLane.lane;
+    const key=targetLane.lane==="text" && targetLane.slot!=null?`caption-${targetLane.slot || 0}`:targetLane.lane==="layer"?`layer-${targetLane.layerId}`:targetLane.lane==="label"?`label-${targetLane.slot || 0}`:targetLane.lane;
     const control = panel.current?.querySelector(`[data-lane="${key}"]`);
     if (targetLane.lane==="references" && control) control.closest("details").open=true;
+    if (targetLane.fromRail) return;
     control?.focus({ preventScroll: true });
     if (control) panel.current.scrollTop = control.getBoundingClientRect().top - panel.current.getBoundingClientRect().top + panel.current.scrollTop - 36;
   }, [active, targetLane,index]);
@@ -265,18 +273,24 @@ export default function AnimationMixer({ combined,correctVoice,recovered,file, w
       <Choice zh={zh} className={`${field} w-full`} aria-label={t("当前分镜", "Scene")} value={index} onChange={event => setIndex(Number(event.target.value))}>
         {file.scenes.map((item, i) => <option key={i} value={i}>{i+1} · {item.title}</option>)}
       </Choice>
+      {section==="voice" && <button type="button" className="an-primary-action" onClick={()=>openVoices(index+1)}>{t("试听音色与选择换声范围","Preview voices & choose scope")}</button>}
+      <div className="space-y-3" hidden={section!=="assets" && section!=="captions"}>
       <div className="flex flex-wrap gap-3">
-        <label>{t("入场", "Entrance")} <Choice zh={zh} className={field} value={scene.transition} disabled={file.scenes[index].locked} onChange={event => patch({ transition: event.target.value })}>{[["cut", "切入"], ["fade", "淡入"], ["slide", "滑入"]].map(([key, name]) => <option key={key} value={key}>{t(name, key)}</option>)}</Choice></label>
-        <label>{t("全片字幕", "Captions")} <Choice zh={zh} data-lane="text" disabled={textLocked} className={field} value={captions} onChange={event => setCaptions(event.target.value)}>{[["off", "关闭"], ["outline", "白字描边"], ["panel", "半透明底"], ["top", "顶部"]].map(([key, name]) => <option key={key} value={key}>{t(name, key)}</option>)}</Choice></label>
+        <label hidden={section!=="assets"}>{t("入场", "Entrance")} <Choice zh={zh} className={field} value={scene.transition} disabled={file.scenes[index].locked} onChange={event => patch({ transition: event.target.value })}>{[["cut", "切入"], ["fade", "淡入"], ["slide", "滑入"]].map(([key, name]) => <option key={key} value={key}>{t(name, key)}</option>)}</Choice></label>
+        <label hidden={section!=="captions"}>{t("全片字幕", "Captions")} <Choice zh={zh} data-lane="text" disabled={textLocked} className={field} value={captions} onChange={event => setCaptions(event.target.value)}>{[["off", "关闭"], ["outline", "白字描边"], ["panel", "半透明底"], ["top", "顶部"]].map(([key, name]) => <option key={key} value={key}>{t(name, key)}</option>)}</Choice></label>
       </div>
+      </div>
+      <div className="space-y-3" hidden={section!=="assets"}>
       <MediaShelf locate={locate} setScenes={setScenes} protectedIds={new Set([...history.past,...history.future].flatMap(referencedIds))} onRemoved={id=>{
         setImages(items=>items.filter(a=>a.id!==id));setSounds(items=>items.filter(a=>a.id!==id));
       }} original={file.scenes} {...{zh,scenes,images,sounds,patch,speechAsset,musicAsset,audioUse,loadMore}} locks={file.locks} disabled={disabled || busy} current={index} locked={!!file.scenes[index].locked} more={!!after}/>
       <LayerStack key={`${index}-${targetLane?.layerId || ""}`} scene={clip} {...{zh,images,patch,file,width,height,captions}} target={targetLane?.index===index+1 ? targetLane:null}/>
       <MotionEditor key={`motion-${index}`} source={file.sources?.[`scenes/${index+1}.json`]} scene={clip} edits={scene.motions} {...{patch,zh}}/>
       <TextLayers scene={file.scenes[index]} edits={scene.labels} {...{patch,zh}}/>
+      </div>
+      <div className="space-y-3" hidden={section!=="voice" && section!=="captions"}>
       {(textLocked || voiceLocked) && <p role="status">{[textLocked && t("字幕轨已锁定","Captions locked"),voiceLocked && t("人声轨已锁定","Voice locked"),t("请先在时间轴解锁。","Unlock in the timeline to edit.")].filter(Boolean).join(" · ")}</p>}
-      <fieldset disabled={textLocked}><CaptionEditor key={`caption-${index}`} scene={clip} {...{patch,width,zh}} mode={captions}
+      <fieldset hidden={section!=="captions"} disabled={textLocked}><CaptionEditor key={`caption-${index}`} scene={clip} {...{patch,width,zh}} mode={captions}
         seek={time=>seek(index,time)} applyAll={captionStyle=>setScenes(items=>items.map(s=>s.captionsLocked?s:{...s,captionStyle,subtitles:s.subtitles?.map(c=>({...c,style:undefined})) ?? null}))}/></fieldset>
       <label className="block">{t("修改朗读稿 · 需重新配音", "Narration edits require new speech")} · {file.scenes[index].duration}s<textarea disabled={textLocked || voiceLocked} data-lane="voice" className={`${field} mt-2 w-full`} rows={3} value={scene.narration} maxLength={400} onChange={event => patch({ narration: event.target.value, voiceId: null,voiceOffset:0 })} /></label>
       {correctionAvailable && <section className="an-script-note">
@@ -285,6 +299,8 @@ export default function AnimationMixer({ combined,correctVoice,recovered,file, w
           !canCorrect(history.base,history.present,index)?<p>{t("请先保存或撤销其他编辑，避免覆盖。","Save or undo unrelated edits first.")}</p>:
           <button type="button" className="text-primary" onClick={correct}>{t("同时修正朗读 · 先试听与核价","Correct speech too · review price")}</button>}
       </section>}
+      </div>
+      <div className="space-y-3" hidden={section!=="voice"}>
       <fieldset disabled={voiceLocked} className="space-y-3">
       <div className="an-mix-options">
         <label>{t("全片人声音量","Voice bus")} · {Math.round(voiceVolume*100)}%<input type="range" min={.01} max={1} step={.01} value={voiceVolume} onChange={e=>setVoiceVolume(Number(e.target.value))}/></label>
@@ -301,13 +317,16 @@ export default function AnimationMixer({ combined,correctVoice,recovered,file, w
         </div>
       </div>
       {!speechAsset && <div className="flex flex-wrap gap-2">
-        {selected ? <><Choice zh={zh} aria-label={t("音色", "Voice")} className={field} value={voice} onChange={event => setVoice(Number(event.target.value))}>{options.map((item, i) => <option key={i} value={i}>{item.label}</option>)}</Choice>
-          <button className={button} disabled={!scene.narration.trim()} onClick={() => addMedia("tts")}>{t("生成配音", "Generate voice")} · {selected.cost} {t("积分", "credits")}</button></> : <span>{t("暂时没有已验证的独立音色。", "No verified independent voices available.")}</span>}
-        {selected && missingVoices.length > 1 && <button type="button" className={button} onClick={narrateAll}>{t(`补齐 ${missingVoices.length} 段旁白 · 最多 ${missingVoices.length * selected.cost} 积分`, `Narrate ${missingVoices.length} clips · up to ${missingVoices.length * selected.cost} credits`)}</button>}
+        {selected && <details className="w-full"><summary>{t("使用单独的配音工具","Use the separate speech tool")}</summary><Choice zh={zh} aria-label={t("工具音色", "Tool voice")} className={field} value={voice} onChange={event => setVoice(Number(event.target.value))}>{options.map((item, i) => <option key={i} value={i}>{item.label}</option>)}</Choice>
+          <button className={button} disabled={!scene.narration.trim()} onClick={() => addMedia("tts")}>{t("生成配音", "Generate voice")} · {selected.cost} {t("积分", "credits")}</button>
+        {missingVoices.length > 1 && <button type="button" className={button} onClick={narrateAll}>{t(`补齐 ${missingVoices.length} 段旁白 · 最多 ${missingVoices.length * selected.cost} 积分`, `Narrate ${missingVoices.length} clips · up to ${missingVoices.length * selected.cost} credits`)}</button>}
+        </details>}
         <Choice zh={zh} aria-label={t("复用音频", "Reuse audio")} className={field} value={scene.voiceId || ""} onChange={event => patch({ voiceId: event.target.value || null,voiceOffset:0 })}><option value="">{t("无配音", "No voice")}</option>{[...new Set([...sounds.map(s => s.id), scene.voiceId].filter(Boolean))].map(id => <option value={id} key={id}>{assetLabel(sounds, id, t("音频", "Audio"))}</option>)}</Choice>
       </div>}
-      {scene.voiceId && <>{scene.voiceId===original[index].voiceId?<TakePlayer scene={clip} file={{voiceVolume}} zh={zh} active={active}/>:<audio controls preload="metadata" src={assetUrl(scene.voiceId)} onLoadedMetadata={e=>metadata(e,scene.voiceId)} className="h-9 w-full min-w-0" />}{scene.voiceId!==original[index].voiceId && <RecordingFit seconds={lengthOf(scene.voiceId)} slot={clip.duration-clip.voiceOffset} total={duration} locked={file.locks?.length || file.scenes.slice(index).some(s=>s.locked || s.captionsLocked)} value={scene.voiceFit} change={voiceFit=>patch({voiceFit})} zh={zh}/>}</>}
+      {scene.voiceId && <>{scene.voiceId===original[index].voiceId?<TakePlayer scene={clip} file={{voiceVolume}} zh={zh} active={active && section==="voice"}/>:<audio controls preload="metadata" src={assetUrl(scene.voiceId)} onLoadedMetadata={e=>metadata(e,scene.voiceId)} className="h-9 w-full min-w-0" />}{scene.voiceId!==original[index].voiceId && <RecordingFit seconds={lengthOf(scene.voiceId)} slot={clip.duration-clip.voiceOffset} total={duration} locked={file.locks?.length || file.scenes.slice(index).some(s=>s.locked || s.captionsLocked)} value={scene.voiceFit} change={voiceFit=>patch({voiceFit})} zh={zh}/>}</>}
       </fieldset>
+      </div>
+      <div className="space-y-3" hidden={section!=="assets"}>
       <fieldset disabled={file.scenes[index].locked} className="space-y-2 border-t border-divider pt-3">
         <ImageLayout scene={file.scenes[index]} value={imageLayout} {...{patch,zh}}/>
         <div className="an-images"><button className={`${button} shrink-0`} onClick={() => patch({ imageId: null })}>{t("移除", "Remove")}</button>
@@ -325,13 +344,21 @@ export default function AnimationMixer({ combined,correctVoice,recovered,file, w
         </details>}
         {imageCost !== null && <div className="flex gap-2"><input className={`${field} flex-1`} placeholder={t("描述要生成的图片", "Describe an image")} value={prompt} maxLength={1500} onChange={event => setPrompt(event.target.value)} /><button className={button} disabled={!prompt.trim()} onClick={() => addMedia("generate")}>{t("生成配图", "Generate image")} · {imageCost} {t("积分", "credits")}</button></div>}
       </fieldset>
-      <div className="flex flex-wrap gap-3 text-xs">
-        <label><input type="checkbox" checked={originalMusic} disabled={scoreLocked} onChange={e=>{setOriginalMusic(e.target.checked);setLayerScore(e.target.checked);}}/> {t("原创配乐", "Original score")}</label>
-        <label><input type="checkbox" checked={effects} disabled={file.locks?.includes("effects")} onChange={e => setEffects(e.target.checked)}/> {t("动作音效", "Effects")}</label>
       </div>
+      <div className="space-y-3" hidden={section!=="effects" && section!=="music"}>
+      <div className="flex flex-wrap gap-3 text-xs">
+        <label hidden={section!=="music"}><input type="checkbox" checked={originalMusic} disabled={scoreLocked} onChange={e=>{setOriginalMusic(e.target.checked);setLayerScore(e.target.checked);}}/> {t("原创配乐", "Original score")}</label>
+        <label hidden={section!=="effects"}><input type="checkbox" checked={effects} disabled={file.locks?.includes("effects")} onChange={e => setEffects(e.target.checked)}/> {t("动作音效", "Effects")}</label>
+      </div>
+      </div>
+      <div className="space-y-3" hidden={section!=="effects"}>
       <fieldset disabled={file.locks?.includes("effects") || file.scenes[index].locked}><EffectsEditor key={`fx-${index}`} source={file.sources?.[`scenes/${index+1}.json`]} {...{zh,patch,playhead,fxVolume,setFxVolume,fxLibrary,seek}} scene={clip} enable={()=>setEffects(true)} upload={uploadAudio}/></fieldset>
+      </div>
+      <div className="space-y-3" hidden={section!=="voice"}>
       {speechAsset && <div><audio controls preload="metadata" className="w-full" src={assetUrl(speechAsset)} onLoadedMetadata={e=>metadata(e,speechAsset)}/>
         {speechAsset!==file.speechAsset && <RecordingFit whole seconds={lengthOf(speechAsset)} slot={duration} total={duration} locked={file.locks?.length || file.scenes.at(-1).locked || file.scenes.at(-1).captionsLocked} value={speechFit} change={setSpeechFit} zh={zh}/>}<button type="button" className={button} disabled={voiceLocked} onClick={() => {setSpeechAsset(null);setSpeechFit(undefined);setSpeechFade(undefined);}}>{t("移除整片旁白后可逐镜配音", "Remove full voice track for per-shot speech")}</button></div>}
+      </div>
+      <div className="space-y-3" hidden={section!=="music"}>
       {musicAsset && <div><audio controls className="w-full" src={assetUrl(musicAsset)}/><button type="button" className={button} disabled={musicLocked} onClick={()=>chooseMusic(null)}>{t("移除上传的背景音乐", "Remove uploaded music")}</button></div>}
       {file.score?.length > 0 && <label className="flex items-center gap-3 border-t border-divider pt-3 text-xs">
         {t("原创配乐与音效", "Original score & effects")}
@@ -351,7 +378,7 @@ export default function AnimationMixer({ combined,correctVoice,recovered,file, w
       <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-3"><Choice zh={zh} data-lane="music" aria-label={t("背景音乐", "Music")} className={field} value={music || ""} onChange={event=>chooseMusic(event.target.value || null)}><option value="">{t("无背景音乐", "No music")}</option>{songs.map(track => <option key={track.id} value={track.id}>{track.name}</option>)}</Choice>
         {(music || musicAsset) && <>{music && <audio className="h-9 w-full min-w-0" controls src={musicURL(music)} />}<input type="range" aria-label={t("音乐音量", "Music volume")} min={0} max={1} step={0.01} value={volume} onChange={event => setVolume(Number(event.target.value))} />{Math.round(volume*100)}%</>}
       </div>
-      <MusicBrowser {...{songs,zh}} selected={music} allowOffset context={{duration,prompt:[file.title,...file.scenes.map(s=>s.title)].join(" "),tone:file.directionTone,spoken:!!speechAsset || scenes.some(s=>s.voiceId)}} choose={chooseMusic}/>
+      <MusicBrowser expanded {...{songs,zh}} selected={music} allowOffset context={{duration,prompt:[file.title,...file.scenes.map(s=>s.title)].join(" "),tone:file.directionTone,spoken:!!speechAsset || scenes.some(s=>s.voiceId)}} choose={chooseMusic}/>
       <label className="an-file"><Upload size={14}/>{t("上传配乐 MP3","Upload music MP3")}<input className="sr-only" type="file" accept="audio/mpeg,.mp3" onChange={e=>{
         uploadAudio(e.target.files?.[0],a=>chooseMusic(null,0,null,a));e.target.value="";
       }}/></label>
@@ -359,6 +386,7 @@ export default function AnimationMixer({ combined,correctVoice,recovered,file, w
       {(music || musicAsset) && <BedEditor value={bed} change={editBed} duration={duration} sourceDuration={track?.duration || musicDuration} zh={zh}/>}
       <label className="block"><input type="checkbox" checked={bed.duck} onChange={e=>editBed({...bed,duck:e.target.checked})}/> {t("人声出现时降低配乐和音效","Duck music and effects under speech")}</label>
       </fieldset>
+      </div>
       {issue && <p role="alert">{animationMessage(issue,zh)}</p>}
       {unfit>=0 && index!==unfit && <button type="button" className={button} onClick={()=>setIndex(unfit)}>{t(`处理第 ${unfit+1} 镜超长录音`,`Resolve long take in shot ${unfit+1}`)}</button>}
       {combined && <p role="status">{t("分镜也有修改。素材按原镜头编辑，预览和保存时跟随新顺序，一起生成一个版本。","Board edits pending. Edit media on the original shots; preview and save the new order and mix in one version.")}</p>}

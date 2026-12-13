@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { useAdminReason } from "@/hooks/useAdminReason";
 import { CHANNEL_PRESETS, channelScope, channelCapability } from "@/lib/studio/model-channels";
 import { api } from "@/lib/client-api";
+import { DOUBAO_TTS, doubaoPreset } from "@/lib/studio/doubao-speech";
 import { SpeechChecks, SpeechFields } from "./_SpeechFields";
 import { AnimationChannelFields, AnimationSettingsFields } from "./_AnimationChannelFields";
 import { VIDEO_KINDS, VIDEO_PROTOCOLS, VIDEO_DURATIONS, videoModelOptions } from "@/lib/video/model-protocols";
@@ -18,9 +19,15 @@ const SAVE_ERRORS = {
   VOICE_PROBE_REQUIRED:"请先停用并保存配置，逐个合成和试听音色，确认合格后才能上架。",
   VOICE_PROVIDER_REJECTED:"语音服务拒绝请求，请核对协议、授权、模型与音色。",
   VOICE_RESULT_INVALID:"没有取得可解码的完整 MP3。",
+  VOICE_RESULT_TOO_LARGE:"返回的样音超过体积限制，请核对通道配置。",
+  SPEECH_QUOTA:"当前语音通道今日额度不足。",
+  SPEECH_BUSY:"当前语音通道繁忙，请稍后再试。",
   VOICE_NOT_CONFIGURED:"请核对语音服务地址、模型和凭据。",
   PROVIDER_CONFIGURATION_CHANGED:"配置已改变，请重新加载后再试。",
-  ANIMATION_VOICE_INVALID: "原生旁白验证失败：请检查通道的音频输出、音色 ID 和媒体检测服务。留空音色仍可生成配乐与音效。",
+  ANIMATION_VOICE_INVALID: "样音未通过音频检查，请检查音色和媒体检测服务。",
+  VOICE_UNSUPPORTED:"请核对当前版本的音色 ID，默认音色必须勾选上架。",
+  VOICE_SWITCH_FIRST:"更改会使当前旁白不可用。请先切换至已审核的通道，或明确停用当前通道。",
+  SPEECH_SAMPLE_UNAVAILABLE:"默认样音不可读取，请重新生成并听审后再指定。",
   INVALID_INPUT: "提交的内容没有通过校验，未保存。请检查填写的数值后重试。",
   ADMIN_SCOPE_DENIED: "当前账号不是 ROOT，不能修改模型配置。",
   PROVIDER_CAPABILITY_UNSUPPORTED: "这个协议不支持所选用途或参数，未保存。",
@@ -38,7 +45,12 @@ const videoSettings = (kind, options) => ({ videoDurations: options.durations, v
   ...(() => { const filled = Object.fromEntries(Object.entries(options.resolutionModels || {}).filter(([, model]) => typeof model === "string" && model.trim())); return Object.keys(filled).length ? { videoResolutionModels: filled } : {}; })(),
   ...(kind === "gptbest" ? { videoApi: options.api, videoParameters: options.parameters, videoVariants: options.variants || [], videoFieldChoices: options.fieldChoices || {} } : {}),
   ...(kind === "zzshu" ? { videoReferenceMode: options.referenceMode || "reference_images" } : {}) });
-function dedicatedPreset(purpose) {
+function dedicatedPreset(purpose, protocol="volc3") {
+  if (purpose==="voice") {
+    const {label,baseURL,model}=DOUBAO_TTS[protocol];
+    return {...emptyChannel,scope:"tool",studioCapability:"voice",displayName:label,model,baseURL,
+      creditCost:1,costPerImage:0,voiceOptions:doubaoPreset(protocol)};
+  }
   const { label, ...settings } = CHANNEL_PRESETS.find(p => p.studioCapability === purpose);
   return { ...emptyChannel, ...settings, displayName: label };
 }
@@ -77,6 +89,7 @@ export default function AdminProviders() {
       if (["public", "video", "voice", "animation", "language", "tool"].includes(requested)) setCategory(requested);
       load();
       const purpose = new URLSearchParams(window.location.search).get("purpose");
+      if (Object.hasOwn(DOUBAO_TTS,purpose)) { setCategory("voice"); setChannel(dedicatedPreset("voice",purpose)); setAdding(true); }
       if (["ocr", "upscale"].includes(purpose)) { setCategory("tool"); setChannel(dedicatedPreset(purpose)); setAdding(true); }
     }, 0);
     return () => { mounted.current = false; clearTimeout(timer); loadController.current?.abort(); };
@@ -144,11 +157,11 @@ export default function AdminProviders() {
     </div>
 
     <div className="flex flex-wrap gap-2" role="tablist" aria-label="模型分类">{[["public", "生图模型"], ["video", "视频模型"], ["voice", "语音模型"], ["animation", "动画模型（SVG / HTML）"], ["language", "后台大语言模型"], ["tool", "工具专用模型"]].map(([id, label]) => <button key={id} role="tab" aria-selected={category === id} className={`px-4 py-2 rounded-[10px] text-sm border ${category === id ? "border-primary text-primary bg-primary-muted" : "border-divider text-secondary-text"}`} onClick={() => { setCategory(id); setAdding(false); }}>{label}</button>)}</div>
-    <p className="text-xs text-secondary-text">{category === "animation" ? "HTML 视频与 SVG 动画由支持工具调用的大语言模型以 Agent 方式生成，每次模型调用后按实际 token 扣积分。填写 OpenAI 兼容接口的 Base URL、API Key 和模型名，并设置输入 / 缓存输入 / 输出三个单价（每百万 token 的积分）。三个单价都为 0 时不扣费。" : category === "voice" ? "语音独立于动画导演。保存为未发布通道，逐个实测后启用。支持独立 Kokoro 服务、兼容接口、Google Cloud 和火山引擎。" : category === "video" ? "支持 GPT-Best 视频接口、吱吱鼠 Videos JSON、第三方 OpenAI Videos、方舟 / Seedance、百炼 / 万相兼容协议。按供应商文档选择协议，填写自定义 Base URL、API Key 和实际模型名；同一家供应商可配置多个模型。仅 Chat Completions 兼容不代表视频接口兼容。" : category === "public" ? "图片工作台、海报配图与演示文稿配图共用这里的生图模型。" : category === "language" ? "后台通用大语言模型负责规划和反推提示词。OCR 在工具专用模型中独立配置，不会替换这里的通用模型。" : "按用途独立配置图像编辑、物体分割、图层拆分、OCR 和超分；再进入“工具配置”选择对应模型与单次积分。OCR 支持火山方舟或 OpenAI 兼容接口，超分使用火山 AK/SK。"}</p>
+    <p className="text-xs text-secondary-text">{category === "animation" ? "HTML 视频与 SVG 动画由支持工具调用的大语言模型以 Agent 方式生成，每次模型调用后按实际 token 扣积分。填写 OpenAI 兼容接口的 Base URL、API Key 和模型名，并设置输入 / 缓存输入 / 输出三个单价（每百万 token 的积分）。三个单价都为 0 时不扣费。" : category === "voice" ? "豆包语音 3.0 和 2.0 分别配置。保存后逐个试听并审核，再到「视频旁白与音色」指定唯一线上通道。启用不等于已指定。" : category === "video" ? "支持 GPT-Best 视频接口、吱吱鼠 Videos JSON、第三方 OpenAI Videos、方舟 / Seedance、百炼 / 万相兼容协议。按供应商文档选择协议，填写自定义 Base URL、API Key 和实际模型名；同一家供应商可配置多个模型。仅 Chat Completions 兼容不代表视频接口兼容。" : category === "public" ? "图片工作台、海报配图与演示文稿配图共用这里的生图模型。" : category === "language" ? "后台通用大语言模型负责规划和反推提示词。OCR 在工具专用模型中独立配置，不会替换这里的通用模型。" : "按用途独立配置图像编辑、物体分割、图层拆分、OCR 和超分；再进入“工具配置”选择对应模型与单次积分。OCR 支持火山方舟或 OpenAI 兼容接口，超分使用火山 AK/SK。"}</p>
     {category === "tool" && <div className="flex flex-wrap gap-2">{["ocr", "upscale"].map(purpose => <button key={purpose} type="button" className="h-9 px-4 rounded-[10px] border border-divider text-primary-text text-xs inline-flex items-center gap-1.5" onClick={() => { setChannel(dedicatedPreset(purpose)); setAdding(true); }}><Plus size={14} />新增{PURPOSE_LABELS[purpose]}配置</button>)}</div>}
     {adding && <form onSubmit={create} className="rounded-[16px] border border-primary/50 bg-primary-muted/20 p-5 space-y-4">
       <div className="flex items-center justify-between"><div><h2 className="text-sm font-medium text-primary-text">新增模型</h2><p className="text-xs text-secondary-text mt-1">凭据、地址和实际模型名只在服务端使用。</p></div><button type="button" className="text-secondary-text" onClick={() => setAdding(false)}><X size={16} /></button></div>
-      <Field label="复用已有连接（可选）"><select value={channel.reuseConnectionFrom || ""} onChange={e => { const row = providers.find(item => item.id === e.target.value); setChannel(value => ({ ...value, reuseConnectionFrom: e.target.value || undefined, ...(row ? { kind: row.kind, baseURL: row.config.baseURL, model: "", displayName: value.displayName || row.displayName } : {}) })); }}><option value="">不复制 · 单独填写 Base URL 与密钥</option>{providers.filter(row => row.config.hasKey || row.config.hasAccessKey).map(row => <option key={row.id} value={row.id}>{row.displayName} · {row.kind}{row.config.baseURL ? ` · ${row.config.baseURL}` : ""}</option>)}</select></Field>
+      {category!=="voice" && <Field label="复用已有连接（可选）"><select value={channel.reuseConnectionFrom || ""} onChange={e => { const row = providers.find(item => item.id === e.target.value); setChannel(value => ({ ...value, reuseConnectionFrom: e.target.value || undefined, ...(row ? { kind: row.kind, baseURL: row.config.baseURL, model: "", displayName: value.displayName || row.displayName } : {}) })); }}><option value="">不复制 · 单独填写 Base URL 与密钥</option>{providers.filter(row => row.config.hasKey || row.config.hasAccessKey).map(row => <option key={row.id} value={row.id}>{row.displayName} · {row.kind}{row.config.baseURL ? ` · ${row.config.baseURL}` : ""}</option>)}</select></Field>}
       {channel.reuseConnectionFrom && <p className="text-xs text-secondary-text">已复用所选通道的 Base URL 与密钥，下面只需填写显示名称、新的模型名和积分；另填 Base URL 或密钥时以新填的为准。</p>}
       {!["language", "voice", "animation"].includes(category) && <Field label="配置预设"><select defaultValue="" onChange={e => { const preset = CHANNEL_PRESETS[Number(e.target.value)]; if (preset) { const { label, ...settings } = preset; setChannel(value => ({ ...emptyChannel, ...settings, scope: category === "video" ? "public" : category, displayName: label, reuseConnectionFrom: value.reuseConnectionFrom })); } }}><option value="" disabled>选择供应商</option>{CHANNEL_PRESETS.map((preset, index) => (category !== "tool" || preset.kind !== "minimax") && (category === "video" ? preset.studioCapability === "video" : preset.studioCapability !== "video" && (category === "tool" || preset.studioCapability === "image" && preset.imageMode !== "edit")) && <option key={preset.label} value={index}>{preset.label}</option>)}</select></Field>}
       {category === "voice" ? <VoiceChannelFields channel={channel} setChannel={setChannel} /> : category === "animation" ? <AnimationChannelFields channel={channel} setChannel={setChannel} /> : <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -241,24 +254,29 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
   const [videoKind, setVideoKind] = useState(p.kind);
   const [videoOptions, setVideoOptions] = useState(() => videoModelOptions(p.kind, p.config));
   const [creditCost, setCreditCost] = useState(p.creditCost);
+  const voiceListRef = useRef(null);
   const [voiceOptions,setVoiceOptions] = useState(p.config.voiceOptions || {voices:[]});
-  const [animation, setAnimation] = useState(() => ({ animationStyles: p.config.animationStyles, animationVoices: p.config.animationVoices, animationAudioVoice: p.config.animationAudioVoice, animationStreaming: p.config.animationStreaming, animationPexels: p.config.animationPexels, animationSupportsWebSearch: p.config.animationSupportsWebSearch, animationSupportsVision: p.config.animationSupportsVision, animationMaxSteps: p.config.animationMaxSteps, animationReviewFrames: p.config.animationReviewFrames, animationPricing: p.config.animationPricing, animationMaxOutputTokens: p.config.animationMaxOutputTokens, animationMinBalance: p.config.animationMinBalance }));
+  const [animation, setAnimation] = useState(() => ({ animationStyles: p.config.animationStyles, animationStreaming: p.config.animationStreaming, animationPexels: p.config.animationPexels, animationSupportsWebSearch: p.config.animationSupportsWebSearch, animationSupportsVision: p.config.animationSupportsVision, animationMaxSteps: p.config.animationMaxSteps, animationReviewFrames: p.config.animationReviewFrames, animationPricing: p.config.animationPricing, animationMaxOutputTokens: p.config.animationMaxOutputTokens, animationMinBalance: p.config.animationMinBalance }));
   const [costPerImage, setCost] = useState(p.costPerImage);
   const testMode = scope === "language" ? "planner" : "image", imageTest = testResult[`${p.id}:${testMode}`];
   const save = () => {
+    if (selectedCapability==="voice" && !voiceListRef.current?.reportValidity()) return;
+    if (selectedCapability==="voice" && (p.config.voiceOptions?.protocol || "compatible")!==(voiceOptions.protocol || "compatible") && !apiKey.trim()) {
+      toast.error("切换语音协议需要重新填写豆包语音 API Key。"); return;
+    }
     if (selectedCapability === "animation" && (!Number.isInteger(animation.animationMinBalance) || !["inputTokensPer1M", "cachedInputTokensPer1M", "outputTokensPer1M"].every(key => Number.isInteger(animation.animationPricing?.[key])))) {
       toast.error("请填写余额门槛与三个 token 单价，免费项请明确填 0。"); return;
     }
-    if (videoKind === "gptbest" && (!validVideoParameters(videoOptions?.parameters || {}) || !videoVariantsSchema.safeParse(videoOptions?.variants || []).success || !videoFieldChoicesSchema.safeParse(videoOptions?.fieldChoices || {}).success)) { toast.error("模型附加参数无效，请检查 JSON。"); return; } onPatch(p.id, { displayName: displayName.trim(), creditCost: Number(creditCost), costPerImage: Number(costPerImage), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), ...(accessKeyId.trim() ? { accessKeyId: accessKeyId.trim() } : {}), ...(secretAccessKey.trim() ? { secretAccessKey: secretAccessKey.trim() } : {}), baseURL, model, scope: selectedScope, studioCapability: selectedCapability, ...(selectedCapability === "video" && videoOptions ? { kind: videoKind, ...videoSettings(videoKind, videoOptions) } : {}), ...(selectedCapability === "voice" ? {voiceOptions} : {}), ...(selectedCapability === "animation" ? animation : {}), ...(selectedScope === "language" ? { isPlanner: true } : p.isPlanner ? { isPlanner: false } : {}) }, "模型配置已保存"); setAnimation(value => ({ ...value, pexelsKey: "" })); setApiKey(""); setAccessKeyId(""); setSecretAccessKey(""); };
+    if (videoKind === "gptbest" && (!validVideoParameters(videoOptions?.parameters || {}) || !videoVariantsSchema.safeParse(videoOptions?.variants || []).success || !videoFieldChoicesSchema.safeParse(videoOptions?.fieldChoices || {}).success)) { toast.error("模型附加参数无效，请检查 JSON。"); return; } onPatch(p.id, { displayName: displayName.trim(), creditCost: Number(creditCost), costPerImage: Number(costPerImage), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), ...(accessKeyId.trim() ? { accessKeyId: accessKeyId.trim() } : {}), ...(secretAccessKey.trim() ? { secretAccessKey: secretAccessKey.trim() } : {}), baseURL, model, scope: selectedScope, studioCapability: selectedCapability, ...(selectedCapability === "video" && videoOptions ? { kind: videoKind, ...videoSettings(videoKind, videoOptions) } : {}), ...(selectedCapability === "voice" ? {voiceOptions,speechRevision:p.updatedAt} : {}), ...(selectedCapability === "animation" ? animation : {}), ...(selectedScope === "language" ? { isPlanner: true } : p.isPlanner ? { isPlanner: false } : {}) }, "模型配置已保存"); setAnimation(value => ({ ...value, pexelsKey: "" })); setApiKey(""); setAccessKeyId(""); setSecretAccessKey(""); };
 
   return <div className={`rounded-[16px] border p-5 space-y-4 ${(p.config.studioDefault || p.isDefault) ? "border-primary/50 bg-primary-muted/20" : "border-divider bg-bg-card surface-lit"}`}>
     <div className="flex items-center justify-between gap-3 flex-wrap">
-      <div className="flex items-center gap-2.5 flex-wrap"><span className="text-sm font-medium text-primary-text">{p.displayName}</span><span className="text-xs uppercase text-secondary-text border border-divider rounded px-1.5 py-0.5">{p.kind}</span>{p.isDefault && <Badge>电商默认</Badge>}{p.config.studioDefault && scope === "public" && <Badge>{selectedCapability === "video" ? "默认视频模型" : selectedCapability === "animation" ? "默认动画模型" : "默认生图模型"}</Badge>}{p.isPlanner && <Badge>后台自动调用</Badge>}<span className="text-xs text-secondary-text">{selectedCapability === "animation" ? "按实际 token 扣积分" : scope === "language" ? `${p.creditCost} 积分/次` : `$${p.costPerImage}/次`}</span></div>
+      <div className="flex items-center gap-2.5 flex-wrap"><span className="text-sm font-medium text-primary-text">{p.displayName}</span><span className="text-xs uppercase text-secondary-text border border-divider rounded px-1.5 py-0.5">{selectedCapability==="voice" ? DOUBAO_TTS[p.config.voiceOptions?.protocol]?.label || "历史语音" : p.kind}</span>{p.isDefault && <Badge>电商默认</Badge>}{p.config.studioDefault && selectedCapability==="voice" && <Badge>当前视频旁白</Badge>}{p.config.studioDefault && scope === "public" && <Badge>{selectedCapability === "video" ? "默认视频模型" : selectedCapability === "animation" ? "默认动画模型" : "默认生图模型"}</Badge>}{p.isPlanner && <Badge>后台自动调用</Badge>}<span className="text-xs text-secondary-text">{selectedCapability === "animation" ? "按实际 token 扣积分" : selectedCapability === "voice" ? `每段最多 ${p.creditCost} 积分` : scope === "language" ? `${p.creditCost} 积分/次` : `$${p.costPerImage}/次`}</span></div>
       <div className="flex items-center gap-3 flex-wrap"><label className="flex items-center gap-1.5 text-xs text-secondary-text">优先级<input type="number" min={1} defaultValue={p.priority} onBlur={e => { const value = Number(e.target.value); if (value && value !== p.priority) onPatch(p.id, { priority: value }, "优先级已更新"); }} className="w-14" /></label>{scope === "public" && <button onClick={() => onPatch(p.id, { studioDefault: true })} disabled={p.config.studioDefault} className="text-xs text-secondary-text disabled:opacity-40">设为默认</button>}{scope === "language" && <button onClick={() => onPatch(p.id, { isPlanner: true })} disabled={p.isPlanner} className="text-xs text-secondary-text disabled:opacity-40">设为后台通用模型</button>}<button onClick={() => onPatch(p.id, { isActive: !p.isActive }, p.isActive ? "已停用" : "已启用")} className={`relative w-10 h-5.5 rounded-full ${p.isActive ? "bg-primary" : "bg-divider-strong"}`} aria-label={`启用 ${p.displayName}`} aria-pressed={p.isActive}><span className={`absolute top-0.5 w-4.5 h-4.5 rounded-full bg-bg-page transition-transform ${p.isActive ? "translate-x-[18px]" : "translate-x-0.5"}`} /></button></div>
     </div>
     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
       <Field label="显示名称（模型映射名）"><input value={displayName} maxLength={100} onChange={e => setDisplayName(e.target.value)} placeholder="用户看到的名称" /></Field>
-      <Field label={selectedCapability === "upscale" ? "超分算法（固定）" : selectedCapability === "ocr" ? "OCR 视觉模型 ID / Endpoint ID" : "模型名 / 火山 Endpoint ID"}><input readOnly={p.kind === "volc-visual"} value={model} maxLength={128} onChange={e => setModel(e.target.value)} placeholder={selectedCapability === "video" ? "供应商提供的实际视频模型 ID" : selectedCapability === "ocr" ? "支持读图的模型名或 Endpoint ID" : "例如：gpt-image-2"} /></Field>
+      <Field label={selectedCapability === "upscale" ? "超分算法（固定）" : selectedCapability === "ocr" ? "OCR 视觉模型 ID / Endpoint ID" : "模型名 / 火山 Endpoint ID"}><input readOnly={p.kind === "volc-visual" || selectedCapability === "voice"} value={model} maxLength={128} onChange={e => setModel(e.target.value)} placeholder={selectedCapability === "video" ? "供应商提供的实际视频模型 ID" : selectedCapability === "ocr" ? "支持读图的模型名或 Endpoint ID" : "例如：gpt-image-2"} /></Field>
       {selectedCapability === "voice" ? <Field label="用途"><select value="voice" disabled><option value="voice">旁白配音 · 语音模型</option></select></Field> : selectedCapability === "animation" ? <Field label="用途"><select value="animation" disabled><option value="animation">HTML 视频 / SVG 动画 · Agent 模型</option></select></Field> : <Field label="用途"><select value={["image", "language"].includes(selectedCapability) ? selectedScope : selectedCapability} onChange={e => {
         const purpose = e.target.value;
         setSelectedScope(purpose === "video" ? "public" : ["public", "language"].includes(purpose) ? purpose : "tool");
@@ -267,14 +285,14 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
         if (p.kind === "volc-visual") setModel(purpose === "upscale" ? "lens_vida_nnsr" : "entity_seg");
       }}>{VIDEO_KINDS.includes(p.kind) && <option value="video">视频生成 · 用户可选</option>}{p.kind === "minimax" && <option value="public">生图模型 · 用户可选</option>}{!["volc-visual", "fal", "minimax", "zzshu", "gptbest", "iagent"].includes(p.kind) && <><option value="public">生图模型 · 用户可选</option>{p.kind !== "gemini" && <option value="language">后台通用大语言模型</option>}<option value="tool">图像编辑 · 工具专用</option></>}{["openai", "volcengine"].includes(p.kind) && <option value="ocr">OCR 文字识别 · 独立模型</option>}{["volc-visual", "fal"].includes(p.kind) && <option value="segment">物体分割</option>}{p.kind === "fal" && <option value="split">图层拆分</option>}{p.kind === "volc-visual" && <option value="upscale">图片超分 · 火山 2×</option>}</select></Field>}
       {p.kind === "volc-visual" ? <><Field label={`Access Key ID (AK)${p.config.hasAccessKey ? " · 已配置" : ""}`}><input type="password" autoComplete="off" value={accessKeyId} onChange={e => setAccessKeyId(e.target.value)} placeholder={p.config.hasAccessKey ? "留空不变更" : "填写 AK"} /></Field><Field label={`Secret Access Key (SK)${p.config.hasSecretKey ? " · 已配置" : ""}`}><input type="password" autoComplete="off" value={secretAccessKey} onChange={e => setSecretAccessKey(e.target.value)} placeholder={p.config.hasSecretKey ? "留空不变更" : "填写 SK"} /></Field></> : <Field label={<>API Key {p.config.hasKey && <span className="text-success">（{p.config.keyMasked}）</span>}</>}><input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={p.config.hasKey ? "留空不变更" : "sk-…"} /></Field>}
-      <Field label="Base URL（对应协议地址）"><input type="url" value={baseURL} onChange={e => setBaseURL(e.target.value)} placeholder="支持 HTTP / HTTPS，留空使用官方地址" /></Field>
+      <Field label="Base URL（对应协议地址）"><input type="url" readOnly={selectedCapability === "voice"} value={baseURL} onChange={e => setBaseURL(e.target.value)} placeholder="支持 HTTP / HTTPS，留空使用官方地址" /></Field>
       {selectedCapability !== "animation" && <Field label="每次模型请求积分"><input disabled={["ocr", "upscale"].includes(selectedCapability)} type="number" min="0" max="100000" step="1" value={creditCost} onChange={e => setCreditCost(e.target.value)} /></Field>}
-      {scope !== "language" && selectedCapability !== "animation" && <Field label="预估成本（美元/次）"><input type="number" min="0" step="0.001" value={costPerImage} onChange={e => setCost(e.target.value)} /></Field>}
+      {scope !== "language" && !["animation","voice"].includes(selectedCapability) && <Field label="预估成本（美元/次）"><input type="number" min="0" step="0.001" value={costPerImage} onChange={e => setCost(e.target.value)} /></Field>}
     </div>
     {selectedCapability === "video" && <VideoSecondPricing value={p.config.videoPricing || {}} onChange={videoPricing => onPatch(p.id, { videoPricing })} />}
     {selectedCapability === "video" && videoOptions && <><Field label="视频接口协议"><select value={videoKind} onChange={event => { const kind = event.target.value; setVideoKind(kind); setVideoOptions(videoModelOptions(kind)); }}>{VIDEO_KINDS.map(kind => <option key={kind} value={kind}>{VIDEO_PROTOCOLS[kind].label}</option>)}</select></Field><VideoOptions kind={videoKind} value={videoOptions} onChange={setVideoOptions} /></>}
     {selectedCapability === "voice" && <><SpeechFields value={voiceOptions} onChange={setVoiceOptions} applyPreset={preset=>{setBaseURL(preset.baseURL);setModel(preset.model);}}/>
-      <VoiceListEditor value={voiceOptions.voices} onChange={voices=>setVoiceOptions({...voiceOptions,voices})}/>
+      <VoiceListEditor fieldRef={voiceListRef} key={voiceOptions.protocol} value={voiceOptions.voices} onChange={voices=>setVoiceOptions(updateVoices(voiceOptions,voices))}/>
       <SpeechChecks provider={p} busy={saving} probe={probe} onPatch={onPatch}/></>}
     {selectedCapability === "animation" && <AnimationSettingsFields value={animation} onChange={patch => setAnimation(value => ({ ...value, ...patch }))} />}
     {p.kind === "minimax" && <MiniMaxNotice />}
@@ -287,17 +305,24 @@ const VOICE_LINE = /^([a-zA-Z0-9_.:-]{1,64})\s+(.{1,40})$/, LINE_BREAK = String.
 function parseVoiceLines(text) {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const voices = lines.map(line => VOICE_LINE.exec(line)).map(match => match && { id: match[1], label: match[2].trim() });
-  return voices.every(Boolean) && voices.length >= 1 && voices.length <= 30 && new Set(voices.map(voice => voice.id)).size === voices.length ? voices : null;
+  return voices.every(Boolean) && voices.length >= 1 && voices.length <= 128 && new Set(voices.map(voice => voice.id)).size === voices.length ? voices : null;
 }
 
-// 音色列表：每行“音色 ID + 空格 + 显示名称”，例如 alloy 温和女声。
-function VoiceListEditor({ value, onChange }) {
+function updateVoices(options,voices) {
+  const visible=id=>voices.some(voice=>!voice.hidden && voice.id===id);
+  return {...options,voices,defaultVoice:visible(options.defaultVoice)?options.defaultVoice:"",
+    englishVoice:visible(options.englishVoice)?options.englishVoice:""};
+}
+function VoiceListEditor({ value, onChange, fieldRef }) {
   const [draft, setDraft] = useState(() => value.map(voice => `${voice.id} ${voice.label}`).join(LINE_BREAK));
   const invalid = !parseVoiceLines(draft);
-  return <><Field label="可选音色（每行：音色 ID 空格 显示名称，最多 30 个）"><textarea rows={4} value={draft} onChange={event => {
-    setDraft(event.target.value); const parsed = parseVoiceLines(event.target.value); if (parsed) onChange(parsed.map(v=>({...value.find(old=>old.id===v.id),...v})));
-  }} placeholder={`alloy 温和女声${LINE_BREAK}echo 沉稳男声`} /></Field>{invalid && <p role="alert" className="text-xs text-danger">请按“音色 ID 显示名称”逐行填写，ID 只能包含字母、数字和 _ . : -，且不能重复。</p>}
-    <details className="text-xs space-y-2"><summary>逐个设置音色特征与上架范围 · 顺序按上方列表</summary>
+  return <><Field label="可选音色（每行：音色 ID 空格 显示名称，最多 128 个）"><textarea ref={fieldRef} rows={4} required value={draft} aria-invalid={invalid} onChange={event => {
+    setDraft(event.target.value);
+    const parsed = parseVoiceLines(event.target.value);
+    event.target.setCustomValidity(parsed ? "" : "请修正音色列表后再保存。");
+    if (parsed) onChange(parsed.map(v=>({...value.find(old=>old.id===v.id),...v})));
+  }} placeholder="音色 ID 显示名称" /></Field>{invalid && <p role="alert" className="text-xs text-danger">请按“音色 ID 显示名称”逐行填写，ID 只能包含字母、数字和 _ . : -，且不能重复。</p>}
+    <details className="text-xs space-y-2" open><summary>勾选需要上架的音色 · 未勾选的不向用户展示</summary>
       {value.map((v,i)=><div key={v.id} className="flex flex-wrap gap-3 items-center">
         <label><input type="checkbox" disabled={invalid} checked={!v.hidden} onChange={e=>onChange(value.map((x,j)=>j===i?{...x,hidden:!e.target.checked}:x))}/> {v.label}</label>
         <input aria-label={`${v.label} 声音特征`} placeholder="沉稳、明亮、叙事…" value={v.traits||""} maxLength={80} disabled={invalid} onChange={e=>onChange(value.map((x,j)=>j===i?{...x,traits:e.target.value}:x))}/>
@@ -307,14 +332,14 @@ function VoiceListEditor({ value, onChange }) {
 
 function VoiceChannelFields({ channel, setChannel }) {
   return <div className="space-y-3"><div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-    <Field label="通道类型"><select value={channel.kind} onChange={event => setChannel(value => ({ ...value, kind: event.target.value }))}><option value="openai">独立语音通道</option><option value="gptbest">GPT-Best · /v1/audio/speech</option></select></Field>
+    <Field label="语音服务"><input readOnly value="火山引擎 · 豆包语音" /></Field>
     <Field label="显示名称"><input required value={channel.displayName} maxLength={100} onChange={event => setChannel(value => ({ ...value, displayName: event.target.value }))} placeholder="例如：标准旁白配音" /></Field>
-    <Field label="语音模型名"><input required value={channel.model} maxLength={128} onChange={event => setChannel(value => ({ ...value, model: event.target.value }))} placeholder="供应商提供的 TTS 模型 ID" /></Field>
+    <Field label="语音模型名"><input readOnly required value={channel.model} maxLength={128} onChange={event => setChannel(value => ({ ...value, model: event.target.value }))} placeholder="供应商提供的 TTS 模型 ID" /></Field>
     <Field label="API Key"><input required type="password" value={channel.apiKey} maxLength={4096} onChange={event => setChannel(value => ({ ...value, apiKey: event.target.value }))} placeholder="sk-…" /></Field>
-    <Field label="Base URL（API 前缀）"><input required type="url" value={channel.baseURL} maxLength={500} onChange={event => setChannel(value => ({ ...value, baseURL: event.target.value }))} placeholder="例如 https://api.example.com/v1" /></Field>
+    <Field label="Base URL（API 前缀）"><input readOnly required type="url" value={channel.baseURL} maxLength={500} onChange={event => setChannel(value => ({ ...value, baseURL: event.target.value }))} placeholder="例如 https://api.example.com/v1" /></Field>
     <Field label="每段旁白积分"><input type="number" min="0" max="100000" step="1" value={channel.creditCost} onChange={event => setChannel(value => ({ ...value, creditCost: event.target.value }))} /></Field>
-  </div><SpeechFields value={channel.voiceOptions || {voices:[]}} onChange={voiceOptions=>setChannel(value=>({...value,voiceOptions}))} applyPreset={({baseURL,model})=>setChannel(value=>({...value,baseURL,model}))}/>
-    <VoiceListEditor value={channel.voiceOptions?.voices || []} onChange={voices => setChannel(value => ({ ...value, voiceOptions: { ...value.voiceOptions,voices } }))} /></div>;
+  </div><SpeechFields value={channel.voiceOptions || {voices:[]}} onChange={voiceOptions=>setChannel(value=>({...value,voiceOptions}))} applyPreset={({baseURL,model,label})=>setChannel(value=>({...value,baseURL,model,displayName:label,apiKey:""}))}/>
+    <VoiceListEditor key={channel.voiceOptions?.protocol} value={channel.voiceOptions?.voices || []} onChange={voices => setChannel(value => ({ ...value, voiceOptions: updateVoices(value.voiceOptions,voices) }))} /></div>;
 }
 
 function MiniMaxNotice() { return <p className="text-xs text-secondary-text">MiniMax 当前接入 image-01 文生图；不支持参考图或图像编辑。宽高各为 512–2048 像素、8 的倍数，提示词最多 1500 字符；不支持 4K。</p>; }

@@ -1,9 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { filmPictures } from "@/lib/video/animation-media";
-import { filmPreview } from "@/lib/video/film-art";
+import { baseCover,filmPreview } from "@/lib/video/film-art";
 import {filmImage,posterUrl} from "@/lib/video/film-templates";
 import { usePageVisible } from "@/components/ui/LocalNavigation";
 
@@ -30,9 +30,9 @@ export function useFilmPreview(item, zh, card = false, portrait = false,attempt=
     if (!item) return;
     const controller = new AbortController();
     const save = value => { if (!controller.signal.aborted) setResult({item,zh,attempt,...value}); };
-    filmPictures(item.id, controller.signal, card).then(images => {
+    (item.builtin?Promise.resolve({}):filmPictures(item.id, controller.signal, card)).then(images => {
       // Recompose quick-start titles at card size. Never crop text out of a landscape frame.
-      const recipe = portrait && item.kind === "html" ? {...item, ratio:"4:5"} : item;
+      const recipe = portrait && (item.kind === "html" || item.builtin) ? {...item, ratio:"4:5"} : item;
       save({film:filmPreview(recipe, zh, images)});
     }).catch(() => save({error:true}));
     return () => controller.abort();
@@ -89,10 +89,15 @@ export default function FilmTile({item, zh, playing, column, offset=0, portrait=
       reduce.removeEventListener("change",update); document.removeEventListener("visibilitychange",update);
     };
   },[column,wall]);
-  const art = filmImage(item.id,"art",true);
+  // Recompose the still at the same quick-start ratio as the moving tile.
+  // Vector adaptations can also recover from an unavailable editorial image.
+  const coverVisible=page && inView && (item.builtin || item.adaptation && !hasCover);
+  const vector=useMemo(()=>coverVisible?encodeURIComponent(baseCover(portrait?{...item,ratio:"4:5"}:item,zh)):null,[coverVisible,item,zh,portrait]);
+  const art = !item.builtin && filmImage(item.id,"art",true);
   const play = allowed && !paused && (wall ? moving : playing);
   return <span className="film-tile" ref={ref} aria-hidden="true" style={{backgroundImage:!hasCover && art ? `url("${art}")` : undefined}}>
-    {page && inView && hasCover && <Image unoptimized fill alt="" loading="lazy" decoding="async" style={{objectFit:portrait?"contain":"cover"}} src={cover} onError={()=>unavailable(cover)}/>}
-    {page && inView && (play || !hasCover && (!wall || !art)) && <Stage {...{item,zh,portrait,offset}} playing={play}/>}
+    {vector && <span style={{position:"absolute",inset:0,background:`center / ${portrait?"contain":"cover"} no-repeat url("data:image/svg+xml,${vector}")`}}/>}
+    {page && inView && hasCover && <Image unoptimized fill alt="" loading="lazy" decoding="async" style={{objectFit:portrait?"contain":"cover",opacity:1,filter:"none",transform:"none"}} src={cover} onError={()=>unavailable(cover)}/>}
+    {page && inView && (play || !vector && !item.builtin && !hasCover && (!wall || !art)) && <Stage {...{item,zh,portrait,offset}} playing={play}/>}
   </span>;
 }

@@ -1,3 +1,4 @@
+import {isDoubaoChannel} from "./doubao-speech.js";
 // Shared, credential-free channel metadata for the administrator and workbench.
 import { VIDEO_KINDS, VIDEO_PROTOCOLS, VIDEO_DURATIONS } from "../video/model-protocols.js";
 import { gptBestApi, validVideoParameters } from "../video/gptbest-catalog.js";
@@ -5,7 +6,7 @@ import { RESOLUTIONS } from "../video/pricing.js";
 
 export const STUDIO_KINDS = ["openai", "gemini", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"];
 export const CHANNEL_CAPABILITIES = ["image", "video", "segment", "split", "language", "animation", "ocr", "upscale", "voice"];
-// 语音合成（TTS）：OpenAI 兼容 /v1/audio/speech。路径由代码决定，模型与音色由管理员配置。
+// Speech transport is configured independently of the provider record kind.
 export const VOICE_KINDS = ["openai", "gptbest"];
 export const CHANNEL_PRESETS = [
   { label: "火山方舟 · 视频生成", kind: "volcengine", studioCapability: "video", scope: "public", model: "", baseURL: "https://ark.cn-beijing.volces.com/api/v3", creditCost: 30 },
@@ -26,8 +27,6 @@ export const CHANNEL_PRESETS = [
   { label: "火山方舟 · OCR 文字识别", kind: "volcengine", studioCapability: "ocr", scope: "tool", model: "", baseURL: "https://ark.cn-beijing.volces.com/api/v3", creditCost: 1 },
   { label: "火山智能视觉 · 图片超分 2×", kind: "volc-visual", studioCapability: "upscale", scope: "tool", model: "lens_vida_nnsr", baseURL: "https://visual.volcengineapi.com", creditCost: 4 },
   { label: "OpenAI 兼容 · OCR 文字识别", kind: "openai", studioCapability: "ocr", scope: "tool", model: "", baseURL: "https://api.openai.com/v1", creditCost: 1 },
-  { label: "OpenAI 兼容 · 语音合成（旁白配音）", kind: "openai", studioCapability: "voice", scope: "tool", model: "", baseURL: "", voiceOptions: { voices: [{ id: "alloy", label: "默认音色" }] }, creditCost: 2 },
-  { label: "GPT-Best · 语音合成（旁白配音）", kind: "gptbest", studioCapability: "voice", scope: "tool", model: "", baseURL: "", voiceOptions: { voices: [{ id: "alloy", label: "默认音色" }] }, creditCost: 2 },
   { label: "OpenAI 兼容 · 动画模型（SVG / HTML）", kind: "openai", studioCapability: "animation", scope: "public", model: "", baseURL: "", animationMaxOutputTokens: 16000, animationSupportsVision: true, animationSupportsPromptCache: false, animationSupportsWebSearch: false },
 ];
 
@@ -84,7 +83,8 @@ export function validChannel(kind, config) {
   if (!CHANNEL_CAPABILITIES.includes(capability)) return false;
   // Gemini 通道只承载生图协议，不能复用为语言 / 视频 / 工具能力。
   if (kind === "gemini") return capability === "image" && ["both", "generate", "edit"].includes(config.imageMode || "both") && (!config.scope || ["public", "tool"].includes(config.scope)) && (config.scope !== "public" || supportsImageTask(config, "generate"));
-  if (capability === "voice") return VOICE_KINDS.includes(kind) && config.scope === "tool" && Boolean(config.model?.trim()) && validVoiceOptions(config.voiceOptions);
+  if (capability === "voice") return VOICE_KINDS.includes(kind) && config.scope === "tool" && Boolean(config.model?.trim()) && validVoiceOptions(config.voiceOptions) &&
+    (!["volc","volc3"].includes(config.voiceOptions.protocol) || isDoubaoChannel(config));
   if (["zzshu", "gptbest"].includes(kind) && capability !== "video") return false;
   if (kind === "minimax") return capability === "image" && config.scope === "public" && config.imageMode === "generate" && config.model === "image-01";
   if (kind === "volc-visual") return config.scope === "tool" && (capability === "segment" && config.model === "entity_seg" || capability === "upscale" && config.model === "lens_vida_nnsr");
@@ -110,7 +110,8 @@ export function validChannel(kind, config) {
 const VOICE_ID = /^[a-zA-Z0-9_.:-]{1,64}$/;
 export function validVoiceOptions(options) {
   const voices = options?.voices;
-  return Array.isArray(voices) && voices.length >= 1 && voices.length <= 30
+  return [undefined,"compatible","google","volc","volc3"].includes(options?.protocol) &&
+    Array.isArray(voices) && voices.length >= 1 && voices.length <= (["volc","volc3"].includes(options.protocol) ? 128 : 30)
     && voices.every(voice => VOICE_ID.test(voice?.id || "") && typeof voice.label === "string" && voice.label.trim().length > 0 && voice.label.length <= 40)
     && new Set(voices.map(voice => voice.id)).size === voices.length;
 }

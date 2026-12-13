@@ -1,4 +1,5 @@
 // Public, authored template recipes. Paths and motion primitives are never taken from the prompt.
+import {openFilms} from "./open-films.js";
 import {animationStyles} from "./animation-styles.js";
 
 export const filmGenres = [
@@ -38,8 +39,9 @@ export const filmTemplates = list.map(([id, genre, style, ratio, duration, art, 
   id, genre, style, ratio, duration, art, icon, title, titleEn, motif, motifEn, version: (art ? 3 : 2) + Number(["song","waves","rain","fraction","pulse","orbit"].includes(id)),
   kind: art ? "html" : "svg", beats: copy.split("|"), beatsEn: copyEn.split("|"),
   tone: ({ history:"documentary", explain:"curious", class:"teacher", story:"warm", product:"energy" })[genre] || "auto",
-}));
+})).concat(openFilms);
 export function recipeText(item, zh) {
+  if(item.adaptation && item.kind==='svg') return zh?`《${item.title}》：${item.motif}。无缝循环。`:`${item.titleEn}: ${item.motifEn}. Seamless loop.`;
   const beats = zh ? item.beats : item.beatsEn;
   return zh ? `《${item.title}》：${item.motif}。${beats.join(" → ")}。${item.kind === "svg" ? "无缝循环。" : ""}` : `${item.titleEn}: ${item.motifEn}. ${beats.join(" → ")}.${item.kind === "svg" ? " Seamless loop." : ""}`;
 }
@@ -73,9 +75,11 @@ const motionGrammar={
 };
 export function templateDirection(item) {
   const style=animationStyles.find(s=>s.id===item.style);
-  const motion=motionGrammar[item.id];
+  const motion=item.motion || motionGrammar[item.id];
   if (!style || !motion) throw new Error("Unknown style recipe");
-  const base=`${style.en}. Palette ${style.paper} background, ${style.ink} text, ${style.accent} accent. Motion: ${motion}`;
+  const [paper,ink,accent]=item.palette || [style.paper,style.ink,style.accent];
+  const base=`${style.en}. Palette ${paper} background, ${ink} text, ${accent} accent. Motion: ${motion}`;
+  if(item.adaptation) return base;
   return base.length+style.brief.length<358?`${base} ${style.brief}`:base;
 }
 export function recipeDraft(item, zh, styleOnly = false) {
@@ -95,4 +99,17 @@ export function posterUrl(item,zh,admin=false) {
   if (!hash || !/^[a-f0-9]{64}$/.test(hash)) return null;
   const query=new URLSearchParams({poster:item.id,lang,hash,v:String(item.version)});
   return `${admin?"/api/admin/film-templates":"/api/animation/templates"}?${query}`;
+}
+
+// Code-only editions have separate version identities and no image dependencies.
+// Never infer this edition from a missing poster on an editorial listing.
+export function baseEdition(item) {
+  return {...item,version:1000+item.version,builtin:true,art:null,icon:null};
+}
+export function filmRecipe(id,version) {
+  const item=filmTemplates.find(f=>f.id===id);
+  if(!item) return null;
+  if(item.version===version) return item;
+  const base=baseEdition(item);
+  return base.version===version?base:null;
 }

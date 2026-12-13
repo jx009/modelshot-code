@@ -354,9 +354,38 @@
 .cr-shell.ls .lh-error-slot,
 .cr-shell.ls .cr-inspiration.ig-section { zoom: var(--ls-zoom, 1); }
 
-/* Keep the video brief and its primary action together on short laptop screens. */
+/* Reserve the same space below the title for image and video controls. */
+.cr-shell.ls .lh-hero-inner:has(.lh-composer:is([data-kind="video"],[data-kind="image"])) { display:flex; flex-direction:column; align-items:center; }
+.cr-shell.ls .lh-hero-inner .lh-compose-slot {width:100%; min-height:346px;}
+@media(max-width:600px){.cr-shell.ls .lh-hero-inner .lh-compose-slot {min-height:338px;}}
 @media (min-width: 701px) and (max-height: 850px) {
-  .cr-shell.ls .lh-hero:has(.lh-composer[data-kind="video"]) { padding-top: calc(var(--ls-top) + 26px); padding-bottom: 64px; }
-  .cr-shell.ls .lh-hero:has(.lh-composer[data-kind="video"]) .lh-title { flex-direction: row; justify-content: center; flex-wrap: wrap; font-size: clamp(46px, 6vw, 72px); }
-  .cr-shell.ls .lh-hero .cr-home-composer.lh-composer[data-kind="video"] { margin-top: 26px; }
+  .cr-shell.ls .lh-hero:has(.lh-composer:is([data-kind="video"],[data-kind="image"])) { padding-top: calc(var(--ls-top) + 26px); padding-bottom: 64px; }
+  .cr-shell.ls .lh-hero:has(.lh-composer:is([data-kind="video"],[data-kind="image"])) .lh-title { flex-direction: row; justify-content: center; flex-wrap: wrap; font-size: clamp(46px, 6vw, 72px); }
+  .cr-shell.ls .lh-hero .cr-home-composer.lh-composer:is([data-kind="video"],[data-kind="image"]) { margin-top: 26px; }
+}
+
+/* Keep the video wall legible at the edges without washing out the composer.
+   The extra gap makes the two copies exactly half a column apart. */
+.cr-shell.ls .lh-wall[data-films] {
+  opacity:.92;
+  background:radial-gradient(ellipse at 10% 42%, #ae583b, transparent 46%),radial-gradient(ellipse at 94% 34%, #534999, transparent 45%),#211820;
+}
+.cr-shell.ls .lh-wall[data-films] .lh-wall-col { height:max-content; padding-bottom:16px; }
+.cr-shell.ls .lh-wall[data-films][data-paused] .lh-wall-col { animation-play-state:paused; }
+.cr-shell.ls .lh-wall[data-films] .lh-wall-img { filter:saturate(.99) brightness(.94); }
+.cr-shell.ls .lh-wall[data-films] + .lh-veil {
+  background:
+    radial-gradient(ellipse 64% 64% at 50% 48%, rgba(6,6,7,.96) 0%, rgba(6,6,7,.84) 40%, rgba(6,6,7,.26) 83%, rgba(6,6,7,.38) 100%),
+    linear-gradient(to bottom, rgba(6,6,7,.68), transparent 24%, transparent 71%, #060607);
+}
+@media (max-width:780px) {
+  .cr-shell.ls .lh-wall[data-films] { opacity:.78; }
+  .cr-shell.ls .lh-wall[data-films] .lh-wall-col:last-child { display:none; }
+  .cr-shell.ls .lh-wall[data-films] + .lh-veil {
+    background:linear-gradient(to bottom, #06060780, #06060736 11%, #060607ce 33%, #060607d9 66%, #06060752 86%, #060607);
+  }
+}
+.cr-shell.ls .film-grid .ig-cover:has(.film-tile) { animation:none; }
+@media (prefers-reduced-motion:reduce) {
+  .cr-shell.ls .lh-wall[data-ready][data-films] .lh-wall-col { animation:none; }
 }

@@ -7,7 +7,7 @@ import {musicURL} from "@/lib/video/audio-library";
 
 // Only the selected preview loads audio. Browsing, seeking and auditioning
 // a cue never replace the user's current bed or create a generation job.
-export default function MusicBrowser({songs,selected,zh,choose,context,allowOffset=false}) {
+export default function MusicBrowser({expanded,songs,selected,zh,choose,context,allowOffset=false}) {
   const t=(cn,en)=>zh?cn:en;
   const [query,search]=useState(""),[tempo,filter]=useState(""),[id,pick]=useState(selected);
   const [issue,fail]=useState(false),audio=useRef(null);
@@ -21,7 +21,7 @@ export default function MusicBrowser({songs,selected,zh,choose,context,allowOffs
     fail(false);
     try {node.currentTime=from;await node.play();} catch {if (node.isConnected) fail(true);}
   }
-  return <details className="an-music-browser" onToggle={e=>{if (!e.currentTarget.open) e.currentTarget.querySelectorAll("audio").forEach(node=>node.pause());}}>
+  return <details open={expanded} className="an-music-browser" onToggle={e=>{if (!e.currentTarget.open) e.currentTarget.querySelectorAll("audio").forEach(node=>node.pause());}}>
     <summary>{t("找配乐 · 情绪、场景与节奏","Find music · mood, scene & tempo")} · {songs.length}</summary>
     <div className="grid gap-2 pt-2">
       {!!ranked.length && <div className="an-track-match">

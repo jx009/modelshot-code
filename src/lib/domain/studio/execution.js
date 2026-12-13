@@ -140,6 +140,10 @@ export async function executeStudio(id, { db = prisma, store = objectStorage(), 
       let requestId;
       const submit=async()=>{
         controller.signal.throwIfAborted();
+        // The voice slot may have queued across an admin switch. An old job
+        // cannot spend against a reconfigured offer or a different model.
+        const latest=await studioConfig(db,channel.name,"voice","tts",{pinned:true,skipPreview:true,userId:output.userId});
+        if (!latest.toolEnabled || latest.voiceChannel?.voiceRevision!==channel.voiceRevision || !channel.voiceRevision) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
         const active=await db.tryOn.findFirst({where:{id,fence:output.fence,status:"running",cancelRequestedAt:null},select:{id:true}});
         if (!active) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
         await db.generationAttempt.update({where:{id:attempt.id},data:{state:"submitted"}});

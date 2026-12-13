@@ -46,7 +46,8 @@ export function Choice({ value,onChange,children,disabled,className="",name, lab
   useEffect(()=>{
     if (!open) return;
     const el=panel.current, trigger=ref.current;
-    const position=()=>{
+    const position=event=>{
+      if(event?.type==="scroll" && !el.contains(event.target)) {close(false);return;}
       const r=trigger.getBoundingClientRect();
       const below=innerHeight-r.bottom-14,above=r.top-14,up=below<255 && above>below;
       el.style.minWidth=`${Math.min(innerWidth-24,Math.max(157,r.width))}px`;

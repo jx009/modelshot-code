@@ -8,7 +8,7 @@ import {auditedOperation} from "@/lib/domain/identity/admin-operation";
 import {Prisma} from "@prisma/client";
 import {makeFilmPosters,posterResponse,readPoster} from "@/lib/domain/studio/film-posters";
 import {rateLimit} from "@/lib/domain/identity/rate-limit";
-import {filmCatalog,defaultListing} from "@/lib/domain/studio/film-catalog";
+import {filmCatalog,publicFilmCatalog,defaultListing} from "@/lib/domain/studio/film-catalog";
 import {checkScene, checkSvg} from "@/lib/domain/studio/animation-checks";
 import {compileFilm} from "@/lib/video/film-art";
 import {filmImage,filmTemplates} from "@/lib/video/film-templates";
@@ -22,7 +22,10 @@ export async function GET(request) {
     if (auth.response) return auth.response;
     const query=new URL(request.url).searchParams;
     if (query.has("poster")) return await posterResponse(query,prisma,true);
-    return Response.json({items:await filmCatalog(prisma,true),canManage:auth.user.role==="root"},{headers:{"Cache-Control":"private,no-store"}});
+    const settings=await prisma.filmListing.findMany();
+    const visible=await publicFilmCatalog(prisma,settings);
+    const builtin=visible.filter(row=>row.builtin).map(row=>row.id);
+    return Response.json({items:await filmCatalog(prisma,true,settings),builtin,canManage:auth.user.role==="root"},{headers:{"Cache-Control":"private,no-store"}});
   } catch(error){return errorResponse(error);}
 }
 export async function PATCH(request) {

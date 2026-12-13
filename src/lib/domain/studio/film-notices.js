@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {prisma} from '../../prisma.js';
 import {visualSources} from '../../video/clip-sources.js';
+import {openFilmById} from '../../video/open-films.js';
 import {filmImage} from '../../video/film-templates.js';
 import {bundledMusic,bundledEffect} from '../../video/audio-library.js';
 
@@ -17,6 +18,13 @@ export async function filmNotices(files,plan,db=prisma) {
   if (files.has(NOTICE_FILE)) {
     const template=JSON.parse(files.get(NOTICE_FILE));
     notes.add(creditLine(`${template.id} v${template.version}`,template));
+    // Resolve only the pinned local license, never an editable listing URL.
+    // Include it even if an operator replaced the public attribution line.
+    const credit=openFilmById.get(template.id)?.adaptation;
+    if (credit) {
+      const license=await readFile(join(process.cwd(),'public',credit.licensePath),'utf8');
+      notes.add(`${credit.attribution}\n${credit.source}\n${license.trim()}`);
+    }
   }
   if (usedStickers(plan?.scenes || []).length || plan?.scenes?.flatMap(visualSources).some(s=>s.film && filmImage(s.film,'icon'))) {
     fluent??=await readFile(join(process.cwd(),'public','video','fluent','LICENSE.txt'),'utf8');

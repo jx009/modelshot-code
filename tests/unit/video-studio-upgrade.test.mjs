@@ -21,8 +21,8 @@ describe("V01 / V02: public recipes",()=>{
     const first=filmTemplates[0];
     const db={filmListing:{findMany:async()=>[{id:first.id,version:first.version,approved:true,published:false}]}};
     expect(await filmCatalog(db)).toEqual([]);
-    expect(await filmCatalog(db,true)).toHaveLength(24);
-    expect(new Set(filmTemplates.map(t=>t.id)).size).toBe(24);
+    expect(await filmCatalog(db,true)).toHaveLength(filmTemplates.length);
+    expect(new Set(filmTemplates.map(t=>t.id)).size).toBe(filmTemplates.length);
   });
   it.each(filmTemplates)("validates both compiled versions of $id and all their local dependencies",item=>{
     for(const zh of [true,false]) {
@@ -93,14 +93,14 @@ it("V11: switching voice service, version or key invalidates approval; a new quo
   cfg.speechProofs=[proof];
   expect(speechPublished(kind,cfg)).toBe(true);
   for (const change of [{apiKeyEnc:"fixture-2"},{model:"other"},{voiceOptions:{...cfg.voiceOptions,version:"v2"}},{speechProofs:[{...proof,approved:false}]}]) expect(speechPublished(kind,{...cfg,...change})).toBe(false);
-  const offer={provider:"service",language:"zh-CN",defaultVoice:"a",voices:[{id:"a"}],cost:2,quote:"first"};
+  const offer={managed:true,provider:"service",language:"zh-CN",defaultVoice:"a",voices:[{id:"a"}],cost:2,quote:"first"};
   const selection=chooseSpeech({mode:"auto"},[offer],"历史");
   expect(speechReady(selection,{audioInspection:true},[{...offer,quote:"second"}])).toBe(false);
   expect(chooseSpeech({mode:"off"},[offer],"历史")).toEqual({mode:"off"});
 });
 
 it("V07: a partial speech stream without an end event must not be delivered",async()=>{
-  const channel={apiKey:"fixture",model:"test",baseURL:"https://openspeech.bytedance.com",voiceOptions:{protocol:"volc",voices:[{id:"a",label:"A"}]}};
+  const channel={apiKey:"fixture",model:"seed-tts-2.0",baseURL:"https://openspeech.bytedance.com",voiceOptions:{protocol:"volc",voices:[{id:"a",label:"A"}]}};
   const events=JSON.stringify({code:0,data:Buffer.from("ID3audio").toString("base64")});
   const request=body=>synthesizeSpeech(channel,{text:"旁白",voice:"a"},{fetcher:async()=>new Response(body)});
   await expect(request(events)).rejects.toMatchObject({code:"VOICE_RESULT_INVALID"});

@@ -1,3 +1,4 @@
+import {selectedSpeech} from "../../studio/doubao-speech.js";
 import {createHash} from "node:crypto";
 import {eligibleSpeech} from "./speech-capacity.js";
 import {prisma} from "../../prisma.js";
@@ -27,7 +28,8 @@ export async function speechPreview(request,admin=false,userId) {
   const row=await prisma.modelProvider.findFirst({where:{name,...(!admin?{isActive:true}:{})}});
   if (!row) throw missing();
   const config=JSON.parse(row.config||"{}");
-  if (config.studioCapability!=="voice" || (!admin && (!speechPublished(row.kind,config) || !eligibleSpeech(name,config.voiceOptions,userId)))) throw missing();
+  if (config.studioCapability!=="voice" || (!admin && (!selectedSpeech(config) || !speechPublished(row.kind,config) || !eligibleSpeech(name,config.voiceOptions,userId)))) throw missing();
+  if (!admin && (await prisma.studioToolConfig.findUnique({where:{toolId:"tts"}}))?.isEnabled===false) throw missing();
   const proof=currentProofs(row.kind,config).find(p=>p.id===id);
   if (!proof || (!admin && (!proof.approved || !visibleVoices(config.voiceOptions).some(v=>v.id===proof.voice)))) throw missing();
   const bytes=await readSpeechProof(proof);

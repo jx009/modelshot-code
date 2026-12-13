@@ -134,8 +134,8 @@ function Readiness() {
   if (!r) return loading;
   const node=(label,state)=>[label,({ready:"协议就绪",missing:"未配置",offline:"未连通",outdated:"协议不匹配",busy:"在线 · 繁忙"})[state] || "未知",["ready","busy"].includes(state)];
   const speech=(title,info)=>{
-    const label=({ready:"本地音色可用",busy:"本地节点繁忙",external:"外部服务 · 未实时调用",sample_unavailable:"审核样音缺失或损坏",offline:"节点离线",outdated:"协议或音色不符",changed:"配置已失效",missing:"未配置"})[info?.status];
-    return [title,[info?.name,label,info?.hashed===true?"摘要一致":info?.hashed===false?"旧样音无摘要":null].filter(Boolean).join(" · "),["ready","busy","external"].includes(info?.status) && info?.hashed];
+    const label=({external:"豆包样音可读 · 未实时合成",sample_unavailable:"审核样音缺失或损坏",changed:"配置已失效",missing:"无可用的全量默认音色"})[info?.status];
+    return [title,[info?.name,label,info?.hashed===true?"摘要一致":info?.hashed===false?"旧样音无摘要":null].filter(Boolean).join(" · "),info?.status==="external" && info.hashed];
   };
   const checks=[
     ["默认导演",r.director,!!r.director],["有声脚本镜头预算",`${r.shots} 镜`,r.shots>=9],

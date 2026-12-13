@@ -1,3 +1,4 @@
+import {isDoubaoChannel,selectedSpeech} from "../../../../lib/studio/doubao-speech.js";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, readJson, errorResponse } from "../../../../lib/http.js";
@@ -15,7 +16,8 @@ import { allowedProviderBaseURL, channelCapability, channelScope, validChannel }
 import sharp from "sharp";
 import { recognizeText } from "../../../../lib/domain/studio/ocr.js";
 import { upscaleVolcImage } from "../../../../lib/domain/studio/upscale.js";
-import { currentProofs, proofUrl, speechPublished } from "../../../../lib/domain/studio/speech-proof.js";
+import {readSpeechProof} from "../../../../lib/domain/studio/speech-preview.js";
+import { currentProofs, defaultSpeakers, proofUrl, speechPublished, validSpeechDefaults } from "../../../../lib/domain/studio/speech-proof.js";
 import { VIDEO_DURATIONS, videoModelOptions } from "../../../../lib/video/model-protocols.js";
 import { GPTBEST_VIDEO_APIS, validVideoParameters } from "../../../../lib/video/gptbest-catalog.js";
 import { videoVariantsSchema, videoFieldChoicesSchema } from "../../../../lib/video/variants.js";
@@ -43,7 +45,7 @@ async function copyConnection(tx, sourceId, config) {
 }
 const channelFields = { scope: z.enum(["public", "tool", "language"]).optional(), studioCapability: z.enum(["image", "video", "segment", "split", "language", "animation", "ocr", "upscale", "voice"]).optional(),
   voiceOptions: z.object({
-    protocol:z.enum(["compatible","google","volc","kokoro"]).optional(),appId:z.string().regex(/^[a-zA-Z0-9_-]{0,80}$/).optional(),
+    protocol:z.enum(["compatible","google","volc","volc3"]).optional(),appId:z.string().regex(/^[a-zA-Z0-9_-]{0,80}$/).optional(),
     version:z.string().trim().max(48).optional(),language:z.string().regex(/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$/).optional(),
     rollout:z.number().int().min(0).max(100).optional(),concurrency:z.number().int().min(1).max(32).optional(),
     dailyCharacters:z.number().int().min(0).max(100000000).optional(),dailyRequests:z.number().int().min(0).max(1000000).optional(),
@@ -52,8 +54,8 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
     supplierUSD:z.number().nonnegative().max(10000).optional(),supplierUnit:z.enum(["clip","thousandCharacters","minute"]).optional(),
     tier:z.enum(["standard","premium"]).optional(),speed:z.boolean().optional(),textLimit:z.number().int().min(1).max(400).optional(),
     region:z.string().trim().max(60).optional(),scenarios:z.string().trim().max(100).optional(),
-    defaultVoice:z.string().max(64).optional(),timeout:z.number().int().min(5).max(120).optional(),
-    voices: z.array(z.object({ hidden:z.boolean().optional(),traits:z.string().trim().max(80).optional(),id: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/), label: z.string().trim().min(1).max(40) }).strict()).min(1).max(30) }).strict().optional(), imageMode: z.enum(["both", "generate", "edit"]).optional(), studioDefault: z.boolean().optional(),
+    defaultVoice:z.string().max(64).optional(),englishVoice:z.string().max(64).optional(),timeout:z.number().int().min(5).max(120).optional(),
+    voices: z.array(z.object({ hidden:z.boolean().optional(),traits:z.string().trim().max(80).optional(),id: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/), label: z.string().trim().min(1).max(40) }).strict()).min(1).max(128) }).strict().optional(), imageMode: z.enum(["both", "generate", "edit"]).optional(), studioDefault: z.boolean().optional(),
   videoVariants: videoVariantsSchema.optional(), videoFieldChoices: videoFieldChoicesSchema.optional(), videoPricing: videoPricingSchema,
   videoApi: z.enum(GPTBEST_VIDEO_APIS.map(api => api.id)).optional(), videoParameters: z.record(z.string(), z.json()).refine(validVideoParameters).optional(),
   videoInputMode: z.enum(["text", "image", "both"]).optional(), videoReferenceMode: z.enum(["first_frame", "reference_images"]).optional(), videoDurations: z.array(z.union(VIDEO_DURATIONS.map(value => z.literal(value)))).min(1).max(VIDEO_DURATIONS.length).refine(values => new Set(values).size === values.length).optional(),
@@ -66,8 +68,6 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   // 动画模型（SVG / HTML）的 token 计价与配置。
   animationPricing: z.object({ inputTokensPer1M: z.number().int().min(0).max(1000000), cachedInputTokensPer1M: z.number().int().min(0).max(1000000), outputTokensPer1M: z.number().int().min(0).max(1000000) }).strict().optional(),
   animationMaxOutputTokens: z.number().int().min(1000).max(100000).optional(),
-  animationVoices: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/), label: z.string().trim().min(1).max(40) }).strict()).max(24).refine(items => new Set(items.map(item => item.id)).size === items.length).optional(),
-  animationAudioVoice: z.string().trim().max(64).regex(/^[a-zA-Z0-9_.-]*$/).optional(),
   animationStreaming: z.boolean().optional(),
   animationPexels: z.boolean().optional(),
   animationStyles: z.array(z.object({ id: z.string().regex(/^[a-z0-9_-]{1,64}$/), zh: z.string().trim().min(1).max(30), en: z.string().trim().min(1).max(40),
@@ -117,8 +117,6 @@ function safeConfig(configStr, row) {
       animationPricing: cfg.animationPricing,
       animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
       animationStyles: cfg.animationStyles,
-      animationVoices: cfg.animationVoices || [],
-      animationAudioVoice: cfg.animationAudioVoice || "",
       animationStreaming: Boolean(cfg.animationStreaming),
       animationPexels: Boolean(cfg.animationPexels),
       animationMaxSteps: cfg.animationMaxSteps ?? 24,
@@ -197,16 +195,35 @@ function animationProbeKey(kind, cfg) {
   if (cfg.studioCapability !== "animation") return null;
   if (!cfg.apiKeyEnc || !allowedProviderBaseURL(cfg.baseURL) || !validChannel(kind, cfg)) throw new AppError("ANIMATION_NOT_CONFIGURED", 422);
   const channel = { ...cfg, kind, apiKey: decryptSecret(cfg.apiKeyEnc) };
-  return { channel, digest: createHash("sha256").update(JSON.stringify([kind, cfg.model, cfg.baseURL, channel.apiKey, cfg.animationAudioVoice || "", Boolean(cfg.animationStreaming)])).digest("hex") };
+  return { channel, digest: createHash("sha256").update(JSON.stringify([kind, cfg.model, cfg.baseURL, channel.apiKey, Boolean(cfg.animationStreaming)])).digest("hex") };
 }
-async function preflightAnimation(input, adminId, key) {
+// A switch must not displace a working channel with an unreadable default.
+// Only read the one or two approved samples; no supplier call or DB lock here.
+async function checkSpeechSelection(row,cfg,input) {
+  if (!row || row.updatedAt.toISOString()!==input.speechRevision) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
+  if (!isDoubaoChannel(cfg) || !cfg.apiKeyEnc || !speechPublished(row.kind,cfg)) throw new AppError("VOICE_PROBE_REQUIRED",422);
+  const proofs=currentProofs(row.kind,cfg);
+  for (const id of defaultSpeakers(cfg.voiceOptions)) {
+    const proof=proofs.find(p=>p.voice===id && p.approved);
+    try { await readSpeechProof(proof,undefined,3000); }
+    catch { throw new AppError("SPEECH_SAMPLE_UNAVAILABLE",503); }
+  }
+}
+async function preflightProvider(input, adminId, key) {
   if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key || "")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED");
   if (input.reason.trim().length < 3) throw new AppError("REASON_REQUIRED");
-  if (input.isActive === false || input.studioCapability && input.studioCapability !== "animation") return null;
+  if (input.isActive === false || (input.studioCapability && input.studioCapability !== "animation" && !input.speechRevision)) return null;
   // Completed replays and conflicts are resolved by auditedOperation without another paid probe.
   if (await prisma.adminAuditLog.findUnique({ where: { businessKey: `operation:${adminId}:${key}` }, select: { businessKey: true } })) return null;
   const old = input.id ? await prisma.modelProvider.findUnique({ where: { id: input.id } }) : null;
   const cfg = JSON.parse(old?.config || "{}");
+  if (cfg.studioCapability==="voice") {
+    if (input.studioDefault) await checkSpeechSelection(old,cfg,input);
+    else if (selectedSpeech(cfg) && input.voiceOptions && JSON.stringify(defaultSpeakers(input.voiceOptions))!==JSON.stringify(defaultSpeakers(cfg.voiceOptions))) {
+      await checkSpeechSelection(old,{...cfg,voiceOptions:input.voiceOptions},input);
+    }
+    return null;
+  }
   if ((input.studioCapability ?? cfg.studioCapability) !== "animation" || !(input.isActive ?? old?.isActive ?? true)) return null;
   if (input.reuseConnectionFrom && input.reuseConnectionFrom !== input.id) await copyConnection(prisma, input.reuseConnectionFrom, cfg);
   if (input.apiKey?.trim()) cfg.apiKeyEnc = encryptSecret(input.apiKey.trim());
@@ -225,14 +242,22 @@ export async function PATCH(req) {
   try {
     const auth = await requireAdmin(req, "root");
     if (auth.response) return auth.response;
-    const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,rollbackSpeech:z.string().datetime().optional(),id: z.string().min(1).max(128), kind: kindSchema.optional(), isActive: z.boolean().optional(), isDefault: z.boolean().optional(), isPlanner: z.boolean().optional(), priority: z.number().int().min(0).max(1000).optional(), displayName: z.string().min(1).max(100).optional(), creditCost: z.number().int().min(0).max(100000).optional(), costPerImage: z.number().min(0).max(1000).optional(), apiKey: z.string().max(4096).optional(), baseURL: z.string().trim().max(500).optional(), model: z.string().max(128).optional(), chatModel: z.string().max(128).optional(), reason: z.string().min(3).max(500) }).strict());
+    const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,speechRevision:z.string().datetime().optional(),rollbackSpeech:z.string().datetime().optional(),id: z.string().min(1).max(128), kind: kindSchema.optional(), isActive: z.boolean().optional(), isDefault: z.boolean().optional(), isPlanner: z.boolean().optional(), priority: z.number().int().min(0).max(1000).optional(), displayName: z.string().min(1).max(100).optional(), creditCost: z.number().int().min(0).max(100000).optional(), costPerImage: z.number().min(0).max(1000).optional(), apiKey: z.string().max(4096).optional(), baseURL: z.string().trim().max(500).optional(), model: z.string().max(128).optional(), chatModel: z.string().max(128).optional(), reason: z.string().min(3).max(500) }).strict(), 96 * 1024);
     if (!allowedProviderBaseURL(input.baseURL)) throw new AppError("PROVIDER_BASE_URL_INVALID");
-    const probe = await preflightAnimation(input, auth.user.id, req.headers.get("idempotency-key"));
+    const probe = await preflightProvider(input, auth.user.id, req.headers.get("idempotency-key"));
     const result = await auditedOperation(auth.user.id, req.headers.get("idempotency-key"), "UPDATE_PROVIDER", input, async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const existing = await tx.modelProvider.findUnique({ where: { id: input.id } });
       if (!existing) throw new AppError("PROVIDER_NOT_FOUND", 404);
       const cfg = JSON.parse(existing.config || "{}");
+      const isCurrentVoice=existing.isActive && selectedSpeech(cfg);
+      if (input.studioCapability && (input.studioCapability==="voice")!==(cfg.studioCapability==="voice")) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED",422);
+      if (cfg.studioCapability==="voice" && input.studioDefault) {
+        if (!input.speechRevision || input.isActive!==true || Object.keys(input).some(k=>!["id","reason","studioDefault","speechRevision","isActive"].includes(k))) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
+        if ((await tx.studioToolConfig.findUnique({where:{toolId:"tts"}}))?.isEnabled===false) throw new AppError("VOICE_NOT_CONFIGURED",422);
+      }
+      if (isCurrentVoice && (input.rollbackSpeech || input.voiceOptions && !input.speechRevision)) throw new AppError("VOICE_SWITCH_FIRST",409);
+      if (input.speechRevision && (cfg.studioCapability!=="voice" || existing.updatedAt.toISOString()!==input.speechRevision)) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
       if (input.rollbackSpeech) {
         const prior=cfg.speechRollback;
         if (Object.keys(input).some(k=>!["rollbackSpeech","id","reason"].includes(k)) || cfg.studioCapability!=="voice" || !prior || existing.updatedAt.toISOString()!==input.rollbackSpeech) throw new AppError("PROVIDER_CONFIGURATION_CHANGED",409);
@@ -247,11 +272,15 @@ export async function PATCH(req) {
         return {audit:{provider:existing.name,restored:prior.at,active:false}};
       }
       if (cfg.studioCapability==="voice" && cfg.voiceOptions && (input.voiceOptions && JSON.stringify(input.voiceOptions)!==JSON.stringify(cfg.voiceOptions) || input.creditCost!=null && existing.creditCost!==input.creditCost)) {
-        cfg.speechRollback={at:existing.updatedAt.toISOString(),options:cfg.voiceOptions,creditCost:existing.creditCost,proofs:currentProofs(existing.kind,cfg)};
+        // Rollback never restores the old endpoint or key, so do not offer a
+        // different generation's speaker list against the new connection.
+        if (input.voiceOptions && input.voiceOptions.protocol!==cfg.voiceOptions.protocol) delete cfg.speechRollback;
+        else cfg.speechRollback={at:existing.updatedAt.toISOString(),options:cfg.voiceOptions,creditCost:existing.creditCost,proofs:currentProofs(existing.kind,cfg)};
       }
       // A legacy channel with incomplete pricing must still be possible to turn off.
-      if (cfg.studioCapability === "animation" && input.isActive === false && Object.keys(input).every(key => ["id", "reason", "isActive"].includes(key))) {
-        await tx.modelProvider.update({ where: { id: input.id }, data: { isActive: false } });
+      if (["animation","voice"].includes(cfg.studioCapability) && input.isActive === false && Object.keys(input).every(key => ["id", "reason", "isActive"].includes(key))) {
+        if (cfg.studioCapability==="voice") cfg.studioDefault=false;
+        await tx.modelProvider.update({ where: { id: input.id }, data: { isActive:false,config:JSON.stringify(cfg) } });
         return { audit: { provider: existing.name, keyChanged: false, fields: ["id", "isActive"] } };
       }
       if (input.reuseConnectionFrom && input.reuseConnectionFrom !== existing.id) await copyConnection(tx, input.reuseConnectionFrom, cfg);
@@ -267,10 +296,14 @@ export async function PATCH(req) {
       if (kind !== "gptbest" || cfg.studioCapability !== "video") { delete cfg.videoApi; delete cfg.videoParameters; delete cfg.videoVariants; delete cfg.videoFieldChoices; }
       if (cfg.studioCapability !== "voice") { delete cfg.voiceOptions; delete cfg.speechProofs;delete cfg.speechRollback; }
       else {
+        if (input.voiceOptions && input.voiceOptions.protocol!==(JSON.parse(existing.config).voiceOptions?.protocol) && !input.apiKey?.trim()) throw new AppError("VOICE_NOT_CONFIGURED",422);
+        if (input.studioDefault && (!isDoubaoChannel(cfg) || !input.speechRevision || cfg.voiceOptions.rollout===0)) throw new AppError("VOICE_NOT_CONFIGURED",422);
         cfg.speechProofs=currentProofs(kind,cfg);
-        if (cfg.voiceOptions?.defaultVoice && !cfg.voiceOptions.voices.some(v=>!v.hidden && v.id===cfg.voiceOptions.defaultVoice)) throw new AppError("VOICE_UNSUPPORTED",422);
-        if (input.isActive===true && !speechPublished(kind,cfg)) throw new AppError("VOICE_PROBE_REQUIRED",422);
-        if (!speechPublished(kind,cfg)) input.isActive=false;
+        if (!validSpeechDefaults(cfg.voiceOptions)) throw new AppError("VOICE_UNSUPPORTED",422);
+        const published=speechPublished(kind,cfg);
+        if (isCurrentVoice && input.isActive!==false && (!published || !selectedSpeech(cfg) || cfg.voiceOptions.rollout===0)) throw new AppError("VOICE_SWITCH_FIRST",409);
+        if (input.isActive===true && !published) throw new AppError("VOICE_PROBE_REQUIRED",422);
+        if (!published) input.isActive=false;
         if (input.studioDefault && !(input.isActive ?? existing.isActive)) throw new AppError("VOICE_PROBE_REQUIRED",422);
         if (input.isActive===false) cfg.studioDefault=false;
       }
@@ -316,14 +349,14 @@ export async function PUT(req) {
   try {
     const auth = await requireAdmin(req, "root");
     if (auth.response) return auth.response;
-    const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,kind: kindSchema, displayName: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(128), chatModel: z.string().trim().max(128).default(""), apiKey: z.string().max(4096).default(""), baseURL: z.string().trim().max(500).default(""), creditCost: z.number().int().min(0).max(100000).default(18), costPerImage: z.number().min(0).max(1000).default(0), reason: z.string().min(3).max(500) }).strict());
+    const input = await readJson(req, z.object({ ...reuseConnection, ...channelFields, ...visualSecrets,kind: kindSchema, displayName: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(128), chatModel: z.string().trim().max(128).default(""), apiKey: z.string().max(4096).default(""), baseURL: z.string().trim().max(500).default(""), creditCost: z.number().int().min(0).max(100000).default(18), costPerImage: z.number().min(0).max(1000).default(0), reason: z.string().min(3).max(500) }).strict(), 96 * 1024);
     if (!allowedProviderBaseURL(input.baseURL)) throw new AppError("PROVIDER_BASE_URL_INVALID");
-    const probe = await preflightAnimation(input, auth.user.id, req.headers.get("idempotency-key"));
+    const probe = await preflightProvider(input, auth.user.id, req.headers.get("idempotency-key"));
     const result = await auditedOperation(auth.user.id, req.headers.get("idempotency-key"), "CREATE_PROVIDER", input, async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const priority = (await tx.modelProvider.aggregate({ _max: { priority: true } }))._max.priority || 0;
       const config = { model: input.model, ...(input.chatModel ? { chatModel: input.chatModel } : {}), ...(input.baseURL ? { baseURL: normalizeBaseURL(input.baseURL) } : {}), ...(input.apiKey.trim() ? { apiKeyEnc: encryptSecret(input.apiKey.trim()) } : {}) };
-      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationVoices", "animationAudioVoice", "animationStreaming", "animationPexels", "animationMaxSteps", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
+      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationStreaming", "animationPexels", "animationMaxSteps", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
       if (input.pexelsKey && config.studioCapability === "animation") config.pexelsKeyEnc = encryptSecret(input.pexelsKey);
       if (config.animationPexels && !config.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
       if (config.videoPricing && !pricedResolutions(config.videoPricing).length) delete config.videoPricing;
@@ -335,7 +368,8 @@ export async function PUT(req) {
       if (input.secretAccessKey?.trim()) config.secretAccessKeyEnc = encryptSecret(input.secretAccessKey.trim());
       if (input.kind === "volc-visual" && (!config.accessKeyIdEnc || !config.secretAccessKeyEnc)) throw new AppError(config.studioCapability === "upscale" ? "UPSCALE_NOT_CONFIGURED" : "SEGMENTATION_NOT_CONFIGURED", 422);
       if (config.studioCapability === "ocr" && !config.apiKeyEnc) throw new AppError("OCR_NOT_CONFIGURED", 422);
-      if (config.studioCapability === "voice" && (!config.apiKeyEnc || !config.baseURL)) throw new AppError("VOICE_NOT_CONFIGURED", 422);
+      if (config.studioCapability === "voice" && (!config.apiKeyEnc || !isDoubaoChannel(config))) throw new AppError("VOICE_NOT_CONFIGURED", 422);
+      if (config.studioCapability==="voice" && !validSpeechDefaults(config.voiceOptions)) throw new AppError("VOICE_UNSUPPORTED",422);
       if (!validChannel(input.kind, config) || input.studioDefault) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
       assertProbed(input.kind, config, probe);
       assertVideoSettings(input.kind, config);

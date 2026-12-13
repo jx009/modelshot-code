@@ -7,8 +7,9 @@ export const chartExample=Object.freeze([90,84,65,77,148,178,164,191,210,302,238
 export function remixDefaults(item,zh) {
   const titles=zh?item.beats:item.beatsEn;
   const svg=item.kind==='svg';
+  const script=zh?item.narration:item.narrationEn;
   return {title:zh?item.title:item.titleEn,ratio:item.ratio,duration:item.duration,score:true,
-    ...(svg?{}:{captions:'outline',shots:titles.map((title,i)=>({title,narration:spokenBeat(item.id,i,zh) || title}))}),
+    ...(svg?{}:{captions:'outline',shots:titles.map((title,i)=>({title,narration:script?.[i] || spokenBeat(item.id,i,zh) || title}))}),
     ...(item.id==='pulse'?{chart:{values:[...chartExample],unit:zh?'千瓦时':'kWh',source:zh?'示例数据':'Illustrative data'}}:{})};
 }
 export function chartSummary(values) {

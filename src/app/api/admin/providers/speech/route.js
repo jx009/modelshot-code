@@ -1,3 +1,4 @@
+import {isDoubaoChannel} from "@/lib/studio/doubao-speech";
 import {sentenceTiming} from "@/lib/video/speech-timing";
 import {withSpeechSlot,supplierCost} from "@/lib/domain/studio/speech-capacity";
 import {randomUUID,createHash} from "node:crypto";
@@ -34,7 +35,7 @@ export async function POST(request) {
     const row=await prisma.modelProvider.findUnique({where:{id}});
     if (!row || row.isActive || row.updatedAt.toISOString()!==revision) throw changed();
     const config=JSON.parse(row.config || "{}");
-    if (config.studioCapability!=="voice" || !config.voiceOptions.voices.some(v=>v.id===voice)) throw changed();
+    if (config.studioCapability!=="voice" || !isDoubaoChannel(config) || !config.voiceOptions.voices.some(v=>v.id===voice)) throw changed();
     const proofs=currentProofs(row.kind,config);
     let proof=proofs.find(p=>p.id===sample && p.voice===voice);
     if (sample && !proof) throw changed();

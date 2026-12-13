@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/admin/providers", label: "模型配置" },
   { href: "/admin/resolution-pricing", label: "分辨率积分" },
   { href: "/admin/studio-tools", label: "工具配置" },
+  { href: "/admin/voice-library", label: "视频旁白与音色" },
   { href: "/admin/music", label: "曲库管理" },
   { href: "/admin/storage", label: "云存储与图片加速" },
   { href: "/admin/users", label: "用户管理" },

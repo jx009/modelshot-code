@@ -1,5 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
+import {createPortal} from "react-dom";
+import {Inspector,ToolRail} from "./Inspector";
 import {usePageVisible} from "@/components/ui/LocalNavigation";
 import {speechWarnings} from "@/lib/video/clip-sources";
 import ReviewTakes from "./ReviewTakes";
@@ -20,9 +22,9 @@ import {editIntent} from "@/lib/video/edit-intent";
 import { arrangementConflict, arrangementRows,moveSelection, editableShots, editHistory, travelHistory, planProblem, planSeconds } from "@/lib/video/shot-plan";
 import { sendOnEnter } from "@/lib/video/composer-keys";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
-import { ArrowUp, Download, LoaderCircle, Ellipsis, CodeXml, Layers, X, Clapperboard } from "lucide-react";
+import { ArrowUp, Download, LoaderCircle, Ellipsis, CodeXml, Clapperboard } from "lucide-react";
 import Link from "@/components/ui/NavigationLink";
 import AnimationWorkspace, { Flyout } from "./AnimationWorkspace";
 import { downloadBlob, recordingType } from "@/lib/video/export";
@@ -30,7 +32,7 @@ import { registerNavigationGuard } from "@/lib/navigation-guard";
 import { api, requestKey } from "@/lib/client-api";
 import { standaloneDocument } from "@/lib/domain/studio/animation-templates";
 import { prepareAnimation, sceneRequest } from "@/lib/video/animation-media";
-import AnimationMixer, { AnimationSource } from "./AnimationMixer";
+import AnimationMixer, { AnimationSource, mixerSection } from "./AnimationMixer";
 import VectorEditor from "./VectorEditor";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import ReframeDialog from "./ReframeDialog";
@@ -52,7 +54,7 @@ const StudioTemplates=dynamic(()=>import("@/components/discover/FilmGallery").th
 const TOOL_LABELS = {
   write_score: ["编排声音", "Score"],
   library_voice: ["定制配音", "Library voice"],
-  native_voice: ["原生旁白", "Native voiceover"],
+  native_voice: ["旁白", "Voiceover"],
   web_research: ["联网调研", "Web research"],
   search_icon: ["查找图标", "Find icons"],
   search_photos: ["搜索图片", "Search photos"],
@@ -67,7 +69,7 @@ const MAX_AUTO_RETRIES = 3;
 const transient = failure => failure.code === "ANIMATION_RUN_BUSY" || !failure.status || failure.status === 504;
 const snapshotUrl = sessionId => `/api/animation/agent?sessionId=${encodeURIComponent(sessionId)}`;
 
-function ScriptApproval({ summaryRef,sessionId,run,question, channel, send, sending, zh, narration, intent, revision }) {
+function ScriptApproval({ panel,openPanel,host,summaryRef,sessionId,run,question, channel, send, sending, zh, narration, intent, revision }) {
   const [catalog,setCatalog] = useState(null), [processing,setProcessing] = useState(false);
   const [attempt,setAttempt] = useState(0);
   const [preferredSound,setSound] = useState(() => question.sound || { ...soundDefaults(""), voice:{ mode:question.voiceSteps ? "auto" : "off" }, captions:question.plan.captions || "outline" });
@@ -91,9 +93,9 @@ function ScriptApproval({ summaryRef,sessionId,run,question, channel, send, send
   const provider=catalog?.voices?.find(p=>p.provider===sound.voice.provider);
   const speaker=provider?.voices.find(v=>v.id===sound.voice.id);
   const providerLimit=provider?.textLimit || 400;
-  const spokenBy=library?speaker && `${speaker.label} · ${provider.label}`:
+  const spokenBy=library?speaker?.label:
     sound.voice.mode==="upload"?(zh?"整轨录音":"Full recording"):sound.voice.mode==="off"?(zh?"无人声":"No narration"):
-    model?.voices?.find(v=>v.id===sound.voice.id)?.label;
+    null;
   const soundtrack=({off:zh?"无配乐":"No music",original:zh?"原创配乐":"Original score",library:zh?"曲库配乐":"Library music",upload:zh?"上传配乐":"Uploaded music"})[sound.music];
   const tooLong = generatedSpeech(sound) ? narration.findIndex((line,i) => remaining.includes(rows[i]) && (Array.from(line.trim()).length>providerLimit || !narrationFits(line,rows[i].duration))) : -1;
   const incomplete = generatedSpeech(sound) && (!clips || (intent.lesson && clips !== narration.length));
@@ -104,15 +106,22 @@ function ScriptApproval({ summaryRef,sessionId,run,question, channel, send, send
   const text = direction.trim() ? `${label} · ${direction.trim()}` : chosen ? `${label} · ${zh ? chosen.zh : chosen.en}` : label;
   return <div className="space-y-2" onPlayCapture={event=>{for (const audio of event.currentTarget.querySelectorAll("audio")) if (audio!==event.target) audio.pause();}}>
     {reuseDialog}
-    <DirectionPicker approval zh={zh} styles={question.styles || []} value={style} onChange={setStyle} direction={direction} setDirection={setDirection} disabled={sending} history={intent.history}/>
-    {library && clips>1 && <Choice zh={zh} aria-label={zh?"选择试听文稿":"Sample script"} value={auditionShot?.shotId || ""} onChange={e=>read(e.target.value)}>
+    {host && createPortal(<>
+      <div hidden={panel!=="style"}>
+    <DirectionPicker approval expanded zh={zh} styles={question.styles || []} value={style} onChange={setStyle} direction={direction} setDirection={setDirection} disabled={sending} history={intent.history}/>
+      </div>
+      <div hidden={!["voice","effects","music","captions"].includes(panel)} className="vs-fields">
+    {panel==="voice" && library && clips>1 && <Choice zh={zh} aria-label={zh?"选择试听文稿":"Sample script"} value={auditionShot?.shotId || ""} onChange={e=>read(e.target.value)}>
       {rows.map((row,i)=>row.narration.trim() && <option key={row.shotId} value={row.shotId}>{i+1} · {row.title}</option>)}
     </Choice>}
-    <DirectorSound onAudition={lookup.refreshMatches} duration={planSeconds(question.plan.scenes)} {...{ zh,sound,model,intent }} clipCount={clips} library={catalog?.voices} disabled={sending} plan={question.plan} sampleText={auditionShot?.narration} automatic={preferredSound.voice.mode==="auto"} patch={changes => setSound(prev => ({ ...prev,...changes }))} onBusy={setProcessing}/>
-    {library && <AuditionChoices {...lookup} zh={zh} disabled={sending || processing}/>}
+    <DirectorSound panel={panel || "closed"} onAudition={lookup.refreshMatches} duration={planSeconds(question.plan.scenes)} {...{ zh,sound,model,intent }} clipCount={clips} library={catalog?.voices} disabled={sending} plan={question.plan} sampleText={auditionShot?.narration} automatic={preferredSound.voice.mode==="auto"} patch={changes => setSound(prev => ({ ...prev,...changes }))} onBusy={setProcessing}/>
+    {panel==="voice" && library && <AuditionChoices {...lookup} zh={zh} disabled={sending || processing}/>}
+      </div>
+    </>,host)}
     <section className="an-approval-summary" ref={summaryRef} tabIndex={-1} aria-label={zh?"制作前核对":"Production summary"}>
     <strong>{rows.length} {zh?"镜":"shots"} · {planSeconds(rows)}s · {model?.label || (zh?"请选导演":"Choose a director")}</strong>
-    <p>{spokenBy || (zh?"待选择音色":"Choose a voice")} · {soundtrack} · {sound.captions==="off"?(zh?"无字幕":"No captions"):(zh?"含字幕":"Captions")}</p>
+    <button type="button" className="vs-review-link" onClick={()=>openPanel("voice")}>{spokenBy || (zh?"待选择音色":"Choose a voice")} · {soundtrack} · {sound.captions==="off"?(zh?"无字幕":"No captions"):(zh?"含字幕":"Captions")} ↗</button>
+    <button type="button" className="vs-review-link" onClick={()=>openPanel("style")}>{chosen?(zh?chosen.zh:chosen.en):direction?(zh?"自定义风格":"Custom style"):(zh?"沿用脚本风格":"Script style")} ↗</button>
     {run.usage.background && <p>{zh?"本版已允许关页后继续制作及计费。":"This version may continue billing after you leave."}</p>}
     {library && !!clips && <details><summary>{zh?`逐镜配音报价 · 最多 ${amount} 积分`:`Speech by shot · up to ${amount} credits`}</summary>
       {rows.map((row,i)=>{
@@ -270,20 +279,14 @@ export default function AnimationStudio({ sessionId }) {
   const [vector,showVector]=useState(false),[voiceCopy,setVoiceCopy]=useState("");
   const copyKey=useRef(null);
   const [designOpen,showDesign]=useState(false);
-  const [styleOpen,showStyles]=useState(false);
+  const [styleDraft,setStyleDraft]=useState(null);
   const [reframe,showFrame]=useState(false);
   const [voiceCenter,showVoices]=useState(false);
   const [view, setView] = useState(null);
   const player = useRef(null);
   const [recovery,recover]=useState(null);
   const [mixState, setMixState] = useState(null);
-  const [pinned,pin]=useState(false);
-  useEffect(()=>{
-    const narrow=window.matchMedia("(max-width:1024px)");
-    const release=()=>{if(narrow.matches) pin(false);};
-    narrow.addEventListener("change",release);
-    return ()=>narrow.removeEventListener("change",release);
-  },[]);
+  const [reviewHost,setReviewHost]=useState(null);
   const [mixOpen, setMixOpen] = useState(null);
   const [background, setBackground] = useState(false);
   const [sharedLink, setSharedLink] = useState(null);
@@ -291,7 +294,9 @@ export default function AnimationStudio({ sessionId }) {
   const exportQueue=useFilmExports(sessionId);
   const renderController = useRef(null);
   useEffect(() => () => renderController.current?.abort(), []);
+  // Only one surface can be open. mixOpen identifies the mounted draft, not its visibility.
   const [tab, setTab] = useState("preview"), [mobilePreview, setMobilePreview] = useState(false);
+  const closePanel=useCallback(()=>setTab("preview"),[setTab]);
   const [snapshot, setSnapshot] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [loaded, setFile] = useState(null);
@@ -356,11 +361,11 @@ export default function AnimationStudio({ sessionId }) {
       const next=file?.scenes?.find(s=>!s.ready || run.usage.pendingVisuals?.includes(s.index));
       const range=next?t(`下一张待制作画面：第 ${next.index} 镜。`,`Next unfinished visual: shot ${next.index}.`):"";
       const old=models.find(entry=>entry.id===run.channel);
-      const capability=m=>[m.vision?t("识图","Vision"):null,m.webSearch?t("联网","Web"):null,m.nativeVoice?t("原生配音","Native speech"):null,
+      const capability=m=>[m.vision?t("识图","Vision"):null,m.webSearch?t("联网","Web"):null,
         t(`最多自查 ${m.reviewFrames} 帧`,`Review up to ${m.reviewFrames} frames`)].filter(Boolean).join(" · ");
       const compare=[old && `${t("当前","Current")} · ${termsText(old)} ${capability(old)}`,`${t("切换到","Switch to")} · ${termsText(model)} ${capability(model)}`].filter(Boolean).join("\n");
       const native=run.usage.recordingEnabled && !run.usage.recording && model.id!==run.channel;
-      const warning=native?t("原生配音绑定旧模型。仅当旁白已录齐才能直接更换，已录声音不变。","Native speech belongs to the current model. Finish all takes before switching; saved recordings are kept."):"";
+      const warning=native?t("旧版项目需要先处理未完成的旁白。切换导演不会替换已保存的录音。","Resolve unfinished narration on this older project first. Switching directors keeps saved takes."):"";
       if (!await ask(`${compare}\n${warning}\n${range}${t(`已保存 ${count} 镜。仅后续步骤使用新模型，不改已有画面和声音，不会自动继续或离页计费。`,`Keep ${count} finished shots and existing audio. Only future steps use this director. No automatic resume or background billing.`)}`,t("切换导演模型","Change director"))) return;
       return command("director",{model:id,terms:model.terms,revision:run.revision});
     }
@@ -511,7 +516,9 @@ export default function AnimationStudio({ sessionId }) {
       const shots=run.usage.pendingVisuals || [];
       const estimate=animationEstimate({animationPricing:director.pricing,animationMaxOutputTokens:director.maxOutputTokens},shots.length,voice?0:lines.length,director.reviewFrames>0,director.maxSteps);
       const price=shots.length?t(`画面 ${shots.join("、")}，导演预计 ${estimate.join("–")} 积分，按实际用量结算。`,`Visuals ${shots.join(", ")}: director estimate ${estimate.join("–")} credits, billed by usage.`):t("不重做画面。","No visual regeneration.");
-      const recording=!lines.length?"":voice?t(`${voice.id} · ${lines.length} 段旁白，最多 ${speechTotal(voice,lines)} 积分。`,`${voice.id} · ${lines.length} clips, up to ${speechTotal(voice,lines)} credits.`):t(`模型原生旁白 ${lines.length} 段，按实际 token 计费。`,`${lines.length} native voice clips, billed by token usage.`);
+      if (lines.length && !voice) return setHold({code:"ANIMATION_LIBRARY_CHANGED"});
+      const label=catalog?.voices?.find(p=>p.provider===voice?.provider)?.voices.find(v=>v.id===voice?.id)?.label || t("旁白","Narration");
+      const recording=!lines.length?"":t(`${label} · ${lines.length} 段旁白，最多 ${speechTotal(voice,lines)} 积分。`,`${label} · ${lines.length} clips, up to ${speechTotal(voice,lines)} credits.`);
       if (!await ask([price,recording,termsText(director)].filter(Boolean).join("\n"),t("按新修订继续制作并计费？","Resume billing for the revised shots?"))) return;
       args={...args,revisionApproved:true,terms:director.terms,...(voice?{amount:speechTotal(voice,lines)}:{})};
     }
@@ -536,16 +543,9 @@ export default function AnimationStudio({ sessionId }) {
         const price=t(`画面制作预估 ${estimate.join("–")} 积分，按实际用量结算，非上限。`,`Estimated visual work: ${estimate.join("–")} credits. Billed by usage, not a cap.`);
         const impact = scope ? t(`只改第 ${scope} 镜画面。保护原配乐、人声、字幕与其余镜头。`,`Edit shots ${scope}: visuals only. Keep score, speech, captions and other shots.`) : t("范围：全片。新建版本，原版保留。","Scope: full project. Keep the original version.");
         const image=args.imageFrom?`\n${imageMention(args.imageFrom,args.imageSlot,zh)} · ${t("替换本镜主配图并绘制候选版，不修改源图。","Replace the shot’s main image and draw a candidate. Source unchanged.")}`:"";
-        if (!await ask(`${impact}${image}\n${termsText(director)}\n${price}`,t("确认修改范围和费用","Review changes and pricing"),t("制作新版","Create version"))) return;
+        const consent=args.background?t("\n已允许关页后继续生成并计费。","\nProduction and billing can continue after leaving this page."):"";
+        if (!await ask(`${impact}${image}\n${termsText(director)}\n${price}${consent}`,t("确认修改范围和费用","Review changes and pricing"),t("制作新版","Create version"))) return;
         args = {...args, model:director.id,terms:director.terms};
-      }
-      if (action === "narrate" && !args.voice) {
-        const { models } = await api("/api/animation/agent?catalog=1");
-        const model = models.find(item => item.id === run.channel);
-        if (!model?.nativeVoice) throw Object.assign(new Error(), { status: 503, code: "ANIMATION_NOT_CONFIGURED" });
-        const rates = [model.pricing.inputTokensPer1M, model.pricing.cachedInputTokensPer1M, model.pricing.outputTokensPer1M].join(" / ");
-        if (!await ask(t(`由 ${model.label} 补录 ${missing} 段人声，先生成候选版，原版和现有配音保留。每段调用一次，每百万 token 输入 / 缓存 / 输出 ${rates} 积分。确认继续？`, `Record ${missing} missing clips with ${model.label} in a candidate version? One call per clip; ${rates} credits per million input / cached / output tokens.`))) return;
-        args = { terms: model.terms };
       }
       if (["resume", "cancel", "settle"].includes(action)) args = { ...args, revision: run.revision };
       if (action === "resume" && (!args.skipVoice || run.usage.voiceLead) && !args.revisionApproved && run.errorCode === "ANIMATION_TERMS_CHANGED") {
@@ -609,7 +609,7 @@ export default function AnimationStudio({ sessionId }) {
         setView({id:next.run.id,board:!cutReview,fileId:next.fileId,time:cutReview?.start || 0});
         setCutReview(null); setScriptEdits(null);
       }
-      if (action === "message") { rememberMention(null);setSelection([]); setMulti(false); if (!args.approve && !args.restore && !args.restyle) setInput(current => current === input ? "" : current); setEditIndex(null); setBackground(false); setTab("preview"); }
+      if (action === "message") { setStyleDraft(null);rememberMention(null);setSelection([]); setMulti(false); if (!args.approve && !args.restore && !args.restyle) setInput(current => current === input ? "" : current); setEditIndex(null); setBackground(false); setTab("preview"); }
       return true;
     } catch (failure) {
       if (action==="stageEdit" && (transient(failure) || failure.code==="ANIMATION_RUN_BUSY")) {
@@ -682,7 +682,7 @@ export default function AnimationStudio({ sessionId }) {
   }
 
   function editScene(index, repair = false) {
-    setCollapsed(false); setMobilePreview(false); selectShot(index);
+    closePanel();setCollapsed(false); setMobilePreview(false); selectShot(index);
     if (repair) setInput(t("调整字号、换行和留白，确保画面内文字完整可见。", "Fix type size, wrapping and margins to keep all text inside the frame."));
     requestAnimationFrame(() => editor.current?.focus());
   }
@@ -751,7 +751,7 @@ export default function AnimationStudio({ sessionId }) {
   const narration = scenes.map(s=>s.narration || "");
   const editCopy = pendingScript && !sending ? (i,value)=>update(scenes.map((s,j)=>i===j ? {...s,narration:value,sources:[]} : s)) : null;
   function reviewPrice() {
-    setCollapsed(false);setMobilePreview(false);
+    closePanel();setCollapsed(false);setMobilePreview(false);
     requestAnimationFrame(()=>{
       approvalSummary.current?.scrollIntoView({block:"center"});
       approvalSummary.current?.focus({preventScroll:true});
@@ -817,7 +817,6 @@ export default function AnimationStudio({ sessionId }) {
   const openMixer = (index, lane, target) => {
     if (!canMix || recording) return;
     if (index && !mediaBusy) setMixIndex(index - 1);
-    if (!pinned) player.current?.pause();
     if (lane==="voice" && target?.fromTimeline && !dirty && !unsavedShots) {
       showVoices({scope:"shot",index,at:target.time});return;
     }
@@ -839,14 +838,13 @@ export default function AnimationStudio({ sessionId }) {
   function switchView(nextBoard) {
     const time=player.current?.time() ?? (view?.id===runId ? view.time : 0);
     setView({id:runId,fileId,board:nextBoard,time});
-    if (!pinned || tab!=="mix") setTab("preview");
+    closePanel();
   }
-  const mobileViews={active:tab==="mix" && canMix?"media":board?"board":"canvas",
-    leave:()=>{player.current?.pause();setTab("preview");},
+  const mobileViews={active:board?"board":"canvas",
+    leave:()=>{player.current?.pause();closePanel();},
     items:[
-      {id:"canvas",title:t("画布","Canvas"),disabled:pendingScript || !file?.preview,open:()=>{switchView(false);setTab("preview");}},
-      ...(session.kind==="html"?[{id:"board",title:t("分镜","Board"),open:()=>{switchView(true);setTab("preview");}}]:[]),
-      ...(canMix?[{id:"media",title:t("素材","Media")+(dirty?" •":""),open:()=>{if (board) switchView(false);openMixer(editIndex);}}]:[]),
+      {id:"canvas",title:t("画布","Canvas"),disabled:pendingScript || !file?.preview,open:()=>switchView(false)},
+      ...(session.kind==="html"?[{id:"board",title:t("分镜","Board"),open:()=>switchView(true)}]:[]),
     ]};
   const saveState=sending?t("正在处理…","Working…"):hold?.code?t("请检查最新操作","Check last action"):dirty || unsavedShots?t("有待应用修改","Unsaved changes"):run?.pendingEdit?t("修订待确认","Revision pending"):t("已保存","Saved");
   const actions=<div className="an-header-actions">
@@ -859,7 +857,30 @@ export default function AnimationStudio({ sessionId }) {
     }}>{t("分享","Share")}</button>}
     {deliverable && snapshot.serverExport && file.mode!=="legacy" && <button type="button" disabled={recording || sending} className="an-header-export" onClick={renderVideo}><Download size={14}/>{rendering?t("取消导出","Cancel export"):t("导出 MP4","Export MP4")}</button>}
   </div>;
-  return <AnimationWorkspace views={mobileViews} actions={actions} {...{ zh, mobilePreview, setMobilePreview }} kind={session.kind} title={session.name} version={run?.version} collapsed={collapsed} setCollapsed={setCollapsed} locked={recording}>
+  const reviewing=pendingScript && !run.pendingEdit;
+  const panelTabs=["voice","music","effects","captions","style"];
+  const tools=reviewing?[...panelTabs,"settings"]:canMix?["assets",...panelTabs,"settings"]:["settings"];
+  const lanes={assets:"references",voice:"voice",music:"music",effects:"effects",captions:"text"};
+  const mixing=canMix && mixOpen===file.id && tab==="mix";
+  const styling=canMix && styleDraft?.fileId===file.id && !!director;
+  const showPanel=tab==="settings" || (tab==="code" && !!file?.sources) || (reviewing && panelTabs.includes(tab)) || (styling && tab==="style");
+  const activeTool=mixing?mixerSection(mixTarget?.lane):showPanel?tab:"";
+  const styleBlocked=!director || sending || mediaBusy || dirty || unsavedShots;
+  function openTool(id) {
+    if(!id) return closePanel();
+    if(recording || !tools.includes(id)) return;
+    if(id==="settings" || reviewing) return setTab(id);
+    if(!canMix || sending || mediaBusy) return;
+    if(id==="style") {
+      if(styleBlocked) return;
+      if(styleDraft?.fileId!==file.id) setStyleDraft({fileId:file.id,initial:""});
+      setTab("style");
+      return;
+    }
+    setMobilePreview(true);
+    openMixer(editIndex || Math.min(mixIndex+1,file.scenes.length),lanes[id],{fromRail:true});
+  }
+  return <AnimationWorkspace tool={activeTool} closeTool={closePanel} canvasId={!board && !(fileId && fileError?.id===fileId) && stageFile?.id} views={mobileViews} actions={actions} {...{ zh, mobilePreview, setMobilePreview }} kind={session.kind} title={session.name} version={run?.version} collapsed={collapsed} setCollapsed={setCollapsed} locked={recording}>
     {decision}
     {sharedLink?.runId===runId && sharedLink && <Modal label={t("分享链接","Share link")} className="ad-confirm" onClose={()=>setSharedLink(null)}>
       <h2>{t("本版分享链接","Share this version")}</h2>
@@ -874,13 +895,13 @@ export default function AnimationStudio({ sessionId }) {
         setInput(current=>[current,note].filter(Boolean).join("\n"));
         setCollapsed(false);setMobilePreview(false);return;
       }
-      showStyles(instruction);
+      if(canMix && !styleBlocked) {
+        setStyleDraft({fileId:file.id,initial:instruction,key:requestKey()});
+        setTab("style");
+      }
     }}/>}
     {designOpen && run && <DesignLock initial={run.usage.design} zh={zh} busy={sending} close={()=>showDesign(false)} submit={async design=>{
       if (await command("design",{design,revision:run.revision})) showDesign(false);
-    }}/>}
-    {styleOpen && canMix && director && <StyleRevision initial={typeof styleOpen==="string"?styleOpen:""} {...{zh}} styles={director.styles} selected={selectedShots} scenes={file.scenes} close={()=>showStyles(false)} apply={(items,text)=>{
-      showStyles(false);command("message",{text,shotIds:items.map(s=>s.shotId),revision:run.revision,restyle:true,background});
     }}/>}
     {workingDraft && <ShotRevision draft={workingDraft} update={stageDraft} busy={sending} error={hold?.code} zh={zh} close={()=>{stageDraft(null);observe(null);setHold(null);}} save={data=>command("stageEdit",data)}/>}
     {cutReview && <TimelineReview edit={cutReview} session={session} zh={zh} busy={sending} error={hold?.code} close={()=>setCutReview(null)} apply={cutReview.legacy?()=>command("legacyCopy"):cutReview.mix?null:()=>command("arrange",{...(cutReview.laneEdit?{laneEdit:cutReview.laneEdit}:cutReview.splice?{splice:cutReview.splice}:{rows:cutReview.rows}),revision:cutReview.cursor.revision})}/>}
@@ -895,75 +916,34 @@ export default function AnimationStudio({ sessionId }) {
       <p>{t(`当前 V${run.version}，云端 V${conflict.run.version}。未覆盖你的本地输入。载入云端会放弃未保存的工程修改。`,`Local V${run.version}, saved V${conflict.run.version}. Your draft is intact. Loading the saved version discards unsaved edits.`)}</p>
       <footer><button type="button" onClick={()=>setConflict(null)}>{t("保留本地草稿","Keep local draft")}</button><button type="button" onClick={()=>adoptLatest(conflict)}>{t("载入已保存版本","Load saved version")}</button></footer>
     </Modal>}
-    <section className="an-chat">
-      <h1 className="an-heading">{t("创作对话", "Creative chat")}<small>{session.kind.toUpperCase()} · {session.ratio} · {duration}s</small></h1>
-      <div className="an-messages" ref={messages} onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<64;}} aria-live="polite">
-        {groupProduction(session.messages).map(message => message.events ? <ProductionLog key={message.id} events={message.events} zh={zh} labels={TOOL_LABELS}/> : <article key={message.id} data-user={message.role === "user"}>
-          {message.scene && <p className="mb-1 text-xs text-secondary-text">{t(`第 ${[message.scene].flat().join("、")} 镜`, `Scene ${[message.scene].flat().join(", ")}`)}{message.imageFrom && ` · ${imageMention(message.imageFrom,message.imageSlot,zh)}`}</p>}
-          <DirectorMessage message={message} zh={zh}/>
-          {message.plan && <div className="an-script-note"><strong><Clapperboard size={15}/>{message.plan.title || t("分镜脚本", "Storyboard")}</strong>
-            <p>{message.plan.scenes.length} {t("镜", "shots")} · {message.plan.scenes.reduce((n,s) => n+s.duration,0)}s · {message.plan.captions === "off" || !message.plan.scenes.some(s => s.narration) ? t("无字幕", "No captions") : t("同步字幕", "Captions")}</p>
-            <details><summary>{t("内容提纲", "Outline")}</summary>{message.plan.scenes.map((scene,i) => <p key={i}>{i+1}. {scene.title} · {scene.duration}s</p>)}</details>
-            {message.plan === plan && <button type="button" disabled={recording} onClick={() => { switchView(true);setMobilePreview(true); }}>{t("查看分镜板 ↗", "View storyboard ↗")}</button>}
-          </div>}
-          {message.estimate && !(pendingScript && message === last) && <p className="mt-2 text-xs text-secondary-text">{t(`后续制作约 ${[...new Set(message.estimate)].join("–")} 积分，按实际用量结算，非上限。`, `Est. ${[...new Set(message.estimate)].join("–")} more credits. Not a cap.`)} {message.autoApproved && t("已自动确认", "Auto-approved")}</p>}
-          {message.voiceSteps > 0 && !message.sound && <p className="mt-1 text-xs text-secondary-text">{t(`含当前模型朗读 ${message.voiceSteps} 段解说，每段单独按 token 计费。`, `Includes ${message.voiceSteps} token-billed narration calls on this model.`)}</p>}
-          {message.threshold && <p className="mt-2 text-xs text-secondary-text">{t(`本版已达到 ${message.threshold} 积分暂停线，继续后不再自动暂停。`, `Reached ${message.threshold} credits. Resuming clears the threshold.`)}</p>}
-
-        </article>)}
-        {run && !candidate && <ProductionCard {...{file,run,session,zh,status}} disabled={sending || recording || rendering}
-          preview={time=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:false,fileId:file.id,time});playNow({id:file.id,time});}}
-          review={()=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:true});}}
-          resolveTiming={async choice=>{
-            if (choice==="retry" && !await ask(t("放弃的录音已结算，不自动退款。之后可更换音色或语速，继续制作需再次确认。","The settled take will not be refunded. Choose a different voice or speed before recording again."))) return;
-            command("timing",{choice,revision:run.revision});
-          }}
-          pause={()=>command("pause")} resume={()=>command("resume")} retry={()=>setReload(n=>n+1)} changeVoice={()=>showVoices(true)}
-          exportVideo={snapshot.serverExport && file?.mode!=="legacy" && deliverable ? renderVideo : null}/>}
-        {run?.pendingEdit && <PendingRevision {...{run,file,zh}} busy={sending} resolve={apply=>command("resolveEdit",{nonce:run.pendingEdit.nonce,revision:run.revision,apply})}/>}
-        {!run?.pendingEdit && run?.status === "waiting_input" && last?.kind === "script" && <ScriptApproval summaryRef={approvalSummary} key={last.id} {...{sessionId,run}} question={{...last,plan:{...last.plan,scenes}}} revision={run.revision} intent={directBrief(session.messages[0]?.text)} channel={run.channel} narration={narration} send={send} sending={sending} zh={zh} />}
-        {canMix && !run.usage.speech && missing > 0 && <div className="an-script-note">
-          <p>{t(`本版含 ${missing} 段未配音文稿，可按需增加旁白`, `${missing} unvoiced lines. Add speech if desired`)}</p>
-          {file.voiceSuggestion && <p>{t(`已保留建议音色「${file.voiceSuggestion.label}」，尚未授权录制。`,`Suggested voice: ${file.voiceSuggestion.label}. No recording authorized.`)}</p>}
-          <button type="button" disabled={sending || recording || mediaBusy} onClick={() => showVoices(true)}>{t("在声音中心补录 →", "Record missing narration →")}</button>
-        </div>}
-        {!!reviews.length && <ReviewTakes key={runId} {...{reviews,file,zh}} disabled={sending || recording || !!file.mediaError} replace={!candidate?index=>{selectShot(index);showVoices({index,scope:"shot"});}:null}
-          confirm={shotId=>command("heard",{revision:run.revision,shotId,confirmed:true})}/>}
-        {candidate && <div className="an-script-note">
-          {!!run.usage.reusedShots?.length && <p>{t(`第 ${run.usage.reusedShots.join("、")} 镜已复用试听，未重复扣费。`,`Shots ${run.usage.reusedShots.join(", ")} use saved samples at no extra charge.`)}</p>}
-          <strong>{t("预览候选版，再决定是否应用","Review the candidate before applying")}</strong>
-          <p>{t(`原版已保留。已消耗 ${run.usage.credits} 积分，放弃不退款。`,`Original preserved. ${run.usage.credits} credits used; discarding does not refund them.`)}</p>
-          <div className="an-shot-tools">
-            <button type="button" onClick={()=>showVersion(run.usage.fromVersion)}>{t("对比原版","Compare original")}</button>
-            <button type="button" disabled={sending} onClick={()=>command("candidate",{revision:run.revision,apply:false})}>{t("保留原版","Keep original")}</button>
-            <button type="button" disabled={sending || !!reviews.length || !file?.preview || !!file.mediaError} onClick={()=>command("candidate",{revision:run.revision,apply:true})}>{t("应用新版","Apply candidate")}</button>
-          </div>
-        </div>}
-        {options.length > 0 && <div className="flex flex-wrap gap-2">{options.map(option => <button key={option} type="button" disabled={sending} onClick={() => send(option)} className="rounded-[10px] border border-divider px-3 py-1.5 text-xs text-primary-text hover:border-primary/50">{option}</button>)}</div>}
-      </div>
-      <footer className="an-footer space-y-2">
-        <div className="an-billing space-y-2">
-        <p className="flex items-center justify-between gap-2 text-xs text-secondary-text"><span className="flex items-center gap-1.5">{running && <LoaderCircle size={12} className="animate-spin" />}{status}</span>{run && <span>{t(`本版已用 ${run.usage.credits} 积分`, `${run.usage.credits} credits this version`)}</span>}</p>
-        {(paused || run?.status==="waiting_input") && !run.busy && !pendingCost && !run.pendingEdit && !run.usage.timing && <ProductionLimits key={`${run.id}:${run.revision}`} run={run} zh={zh} busy={sending} ready={catalog?.backgroundReady} save={args=>command("limits",args)}/>}
-        {run && <AnimationStatement key={run.id} sessionId={sessionId} run={run} zh={zh} />}
-        {running && !run.usage.background && <p className="text-xs text-secondary-text">{t("仅在本页可见时继续。切到后台会停止发起新步骤，已发出的请求仍可能结算。","New steps start only while this page is visible. In-flight requests may still be billed.")}</p>}
-        {run?.usage.background && running && <p className="text-xs text-secondary-text">{t("已允许后台续跑，离开后仍可能产生费用。", "Background processing enabled. Usage may accrue after leaving.")}</p>}
-        {(paused || run?.status === "waiting_input") && !run.busy && <button type="button" className="text-xs text-secondary-text underline" disabled={sending} onClick={endProduction}>{t("结束本轮", "End run")}</button>}
-        {paused && !pendingCost && !run.busy && !run.pendingEdit && !run.usage.timing && run.usage.voicePending && !["revoice","nativeBackfill"].includes(run.usage.operation) && <button type="button" className="text-xs text-primary" disabled={sending} onClick={async () => {if(await ask(t("保留已录音频，明确放弃剩余人声？这不会补录缺段。","Keep existing clips and explicitly waive the missing narration?")))command("resume", { skipVoice: true });}}>{run.usage.voiceLead ? t("跳过人声，继续制作画面并计费", "Skip speech and resume billed visuals") : t("保留已有声音，跳过剩余旁白并完成", "Keep existing audio and finish without remaining narration")}</button>}
-        {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.researchPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipResearch: true })}>{t("跳过联网调研，继续制作", "Skip research and continue")}</button>}
-        {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.reviewPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipReview: true })}>{t("跳过自查，继续生成并计费", "Skip visual review and resume billing")}</button>}
-        {!running && !paused && run?.status !== "waiting_input" && <label className="flex items-center gap-2 text-xs text-secondary-text"><input type="checkbox" disabled={!catalog?.backgroundReady && !background} checked={background} onChange={e => setBackground(e.target.checked)} />{catalog?.backgroundReady?t("允许下一版关页后继续生成并计费", "Allow background generation and billing for the next version"):t("后台制作暂不可用，请保持页面打开。","Background worker offline. Keep this page open.")}</label>}
-        {paused && pendingCost > 0 && <div className="space-y-2 rounded-lg bg-primary-muted p-3 text-xs text-primary-text">
-          <p>{t("模型已返回，结果暂存。充值后按原价结算本步，不会再次调用模型或自动开始下一步。", "The result is on hold. Top up and settle at the original rate, without repeating the request or starting the next step.")}</p>
-          <button type="button" className="rounded-lg bg-primary px-3 py-2 text-primary-btn-text" disabled={sending} onClick={() => command("settle")}>{t(`结算并取回结果 · ${pendingCost} 积分`, `Release result · ${pendingCost} credits`)}</button>
-        </div>}
-        {(running || paused && !pendingCost) && <div className="flex items-center justify-between gap-3 text-xs text-secondary-text">
-          <span>{run.usage.pauseAt > 0 ? t(`达到 ${run.usage.pauseAt} 积分后暂停`, `Pause at ${run.usage.pauseAt} credits`) : t("已发出的调用仍会结算", "In-flight calls are billed")}</span>
-          {paused && run.busy && <small>{t("正在保存在途结果","Saving outstanding work")}</small>}
-        </div>}
-        {hold && !hold.wait && <p role="alert" className="flex items-center justify-between gap-2 rounded-[10px] border border-divider px-3 py-2 text-xs text-primary-text"><span>{animationMessage(hold.code, zh)}</span>{(running || hold.refresh) && <button type="button" className="shrink-0 text-primary" onClick={() => { observe(null);setRetries(0); setHold(hold.refresh?{...hold,wait:true}:null); }}>{t("重试", "Retry")}</button>}</p>}
-        </div>
-        <form className="an-composer" onSubmit={event => { event.preventDefault(); void send(input); }}>
+    <ToolRail zh={zh} active={activeTool} tools={tools} locked={recording} choose={openTool}
+      disabled={canMix?[...(mediaBusy || sending?Object.keys(lanes):[]),...(styleBlocked?["style"]:[])]:[]}/>
+    <Inspector active={activeTool} close={closePanel} zh={zh} mixing={mixing}>
+      {activeTool==="code" && <AnimationSource key={file.id} sources={file.sources} zh={zh}/>}
+      <div ref={setReviewHost} hidden={!reviewing}/>
+      {styling && <div hidden={activeTool!=="style"}>
+        <StyleRevision key={styleDraft.key || file.id} initial={styleDraft.initial} disabled={styleBlocked} zh={zh} styles={director.styles} selected={selectedShots} scenes={file.scenes} close={()=>{setStyleDraft(null);closePanel();}} apply={(items,text)=>{
+          command("message",{text,shotIds:items.map(s=>s.shotId),revision:run.revision,restyle:true,background});
+        }}/>
+      </div>}
+      {canMix && mixOpen===file.id && <div className="vs-mix" hidden={!mixing}>
+        <AnimationMixer openVoices={index=>showVoices({index})} combined={unsavedShots} height={height} locate={use=>{
+          selectShot(use.index+1);
+          const scene=file.scenes[use.index];
+          const part=use.panel!=null && JSON.parse(file.sources[`scenes/${scene.index}.json`]);
+          const offset=part?part.pieces.slice(0,use.panel).reduce((n,p)=>n+p.length,0):use.start || 0;
+          player.current?.seek(scene.start+offset);
+          openMixer(scene.index,use.lane || (use.layerId?"layer":"image"),use.layerId?{layerId:use.layerId}:{});
+        }} correctVoice={!unsavedShots?(index,correction)=>showVoices({index,scope:"shot",correction}):null} recovered={recovery?.id===file.id?recovery.mix:null} playhead={()=>player.current?.time() ?? file.scenes[mixIndex]?.start ?? 0} review={(mix,index)=>{
+          if (unsavedShots && planProblem(history.rows,true)) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
+          const rows=unsavedShots?history.rows:null;
+          const focus=rows?Math.max(0,rows.findIndex(row=>row.shotId===file.scenes[index].shotId)):index;
+          const start=rows?planSeconds(rows.slice(0,focus)):file.scenes[index].start;
+          setHold(null);setCutReview({mix:rows?{...mix,rows}:mix,start,note:rows?t("分镜与混剪一起预览","Combined board and mix"):file.scenes[index].title,cursor:{sessionId,runId,steps,revision:run.revision}});
+        }} width={width} seek={(i,time)=>{ selectShot(i+1); setView({id:runId,board:false,fileId:file.id,time:file.scenes[i].start+time}); setTab("preview"); player.current?.seek(file.scenes[i].start+time); }} targetLane={mixTarget} index={Math.min(mixIndex, file.scenes.length - 1)} setIndex={i=>{selectShot(i+1); player.current?.seek(file.scenes[i].start);}} key={recovery?.id===file.id?recovery.key:file.id} sessionId={sessionId} runId={runId} usage={run.usage} file={file} zh={zh} save={mix => command("mix", {...mix,revision:run.revision})} disabled={sending} onState={setMixState} active={mixing} />
+      </div>}
+      <div hidden={activeTool!=="settings"} className="vs-fields">
+        <h3>{t("导演与项目","Director & project")}</h3>
         <div className="an-director-choice">
           <Choice zh={zh} aria-label={t("导演模型","Director")} value={director?.id || ""} disabled={sending || running || !!pendingCost || run?.busy || !!run?.pendingEdit || !!run?.usage.timing || candidate || (paused && run.usage.operation==="revoice") || recording || !models.length} onChange={e=>changeDirector(e.target.value)}>
             {!director && <option value="" disabled>{t("请选择导演模型","Select a director")}</option>}
@@ -986,9 +966,88 @@ export default function AnimationStudio({ sessionId }) {
             <button type="button" disabled={sending || recording || !voiceCopy.trim()} onClick={()=>command("vectorCopy")}>{t("创建 HTML 副本后选音色 · 免费复制","Copy to HTML, then choose voice · free copy")}</button>
           </details>
         </div>}
+        <h3>{t("用量与计费","Usage & billing")}</h3>
+        {!running && !paused && run?.status !== "waiting_input" && <label className="flex items-center gap-2 text-xs text-secondary-text"><input type="checkbox" disabled={!catalog?.backgroundReady && !background} checked={background} onChange={e => setBackground(e.target.checked)} />{catalog?.backgroundReady?t("允许下一版关页后继续生成并计费", "Allow background generation and billing for the next version"):t("后台制作暂不可用，请保持页面打开。","Background worker offline. Keep this page open.")}</label>}
+        {(paused || run?.status==="waiting_input") && !run.busy && !pendingCost && !run.pendingEdit && !run.usage.timing && <ProductionLimits key={`${run.id}:${run.revision}`} run={run} zh={zh} busy={sending} ready={catalog?.backgroundReady} save={args=>command("limits",args)}/>}
+        {run && <AnimationStatement key={run.id} sessionId={sessionId} run={run} zh={zh} />}
+      </div>
+    </Inspector>
+    <section className="an-chat">
+      <h1 className="an-heading">{t("创作对话", "Creative chat")}<small>{session.kind.toUpperCase()} · {session.ratio} · {duration}s</small></h1>
+      <div className="an-messages" ref={messages} onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<64;}} aria-live="polite">
+        {groupProduction(session.messages).map(message => message.events ? <ProductionLog key={message.id} events={message.events} zh={zh} labels={TOOL_LABELS}/> : <article key={message.id} data-user={message.role === "user"}>
+          {message.scene && <p className="mb-1 text-xs text-secondary-text">{t(`第 ${[message.scene].flat().join("、")} 镜`, `Scene ${[message.scene].flat().join(", ")}`)}{message.imageFrom && ` · ${imageMention(message.imageFrom,message.imageSlot,zh)}`}</p>}
+          <DirectorMessage message={message} zh={zh}/>
+          {message.plan && <div className="an-script-note"><strong><Clapperboard size={15}/>{message.plan.title || t("分镜脚本", "Storyboard")}</strong>
+            <p>{message.plan.scenes.length} {t("镜", "shots")} · {message.plan.scenes.reduce((n,s) => n+s.duration,0)}s · {message.plan.captions === "off" || !message.plan.scenes.some(s => s.narration) ? t("无字幕", "No captions") : t("同步字幕", "Captions")}</p>
+            <details><summary>{t("内容提纲", "Outline")}</summary>{message.plan.scenes.map((scene,i) => <p key={i}>{i+1}. {scene.title} · {scene.duration}s</p>)}</details>
+            {message.plan === plan && <button type="button" disabled={recording} onClick={() => { switchView(true);setMobilePreview(true); }}>{t("查看分镜板 ↗", "View storyboard ↗")}</button>}
+          </div>}
+          {message.estimate && !(pendingScript && message === last) && <p className="mt-2 text-xs text-secondary-text">{t(`后续制作约 ${[...new Set(message.estimate)].join("–")} 积分，按实际用量结算，非上限。`, `Est. ${[...new Set(message.estimate)].join("–")} more credits. Not a cap.`)} {message.autoApproved && t("已自动确认", "Auto-approved")}</p>}
+          {message.voiceSteps > 0 && !message.sound && <p className="mt-1 text-xs text-secondary-text">{t(`含 ${message.voiceSteps} 段解说，录制前请核对音色与积分。`, `Includes ${message.voiceSteps} narration clips. Check the voice and price before recording.`)}</p>}
+          {message.threshold && <p className="mt-2 text-xs text-secondary-text">{t(`本版已达到 ${message.threshold} 积分暂停线，继续后不再自动暂停。`, `Reached ${message.threshold} credits. Resuming clears the threshold.`)}</p>}
+
+        </article>)}
+        {run && !candidate && <ProductionCard {...{file,run,session,zh,status}} disabled={sending || recording || rendering}
+          preview={time=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:false,fileId:file.id,time});playNow({id:file.id,time});}}
+          review={()=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:true});}}
+          resolveTiming={async choice=>{
+            if (choice==="retry" && !await ask(t("放弃的录音已结算，不自动退款。之后可更换音色或语速，继续制作需再次确认。","The settled take will not be refunded. Choose a different voice or speed before recording again."))) return;
+            command("timing",{choice,revision:run.revision});
+          }}
+          pause={()=>command("pause")} resume={()=>command("resume")} retry={()=>setReload(n=>n+1)} changeVoice={()=>showVoices(true)}
+          exportVideo={snapshot.serverExport && file?.mode!=="legacy" && deliverable ? renderVideo : null}/>}
+        {run?.pendingEdit && <PendingRevision {...{run,file,zh}} busy={sending} resolve={apply=>command("resolveEdit",{nonce:run.pendingEdit.nonce,revision:run.revision,apply})}/>}
+        {!run?.pendingEdit && run?.status === "waiting_input" && last?.kind === "script" && <ScriptApproval panel={activeTool} openPanel={openTool} host={reviewHost} summaryRef={approvalSummary} key={last.id} {...{sessionId,run}} question={{...last,plan:{...last.plan,scenes}}} revision={run.revision} intent={directBrief(session.messages[0]?.text)} channel={run.channel} narration={narration} send={send} sending={sending} zh={zh} />}
+        {canMix && !run.usage.speech && missing > 0 && <div className="an-script-note">
+          <p>{t(`本版含 ${missing} 段未配音文稿，可按需增加旁白`, `${missing} unvoiced lines. Add speech if desired`)}</p>
+          {file.voiceSuggestion && <p>{t(`已保留建议音色「${file.voiceSuggestion.label}」，尚未授权录制。`,`Suggested voice: ${file.voiceSuggestion.label}. No recording authorized.`)}</p>}
+          <button type="button" disabled={sending || recording || mediaBusy} onClick={() => showVoices(true)}>{t("在声音中心补录 →", "Record missing narration →")}</button>
+        </div>}
+        {!!reviews.length && <ReviewTakes key={runId} {...{reviews,file,zh}} disabled={sending || recording || !!file.mediaError} replace={!candidate?index=>{selectShot(index);showVoices({index,scope:"shot"});}:null}
+          confirm={shotId=>command("heard",{revision:run.revision,shotId,confirmed:true})}/>}
+        {candidate && <div className="an-script-note">
+          {!!run.usage.reusedShots?.length && <p>{t(`第 ${run.usage.reusedShots.join("、")} 镜已复用试听，未重复扣费。`,`Shots ${run.usage.reusedShots.join(", ")} use saved samples at no extra charge.`)}</p>}
+          <strong>{t("预览候选版，再决定是否应用","Review the candidate before applying")}</strong>
+          <p>{t(`原版已保留。已消耗 ${run.usage.credits} 积分，放弃不退款。`,`Original preserved. ${run.usage.credits} credits used; discarding does not refund them.`)}</p>
+          <div className="an-shot-tools">
+            <button type="button" onClick={()=>showVersion(run.usage.fromVersion)}>{t("对比原版","Compare original")}</button>
+            <button type="button" disabled={sending} onClick={()=>command("candidate",{revision:run.revision,apply:false})}>{t("保留原版","Keep original")}</button>
+            <button type="button" disabled={sending || !!reviews.length || !file?.preview || !!file.mediaError} onClick={()=>command("candidate",{revision:run.revision,apply:true})}>{t("应用新版","Apply candidate")}</button>
+          </div>
+        </div>}
+        {options.length > 0 && <div className="flex flex-wrap gap-2">{options.map(option => <button key={option} type="button" disabled={sending} onClick={() => send(option)} className="rounded-[10px] border border-divider px-3 py-1.5 text-xs text-primary-text hover:border-primary/50">{option}</button>)}</div>}
+      </div>
+      <footer className="an-footer space-y-2">
+        <div className="an-billing space-y-2">
+        <p className="flex items-center justify-between gap-2 text-xs text-secondary-text"><span className="flex items-center gap-1.5">{running && <LoaderCircle size={12} className="animate-spin" />}{status}</span>{run && <span>{t(`本版已用 ${run.usage.credits} 积分`, `${run.usage.credits} credits this version`)}</span>}</p>
+
+        {running && !run.usage.background && <p className="text-xs text-secondary-text">{t("仅在本页可见时继续。切到后台会停止发起新步骤，已发出的请求仍可能结算。","New steps start only while this page is visible. In-flight requests may still be billed.")}</p>}
+        {run?.usage.background && running && <p className="text-xs text-secondary-text">{t("已允许后台续跑，离开后仍可能产生费用。", "Background processing enabled. Usage may accrue after leaving.")}</p>}
+        {(paused || run?.status === "waiting_input") && !run.busy && <button type="button" className="text-xs text-secondary-text underline" disabled={sending} onClick={endProduction}>{t("结束本轮", "End run")}</button>}
+        {paused && !pendingCost && !run.busy && !run.pendingEdit && !run.usage.timing && run.usage.voicePending && !["revoice","nativeBackfill"].includes(run.usage.operation) && <button type="button" className="text-xs text-primary" disabled={sending} onClick={async () => {if(await ask(t("保留已录音频，明确放弃剩余人声？这不会补录缺段。","Keep existing clips and explicitly waive the missing narration?")))command("resume", { skipVoice: true });}}>{run.usage.voiceLead ? t("跳过人声，继续制作画面并计费", "Skip speech and resume billed visuals") : t("保留已有声音，跳过剩余旁白并完成", "Keep existing audio and finish without remaining narration")}</button>}
+        {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.researchPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipResearch: true })}>{t("跳过联网调研，继续制作", "Skip research and continue")}</button>}
+        {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.reviewPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipReview: true })}>{t("跳过自查，继续生成并计费", "Skip visual review and resume billing")}</button>}
+        {background && !running && !paused && run?.status!=="waiting_input" && <button type="button" className="vs-review-link" onClick={()=>openTool("settings")}>{t("下一版已授权后台计费 · 修改","Background billing enabled · Edit")}</button>}
+        {paused && pendingCost > 0 && <div className="space-y-2 rounded-lg bg-primary-muted p-3 text-xs text-primary-text">
+          <p>{t("模型已返回，结果暂存。充值后按原价结算本步，不会再次调用模型或自动开始下一步。", "The result is on hold. Top up and settle at the original rate, without repeating the request or starting the next step.")}</p>
+          <button type="button" className="rounded-lg bg-primary px-3 py-2 text-primary-btn-text" disabled={sending} onClick={() => command("settle")}>{t(`结算并取回结果 · ${pendingCost} 积分`, `Release result · ${pendingCost} credits`)}</button>
+        </div>}
+        {(running || paused && !pendingCost) && <div className="flex items-center justify-between gap-3 text-xs text-secondary-text">
+          <span>{run.usage.pauseAt > 0 ? t(`达到 ${run.usage.pauseAt} 积分后暂停`, `Pause at ${run.usage.pauseAt} credits`) : t("已发出的调用仍会结算", "In-flight calls are billed")}</span>
+          {paused && run.busy && <small>{t("正在保存在途结果","Saving outstanding work")}</small>}
+        </div>}
+        {hold && !hold.wait && <p role="alert" className="flex items-center justify-between gap-2 rounded-[10px] border border-divider px-3 py-2 text-xs text-primary-text"><span>{animationMessage(hold.code, zh)}</span>{(running || hold.refresh) && <button type="button" className="shrink-0 text-primary" onClick={() => { observe(null);setRetries(0); setHold(hold.refresh?{...hold,wait:true}:null); }}>{t("重试", "Retry")}</button>}</p>}
+        </div>
+        <form className="an-composer" onSubmit={event => { event.preventDefault(); void send(input); }}>
+        <div className="vs-pills vs-chat-tools">
+          <button type="button" disabled={recording} onClick={()=>openTool("settings")}>{director?.label || t("导演模型","Director")}</button>
+          {reviewing && <><button type="button" onClick={()=>openTool("voice")}>{t("旁白","Voice")}</button><button type="button" onClick={()=>openTool("style")}>{t("风格","Style")}</button></>}
+
         {canMix && <button type="button" className="text-xs text-primary" disabled={recording || sending || mediaBusy || unsavedShots || dirty} onClick={()=>showFrame(true)}>{session.ratio} · {t("画幅","Frame")}</button>}
-        {canMix && <button type="button" className="text-xs text-primary" disabled={!director || recording || sending || mediaBusy || dirty || unsavedShots} onClick={()=>showStyles(true)}>{t("风格","Style")}</button>}
-        {canMix && <button type="button" className="text-xs text-primary" disabled={recording || sending || mediaBusy} onClick={()=>showVoices(true)}>{t("声音中心","Sound center")}</button>}
+        {canMix && <button type="button" className="text-xs text-primary" disabled={recording || styleBlocked} onClick={()=>openTool("style")}>{t("风格","Style")}</button>}
+        {canMix && <button type="button" className="text-xs text-primary" disabled={recording || sending || mediaBusy} onClick={()=>openTool("voice")}>{t("音色","Voice")}</button>}
+        </div>
         {canMix && editIndex && <button type="button" className="rounded-full bg-primary-muted px-3 py-1 text-xs text-primary" title={selectionTime} onClick={() => selectShot(null)}>{t(`仅修改第 ${selectedShots.map(s=>s.index).join("、") || editIndex} 镜`, `Only shots ${selectedShots.map(s=>s.index).join(", ") || editIndex}`)} {selectedShots.length===1 && selectionTime} ×</button>}
         {canMix && editIndex && selection.length===1 && <ImageMention key={runId} scenes={file.scenes} zh={zh} disabled={sending || mediaBusy || recording} insert={({tag})=>{
           rememberMention({runId,tag});
@@ -1034,11 +1093,10 @@ export default function AnimationStudio({ sessionId }) {
           <button type="button" className="an-desktop-view" disabled={pendingScript || !file?.preview || recording} aria-pressed={!board} onClick={() => switchView(false)}>{t("预览", "Play")}</button>
         </> : <strong>{t("预览", "Preview")}</strong>}<span className="an-wide">{width} × {height}</span>
         <div className="an-end" />
-        {completed && file?.mode!=="legacy" && <button type="button" disabled={recording || sending || mediaBusy || unsavedShots || dirty || !catalog?.account || !director} onClick={()=>{setTab("preview");showShelf(true);}}>{t("模板库","Templates")}</button>}
+        {completed && file?.mode!=="legacy" && <button type="button" disabled={recording || styleBlocked || !catalog?.account || (session.kind!=="svg" && !canMix)} onClick={()=>{closePanel();showShelf(true);}}>{t("模板库","Templates")}</button>}
         {snapshot.versions?.length>0 && <button type="button" disabled={recording} onClick={()=>showVersion(snapshot.versions.find(v=>v!==run.version) || run.version)}>{t("历史版本","History")}</button>}
-        {canMix && <button type="button" disabled={recording || sending || mediaBusy} onClick={()=>showVoices(true)}>{t("换音色","Voices")}</button>}
-        {canMix && <button type="button" className="an-desktop-view" disabled={recording} aria-pressed={tab === "mix"} onClick={() => tab === "mix" ? setTab("preview") : openMixer(editIndex)}><Layers size={15}/>{t("素材与声音", "Media")}{dirty && " •"}</button>}
-        {file?.sources && <button type="button" disabled={recording} aria-label={t("代码", "Code")} aria-pressed={tab === "code"} onClick={() => setTab(tab === "code" ? "preview" : "code")}><CodeXml size={16}/><span className="an-wide">{t("代码", "Code")}</span></button>}
+
+        {file?.sources && <button type="button" disabled={recording} aria-label={t("代码", "Code")} aria-pressed={activeTool==="code"} aria-expanded={activeTool==="code"} onClick={() => setTab(tab === "code" ? "preview" : "code")}><CodeXml size={16}/><span className="an-wide">{t("代码", "Code")}</span></button>}
         {(completed || snapshot.shared?.length > 0 || snapshot.versions?.some(v => v !== run?.version)) && <Flyout label={t("更多", "More")} icon={<Ellipsis size={16}/>}>
         {snapshot.versions?.some(v => v !== run?.version) && <Choice zh={zh} aria-label={t("恢复版本", "Restore version")} value="" disabled={candidate || recording || running || paused || sending || run?.status === "waiting_input"} className="ml-auto rounded-lg border border-divider bg-bg-card p-2 text-xs" onChange={async event => {
           const version = Number(event.target.value);
@@ -1084,9 +1142,9 @@ export default function AnimationStudio({ sessionId }) {
         setMobilePreview(true);selectShot(index);
         openMixer(index,issue.panel?"references":issue.lane==="speech"?"voice":issue.lane,issue);
       }:null}/>}
-      <div className="an-desk" data-panel={tab} onKeyDown={e => { if (e.key === "Escape") setTab("preview"); }}>
+      <div className="an-desk">
       {fileError?.id === fileId && fileId ? <p role="alert" className="m-auto text-sm text-secondary-text">{animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>
-        : !board ? <AnimationPreview playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={view?.fileId === stageFile.id ? view.time : stageFile.initialTime} onRecording={setRecording} obscured={(tab !== "preview" && !(tab==="mix" && pinned)) || !!versionViewer || voiceCenter || reframe || vector || !!cutReview || !!styleOpen || designOpen || shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={(canMix || canRetake) && !sending ? selectShot : null} tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={run.usage.pendingVisuals?.length && !completed && !candidate?stageFile.scenes.map(s=>run.usage.pendingVisuals.includes(s.index)?{...s,ready:false}:s):stageFile.scenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
+        : !board ? <AnimationPreview playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={view?.fileId === stageFile.id ? view.time : stageFile.initialTime} onRecording={setRecording} obscured={!!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={(canMix || canRetake) && !sending ? selectShot : null} tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={run.usage.pendingVisuals?.length && !completed && !candidate?stageFile.scenes.map(s=>run.usage.pendingVisuals.includes(s.index)?{...s,ready:false}:s):stageFile.scenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
         : <DirectorBoard selectedIds={selection} selectShot={(canMix || canRetake) && !sending?selectShot:null} revise={(running || paused) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
             const original={title:scene.title,narration:scene.narration || "",transition:scene.transition || "cut",composition:scene.composition || "auto"};
             const spoken=run.usage.recordingEnabled;
@@ -1096,27 +1154,6 @@ export default function AnimationStudio({ sessionId }) {
             if ((canMix || canRetake) && !selection.includes(file.scenes[index-1]?.shotId)) selectShot(index);
             setView({ id:runId, board:false, fileId:file.id, time }); setTab("preview");
           } : null}/>}
-        {canMix && mixOpen === file.id && <aside className="an-drawer" data-pinned={pinned} hidden={tab !== "mix"}>
-          <header>{t("素材与声音", "Media & audio")}<button className="an-pin" type="button" aria-pressed={pinned} onClick={()=>pin(!pinned)}>{pinned?t("取消固定","Unpin"):t("固定面板","Pin panel")}</button><button aria-label={t("关闭", "Close")} onClick={() => setTab("preview")}><X size={16}/></button></header>
-        <AnimationMixer combined={unsavedShots} height={height} locate={use=>{
-          selectShot(use.index+1);
-          const scene=file.scenes[use.index];
-          const part=use.panel!=null && JSON.parse(file.sources[`scenes/${scene.index}.json`]);
-          const offset=part?part.pieces.slice(0,use.panel).reduce((n,p)=>n+p.length,0):use.start || 0;
-          player.current?.seek(scene.start+offset);
-          openMixer(scene.index,use.lane || (use.layerId?"layer":"image"),use.layerId?{layerId:use.layerId}:{});
-        }} correctVoice={!unsavedShots?(index,correction)=>showVoices({index,scope:"shot",correction}):null} recovered={recovery?.id===file.id?recovery.mix:null} playhead={()=>player.current?.time() ?? file.scenes[mixIndex]?.start ?? 0} review={(mix,index)=>{
-          if (unsavedShots && planProblem(history.rows,true)) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
-          const rows=unsavedShots?history.rows:null;
-          const focus=rows?Math.max(0,rows.findIndex(row=>row.shotId===file.scenes[index].shotId)):index;
-          const start=rows?planSeconds(rows.slice(0,focus)):file.scenes[index].start;
-          setHold(null);setCutReview({mix:rows?{...mix,rows}:mix,start,note:rows?t("分镜与混剪一起预览","Combined board and mix"):file.scenes[index].title,cursor:{sessionId,runId,steps,revision:run.revision}});
-        }} width={width} seek={(i,time)=>{ selectShot(i+1); setView({id:runId,board:false,fileId:file.id,time:file.scenes[i].start+time}); setTab("preview"); player.current?.seek(file.scenes[i].start+time); }} targetLane={mixTarget} index={Math.min(mixIndex, file.scenes.length - 1)} setIndex={i=>{selectShot(i+1); player.current?.seek(file.scenes[i].start);}} key={recovery?.id===file.id?recovery.key:file.id} sessionId={sessionId} runId={runId} usage={run.usage} file={file} zh={zh} save={mix => command("mix", {...mix,revision:run.revision})} disabled={sending} onState={setMixState} active={tab === "mix"} />
-        </aside>}
-        {file?.sources && tab === "code" && <aside className="an-drawer an-source">
-          <header>{t("工程源码", "Source")}<button aria-label={t("关闭", "Close")} onClick={() => setTab("preview")}><X size={16}/></button></header>
-          <AnimationSource key={file.id} sources={file.sources} zh={zh} />
-        </aside>}
       </div>
     </section>
   </AnimationWorkspace>;

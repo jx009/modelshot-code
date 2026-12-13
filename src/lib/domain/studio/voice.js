@@ -1,3 +1,4 @@
+import { isDoubaoChannel } from "../../studio/doubao-speech.js";
 import { randomUUID, sign } from "node:crypto";
 import { AppError, readBytes } from "../../http.js";
 import { validVoiceOptions } from "../../studio/model-channels.js";
@@ -44,22 +45,73 @@ function decode(value) {
   return Buffer.from(value,"base64");
 }
 
-// V3 HTTP streams complete JSON events separated by newlines, not one MP3 per
-// network chunk. Reject a truncated stream even if its first frame is playable.
-function volcAudio(data) {
-  const parts=[];
-  let completed=false;
+// Only bind timings to a matching transcript. The provider may normalize
+// dates and numbers; in that case keep the local, decoded pause fallback.
+function sentenceMarks(input,words) {
+  const normalize=value=>value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const times=new Map();
+  let spoken="",last=0;
+  for (const item of words) {
+    if (typeof item?.word!=="string" || !Number.isFinite(item.endTime) || item.endTime<last || item.endTime>120) return;
+    spoken+=normalize(item.word);
+    last=item.endTime;
+    times.set(spoken.length,Math.round(last*1000));
+  }
+  if (!spoken || spoken!==normalize(input)) return;
+  const marks=[],chars=Array.from(input);
+  let position=0;
+  for (const [i,char] of chars.entries()) {
+    position+=normalize(char).length;
+    const end=times.get(position);
+    if (marks.length<23 && /[。！？!?；;.]/u.test(char) && position<spoken.length && end>(marks.at(-1)?.[1] || 0)) marks.push([i+1,end]);
+  }
+  marks.push([chars.length,Math.round(last*1000)]);
+  return marks;
+}
+
+// JSONL framing is independent of HTTP chunks. A partial MP3 must not be
+// billed as a complete clip even when its first few frames are decodable.
+function volcAudio(data,v3,input,onMarks) {
+  const parts=[],words=[];
+  let completed=false,ready=!v3,bytes=0;
   for (const line of data.split(/\r?\n/)) {
-    const text=line.trim().replace(/^data:\s*/,"");
+    const text=line.trim().replace(/^data:\s*/, "");
     if (!text || text.startsWith(":")) continue;
     if (completed) throw invalid();
     const event=JSON.parse(text);
-    if (event.code===20000000) { completed=true; continue; }
-    if (event.code!==0) throw rejected();
-    if (event.data) parts.push(decode(event.data));
+    let audio,alignment;
+    if (v3) {
+      if (event.event==="error") throw rejected();
+      if (!ready && event.event==="ready") { ready=true; continue; }
+      if (!ready) throw invalid();
+      if (event.event==="final") {
+        if (event.reason!=="TTS_STREAM_FINAL_REASON_CLOSED" || event.is_final!==true) throw invalid();
+        completed=true;
+        continue;
+      }
+      if (event.event==="audio" && event.audio) audio=event.audio;
+      else if (event.event==="alignment") alignment=event.words;
+      else throw invalid();
+    } else {
+      if (event.code===20000000) { completed=true; continue; }
+      if (event.code!==0) throw rejected();
+      audio=event.data;
+      alignment=event.sentence?.words;
+    }
+    if (Array.isArray(alignment) && words.length+alignment.length<=2048) words.push(...alignment);
+    if (audio) {
+      const part=decode(audio);
+      bytes+=part.length;
+      if (bytes>VOICE_MAX_BYTES) throw new AppError("VOICE_RESULT_TOO_LARGE",502);
+      parts.push(part);
+    }
   }
-  if (!completed || !parts.length) throw invalid();
-  return Buffer.concat(parts);
+  if (!completed || !bytes) throw invalid();
+  if (onMarks && words.length) {
+    const marks=sentenceMarks(input,words);
+    if (marks) onMarks(marks);
+  }
+  return Buffer.concat(parts,bytes);
 }
 
 export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onReceipt,onMarks},{fetcher=fetch}={}) {
@@ -74,8 +126,15 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
     headers.Authorization=`Bearer ${await googleToken(channel.apiKey,signal,fetcher)}`;
     url=`${base}/v1/text:synthesize`;
     body={input:{text:input},voice:{languageCode:opts.language || "cmn-CN",name:voice},audioConfig:{audioEncoding:"MP3",...(speed!==1?{speakingRate:speed}:{})}};
+  } else if (opts.protocol==="volc3") {
+    if (!isDoubaoChannel(channel)) throw unconfigured();
+    url=`${base}/api/v3/text-to-speech/${encodeURIComponent(voice)}/streaming`;
+    headers["X-Api-Key"]=channel.apiKey;
+    headers["X-Request-Id"]=randomUUID();
+    body={text:input,model_id:channel.model,enable_inline_tag:false,enable_subtitle:true,
+      output_format:{format:"mp3",sample_rate:24000,bit_rate:160000},voice_settings:{speed,fidelity_boost:true}};
   } else if (opts.protocol==="volc") {
-    if (base!=="https://openspeech.bytedance.com") throw unconfigured();
+    if (!isDoubaoChannel(channel)) throw unconfigured();
     url=`${base}/api/v3/tts/unidirectional`;
     if (opts.appId) {
       headers["X-Api-App-Id"]=opts.appId;
@@ -83,23 +142,24 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
     } else headers["X-Api-Key"]=channel.apiKey;
     headers["X-Api-Resource-Id"]=channel.model;
     headers["X-Api-Request-Id"]=randomUUID();
-    body={user:{uid:"film-studio"},req_params:{text:input,speaker:voice,audio_params:{format:"mp3",sample_rate:24000,...(speed!==1?{speech_rate:Math.round((speed-1)*100)}:{})}}};
-  } else {
+    body={user:{uid:"film-studio"},req_params:{text:input,speaker:voice,audio_params:{format:"mp3",sample_rate:24000,enable_subtitle:true,...(speed!==1?{speech_rate:Math.round((speed-1)*100)}:{})}}};
+  } else if (!opts.protocol || opts.protocol==="compatible") {
     headers.Authorization=`Bearer ${channel.apiKey}`;
     url=`${base}/v1/audio/speech`;
     body={model:channel.model,input,voice,response_format:"mp3",...(speed!==1?{speed}:{})};
-  }
+  } else throw unconfigured();
   const response=await fetcher(url,{method:"POST",redirect:"manual",signal,headers,body:JSON.stringify(body)});
-  const upstream=response.headers.get("x-request-id") || response.headers.get("x-tt-logid") || headers["X-Api-Request-Id"];
+  const upstream=response.headers.get("x-request-id") || response.headers.get("x-tt-logid") || headers["X-Request-Id"] || headers["X-Api-Request-Id"];
   if (upstream && /^[a-zA-Z0-9_.:-]{1,160}$/.test(upstream)) onReceipt?.(upstream);
   if (!response.ok) throw new AppError("VOICE_PROVIDER_REJECTED",response.status>=400 && response.status<600 ? response.status : 502);
-  const encoded=["google","volc"].includes(opts.protocol);
+  const doubao=opts.protocol==="volc" || opts.protocol==="volc3";
+  const encoded=doubao || opts.protocol==="google";
   const limit=encoded?VOICE_MAX_BYTES*1.6:VOICE_MAX_BYTES;
   if (Number(response.headers.get("content-length"))>limit) throw new AppError("VOICE_RESULT_TOO_LARGE",502);
   let bytes;
   try {
     const data=await readBytes(response,limit);
-    bytes=opts.protocol==="google" ? decode(JSON.parse(data.toString()).audioContent) : opts.protocol==="volc" ? volcAudio(data.toString()) : data;
+    bytes=opts.protocol==="google" ? decode(JSON.parse(data.toString()).audioContent) : doubao ? volcAudio(data.toString(),opts.protocol==="volc3",input,onMarks) : data;
   } catch(error) {
     if (error.code==="PAYLOAD_TOO_LARGE") throw new AppError("VOICE_RESULT_TOO_LARGE",502);
     if (error instanceof AppError) throw error;
@@ -107,11 +167,5 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
   }
   if (bytes.length>VOICE_MAX_BYTES) throw new AppError("VOICE_RESULT_TOO_LARGE",502);
   if (!looksLikeMp3(bytes)) throw invalid();
-  if (opts.protocol==="kokoro" && onMarks) {
-    const marks=response.headers.get("x-speech-marks");
-    if (marks && marks.length<=2048) {
-      try {onMarks(JSON.parse(marks));} catch { /* optional metadata; PCM remains authoritative */ }
-    }
-  }
   return bytes;
 }

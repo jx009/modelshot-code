@@ -2,8 +2,8 @@ import {it,expect,vi} from 'vitest';
 import {eligibleSpeech,compatibleBackup,quotaDecision,withSpeechSlot} from '../../src/lib/domain/studio/speech-capacity.js';
 import {speechCredits,speechTotal,chooseSpeech} from '../../src/lib/video/speech-selection.js';
 
-const options={identity:'producer-speaker-pool-02',version:'3',language:'zh-CN',protocol:'kokoro',region:'local',dataScope:'private studio',voices:[{id:'voice-a'}]};
-const primary={name:'primary',model:'kokoro',creditCost:5,voiceOptions:options};
+const options={identity:'producer-speaker-pool-02',version:'3',language:'zh-CN',protocol:'volc3',region:'local',dataScope:'private studio',voices:[{id:'voice-a'}]};
+const primary={name:'primary',model:'doubao-seed-tts-3.0',creditCost:5,voiceOptions:options};
 const backup={...primary,name:'standby'};
 
 it('routes a consistent audience and never silently widens a restricted voice',()=>{
@@ -30,7 +30,7 @@ it('binds usage-based prices to the displayed maximum and counts code points',()
   expect(speechCredits(timed,'Hello',2.5)).toBe(1);
   expect(speechCredits(timed,'Hello',2.501)).toBe(2);
   expect(speechCredits(timed,'Hello',23)).toBe(5);
-  expect(chooseSpeech({mode:'auto'},[{...timed,provider:'test',defaultVoice:'voice-a'}],'讲解')).toMatchObject({meter:timed.meter,cost:5});
+  expect(chooseSpeech({mode:'auto'},[{...timed,managed:true,provider:'test',defaultVoice:'voice-a'}],'讲解')).toMatchObject({meter:timed.meter,cost:5});
 });
 it('checks limits before dispatch and releases the slot on a failed call without resetting daily usage',async()=>{
   const limits={concurrency:1,dailyCharacters:100,dailyRequests:3};

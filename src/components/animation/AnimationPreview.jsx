@@ -64,7 +64,24 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
   };
   useEffect(()=>{audio.current?.listen(monitor.mutes,monitor.solo);},[monitor]);
   useEffect(() => () => { audio.current?.close(); audio.current = null; }, [tracks]);
-  const started=useEffectEvent(()=>onStart?.());
+  // Opening a tool never interrupts the film. Actually starting a sample does:
+  // the film and audition must not talk over one another. Ignore modal players.
+  const auditions=useRef(null);
+  useEffect(()=>{
+    const root=player.current.closest('.an-output')?.parentElement;
+    const tools=root?.querySelector(':scope > .vs-inspector');
+    if (!tools || player.current.closest('dialog')) return;
+    auditions.current=tools;
+    const listen=event=>{
+      if (event.target.matches('audio') && !capture.current) post(frame,{type:"pause"});
+    };
+    tools.addEventListener('play',listen,true);
+    return ()=>{tools.removeEventListener('play',listen,true);auditions.current=null;};
+  },[]);
+  const started=useEffectEvent(()=>{
+    for (const node of auditions.current?.querySelectorAll('audio') || []) node.pause();
+    onStart?.();
+  });
   useEffect(()=>{if (state.playing) started();},[state.playing]);
   const syncClock=useEffectEvent((at,playing,ended=false)=>{
     if (!Number.isFinite(at) || at<0 || at>total+.1) return;
@@ -215,14 +232,18 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
   }, [onRecording, recording]);
   useEffect(() => {
     const change = () => setFull(document.fullscreenElement === player.current);
-    const escape = e => { if (e.key === "Escape") setExpanded(false); };
+    const escape = e => {
+      if (e.key !== "Escape" || e.isComposing || !expanded || e.defaultPrevented) return;
+      e.preventDefault();
+      setExpanded(false);
+    };
     document.addEventListener("fullscreenchange", change);
     document.addEventListener("keydown", escape);
     return () => {
       document.removeEventListener("fullscreenchange", change);
       document.removeEventListener("keydown", escape);
     };
-  }, []);
+  }, [expanded]);
   async function toggleFull() {
     if (expanded) return setExpanded(false);
     try {

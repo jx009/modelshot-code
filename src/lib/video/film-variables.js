@@ -1,6 +1,13 @@
+import {openFilmById} from './open-films.js';
+
+export const metricIds=['rings','gauge','ranked'];
+const metricDefaults={rings:[86,68,54],gauge:[24,56,83],ranked:[65,92,74]};
 // Parameter sets are specific to the authored motif. They never carry URLs,
 // paths, raw markup, a renderer script or any payment authority.
 export function variableDefaults(id,zh) {
+  const item=openFilmById.get(id);
+  if(item?.kind==='svg') return {type:id,color:item.color,cycles:1};
+  if(metricIds.includes(id)) return {type:id,values:[...metricDefaults[id]],source:zh?'示例数据':'Illustrative data'};
   switch (id) {
     case 'song':return {type:id,year:'1050',names:zh?['辽','北宋','西夏']:['Liao','Song','Western Xia'],event:zh?'同一时期':'ONE PERIOD'};
     case 'fraction':return {type:id,parts:4,take:2};
@@ -16,6 +23,8 @@ const color=v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
 const integer=(n,min,max)=>Number.isInteger(n) && n>=min && n<=max;
 export function validVariables(id,v) {
   if (!v || v.type!==id) return false;
+  if(openFilmById.get(id)?.kind==='svg') return color(v.color) && integer(v.cycles,1,4);
+  if(metricIds.includes(id)) return text(v.source,24) && Array.isArray(v.values) && v.values.length===3 && v.values.every(n=>integer(n,0,100));
   switch (id) {
     case 'song':return text(v.year,8) && text(v.event,22) && triple(v.names,16);
     case 'fraction':return integer(v.parts,2,12) && integer(v.take,1,v.parts-1);
@@ -31,6 +40,8 @@ export function simplify(parts,take) {
   return {parts:parts/a,take:take/a};
 }
 export function variableDescription(v,zh) {
+  if(openFilmById.get(v?.type)?.kind==='svg') return `${v.color} · ${v.cycles}×`;
+  if(metricIds.includes(v?.type)) return `${v.values.join('% / ')}% · ${v.source}`;
   switch (v?.type) {
     case 'song':return `${v.year} · ${v.event} · ${v.names.join(' / ')}`;
     case 'fraction':return `${v.take}/${v.parts} · ${zh?'分割、涂色、比较':'Divide, shade, compare'}`;

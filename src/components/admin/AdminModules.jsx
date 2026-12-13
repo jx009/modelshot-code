@@ -17,6 +17,7 @@ const modules = {
   "/admin/resolution-pricing": lazy(() => import("../../app/[locale]/admin/resolution-pricing/page.js")),
   "/admin/storage": lazy(() => import("../../app/[locale]/admin/storage/page.js")),
   "/admin/studio-tools": lazy(() => import("../../app/[locale]/admin/studio-tools/page.js")),
+  "/admin/voice-library": lazy(() => import("../../app/[locale]/admin/voice-library/page.js")),
   "/admin/music": lazy(() => import("../../app/[locale]/admin/music/page.js")),
   "/admin/film-templates": lazy(() => import("../../app/[locale]/admin/film-templates/page.js")),
   "/admin/video-records": lazy(() => import("../../app/[locale]/admin/video-records/page.js")),

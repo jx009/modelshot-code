@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { synthesizeSpeech, voiceBase } from "../../src/lib/domain/studio/voice.js";
 import { validChannel, validVoiceOptions, voiceChannelReady, channelScope } from "../../src/lib/studio/model-channels.js";
-import { resolveStudioConfig } from "../../src/lib/domain/studio/providers.js";
+import { DOUBAO_TTS, doubaoPreset } from "../../src/lib/studio/doubao-speech.js";
+import { speechFingerprint } from "../../src/lib/domain/studio/speech-proof.js";
+import { resolveStudioConfig, studioConfig } from "../../src/lib/domain/studio/providers.js";
 import { jobSchema } from "../../src/lib/studio/tools.js";
 import { encryptSecret } from "../../src/lib/crypto.js";
 
@@ -59,4 +61,28 @@ it("requires narration text and a voice only for the voiceover tool", () => {
   expect(jobSchema.safeParse({ ...base, tool: "tts", params: { prompt: "旁白", voice: "alloy" } }).success).toBe(true);
   expect(jobSchema.safeParse({ ...base, tool: "tts", params: { prompt: "旁白" } }).success).toBe(false);
   expect(jobSchema.safeParse({ ...base, tool: "generate", params: { prompt: "图", voice: "alloy" } }).success).toBe(false);
+});
+
+it("routes queued speech only to the selected approved generation and respects the tool switch", async () => {
+  vi.stubEnv("ENCRYPTION_KEY", "ab".repeat(32));
+  const build = (protocol, selected) => {
+    const cfg = { ...DOUBAO_TTS[protocol], studioCapability: "voice", scope: "tool", studioDefault: selected,
+      voiceOptions: doubaoPreset(protocol), apiKeyEnc: encryptSecret("fixture") };
+    cfg.speechProofs = cfg.voiceOptions.voices.filter(v => !v.hidden).map(({id}) => ({
+      voice: id, approved: true, fingerprint: speechFingerprint("openai", cfg, id),
+    }));
+    return { name: protocol, kind: "openai", isActive: true, creditCost: 2, config: JSON.stringify(cfg) };
+  };
+  let rows = [build("volc", false), build("volc3", true)], isEnabled = true;
+  const db = { modelProvider: { findMany: async () => rows }, studioToolConfig: { findMany: async () => [{toolId:"tts",isEnabled}] } };
+  const pinned = name => studioConfig(db, name, "voice", "tts", { pinned: true, userId: "user" });
+  const current = await pinned("volc3");
+  expect(current.voiceChannel.model).toBe(DOUBAO_TTS.volc3.model);
+  expect(current.voiceChannel.voiceOptions.voices).toHaveLength(2);
+  await expect(pinned("volc")).rejects.toMatchObject({code:"PROVIDER_CAPABILITY_UNSUPPORTED"});
+  rows = [build("volc", true), build("volc3", false)];
+  expect((await pinned("volc")).voiceChannel.model).toBe(DOUBAO_TTS.volc.model);
+  await expect(pinned("volc3")).rejects.toMatchObject({code:"PROVIDER_CAPABILITY_UNSUPPORTED"});
+  isEnabled = false;
+  await expect(pinned("volc")).rejects.toMatchObject({code:"PROVIDER_CAPABILITY_UNSUPPORTED"});
 });

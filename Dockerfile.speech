@@ -1,4 +1,4 @@
-# CI only. Build each target separately. Model weights and keys are supplied
+# CI only. Optional speech review only. Model weights and keys are supplied
 # at deployment through a read-only mount and the platform secret store.
 ARG PYTHON_IMAGE=python:3.11-slim-bookworm
 FROM ${PYTHON_IMAGE} AS common
@@ -15,11 +15,4 @@ ENV SPEECH_REVIEW_MODEL=/models/whisper
 COPY services/speech-review/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY services/speech-review/app.py ./
-USER speech
-
-FROM common AS speech
-ENV KOKORO_DIR=/models/kokoro
-COPY services/speech/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-COPY services/speech/app.py ./
 USER speech

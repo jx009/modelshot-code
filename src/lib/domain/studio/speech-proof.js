@@ -13,10 +13,19 @@ export function currentProofs(kind,cfg) {
 export function visibleVoices(options) {
   return (options?.voices || []).filter(voice=>!voice.hidden);
 }
+export function defaultSpeakers(options) {
+  const visible=visibleVoices(options);
+  const primary=options?.defaultVoice || visible[0]?.id;
+  return [...new Set([primary,options?.englishVoice].filter(Boolean))];
+}
+export function validSpeechDefaults(options) {
+  const visible=visibleVoices(options);
+  return visible.length>0 && defaultSpeakers(options).every(id=>visible.some(v=>v.id===id));
+}
 export function speechPublished(kind,cfg) {
   const proofs=currentProofs(kind,cfg);
   const visible=visibleVoices(cfg.voiceOptions);
-  return !!visible.length && (!cfg.voiceOptions.defaultVoice || visible.some(v=>v.id===cfg.voiceOptions.defaultVoice)) && visible.every(v=>proofs.some(p=>p.voice===v.id && p.approved));
+  return validSpeechDefaults(cfg.voiceOptions) && visible.every(v=>proofs.some(p=>p.voice===v.id && p.approved));
 }
 export function proofUrl(name,proof,admin=false) {
   const params=new URLSearchParams({provider:name,sample:proof.id});
@@ -29,6 +38,6 @@ export function proofUrl(name,proof,admin=false) {
 export function studioVoiceRevision(row,cfg) {
   if (!cfg.voiceOptions) return undefined;
   const entries=visibleVoices(cfg.voiceOptions).map(v=>[v.id,speechFingerprint(row.kind,cfg,v.id)]);
-  return createHash('sha256').update(JSON.stringify([row.name,row.creditCost,entries,cfg.voiceOptions.textLimit || 400,
+  return createHash('sha256').update(JSON.stringify([row.name,row.updatedAt,row.creditCost,entries,cfg.voiceOptions.textLimit || 400,
     cfg.voiceOptions.region,cfg.voiceOptions.dataScope,cfg.voiceOptions.identity])).digest('hex');
 }

@@ -42,6 +42,7 @@ function Listing({row,canManage,commit}) {
       <div className="flex items-center justify-between"><b>{item.title} · {item.kind.toUpperCase()} · V{row.version}</b><button className="text-sm text-primary" onClick={()=>language(!zh)}>{zh?"English":"中文"}</button></div>
       <div className="h-[58dvh] flex overflow-hidden rounded-xl border border-divider">{preview?.film?<AnimationPreview ref={player} key={String(zh)} {...preview.film}/>:<span>{preview?.error?"素材不可用，请勿上架":"正在加载样片…"}</span>}</div>
       <p className="text-sm">{recipeText(item,zh)}</p>
+      {item.adaptation && <p className="text-xs">开源改编 · <a className="text-primary" href={item.adaptation.source} target="_blank" rel="noreferrer">{item.adaptation.repo} / {item.adaptation.name}</a> · <a className="text-primary" href={item.adaptation.licensePath} target="_blank" rel="noreferrer">{item.adaptation.license}</a></p>}
       <small>审核完整播放、首尾帧、动态构图、乐谱和可编辑配置。中英文均需检查；录制或精修案例不得标注为用户直接生成。</small>
     </section>
     <form onSubmit={submit}><fieldset className="space-y-3 text-xs text-secondary-text" disabled={!canManage || busy}>
@@ -102,7 +103,7 @@ function BatchPosters({items,busy,setBusy,refresh}) {
   }
   return <details className="space-y-3 rounded-xl border border-divider p-4 text-sm">
     <summary>批量准备双语首帧 · {remaining.length} 套待生成</summary>
-    <p>仅处理尚未审核且没有双语封面的条目。逐个调用独立渲染服务，不会调用 AI、确认授权或自动上架。请先保存下方已修改的表单；批量操作后将重新载入数据。</p>
+    <p>未接管的项目使用随版矢量基础模板。保存为未上架或生成封面即接管并撤下基础版，审核通过后可发布运营版。批量生成只处理已接管、尚未审核且没有双语封面的条目，避免整批撤下首页。逐个调用独立渲染服务，不会调用 AI、确认授权或自动上架。请先保存下方已修改的表单；批量操作后将重新载入数据。</p>
     <input className={input} aria-label="批量截帧原因" maxLength={500} disabled={busy} value={reason} onChange={e=>explain(e.target.value)} placeholder="批量截帧原因"/>
     <button type="button" className="text-primary disabled:opacity-40" disabled={!busy && (!remaining.length || reason.trim().length<3)} onClick={()=>busy?stop.current=true:capture()}>{busy?"当前模板完成后停止":"串行生成双语首帧"}</button>
     <p role="status">{progress}</p>
@@ -118,12 +119,14 @@ export default function FilmTemplates() {
   },[revision]);
   if (!data) return data===false?<button onClick={()=>reload(i=>i+1)}>模板读取失败，重试</button>:<p>加载模板…</p>;
   const items=filmTemplates.map(f=>data.items.find(row=>row.id===f.id)).filter(Boolean);
+  const builtin=new Set(data.builtin || []);
   const published=items.filter(row=>row.published && row.approved);
   return <div className="space-y-5 text-primary-text">
     <h1 className="font-bold text-xl">视频案例与模板</h1>
-    <p className="text-sm text-secondary-text">已上架 {published.length}/{items.length} · 具备双语封面 {published.filter(r=>r.posters?.zh && r.posters?.en).length} · 快速上手 {published.filter(r=>r.starter).length} · 背景墙 {published.filter(r=>r.wall).length}。每个场景优先取排序靠前的一条，最多六个。下架不删除历史项目。</p>
-    {data.canManage && <BatchPosters items={items} busy={batch} setBusy={setBatch} refresh={()=>reload(i=>i+1)}/>}
-    <Choice disabled={batch} value={index} aria-label="模板" onChange={e=>select(Number(e.target.value))}>{items.map((row,i)=><option key={row.id} value={i}>{row.published?"已上架":"待审核"} · {filmTemplates.find(t=>t.id===row.id).title}</option>)}</Choice>
+    <p className="text-sm text-secondary-text">基础版 {builtin.size} · 运营版已上架 {published.length}/{items.length} · 具备双语封面 {published.filter(r=>r.posters?.zh && r.posters?.en).length} · 快速上手 {items.filter(r=>r.starter && (builtin.has(r.id) || published.includes(r))).length} · 背景墙 {items.filter(r=>r.wall && (builtin.has(r.id) || published.includes(r))).length}。每个场景优先取排序靠前的一条，最多六个。下架不删除历史项目。</p>
+    {data.canManage && <BatchPosters items={items.filter(row=>!builtin.has(row.id))} busy={batch} setBusy={setBatch} refresh={()=>reload(i=>i+1)}/>}
+    <Choice disabled={batch} value={index} aria-label="模板" onChange={e=>select(Number(e.target.value))}>{items.map((row,i)=><option key={row.id} value={i}>{builtin.has(row.id)?"随版基础模板":row.published?"已上架":"待审核"} · {filmTemplates.find(t=>t.id===row.id).title}</option>)}</Choice>
+    {builtin.has(items[index]?.id) && <p className="text-sm text-primary">当前公开的是纯矢量基础版。下方预览为运营版。保存未上架草稿或截取封面后，基础版将停止公开和复制。</p>}
     {items[index] && <Listing key={`${items[index].id}-${items[index].updatedAt}`} row={items[index]} canManage={data.canManage && !batch} commit={()=>reload(i=>i+1)}/>}
   </div>;
 }

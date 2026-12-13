@@ -64,7 +64,7 @@ export default function StoryboardTable({ composition, media, onChange, disabled
       <label className="sb-toggle"><input type="checkbox" checked={composition.subtitles !== false} disabled={disabled} onChange={event => onChange({ ...composition, subtitles: event.target.checked })} /><Captions size={14} />{text("旁白字幕", "Captions")}</label>
       {voiceModels.length > 0 && <label className="sb-field"><Mic size={14} /><span className="sr-only">{text("旁白配音", "Voiceover")}</span><select aria-label={text("旁白配音", "Voiceover")} value={voiceValue} disabled={disabled} onChange={event => { const [provider, voice] = event.target.value.split("::"); onChange({ ...composition, voice: event.target.value ? { provider, voice } : null }); }}>
         <option value="">{text("不配音（仅字幕）", "No voiceover")}</option>
-        {voiceModels.flatMap(model => model.voices.map(voice => <option key={`${model.id}::${voice.id}`} value={`${model.id}::${voice.id}`}>{model.voices.length > 1 || voiceModels.length > 1 ? `${voice.label} · ${model.label}` : voice.label}</option>))}
+        {voiceModels.flatMap(model => model.voices.map(voice => <option key={`${model.id}::${voice.id}`} value={`${model.id}::${voice.id}`}>{voice.label}</option>))}
       </select></label>}
       <label className="sb-field"><Music4 size={14} /><span className="sr-only">{text("背景音乐", "Music")}</span><select aria-label={text("背景音乐", "Music")} value={library} disabled={disabled} onChange={event => setMusic(event.target.value)}>
         <option value="">{text("无背景音乐", "No music")}</option>

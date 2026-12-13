@@ -3,13 +3,13 @@
 export function chooseSpeech(voice,library=[],text="",zh=true) {
   if (voice?.mode!=="auto") return voice;
   const chinese=/\p{Script=Han}/u.test(text) || (!text && zh);
-  const offer=library.find(item=>chinese ? /^(zh|cmn|yue)(-|$)/i.test(item.language) : /^en(-|$)/i.test(item.language));
+  const offer=library.find(item=>item.managed===true);
   if (!offer) return voice;
-  return {mode:"library",provider:offer.provider,id:offer.defaultVoice,...offerTerms(offer)};
+  return {mode:"library",provider:offer.provider,id:(!chinese && offer.englishVoice) || offer.defaultVoice,...offerTerms(offer)};
 }
 export function speechReady(voice,model,library=[]) {
-  if (voice.mode==="library") return !!model?.audioInspection && library.some(p=>p.provider===voice.provider && p.quote===voice.quote && p.cost===voice.cost && p.meter?.rate===voice.meter?.rate && p.meter?.unit===voice.meter?.unit && (!voice.speed || voice.speed===1 || p.speed) && p.voices.some(v=>v.id===voice.id && (!voice.backup || v.backup?.provider===voice.backup.provider && v.backup?.quote===voice.backup.quote)));
-  if (voice.mode==="native") return !!model?.nativeVoice && model.voices.some(v=>v.id===voice.id);
+  if (voice.mode==="library") return !voice.backup && !!model?.audioInspection && library.some(p=>p.managed===true && p.provider===voice.provider && p.quote===voice.quote && p.cost===voice.cost && p.meter?.rate===voice.meter?.rate && p.meter?.unit===voice.meter?.unit && (!voice.speed || voice.speed===1 || p.speed) && p.voices.some(v=>v.id===voice.id));
+  if (voice.mode==="native") return false;
   return voice.mode!=="auto";
 }
 

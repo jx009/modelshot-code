@@ -1,3 +1,6 @@
+import {openFilmById} from "./open-films.js";
+import {openLoop} from "./open-loops.js";
+import {openScene} from "./open-scenes.js";
 import {variableDescription,validVariables} from "./film-variables.js";
 import {chapterArt} from "./film-chapters.js";
 import {remixDefaults,chartSummary} from "./film-remix.js";
@@ -14,8 +17,10 @@ const starField = many(85,i=>circle(i*i*31%1220-610,i*239%1220-610,i%3+1,"#ccdff
 const glow = `<radialGradient id="glow"><stop stop-color="#ffca89"/><stop offset=".48" stop-color="#fc7240" stop-opacity=".55"/><stop offset="1" stop-color="#6f224e" stop-opacity="0"/></radialGradient>`;
 
 // True standalone SVG loops. Every period divides the project duration, including phase offsets.
-export function loopArtwork(id, width, height, duration,variant) {
+export function loopArtwork(id, width, height, duration,variant,title) {
   if (variant && !validVariables(id,variant)) throw new Error("Invalid artwork parameters");
+  const open=openFilmById.get(id);
+  if(open?.kind==='svg') return openLoop(open,width,height,duration,variant,title);
   const turn = (from=0,delta=360) => `<animateTransform attributeName="transform" type="rotate" from="${from}" to="${from+delta}" dur="${duration}s" repeatCount="indefinite"/>`;
   const ping = (key,values,phase=0,count=1) => `<animate attributeName="${key}" values="${values}" dur="${duration/count}s" begin="-${(phase*duration/count).toFixed(3)}s" repeatCount="indefinite"/>`;
   const bob = (phase, dy) => `<animateTransform attributeName="transform" type="translate" values="0 0;0 ${dy};0 0" dur="${duration/2}s" begin="-${(phase*duration/2).toFixed(3)}s" repeatCount="indefinite"/>`;
@@ -50,10 +55,10 @@ export function loopArtwork(id, width, height, duration,variant) {
   } else if (id==="wind") {
     paper="#f6f1e2";
     content=many(8,i=>`<path transform="translate(0 ${i*19-67})" d="M-385 63C-200 -212 9 356 124 14S-258 -55 -74 37Q134 147 380 -116" fill="none" stroke="${i===0?'#df532e':'#163f42'}" stroke-width="${i===0?15:3}" stroke-linecap="round" pathLength="100" stroke-dasharray="64 36">${ping('stroke-dashoffset','0;-100',i*.012)}</path>`);
-  } else {
+  } else if (id==="petal") {
     paper="#451729";
     content=`${circle(0,0,381,"none",'stroke="#ffbe90" stroke-width="2"')}<g>${turn()}${many(12,i=>`<g transform="rotate(${30*i})"><ellipse rx="57" ry="158" cy="-138" fill="${i%2?'#f78c78':'#ffe0a9'}" opacity=".83">${ping('cy','-138;-190;-138',i/12,2)}${ping('rx','57;98;57',i/12,2)}</ellipse></g>`)}</g>${circle(0,0,70,'#ff993a')}${circle(0,0,45,'#892438')}`;
-  }
+  } else throw new Error("Unknown loop");
   const scale = Math.min(width,height)/900;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${paper}"/><g transform="translate(${width/2} ${height/2}) scale(${scale})">${content}</g></svg>`;
 }
@@ -160,11 +165,11 @@ function shot(item, chapter, width, height, seconds, title, zh,chart,variant) {
     .shade{background:${item.genre==="history"?"#2f211bc9":"#09152bdd"}}` :
     item.genre==="data" ? `.number{border-color:#82fbef;font-family:monospace}.mark{border:2px solid #8fe5ff44;background:#08203092;border-radius:22px}` :
     item.genre==="history" && !tall ? `.number{border-color:#da5641;color:#ffdd99}.copy{border-top:2px solid #ffd89e77;padding-top:3%}` : "";
-  const html=`<div class="plate" data-film="art"></div><div class="shade"></div>
+  const html=`<div class="plate"${item.builtin?'':' data-film="art"'}></div><div class="shade"></div>
     <div class="mark"><svg width="100%" height="100%" viewBox="-400 -310 800 620">${art}</svg></div>
     ${tool?'<div class="badge" data-film="icon"></div>':''}
     <div class="copy"><div class="number">0${chapter+1}　/　03</div><h1>${escape(title)}</h1></div>`;
-  const css=`.plate,.shade{position:absolute;inset:0;background:#0e1622}.plate img,.badge img{width:100%;height:100%;object-fit:cover}.badge img{object-fit:contain}
+  const css=`.plate,.shade{position:absolute;inset:0;background:${item.builtin?vectorPaper(item):'#0e1622'}}.plate img,.badge img{width:100%;height:100%;object-fit:cover}.badge img{object-fit:contain}
     .shade{background:linear-gradient(${tall?'180':reverse?'270':'90'}deg,#080c14dc,#080f1840 90%),rgba(9,14,21,${panel?.64:.16})}
     .copy{position:absolute;left:${reverse?56:7}%;top:${tall?9:panel?23:29}%;width:${tall?86:38}%;color:#fff9ef;font-family:${style};text-shadow:0 2px 28px #080d1a9c}
     .number{font:700 ${Math.round(type*.34)}px system-ui;letter-spacing:.11em;border-left:5px solid #ff985e;padding-left:.6em;margin-bottom:.75em}
@@ -195,10 +200,14 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   const brief=options.shots?.map(s=>s.title.trim()).join(" → ");
   const subject=variant?variableDescription(variant,zh):chart?(zh?`十二组数据柱形图，单位：${chart.unit}，来源：${chart.source}`:`Twelve bars in ${chart.unit}. Source: ${chart.source}`):(zh?item.motif:item.motifEn);
   const base={title,style:templateDirection(item),prompt:brief?`${title} · ${subject} · ${brief}`:variant?`${title} · ${subject}`:recipeText({...item,[zh?"title":"titleEn"]:title},zh),width,height,duration:seconds};
-  if(item.kind==="svg")return {...base,svg:loopArtwork(item.id,width,height,seconds,variant),cues:score?music(item,seconds,0):[]};
+  if(item.kind==="svg")return {...base,svg:loopArtwork(item.id,width,height,seconds,variant,title),cues:score?music(item,seconds,0):[]};
   const duration=seconds/options.shots.length;
-  const scenes=options.shots.map((s,i)=>({title:s.title.trim(),narration:s.narration.trim(),description:`${s.title.trim()} · ${subject}`,duration,film:item.id,transition:i===1?"slide":"fade"}));
-  const parts=scenes.map(({title},i)=>({...shot(item,i,width,height,duration,title,zh,chart,variant),score:score?music(item,duration,i):[]}));
+  const scenes=options.shots.map((s,i)=>({title:s.title.trim(),narration:s.narration.trim(),description:`${s.title.trim()} · ${subject}`,duration,...(item.builtin || !item.art?{}:{film:item.id}),transition:i===1?"slide":"fade"}));
+  const parts=scenes.map(({title},i)=>{
+    const part=item.adaptation?openScene(item,i,width,height,duration,title,zh,scenes,variant).part:
+      shot(item,i,width,height,duration,title,zh,chart,variant);
+    return {...part,score:score?music(item,duration,i):[]};
+  });
   const plan={title,style:base.style,scenes,bed:{...defaultBed},captions,originalMusic:score,effects:score,
     ...(chart?{chart}:{}),...(variant?{variant}:{}),directionTone:item.tone};
   return {...base,plan,scenes,parts,cues:parts.flatMap((part,i)=>part.score.map(c=>({...c,start:c.start+i*duration})))};
@@ -213,4 +222,30 @@ export function filmPreview(item,zh,pictures={},options) {
   return {width,height,duration,zh,svg:!!svg,demo:true,scenes:shots || [],pictures,captions,
     sources:parts && Object.fromEntries(parts.map((p,i)=>[`scenes/${i+1}.json`,JSON.stringify(p)])),
     preview:previewDocument(item.kind,content,false,"",duration),tracks};
+}
+
+const papers={history:'#8e5130',explain:'#165b75',product:'#a34724',story:'#7a4671',data:'#236682',class:'#276554',brand:'#7a3953'};
+function vectorPaper(item) {
+  return `radial-gradient(ellipse at 67% 38%,${papers[item.genre] || '#344566'},#101624 86%)`;
+}
+// A lightweight cover made from the same vector shapes as the first shot.
+// Keep offscreen/reduced-motion tiles free of players and external images.
+export function baseCover(item,zh) {
+  const [width,height]=item.ratio==='4:5'?[768,960]:canvasSize(item.ratio);
+  if(item.kind==='svg') return loopArtwork(item.id,width,height,item.duration,undefined,zh?item.title:item.titleEn).replace(/<animate(?:Transform|Motion)?\b[^>]*\/>/g,'');
+  if(item.adaptation) {
+    const {shots}=remixDefaults(item,zh);
+    return openScene(item,0,width,height,item.duration/shots.length,shots[0].title,zh,shots).svg;
+  }
+  const tall=height>=width;
+  const scale=Math.min(width*(tall?.88:.53)/800,height*.7/620);
+  const artwork=motif(item.id,0,zh,remixDefaults(item,zh).chart);
+  const title=escape(zh?item.title:item.titleEn);
+  const size=Math.min(width*(tall?.82:.43)/Math.max(6,title.length*(zh?1:.6)),height*.083);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
+    <defs><radialGradient id="paper" cx="67%" cy="38%" r="86%"><stop stop-color="${papers[item.genre] || '#344566'}"/><stop offset="1" stop-color="#101624"/></radialGradient></defs>
+    <rect width="100%" height="100%" fill="url(#paper)"/>
+    <g transform="translate(${width*(tall?.5:.71)} ${height*(tall?.57:.5)}) scale(${scale})">${artwork}</g>
+    <text x="7%" y="${tall?13:43}%" font-family="system-ui,sans-serif" font-size="${size*.45}" fill="#ffbb85" letter-spacing="3">01　/　03</text>
+    <text x="7%" y="${tall?21:55}%" font-family="system-ui,sans-serif" font-size="${size}" font-weight="700" fill="#fffbf5">${title}</text></svg>`;
 }

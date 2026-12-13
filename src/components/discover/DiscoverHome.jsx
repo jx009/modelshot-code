@@ -28,7 +28,7 @@ import ImageSizePicker from "@/components/ui/ImageSizePicker";
 import CreationLauncher from "./CreationLauncher";
 import AnimationLauncher from "@/components/video/AnimationLauncher";
 import { isAnimationMode, videoModes as availableVideoModes } from "@/lib/video/entry-modes";
-import { filmTemplates } from "@/lib/video/film-templates";
+import { filmRecipe } from "@/lib/video/film-templates";
 import { useVideoMode } from "@/components/video/VideoDrafts";
 import dynamic from "next/dynamic";
 import "./home-composer.css";
@@ -235,7 +235,7 @@ export default function DiscoverHome() {
       api("/api/animation/templates",{signal:controller.signal}).then(({items})=>{
         if (controller.signal.aborted) return;
         const list=items.flatMap(info=>{
-          const item=filmTemplates.find(t=>t.id===info.id && t.version===info.version);
+          const item=filmRecipe(info.id,info.version);
           return item ? [{...item,...info}] : [];
         });
         setFilms(old=>JSON.stringify(old)===JSON.stringify(list)?old:list);
@@ -272,6 +272,7 @@ export default function DiscoverHome() {
         <em>{zh ? "成为作品" : "See it made."}</em>
       </h1>
       <p className="lh-subtitle">{activeKind === "video" ? (zh ? "写下你的创意，选择一种方式让画面动起来。" : "Describe your idea and choose how to bring it to life.") : zh ? "写下一句话，或丢进一张图。剩下的交给 AI。" : "Write a sentence, or drop in an image. The rest is up to AI."}</p>
+      <div className={activeKind==="image" || activeKind==="video"?"lh-compose-slot":undefined}>
       <div ref={composer} className="cr-home-composer lh-composer" data-kind={activeKind}>
         <div className="lh-kinds" role="tablist" aria-label={zh ? "创作类型" : "Creation type"}>{kinds.map(([kind, Icon, cn, en]) => {
           const available = kind === "image" || kind === "commerce" || (kind === "video" ? videoModes.length > 0 : Boolean(creationCaps?.[kind]));
@@ -280,7 +281,7 @@ export default function DiscoverHome() {
         <div className="cr-composer-surface lh-surface">
           {commerceOpened && <div hidden={!commerce}><CommerceLauncher initialDescription={prompt} /></div>}
           {!commerce && creationType === "video" && videoMode && (isAnimationMode(videoMode)
-            ? <AnimationLauncher mode={videoMode} modes={videoModes} onMode={selectVideoMode} zh={zh} />
+            ? <AnimationLauncher account={session?.user?.id} mode={videoMode} modes={videoModes} onMode={selectVideoMode} zh={zh} />
             : <VideoLauncher key={`${session?.user?.id}:${videoMode}`} mode={videoMode} modes={videoModes} onMode={selectVideoMode} userId={session?.user?.id} zh={zh} visible={visible} initialDraft={creationDrafts[videoMode]} onDraft={draft => setCreationDrafts(current => ({ ...current, [videoMode]: draft }))} />)}
           {!commerce && creationType === "slides" && <CreationLauncher key={`${session?.user?.id}:slides`} userId={session?.user?.id} kind="slides" zh={zh} visible={visible} initialDraft={creationDrafts.slides} initialCaps={creationCaps} onDraft={draft => setCreationDrafts(current => ({ ...current, slides: draft }))} attachmentIds={attachments.map(item => item.assetId)} />}
           {!commerce && creationType === "image" && <>
@@ -313,11 +314,12 @@ export default function DiscoverHome() {
         <span>{zh ? scene.label : scene.labelEn}</span>
         <ArrowUpRight size={13} />
       </button>)}</div>}
+      </div>
     </div>
     <div className="lh-scroll-hint" aria-hidden="true"><span>{zh ? "更多灵感" : "More inspiration"}</span><ChevronDown size={16} /></div>
   </section>
   {videoHome && (!films || !films.length) && <section className="lh-scenes" role="status">
-    {films===null ? (zh?"正在加载视频作品…":"Loading films…") : films===false ? (zh?"暂时无法加载视频。":"Films unavailable.") : (zh?"视频作品正在审核中。你可以从上方输入创意开始制作。":"Films are under review. Start with your own idea above.")}
+    {films===null ? (zh?"正在加载视频作品…":"Loading films…") : films===false ? (zh?"暂时无法加载视频。":"Films unavailable.") : (zh?"暂无上架作品。可以从上方输入创意开始制作。":"No published films. Start with your own idea above.")}
     {films!==null && <button type="button" className="ml-3 text-primary" onClick={()=>reloadFilms(v=>v+1)}>{zh?"刷新":"Refresh"}</button>}
   </section>}
   {videoHome && refreshFailed && !!films?.length && <p className="lh-error" role="status">{zh?"作品库刷新失败，保留当前选择和修改。":"Could not refresh the library. Your selection and edits are kept."}<button type="button" onClick={()=>reloadFilms(n=>n+1)}>{zh?"重试":"Retry"}</button></p>}

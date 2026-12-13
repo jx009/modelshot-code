@@ -1,3 +1,5 @@
+import {openFilms} from "@/lib/video/open-films";
+import {metricIds} from "@/lib/video/film-variables";
 import {stickers} from "@/lib/video/stickers";
 import {compositions} from "@/lib/video/shot-composition";
 import {backgroundReady} from "@/lib/domain/studio/animation-heartbeat";
@@ -45,11 +47,11 @@ const layers=z.array(z.discriminatedUnion("type",[
     size:z.number().int().min(12).max(152),align:z.enum(["left","center","right"]),bold:z.boolean()}).strict(),
 ])).max(12);
 const voiceId = z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/);
-const libraryVoice=z.object({ mode:z.literal("library"),meter:z.object({unit:z.enum(["characters","seconds"]),rate:z.number().int().min(1).max(100000)}).strict().optional(), backup:z.object({provider:z.string().min(1).max(128),quote:terms}).strict().optional(), id:voiceId, speed:z.number().min(.75).max(1.25).optional(), provider:z.string().min(1).max(128), quote:terms, cost:z.number().int().min(0).max(1000000) }).strict();
+const libraryVoice=z.object({ mode:z.literal("library"),meter:z.object({unit:z.enum(["characters","seconds"]),rate:z.number().int().min(1).max(100000)}).strict().optional(), id:voiceId, speed:z.number().min(.75).max(1.25).optional(), provider:z.string().min(1).max(128), quote:terms, cost:z.number().int().min(0).max(1000000) }).strict();
 const sound = z.object({
   voice: z.discriminatedUnion("mode", [
     z.object({ mode:z.literal("auto") }).strict(), z.object({ mode:z.literal("off") }).strict(),
-    z.object({ mode:z.literal("native"), id:voiceId }).strict(), z.object({ mode:z.literal("upload"), id:sessionId,seconds:z.number().positive().max(1800).optional(),fit:fitChoice.optional() }).strict(),
+    z.object({ mode:z.literal("upload"), id:sessionId,seconds:z.number().positive().max(1800).optional(),fit:fitChoice.optional() }).strict(),
     libraryVoice,
   ]),
   tone:z.enum(["auto","documentary","calm","curious","teacher","energy","warm","playful","custom"]), custom:z.string().trim().max(140).optional(),
@@ -79,6 +81,8 @@ const design=z.object({color:z.string().regex(/^#[a-f0-9]{6}$/i).optional(),subj
 // an endpoint, a price, or any authority to generate or charge on this route.
 const ink=z.string().regex(/^#[a-f0-9]{6}$/i);
 const motifVariables=z.discriminatedUnion("type",[
+  z.object({type:z.enum(openFilms.filter(item=>item.kind==="svg").map(item=>item.id)),color:ink,cycles:z.number().int().min(1).max(4)}).strict(),
+  z.object({type:z.enum(metricIds),values:z.array(z.number().int().min(0).max(100)).length(3),source:z.string().trim().min(1).max(24)}).strict(),
   z.object({type:z.literal("song"),year:z.string().min(1).max(8),event:z.string().min(1).max(22),names:z.array(z.string().min(1).max(16)).length(3)}).strict(),
   z.object({type:z.literal("fraction"),parts:z.number().int().min(2).max(12),take:z.number().int().min(1).max(11)}).strict(),
   z.object({type:z.literal("waves"),color:ink,product:z.string().min(1).max(22),benefit:z.string().min(1).max(24)}).strict(),
@@ -99,9 +103,9 @@ const schemas = {
   rename:z.object({sessionId,name:z.string().trim().min(1).max(60),revision:z.number().int().positive().max(8640000000000000)}).strict(),
   template:z.object({remix:remix.optional(), template:z.string().regex(/^[a-z-]{1,40}$/), zh:z.boolean(), version:z.number().int().positive() }).strict(),
   redeem:z.object({id:z.string().regex(/^[a-f0-9]{32}$/),amount:z.number().int().nonnegative()}).strict(),
-  audition: z.object({reuse:z.literal(true).optional(), text:z.string().trim().min(1).max(240).refine(text=>Array.from(text).length<=120).optional(), model:z.string().min(1).max(128).optional(), terms:terms.optional(), sound, zh:z.boolean() }).strict().refine(data=>data.sound.voice.mode==="library" || (data.model && data.terms)),
+  audition: z.object({reuse:z.literal(true).optional(), text:z.string().trim().min(1).max(240).refine(text=>Array.from(text).length<=120).optional(), model:z.string().min(1).max(128).optional(), terms:terms.optional(), sound, zh:z.boolean() }).strict().refine(data=>data.sound.voice.mode==="library"),
   create: z.object({recommended:z.boolean().optional(),material:z.object({text:z.string().trim().min(1).max(12000),name:z.string().max(100),consent:z.literal(true)}).strict().optional(),design:design.optional(),reference:z.object({id:sessionId,consent:z.literal(true),role:z.enum(["style","subject"])}).strict().optional(), flexible:z.boolean().optional(), sound:sound.optional(), kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().int().min(1).max(120), prompt: z.string().trim().min(1).max(4000),
-    direction: z.string().trim().max(360).optional(), style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), autoSound: z.boolean().optional(), nativeVoice: z.boolean().optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
+    direction: z.string().trim().max(360).optional(), style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), autoSound: z.boolean().optional(), nativeVoice: z.literal(false).optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
     .strict().refine(value => value.kind === "html" ? !value.svg : value.duration <= 60),
   vector:z.object({...control,score:z.boolean().optional(),checkOnly:z.boolean().optional(),source:z.string().min(1).max(300000),ratio:z.enum(ANIMATION_RATIOS),duration:z.number().int().min(1).max(60)}).strict(),
   legacyCopy:z.object({...control,zh:z.boolean(),previewOnly:z.boolean().optional()}).strict(),
@@ -122,9 +126,9 @@ const schemas = {
   director: z.object({ ...control, model:z.string().min(1).max(128), terms }).strict(),
   message: z.object({ ...cursor, reuse,voiceAmount:z.number().int().nonnegative().optional(),restyle:z.boolean().optional(), shotIds:z.array(shotId).min(1).max(12).optional(), revision:z.number().int().positive().optional(), script:script.optional(), model:z.string().min(1).max(128).optional(), terms:terms.optional(), narration:z.array(z.string().trim().max(400)).min(1).max(12).optional(), sound:sound.optional(), background: z.boolean().optional(), text: z.string().trim().min(1).max(2000), approve: z.boolean().optional(), direction: z.string().trim().max(360).optional(), style: z.string().min(1).max(64).optional(), imageSlot:z.object({type:z.enum(["layer","panel"]),number:z.number().int().min(1).max(24)}).strict().optional(), imageFrom: z.number().int().min(1).max(12).optional(), scene: z.number().int().min(1).max(12).optional(), restore: z.number().int().positive().optional() }).strict().refine(value => (!value.reuse || value.approve && value.script && value.sound?.voice?.mode==="library" && value.voiceAmount!=null) && (!value.restyle || value.shotIds) && (!value.script || (value.approve && value.revision && !value.narration)) && Boolean(value.model) === Boolean(value.terms) && !(value.model && (value.approve || value.restore)) && [value.approve, value.scene, value.shotIds, value.restore].filter(Boolean).length <= 1 && (!value.imageFrom || value.scene) && (!value.imageSlot || (value.imageFrom && value.revision)) && (!(value.style || value.direction || value.narration || value.sound) || value.approve)),
   auditionMatches:z.object({...control,voice:libraryVoice,script:script.optional(),correction:z.object({shotId,text:z.string().trim().min(1).max(400)}).strict().optional()}).strict(),
-  narrate: z.union([z.object({ ...cursor, terms }).strict(),z.object({...control,voice:libraryVoice,
+  narrate: z.object({...control,voice:libraryVoice,
     reuse,
-    correction:z.object({shotId,text:z.string().trim().min(1).max(400),cues:subtitles.nullable(),style:captionStyle.nullable(),confirmed:z.literal(true)}).strict().optional(),targets:z.array(shotId).min(1).max(12),amount:z.number().int().nonnegative()}).strict()]),
+    correction:z.object({shotId,text:z.string().trim().min(1).max(400),cues:subtitles.nullable(),style:captionStyle.nullable(),confirmed:z.literal(true)}).strict().optional(),targets:z.array(shotId).min(1).max(12),amount:z.number().int().nonnegative()}).strict(),
   heard:z.object({...control,shotId,confirmed:z.literal(true)}).strict(),
   candidate:z.object({...control,apply:z.boolean()}).strict(),
   replaceVoice:z.object({...control,voice:libraryVoice,reuse,amount:z.number().int().nonnegative()}).strict(),
@@ -172,7 +176,7 @@ export async function POST(request) {
       await rateLimit("animation-audition", user.id, 12, 3600);
       const key = request.headers.get("Idempotency-Key");
       if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key || "")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
-      return Response.json(await auditionVoice(user.id, data, key), { headers:{ "Cache-Control":"private, no-store" } });
+      return Response.json(await auditionVoice(user.id, data), { headers:{ "Cache-Control":"private, no-store" } });
     }
     if (action==="legacyCopy" && data.previewOnly) {
       await rateLimit("animation-mix",user.id,60,3600);

@@ -1,3 +1,4 @@
+import {selectedSpeech} from "../../studio/doubao-speech.js";
 import {eligibleSpeech} from "./speech-capacity.js";
 import OpenAI, { toFile } from "openai";
 import sharp from "sharp";
@@ -100,7 +101,7 @@ async function routingSnapshot(db,userId) {
   return {rows:rows.filter(row=>{
     if (channelCapability(row)!=="voice") return true;
     const config=JSON.parse(row.config || "{}");
-    return !config.voiceOptions?.meter && speechPublished(row.kind,config) && eligibleSpeech(row.name,config.voiceOptions,userId);
+    return selectedSpeech(config) && !settings.some(t=>t.toolId==="tts" && t.isEnabled===false) && !config.voiceOptions?.meter && speechPublished(row.kind,config) && eligibleSpeech(row.name,config.voiceOptions,userId);
   }),settings};
 }
 
@@ -140,7 +141,7 @@ export async function capabilities(db = prisma, config, channelName, { imageOnly
   // 旁白配音模型：只公开名称、价格与音色，凭据与接口地址留在服务端。
   const voiceModels = imageOnly ? [] : rows.filter(row => channelCapability(row) === "voice").map(row => ({ row, parsed: JSON.parse(row.config || "{}") }))
     .filter(({ row, parsed }) => voiceChannelReady({ kind: row.kind, apiKey: parsed.apiKeyEnc, model: parsed.model, baseURL: parsed.baseURL, voiceOptions: parsed.voiceOptions }))
-    .map(({ row, parsed }) => ({ id: row.name, label: row.displayName, cost:row.creditCost,revision:studioVoiceRevision(row,parsed),voices:visibleVoices(parsed.voiceOptions) }));
+    .map(({ row, parsed }) => ({ id: row.name, label: "旁白", cost:row.creditCost,revision:studioVoiceRevision(row,parsed),voices:visibleVoices(parsed.voiceOptions) }));
   // 动画模型（SVG / HTML）：按 token 计价，输出模型配置与定价。
   const animationModels = imageOnly ? [] : rows.filter(row => channelCapability(row) === "animation").map(row => ({ row, parsed: JSON.parse(row.config || "{}") }))
     .filter(({ row, parsed }) => parsed.scope === "public" && animationChannelReady({ ...parsed, kind: row.kind, apiKey: parsed.apiKeyEnc }))

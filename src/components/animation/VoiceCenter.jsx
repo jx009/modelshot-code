@@ -97,7 +97,6 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
   const [userSelected,markSelected]=useState(false);
   const [facets,refine]=useState({language:"",trait:"",scene:""});
   const [badSamples,unavailable]=useState([]);
-  const [backup,allowBackup]=useState(null);
   const [processing,setProcessing]=useState(false),[error,setError]=useState("");
   const [samples,setSamples]=useState({});
   const requests=useRef(new Map()),panel=useRef(null);
@@ -110,7 +109,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
   const [selected,check]=useState(()=>initialShots.filter(id=>shots.some(s=>s.shotId===id)));
   const targets=shots.filter(s=>scope==="all" || (scope==="missing" && !s.voiceId) || (scope==="shot" && s===scene) || (scope==="selection" && selected.includes(s.shotId)));
   const speaker=options.find(v=>!badSamples.includes(v.sample) && v.key===chosen && (!file.voiceSuggestion || chosen!==`${file.voiceSuggestion.provider}:${file.voiceSuggestion.id}` || suggestion || userSelected));
-  const p=speaker?.p, voice=p && {mode:"library",id:speaker.id,provider:p.provider,...offerTerms(p),...(speaker.backup && backup===speaker.backup.quote?{backup:{provider:speaker.backup.provider,quote:speaker.backup.quote}}:{}),...(p.speed?{speed}:{})};
+  const p=speaker?.p, voice=p && {mode:"library",id:speaker.id,provider:p.provider,...offerTerms(p),...(p.speed?{speed}:{})};
   const [whole,fullShot]=useState(false);
   const lookup=useAuditions({sessionId,run,voice,targets,correction,enabled:!file.speechAsset && !file.locks?.includes("voice")});
   const {checking,matching,choices,reused,remaining,amount,refreshMatches}=lookup;
@@ -138,15 +137,15 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
     ["trait",t("声音特征","Voice traits"),v=>tags(v.traits)],
     ["scene",t("适用场景","Scenarios"),v=>tags(v.p.scenarios)],
   ];
-  function pickSpeaker(v) {markSelected(true);select(v.key);setSpeed(1);allowBackup(null);setError("");}
+  function pickSpeaker(v) {markSelected(true);select(v.key);setSpeed(1);setError("");}
   const visible=availableOptions.filter(v=>dimensions.every(([key,,values])=>!facets[key] || values(v).includes(facets[key])) && (filter==="all" || v.p.tier===filter || filter==="recent" && recent.includes(v.key) || filter==="saved" && saved.includes(v.key)) &&
-    [v.label,v.traits,v.p.label,v.p.language,v.p.scenarios].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+    [v.label,v.traits,v.p.language,v.p.scenarios].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   async function audition() {
     if (!voice || !text || disabled || !await ask(`${text}\n${t(`仅试听以上文稿，最多 ${previewCost} 积分。已生成的试听可免费重播。`,`Audition this text for up to ${previewCost} credits. Replays are free.`)}`)) return;
     setProcessing(true);setError("");
     try {
       if (!requests.current.has(sampleKey)) requests.current.set(sampleKey,requestKey());
-      const data=await api("/api/animation/agent?action=audition",{method:"POST",key:requests.current.get(sampleKey),timeoutMs:90000,
+      const data=await api("/api/animation/agent?action=audition",{method:"POST",key:requests.current.get(sampleKey),timeoutMs:120000,
         body:{sound:{voice,tone:"auto",music:"off",effects:false,captions:"off"},zh,text}});
       setSamples(old=>({...old,[sampleKey]:data.id}));remember(chosen);refreshMatches();
     } catch(e) {setError(animationMessage(e.code,zh));} finally {setProcessing(false);}
@@ -173,8 +172,8 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
       <section>
         {file.voiceSuggestion && !userSelected && <p role="status">{suggestion?t(`模板建议：${suggestion.label}。按当前报价确认后才录制。`,`Suggested voice: ${suggestion.label}. Recording requires confirmation at the current price.`):t("原建议音色已不可用，请重新试听选择。","The suggested voice has changed. Please choose a replacement.")}</p>}
         <AuditionHistory onRedeem={refreshMatches} zh={zh} disabled={disabled}/>
-        <input type="search" aria-label={t("查找音色","Search voices")} placeholder={t("语言、场景、声音或服务","Language, scene, voice or service")} value={query} onChange={e=>search(e.target.value)}/>
-        <div className="an-shot-tools">{[["all","全部","All"],["standard","标准","Standard"],["premium","高品质","Premium"],["saved","收藏","Saved"],["recent","最近","Recent"]].map(([id,cn,en])=><button type="button" key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{t(cn,en)}</button>)}</div>
+        <input type="search" aria-label={t("查找音色","Search voices")} placeholder={t("语言、场景或音色","Language, scene or voice")} value={query} onChange={e=>search(e.target.value)}/>
+        <div className="an-shot-tools">{[["all","全部","All"],["saved","收藏","Saved"],["recent","最近","Recent"]].map(([id,cn,en])=><button type="button" key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{t(cn,en)}</button>)}</div>
         <div className="an-shot-tools">
           {dimensions.map(([key,label,values])=>{
             const items=[...new Set(options.flatMap(values).filter(Boolean))];
@@ -187,7 +186,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
         </div>
         {badSamples.length>0 && <p role="alert">{t("部分样音无法播放，已暂时隐藏。可刷新重试，不会自动替换选择。","Unavailable samples are hidden. Refresh to retry. No voice was substituted.")}</p>}
         <div className="an-voice-list">{visible.map(v=><article key={v.key} data-active={v===speaker}>
-          <button type="button" disabled={disabled} onClick={()=>pickSpeaker(v)}><b>{v.label}</b><span>{v.p.language} · {v.p.label} · {rateLabel(v.p,zh)}</span><small>{[v.traits,v.p.scenarios].filter(Boolean).join(" · ")}</small></button>
+          <button type="button" disabled={disabled} onClick={()=>pickSpeaker(v)}><b>{v.label}</b><span>{v.p.language} · {rateLabel(v.p,zh)}</span><small>{[v.traits,v.p.scenarios].filter(Boolean).join(" · ")}</small></button>
           <button type="button" className="an-voice-star" aria-label={t("收藏","Save")} aria-pressed={saved.includes(v.key)} onClick={()=>favorite(v.key,saved.includes(v.key))}><Bookmark size={15} fill={saved.includes(v.key)?"currentColor":"none"}/></button>
           <audio controls preload="none" src={v.sample} onError={()=>unavailable(old=>old.includes(v.sample)?old:[...old,v.sample])} aria-label={`${v.label} · ${t("免费样音","Free sample")}`}/>
         </article>)}</div>
@@ -213,7 +212,6 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
         {line && <small>{scene.voiceTiming?.kind==="sentence"?t("逐句时间","Sentence timing"):t("参考时间","Estimated timing")} · {line.start.toFixed(2)}–{line.end.toFixed(2)}s · {t("试听仅此句，生成按整镜。","Sample this line; replacements cover the shot.")}</small>}
         <CompareVoice {...{file,sample,zh}} scene={original || scene} line={correction?null:line}/>
         {!recovery && !correction && openMedia && <div className="an-shot-tools">{[["voice","上传录音与混音","Recordings & mix"],["music","背景音乐","Music"],["effects","音效","Effects"]].map(([lane,cn,en])=><button key={lane} type="button" disabled={disabled} onClick={()=>openMedia(scene?.index || current || 1,lane)}>{t(cn,en)}</button>)}</div>}
-        {speaker?.backup && <label><input type="checkbox" checked={backup===speaker.backup.quote} onChange={e=>allowBackup(e.target.checked?speaker.backup.quote:null)}/>{t(`本次允许同音色、同价、同范围备用服务：${speaker.backup.label}`,`Allow the same voice, price and data scope on ${speaker.backup.label} for this request`)}</label>}
         {p?.speed && <label>{t("语速","Speed")} · {speed}× <input type="range" min={.75} max={1.25} step={.05} value={speed} onChange={e=>setSpeed(Number(e.target.value))}/></label>}
         {!sample && <button className="text-primary" type="button" disabled={!speaker || disabled || !text || checking} onClick={audition}>{whole?t("试听整镜文稿","Audition full shot"):t("用这句试听","Audition this line")} {speaker && `· ≤ ${previewCost} ${t("积分","credits")}`}</button>}
         <div className="an-shot-tools">{[["shot","本镜","Shot"],["selection","已选镜头","Selected"],["all","全片","All"],["missing","仅补缺失","Missing"]].filter(([id])=>correction?id==="shot":!recovery || id==="missing").map(([id,cn,en])=><button key={id} type="button" aria-pressed={scope===id} onClick={()=>changeScope(id)}>{t(cn,en)}</button>)}</div>

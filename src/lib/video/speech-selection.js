@@ -1,3 +1,6 @@
+// Admin-approved free clips and no-script auditions share one spoken line.
+export const DEFAULT_VOICE_SAMPLE = "您好，欢迎使用来塔绘梦";
+
 // Auto is a UI preference, not permission to bill an arbitrary channel. Resolve
 // it to the exact offer shown on screen before signing off a production run.
 export function chooseSpeech(voice,library=[],text="",zh=true) {

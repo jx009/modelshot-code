@@ -4,7 +4,7 @@ import {sourceNumbers} from "@/lib/video/storyboard-review";
 import {compositions} from "@/lib/video/shot-composition";
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Redo2, Scissors, Trash2, Undo2 } from "lucide-react";
 import { requestKey } from "@/lib/client-api";
-import { cutScript, joinScript, moveShot, planProblem, planSeconds } from "@/lib/video/shot-plan";
+import { TIMELINE_SLOTS, cutScript, joinScript, moveShot, planProblem, planSeconds } from "@/lib/video/shot-plan";
 import { narrationFits } from "@/lib/video/animation-director";
 import { Choice } from "./DirectorControls";
 
@@ -14,13 +14,13 @@ export function ShotToolbar({history, travel, zh, disabled,finished}) {
   return <div className="an-shot-tools">
     <button type="button" disabled={disabled || !history.past.length} onClick={()=>travel(true)}><Undo2 size={14}/>{t("撤销","Undo")}</button>
     <button type="button" disabled={disabled || !history.future.length} onClick={()=>travel(false)}><Redo2 size={14}/>{t("重做","Redo")}</button>
-    <span>{rows.length}/12 {t("镜","shots")} · {planSeconds(rows)}s</span>
+    <span>{rows.length} {t("镜","shots")} · {planSeconds(rows)}s</span>
     {problem && <strong role="alert">{problem==="duration" ? t("总时长需为 1–120 整秒","Use 1–120 whole seconds in total") : t("请补齐标题、画面描述和时长（至少 0.5 秒）","Provide titles, visuals and at least 0.5s per shot")}</strong>}
   </div>;
 }
 
 export default function ShotFields({rows,i,update,zh,finished=false,disabled=false,locked=false,references=[]}) {
-  const row=rows[i], next=rows[i+1], full=rows.length>=12;
+  const row=rows[i], next=rows[i+1], full=rows.length>=TIMELINE_SLOTS;
   const t=(cn,en)=>zh?cn:en;
   const patch=fields=>{
     const invalidate=!finished && ['narration','title','intent','description'].some(key=>key in fields && fields[key]!==row[key]);

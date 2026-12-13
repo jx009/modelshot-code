@@ -47,7 +47,7 @@ const track = object({ target: string, start: number, duration: number, from: fr
   ease: { type: "string", enum: ["linear", "inOut", "out", "in"] },
   stagger: { type: "number", minimum: 0, description: "Delay per matched element in DOM order, in seconds. End all elements inside the scene." },
 }, ["target", "start", "duration", "from", "to"]);
-const script = tool("confirm_script", "Propose 1–12 scenes for approval. Include style, titles, visual action, and duration in seconds. Durations must sum to the requested total. Add concise narration for captions and voiceover, plus a transition to each scene. Wait for approval.", {
+const script = tool("confirm_script", "Propose scenes for approval, at least 0.5 seconds each. Include style, titles, visual action, and duration in seconds. Durations must sum to the requested total. Add concise narration for captions and voiceover, plus a transition to each scene. Wait for approval.", {
   title: string, style: string,
   premise: { type:"string", description:"In the audience's language, the central question and takeaway. Max 160 characters." },
   audience: { type:"string", description:"Intended viewer in the user's language. Max 60 characters." },

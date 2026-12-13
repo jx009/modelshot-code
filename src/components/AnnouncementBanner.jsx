@@ -30,15 +30,15 @@ export function AnnouncementContent({ announcement: a, locale = "zh", onClose, a
 export default function AnnouncementBanner() {
   const locale = useLocale();
   const pathname = usePathname();
-  const admin = /^\/admin(\/|$)/.test(pathname);
+  const suppressed = pathname === "/share" || /^\/admin(\/|$)/.test(pathname);
   const [announcement, setAnnouncement] = useState(null);
   const [dismissed, setDismissed] = useState(null);
   const banner = useRef(null);
   const token = announcement ? `${announcement.id}:${announcement.revision}` : null;
-  const visible = !admin && announcement && (!announcement.closable || dismissed !== token);
+  const visible = !suppressed && announcement && (!announcement.closable || dismissed !== token);
 
   useEffect(() => {
-    if (admin) return;
+    if (suppressed) return;
     let active = true, controller;
     async function refresh() {
       controller?.abort();
@@ -57,7 +57,7 @@ export default function AnnouncementBanner() {
     window.addEventListener("focus", refresh);
     window.addEventListener("announcements-updated", refresh);
     return () => { active = false; controller?.abort(); clearInterval(timer); window.removeEventListener("focus", refresh); window.removeEventListener("announcements-updated", refresh); };
-  }, [admin]);
+  }, [suppressed]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;

@@ -26,16 +26,19 @@ export default function LaneClip({lane,source,cell,scenes,total,time,title,disab
     const from=start+(edge==='end'?0:delta),to=end+(edge==='start'?0:delta);
     return {edge,delta,from,to};
   }
-  function move(event) {
+  function proposal(event) {
     const current=drag.current;
     if (!current || current.id!==event.pointerId) return;
     const {x,edge,scale}=current;
-    if (Math.abs(event.clientX-x)<4) {show(null);return;}
+    if (Math.abs(event.clientX-x)<4) return null;
     const origin=edge==='end'?end:start;
     const seconds=origin+(event.clientX-x)*scale;
     const {anchor,actions}=current;
     const snap=snapAudio(seconds+anchor,scenes,time,event.altKey?0:Math.min(.15,scale*5),actions)-anchor;
-    show(resize(edge,Number((snap-origin).toFixed(3))));
+    return {...resize(edge,Number((snap-origin).toFixed(3))),snapped:!event.altKey && Math.abs(snap-seconds)>.0001,point:snap+anchor};
+  }
+  function move(event) {
+    if (event.pointerId===drag.current?.id) show(proposal(event));
   }
   function commit(edit) {
     if (!movable || !edit?.delta) return;
@@ -45,7 +48,8 @@ export default function LaneClip({lane,source,cell,scenes,total,time,title,disab
   function cancel() {drag.current=null;show(null);}
   function finish(event) {
     if (event.pointerId!==drag.current?.id) return;
-    if (draft) {suppressed.current=true;setTimeout(()=>{suppressed.current=false;},0);commit(draft);}
+    const final=proposal(event);
+    if (final) {suppressed.current=true;setTimeout(()=>{suppressed.current=false;},0);commit(final);}
     cancel();
   }
   function keyboard(event) {
@@ -60,6 +64,7 @@ export default function LaneClip({lane,source,cell,scenes,total,time,title,disab
       style={{...position(start,end),zIndex:lane==='effects' && cell.event!=null?1:0}} data-accent={lane==='effects' && cell.event!=null}
       onClick={e=>{if (!suppressed.current || !e.detail) click();}} onKeyDown={keyboard} onPointerDown={down} onPointerMove={move}
       onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerUp={finish}>{children}</button>
-    {draft && <output className="an-audio-ghost" style={position(draft.from,draft.to)}>{draft.from.toFixed(2)} – {draft.to.toFixed(2)}s</output>}
+    {draft?.snapped && <i className="vs-snap" aria-hidden style={{left:`${100*draft.point/total}%`}}/>}
+    {draft && <output className="an-audio-ghost" data-snapped={draft.snapped} style={position(draft.from,draft.to)}>{draft.from.toFixed(2)} – {draft.to.toFixed(2)}s</output>}
   </>;
 }

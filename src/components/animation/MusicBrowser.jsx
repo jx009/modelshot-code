@@ -1,55 +1,107 @@
 "use client";
-import {useRef,useState} from "react";
+import {useLayoutEffect, useRef, useState} from "react";
+import {Check, ChevronDown, Music2, Pause, Play, Search, SlidersHorizontal} from "lucide-react";
 import {Choice} from "./DirectorControls";
+import StudioAudio from "./StudioAudio";
 import LoopPicker from "./LoopPicker";
 import {matchedMusic} from "@/lib/video/music-region";
 import {musicURL} from "@/lib/video/audio-library";
+import "./studio-tools.css";
 
-// Only the selected preview loads audio. Browsing, seeking and auditioning
-// a cue never replace the user's current bed or create a generation job.
+const batch=5;
+export function songTitle(song) {
+  const suffix=` · ${song.author} · CC0`;
+  return song.author && song.name.endsWith(suffix)?song.name.slice(0,-suffix.length):song.name;
+}
+
+// Searching and auditioning only change the local preview. A track is committed
+// to the draft exclusively by an explicit use/offset/loop action.
 export default function MusicBrowser({expanded,songs,selected,zh,choose,context,allowOffset=false}) {
   const t=(cn,en)=>zh?cn:en;
-  const [query,search]=useState(""),[tempo,filter]=useState(""),[id,pick]=useState(selected);
-  const [issue,fail]=useState(false),audio=useRef(null);
-  const items=songs.filter(s=>(!tempo || s.bpm && (tempo==="slow"?s.bpm<85:tempo==="mid"?s.bpm>=85 && s.bpm<=120:s.bpm>120)) &&
-    [s.name,s.mood,s.scene,s.author,s.attribution,s.bpm].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const [query,search]=useState(""),[tempo,filter]=useState(""),[id,pick]=useState(null);
+  const [limit,setLimit]=useState(batch), [issue,fail]=useState(false);
+  const [playing,markPlaying]=useState(null);
+  const audio=useRef(null), requested=useRef(null);
   const ranked=matchedMusic(songs,context);
-  const track=items.find(s=>s.id===id) || items[0];
-  const seconds=Math.max(0,track?.preview || 0);
+  const matches=new Map(ranked.map(item=>[item.song.id,item]));
+  const list=[...ranked.map(item=>item.song),...songs.filter(item=>!matches.has(item.id))];
+  const term=query.trim().toLowerCase();
+  const items=list.filter(s=>Number.isFinite(s.duration) && s.duration>0 && (!tempo || s.bpm && (tempo==="slow"?s.bpm<85:tempo==="mid"?s.bpm>=85 && s.bpm<=120:s.bpm>120)) &&
+    [s.name,s.mood,s.scene,s.author,s.attribution,s.bpm].join(" ").toLowerCase().includes(term));
+  const track=items.find(item=>item.id===(id ?? selected)) || items[0];
+  const current=track?.id;
+  const visible=items.slice(0,limit);
+  if (track && !visible.includes(track)) visible.unshift(track);
+  function reset() {audio.current?.pause();requested.current=null;markPlaying(null);setLimit(batch);pick(null);fail(false);}
   async function listen(from) {
     const node=audio.current;
+    if (!node) return;
     fail(false);
-    try {node.currentTime=from;await node.play();} catch {if (node.isConnected) fail(true);}
+    try {node.currentTime=from;await node.play();} catch (e) {if(node.isConnected && e.name!=="AbortError") fail(true);}
   }
-  return <details open={expanded} className="an-music-browser" onToggle={e=>{if (!e.currentTarget.open) e.currentTarget.querySelectorAll("audio").forEach(node=>node.pause());}}>
-    <summary>{t("找配乐 · 情绪、场景与节奏","Find music · mood, scene & tempo")} · {songs.length}</summary>
-    <div className="grid gap-2 pt-2">
-      {!!ranked.length && <div className="an-track-match">
-        <strong>{t("按内容自动匹配","Matched to this film")}</strong>
-        <small>{t("根据曲库标签和时长推荐，点选试听，不会替换当前音乐。","Based on tags and duration. Pick a suggestion to preview, not replace your music.")}</small>
-        {ranked.map(({song,theme,full,pace,region})=><button type="button" key={song.id} aria-pressed={song.id===track?.id} onClick={()=>{
-          audio.current?.pause();search("");filter("");pick(song.id);fail(false);
-        }}><span>{song.name}</span><small>{[theme && t("题材匹配","Topic"),pace && t("适合讲解","Measured pace"),full?t("可覆盖全片","Full length"):region?t("有循环点","Loop points"):t("可循环","Loopable")].filter(Boolean).join(" · ")}</small></button>)}
-      </div>}
-      <input type="search" aria-label={t("搜索配乐","Search music")} placeholder={t("名称、情绪、场景、作者…","Name, mood, scene, artist…")} value={query} onChange={e=>search(e.target.value)}/>
-      <Choice zh={zh} aria-label={t("节奏","Tempo")} value={tempo} onChange={e=>filter(e.target.value)}>
-        <option value="">{t("所有节奏","Any tempo")}</option><option value="slow">&lt; 85 BPM</option><option value="mid">85–120 BPM</option><option value="fast">&gt; 120 BPM</option>
-      </Choice>
-      {track?<>
-        <Choice zh={zh} value={track.id} aria-label={t("试听曲目","Preview track")} onChange={e=>{pick(e.target.value);fail(false);}}>
-          {items.map(item=><option key={item.id} value={item.id}>{item.name} · {item.duration.toFixed(1)}s</option>)}
+  useLayoutEffect(()=>{
+    if (requested.current && requested.current.id===current) {
+      const {from}=requested.current;
+      requested.current=null;void listen(from);
+    }
+  },[current]);
+  function preview(item) {
+    const from=item.preview || 0;
+    if (current===item.id) {
+      const node=audio.current;
+      if (node && !node.paused) return node.pause();
+      return void listen(node && !node.ended && node.currentTime>0?node.currentTime:from);
+    }
+    audio.current?.pause();markPlaying(null);requested.current={id:item.id,from};pick(item.id);
+  }
+  function apply(offset=0,region) {
+    audio.current?.pause();choose(current,offset,region);
+    if (term || tempo) {search("");filter("");setLimit(batch);}
+    pick(current);
+  }
+  return <details className="vt-library" open={expanded}>
+    <summary data-lane="music" className="vt-fold"><Music2 size={16}/><span>{t("配乐库","Music library")}</span><small>{songs.length}</small><ChevronDown size={15}/></summary>
+    <div className="vt-browser">
+      <div className="vt-search">
+        <div><Search size={15}/><input type="search" aria-label={t("搜索配乐","Search music")} placeholder={t("曲名、情绪、作者","Track, mood, artist")} value={query} onChange={e=>{reset();search(e.target.value);}}/></div>
+        <Choice zh={zh} icon={SlidersHorizontal} aria-label={t("节奏","Tempo")} value={tempo} onChange={e=>{reset();filter(e.target.value);}}>
+          <option value="">{t("节奏","Tempo")}</option><option value="slow">&lt; 85 BPM</option><option value="mid">85–120 BPM</option><option value="fast">&gt; 120 BPM</option>
         </Choice>
-        <span>{[track.mood,track.scene,track.bpm && `${track.bpm} BPM`,track.attribution].filter(Boolean).join(" · ")}</span>
-        {track.peaks?.length>0 && <svg viewBox="0 0 192 40" className="h-9 w-full text-primary" aria-label={t("曲目波形","Track waveform")}><path stroke="currentColor" d={track.peaks.map((h,i)=>`M${2*i} ${20-h/5}v${2*h/5}`).join("")}/></svg>}
-        <audio key={track.id} preload="none" controls ref={audio} src={musicURL(track.id)}/>
-        <div className="an-shot-tools">
-          <button type="button" onClick={()=>listen(seconds)}>{seconds?t(`试听推荐片段 · ${seconds}s`,`Preview from ${seconds}s`):t("从头试听","Listen from start")}</button>
-          <button type="button" onClick={()=>{audio.current.pause();choose(track.id,0);}}>{t("使用这首","Use track")}</button>
-          {allowOffset && <button type="button" onClick={()=>{const node=audio.current;node.pause();choose(track.id,Math.min(Math.floor(node.currentTime*100)/100,Math.max(0,track.duration-.1)));}}>{t("从当前试听点配乐","Use from here")}</button>}
+      </div>
+      {!track ? <div className="vt-empty"><span>{t("没有匹配的配乐","No matching tracks")}</span>
+        {(term || tempo) && <button type="button" className="vt-link" onClick={()=>{reset();search("");filter("");}}>{t("清空筛选","Clear filters")}</button>}
+      </div> : <>
+        <div className="vt-section-title"><span>{term || tempo?t("搜索结果","Matches"):t("优先推荐","Recommended first")}</span>
+          {selected && selected!==current && songs.some(s=>s.id===selected) && <button type="button" className="vt-link" onClick={()=>{reset();search("");filter("");}}>{t("返回已用曲目","Back to current")}</button>}
         </div>
-        {track.duration>=.5 && <LoopPicker key={`${track.id}:${track.region?.from}:${track.region?.to}`} src={musicURL(track.id)} duration={track.duration} initial={track.region} zh={zh} apply={region=>{audio.current?.pause();choose(track.id,region?.from || 0,region || undefined);}}/>}
-        {issue && <p role="alert">{t("试听失败，原配乐未变。","Could not preview; current music unchanged.")}</p>}
-      </>:<p>{t("没有匹配的配乐。","No matching music.")}</p>}
+        <div className="vt-songs">{visible.map(song=>{
+          const match=matches.get(song.id), active=song===track;
+          const hint=match?.theme?t("题材匹配","Topic match"):match?.pace?t("适合讲解","Speech-friendly"):match?.full?t("覆盖全片","Full length"):match?.region?t("有循环点","Loop points"):song.mood;
+          const audible=playing===song.id && active;
+          const action=audible?t("暂停","Pause"):t("试听","Preview");
+          return <button type="button" key={song.id} aria-pressed={active} onClick={()=>preview(song)} title={action}>
+            <i aria-label={action} role="img">{audible?<Pause size={12} fill="currentColor"/>:<Play size={12} fill="currentColor"/>}</i>
+            <span><strong>{songTitle(song)}</strong><small>{[song.author,hint,song.bpm && `${song.bpm} BPM`].filter(Boolean).join(" · ")}</small></span>
+            {song.id===selected && <Check size={15} aria-label={t("已选用","In mix")}/>}
+            <time>{song.duration.toFixed(1)}s</time>
+          </button>;
+        })}</div>
+        {limit<items.length && <button type="button" className="vt-link" onClick={()=>setLimit(n=>n+batch)}>{t("查看更多曲目","More tracks")}</button>}
+        <div className="vt-listening">
+          <div className="vt-section-title"><strong>{songTitle(track)}</strong><small>{current===selected?t("已选用","In mix"):t("仅试听","Preview")}</small></div>
+          <StudioAudio zh={zh} label={songTitle(track)} audioRef={audio}
+            onPlaying={()=>{fail(false);markPlaying(current);}} onPause={()=>markPlaying(null)} onEnded={()=>markPlaying(null)}
+            onError={()=>{fail(true);markPlaying(null);}} duration={track.duration} peaks={track.peaks} src={musicURL(track.id)}/>
+          {issue && <p role="alert">{t("未能开始试听，配乐没有改变。","Could not start playback. Your music hasn't changed.")}</p>}
+          <div className="vt-actions">
+            <button type="button" className="vt-accent" onClick={()=>apply()}>{t("使用整曲","Use track")}</button>
+            {allowOffset && <button type="button" onClick={()=>apply(Math.min(Math.floor(audio.current.currentTime*100)/100,Math.max(0,track.duration-.1)))}>{t("从试听点开始","Use from here")}</button>}
+            {track.preview>0 && <button type="button" onClick={()=>listen(0)}>{t("从头试听","Play from start")}</button>}
+          </div>
+          <small className="vt-credit">{[track.scene,track.attribution || (track.author && track.name.endsWith(" · CC0")?`${track.author} · CC0`:track.author)].filter(Boolean).join(" · ")}</small>
+        </div>
+        {track.duration>=.5 && <LoopPicker key={`${track.id}:${track.region?.from}:${track.region?.to}`} src={musicURL(track.id)} duration={track.duration} initial={track.region} zh={zh} apply={region=>apply(region?.from || 0,region || undefined)}/>}
+      </>}
     </div>
   </details>;
 }

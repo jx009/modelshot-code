@@ -26,7 +26,6 @@ export function AnimationSettingsFields({ value, onChange }) {
     </fieldset>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
       <Field label="最大输出 token 数（1000–100000）"><input required type="number" min="1000" max="100000" step="1000" value={value.animationMaxOutputTokens ?? 16000} onChange={event => onChange({ animationMaxOutputTokens: whole(event) })} /></Field>
-      <Field label="每版最多模型调用次数"><input type="number" required min="4" max="64" value={value.animationMaxSteps ?? 24} onChange={event => onChange({ animationMaxSteps: whole(event) })} /></Field>
       <Field label="关键帧自查（每版 0–12 张，0 关闭）"><input type="number" required min="0" max="12" disabled={value.animationSupportsVision === false} value={value.animationReviewFrames ?? 0} onChange={event => onChange({ animationReviewFrames: whole(event) })} /></Field>
       <label className="text-xs text-secondary-text"><input type="checkbox" checked={value.animationSupportsVision !== false} onChange={event => onChange({ animationSupportsVision: event.target.checked })} /> 支持图片输入（自查需隔离渲染服务，按实际 token 计费）</label>
       <Field label="余额阈值（积分）"><input required type="number" min="0" max="10000" step="1" value={value.animationMinBalance ?? ""} onChange={event => onChange({ animationMinBalance: event.target.value === "" ? "" : whole(event) })} /></Field>

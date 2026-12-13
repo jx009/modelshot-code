@@ -53,7 +53,7 @@ export function useFilmExports(sessionId) {
   return {checked:!!data && !data.stale,online:!!data?.online,jobs:data?.jobs||[],stale:data?.stale,submitting,error,refresh,request:run=>change(run),cancel:id=>change(null,id)};
 }
 
-export default function ExportPanel({exports:history,run,zh,retry}) {
+export default function ExportPanel({exports:history,run,zh,retry,onShare}) {
   const t=(cn,en)=>zh?cn:en;
   const active=history.jobs.filter(busy), past=history.jobs.filter(j=>!busy(j));
   const labels={queued:t("排队中","Queued"),running:t("渲染中","Rendering"),succeeded:t("可下载","Ready"),failed:t("导出失败","Failed"),expired:t("已过期","Expired"),cancelled:t("已取消","Cancelled")};
@@ -64,6 +64,7 @@ export default function ExportPanel({exports:history,run,zh,retry}) {
       {busy(job) && <><progress value={job.progress} max={100}/><span>{job.progress}%</span>
         <button type="button" disabled={history.submitting} onClick={()=>history.cancel(job.id)}>{t("取消","Cancel")}</button></>}
       {available && <a href={`/api/animation/export?download=${encodeURIComponent(job.id)}`} download title={new Date(job.expiresAt).toLocaleString()}>{t("下载","Download")} · {(job.resultBytes/1048576).toFixed(1)} MB · {t("有效至","Until")} {new Date(job.expiresAt).toLocaleString()}</a>}
+      {available && onShare && <button type="button" aria-haspopup="dialog" onClick={()=>onShare({runId:job.runId,version:job.version})}>{t(`分享 V${job.version}`,`Share V${job.version}`)}</button>}
       {job.status==="failed" && <small>{animationMessage(job.errorCode,zh)}</small>}
       {job.runId===run?.id && !available && !busy(job) && !active.some(j=>j.runId===job.runId) && retry && <button type="button" onClick={retry}>{t("重新导出","Retry")}</button>}
     </div>;

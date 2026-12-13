@@ -25,10 +25,10 @@ export function styleBrief(style) {
 }
 
 // Future calls only. Include completion, optional frame review and retry headroom.
-export function animationEstimate(channel, count, voices = 0, review = false, remaining = channel.animationMaxSteps ?? 24) {
+export function animationEstimate(channel, count, voices = 0, review = false) {
   const prices = channel.animationPricing;
   const calls = count + 1 + Number(review) + voices;
   const cost = (input, output) => Math.ceil((input * prices.inputTokensPer1M + Math.min(output, channel.animationMaxOutputTokens) * prices.outputTokensPer1M) / 1000000);
-  return [Math.min(calls, remaining) * cost(2500, 1000),
-    Math.min(calls + Math.ceil(count / 2) + 1, remaining) * cost(14000, 6000)];
+  return [calls * cost(2500, 1000),
+    (calls + Math.ceil(count / 2) + 1) * cost(14000, 6000)];
 }

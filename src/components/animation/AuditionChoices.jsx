@@ -1,4 +1,5 @@
 "use client";
+import StudioAudio from "./StudioAudio";
 import {useState,useEffect} from "react";
 import {api} from "@/lib/client-api";
 import {auditionPlan} from "@/lib/video/audition-plan";
@@ -44,7 +45,7 @@ export function AuditionChoices({checking,matching,setMatches,choices,refreshMat
               const checked=e.target.checked;
               setMatches(old=>({...old,selected:checked?[...old.selected,c.shotId]:old.selected.filter(id=>id!==c.shotId)}));
             }}/>{t(`第 ${c.index} 镜`,`Shot ${c.index}`)} · {(c.audioMs/1000).toFixed(2)}s · {c.tempo?`${c.tempo}×`:t("超出调速范围","Too long to fit")}</label>
-            <audio className="w-full h-9" src={`/api/assets/${encodeURIComponent(c.id)}`} aria-label={t(`第 ${c.index} 镜完整试听`,`Full sample for shot ${c.index}`)} controls preload="none"/>
+            <StudioAudio zh={zh} duration={c.audioMs/1000} src={`/api/assets/${encodeURIComponent(c.id)}`} label={t(`第 ${c.index} 镜完整试听`,`Full sample for shot ${c.index}`)}/>
           </div>)}
         </fieldset>}
   </div>;

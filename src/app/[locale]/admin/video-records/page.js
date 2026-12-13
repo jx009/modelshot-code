@@ -138,7 +138,7 @@ function Readiness() {
     return [title,[info?.name,label,info?.hashed===true?"摘要一致":info?.hashed===false?"旧样音无摘要":null].filter(Boolean).join(" · "),info?.status==="external" && info.hashed];
   };
   const checks=[
-    ["默认导演",r.director,!!r.director],["有声脚本镜头预算",`${r.shots} 镜`,r.shots>=9],
+    ["默认导演",r.director,!!r.director],
     speech("中文默认旁白",r.voice),speech("英文默认旁白",r.english),
     node("媒体检测",r.inspection),node("私有听辨（可选）",r.review),
     ["后台制作心跳",r.background?"收到":"未收到",r.background],node("渲染节点",r.render),

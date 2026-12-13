@@ -1,4 +1,5 @@
 "use client";
+import StudioAudio from "./StudioAudio";
 
 import {voiceSuggestion} from "@/lib/video/film-remix";
 import {narrationFits} from "@/lib/video/animation-director";
@@ -56,8 +57,8 @@ function CompareVoice({file,scene,sample,zh,line}) {
       }
       tick();
     }
-    return <label>{name}<audio ref={candidate} controls preload="none" src={`/api/assets/${encodeURIComponent(id)}`}
-      onPlaying={start} onWaiting={stop} onPause={stop} onEnded={stop} onError={()=>{stop();fail(true);}}/></label>;
+    return <div className="vs-candidate-audio"><strong>{name}</strong><StudioAudio zh={zh} label={name} audioRef={candidate} src={`/api/assets/${encodeURIComponent(id)}`}
+      onPlaying={start} onWaiting={stop} onPause={stop} onEnded={stop} onError={()=>{stop();fail(true);}}/></div>;
   }
   return <>
     {bed.length>0 && <div className="an-shot-tools">
@@ -91,7 +92,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
   const t=(cn,en)=>zh?cn:en;
   const [ask,decision]=useDecision(zh);
   const [saved,favorite]=useVoiceShelf(catalog?.account,"saved"),[recent,remember]=useVoiceShelf(catalog?.account,"recent");
-  const options=(catalog?.voices || []).flatMap(p=>p.voices.map(v=>({...v,p,key:`${p.provider}:${v.id}`})));
+  const options=(catalog?.voices || []).flatMap(p=>p.voices.map((v,i)=>({...v,label:v.label && v.label!==v.id?v.label:t(`音色 ${i+1}`,`Voice ${i+1}`),p,key:`${p.provider}:${v.id}`})));
   const suggestion=voiceSuggestion(catalog?.voices,file.voiceSuggestion);
   const [chosen,select]=useState(()=>suggestion?`${suggestion.provider}:${suggestion.id}`:null), [speed,setSpeed]=useState(1), [filter,setFilter]=useState("all"), [query,search]=useState("");
   const [userSelected,markSelected]=useState(false);
@@ -186,9 +187,9 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
         </div>
         {badSamples.length>0 && <p role="alert">{t("部分样音无法播放，已暂时隐藏。可刷新重试，不会自动替换选择。","Unavailable samples are hidden. Refresh to retry. No voice was substituted.")}</p>}
         <div className="an-voice-list">{visible.map(v=><article key={v.key} data-active={v===speaker}>
-          <button type="button" disabled={disabled} onClick={()=>pickSpeaker(v)}><b>{v.label}</b><span>{v.p.language} · {rateLabel(v.p,zh)}</span><small>{[v.traits,v.p.scenarios].filter(Boolean).join(" · ")}</small></button>
+          <button type="button" aria-pressed={v===speaker} disabled={disabled} onClick={()=>pickSpeaker(v)}><b>{v.label}</b><span>{v.p.language} · {rateLabel(v.p,zh)}</span><small>{[v.traits,v.p.scenarios].filter(Boolean).join(" · ")}</small></button>
           <button type="button" className="an-voice-star" aria-label={t("收藏","Save")} aria-pressed={saved.includes(v.key)} onClick={()=>favorite(v.key,saved.includes(v.key))}><Bookmark size={15} fill={saved.includes(v.key)?"currentColor":"none"}/></button>
-          <audio controls preload="none" src={v.sample} onError={()=>unavailable(old=>old.includes(v.sample)?old:[...old,v.sample])} aria-label={`${v.label} · ${t("免费样音","Free sample")}`}/>
+          {badSamples.includes(v.sample)?<small role="status">{t("样音暂不可用，请刷新后重试","Sample unavailable. Refresh to retry.")}</small>:<StudioAudio zh={zh} src={v.sample} onError={()=>unavailable(old=>old.includes(v.sample)?old:[...old,v.sample])} label={`${v.label} · ${t("免费样音","Free sample")}`}/>}
         </article>)}</div>
         {!visible.length && <p>{t("没有匹配的已验证音色。","No matching verified voices.")}</p>}
         <button type="button" className="text-primary" disabled={disabled} onClick={()=>{unavailable([]);refresh();}}>{t("刷新音色和价格","Refresh offers")}</button>

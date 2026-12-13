@@ -1,4 +1,5 @@
 import {isDoubaoChannel} from "@/lib/studio/doubao-speech";
+import {DEFAULT_VOICE_SAMPLE} from "@/lib/video/speech-selection";
 import {sentenceTiming} from "@/lib/video/speech-timing";
 import {withSpeechSlot,supplierCost} from "@/lib/domain/studio/speech-capacity";
 import {randomUUID,createHash} from "node:crypto";
@@ -45,14 +46,13 @@ export async function POST(request) {
       // must not trigger another paid probe, even on another Web instance.
       const reservation=await auditedOperation(auth.user.id,key,"SPEECH_PROBE",input,async ()=>({audit:{provider:row.name,voice}}),prisma,"root");
       if (reservation.replayed) return Response.json(reservation);
-      const language=config.voiceOptions.language || "zh-CN";
-      const text=/^(zh|cmn|yue)/.test(language) ? "公元一〇五〇年，北宋、辽和西夏同时存在。" : "One timeline can tell several stories. Listen to this short example.";
+      const text=DEFAULT_VOICE_SAMPLE;
       const started=Date.now();
       const channel={...config,name:row.name,apiKey:decryptSecret(config.apiKeyEnc)};
       let profile,marks,requestId;
       const bytes=await withSpeechSlot(channel,text,()=>synthesizeSpeech(channel,{text,voice,onReceipt:id=>{requestId=id;},onMarks:data=>{marks=data;},signal:AbortSignal.timeout(60000)}));
       const duration=await validateNarration(bytes,20,undefined,info=>{profile=info;});
-      proof={id:randomUUID(),voice,duration,requestId,costUsd:supplierCost(config.voiceOptions,text,duration),sha256:createHash("sha256").update(bytes).digest("hex"),sampleRate:profile.sampleRate,channels:profile.channels,activeSeconds:profile.activeSeconds,
+      proof={id:randomUUID(),voice,sampleText:text,duration,requestId,costUsd:supplierCost(config.voiceOptions,text,duration),sha256:createHash("sha256").update(bytes).digest("hex"),sampleRate:profile.sampleRate,channels:profile.channels,activeSeconds:profile.activeSeconds,
         timing:sentenceTiming(text,duration,marks,profile.pauses)?.kind || "estimated",bytes:bytes.length,elapsedMs:Date.now()-started,characters:Array.from(text).length,
         fingerprint:speechFingerprint(row.kind,config,voice),approved:false,at:new Date().toISOString()};
       await objectStorage().put(`speech-samples/${proof.id}.mp3`,bytes,"audio/mpeg");

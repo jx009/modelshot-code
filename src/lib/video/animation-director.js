@@ -1,3 +1,4 @@
+import {MIN_SHOT_SECONDS} from "./shot-plan.js";
 import {sentenceChunks,wordAligned} from "./speech-timing.js";
 import {defaultBed,recordingWindow} from "./audio-plan.js";
 // Shared defaults for the launcher, the studio and the server-side director.
@@ -18,12 +19,12 @@ export function captionMode(plan) {
   return plan?.captions ?? (plan?.scenes?.some(scene => scene.narration) ? "outline" : "off");
 }
 
-export function scriptLimit(remaining, nativeVoice, review) {
-  // Reserve one turn for final checks and some room to repair a shot.
-  const usable = remaining - (review ? 1 : 0) - (remaining >= 8 ? 2 : 1);
-  return Math.max(1, Math.min(12, nativeVoice ? Math.floor(usable / 2) : usable));
+// An estimate for the quote and the brief, never a production cutoff.
+export function plannedShots(text,seconds) {
+  const count=String(text).match(/(\d+)\s*(?:个\s*)?(?:分镜|镜头|镜(?!头)|shots?\b|scenes?\b)/i);
+  const target=Number(count?.[1]) || Math.round(seconds/7);
+  return Math.max(1,Math.min(Math.floor(seconds/MIN_SHOT_SECONDS),target));
 }
-
 
 export const deliveries = [
   ["auto", "随内容表达", "Auto"], ["documentary", "纪录片解说", "Documentary"],
@@ -47,6 +48,12 @@ export function soundDefaults(prompt, enabled = true) {
 }
 export const generatedSpeech = sound => ["auto", "native", "library"].includes(sound?.voice?.mode);
 export const generatedScore = sound => sound?.music === "original" || Boolean(sound?.effects);
+// Independent audio inputs are a renderer constraint, not a limit on visuals.
+// Reserve music and effects before any per-shot recording is purchased.
+export const MAX_MIX_TRACKS=64;
+export function speechTracksFit(sound,clips) {
+  return !generatedSpeech(sound) || clips+Number(!!sound.music && sound.music!=="off")+Number(!!sound.effects)<=MAX_MIX_TRACKS;
+}
 export function soundFlags(sound) {
   return { sound, autoSound: generatedScore(sound), nativeVoice: generatedSpeech(sound) };
 }

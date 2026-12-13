@@ -3,6 +3,7 @@ import {mentionedImage} from "../../video/image-references.js";
 import {pendingVisuals} from "../../video/production-revision.js";
 import {compositionFor,sceneMotionIssue,graphicSignature} from "../../video/shot-composition.js";
 import {fullNarration} from "../../video/clip-sources.js";
+import { MIN_SHOT_SECONDS, TIMELINE_SLOTS } from "../../video/shot-plan.js";
 import { narrationFits,shotCaptions } from "../../video/animation-director.js";
 import { cleanScore } from "../../video/animation-score.js";
 import { checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
@@ -52,10 +53,10 @@ export function reuseSceneImage(files, target, source, slot) {
   files.set(MANIFEST, JSON.stringify(plan));
 }
 export function validatedPlan(args, duration, direction = {}) {
-  requireValue(Array.isArray(args.scenes) && args.scenes.length > 0 && args.scenes.length <= (direction.limit || 12), `Provide 1–${direction.limit || 12} scenes within the production budget`);
+  requireValue(Array.isArray(args.scenes) && args.scenes.length > 0 && args.scenes.length <= TIMELINE_SLOTS, "Provide a storyboard that fits the film duration");
   const scenes = args.scenes.map(item => {
     const title = line(item?.title, 80), description = line(item?.description, 500);
-    requireValue(title && description && Number.isFinite(item.duration) && item.duration >= 0.5, "Each scene needs a title, description and at least 0.5s");
+    requireValue(title && description && Number.isFinite(item.duration) && item.duration >= MIN_SHOT_SECONDS, "Each scene needs a title, description and at least 0.5s");
     const narration = line(item.narration, 400);
     if ((direction.lesson && !direction.noCaptions) || (direction.spoken && direction.voiced)) {
       requireValue(narration, `Write actual spoken explanation for ${title}, not just visual directions`);
@@ -110,6 +111,25 @@ export function parseArgs(raw) {
   } catch { return null; }
 }
 
+const musicalCue=cue=>!["air","sweep","tick"].includes(cue.sound);
+function checkMusic(session,files) {
+  if (session.sound?.music === "original" && projectMode(session,files) === "scenes") {
+    requireValue(projectScore(files,session.promptDuration).some(musicalCue), "Include the requested background music in the scene score before completing the film");
+  }
+}
+
+// Count consecutive calls without a new result, not the lifetime of a project.
+// Alternating rewrites of the same files must not keep a paid loop alive.
+export const STALL_THRESHOLD = 4;
+export function productionProgress(previous,outcome,stage) {
+  const paths=new Set(previous.producedPaths || []);
+  const count=paths.size;
+  for (const key of outcome.changes.keys()) paths.add(key);
+  const advanced=paths.size>count || outcome.status!=="running" || stage==="research" || stage==="review";
+  const stalled=advanced ? 0 : (previous.stalled || 0)+1;
+  return {producedPaths:[...paths],stalled};
+}
+
 // 纯函数。每次仅持久化改动的路径，工具结果和待确认脚本同一步提交。
 export function applyToolCalls(session, message, files, truncated, alreadyWritten = false, onlyScene = null, photos = null) {
   const calls = message.tool_calls || [];
@@ -125,6 +145,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
   }
   const current = new Map(files);
   const write = (key, value) => { current.set(key, value); out.changes.set(key, value); };
+  const remaining=()=>Array.isArray(onlyScene) ? onlyScene.filter(i=>!session.revised?.includes(i) && !out.changes.has(scenePath(i))) : [];
   let error = false;
   for (const call of calls) {
     const name = call.function?.name, args = parseArgs(call.function?.arguments);
@@ -134,6 +155,10 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       if (name === "search_photos" && photos?.callId === call.id) {
         reply(photos.items ? { ok: true, items: photos.items } : { ok: false, error: "Photo search unavailable. Continue without photos." });
         continue;
+      }
+      if (session.frameRef) {
+        requireValue(!["write_score","set_duration","confirm_script"].includes(name), "A frame edit is visual only");
+        if (name==="write_scene") requireValue(args?.index===session.frameRef.index,"Write only the referenced shot");
       }
       requireValue(allowed.has(name), `Unavailable tool: ${name}`);
       requireValue(args, "Invalid JSON arguments");
@@ -155,7 +180,10 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const value = name === "write_score" ? existing : { html: args.html, css: args.css, tracks: args.tracks };
         if (name==="write_scene") requireValue(hasBrandColor(`${value.html} ${value.css}`,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
         const inspect=name==="write_scene" && session.requireIllustration;
-        const targets=!value.pieces && checkScene(value,scene.duration,name==="write_scene" && session.direction?.lesson && !session.direction.noText,inspect);
+        const pieceIndex=session.frameRef?.pieceIndex;
+        const piece=pieceIndex!=null && existing?.pieces?.[pieceIndex];
+        if (session.frameRef) requireValue(existing && (pieceIndex==null ? !existing.pieces : piece), "Invalid frame source");
+        const targets=!value.pieces && checkScene(value,piece?.original ?? scene.duration,name==="write_scene" && session.direction?.lesson && !session.direction.noText,inspect);
         if (inspect) {
           const issue=sceneMotionIssue(value,scene.duration,targets);
           requireValue(!issue,issue);
@@ -173,13 +201,26 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         } else if (session.autoSound) {
           value.score = cleanScore(args.score === undefined ? existing?.score : args.score, scene.duration);
         }
+        // A fill cannot edit a saved score later. Keep the final slot open for
+        // correction if this write would leave the requested music absent.
+        if (session.fillOnly && !session.partialFill && !existing && remaining().every(i=>i===scene.index) && !value.score?.some(musicalCue)) {
+          checkMusic(session,current);
+        }
         requireValue(JSON.stringify(value).length <= 64000, "Keep the scene below 64000 characters");
-        if (existing?.pieces && name==="write_scene") {
+        // A shot may represent multiple timed visual sources. A frame edit
+        // replaces only its owning source, never its timing, panels or score.
+        if (session.frameRef && name==="write_scene") {
+          const {html,css,tracks}=value;
+          const target=piece || existing;
+          if (target.vector) requireValue(/\bclass\s*=\s*["'][^"']*\bvector\b[^"']*["']/i.test(html),"Keep the original .vector container");
+          Object.assign(target,{html,css,tracks});
+          write(key,JSON.stringify(existing));
+        } else if (existing?.pieces && name==="write_scene") {
           const manifest=readPlan(current);
           delete manifest.scenes[scene.index-1].panels;
           write(MANIFEST,JSON.stringify(manifest));
-        }
-        write(key, JSON.stringify(value));
+          write(key, JSON.stringify(value));
+        } else write(key, JSON.stringify(value));
       } else if (name === "read_file" || name === "read_svg") {
         reply({ ok: true, content: current.get(path) || "", ...(current.has(SVG_SCORE) ? { score: JSON.parse(current.get(SVG_SCORE)) } : {}) }); continue;
       } else if (["write_svg", "write_file", "edit_file"].includes(name)) {
@@ -194,7 +235,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         requireValue(hasBrandColor(content,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
         if (mode === "svg") checkSvg(content); else checkLegacyHtml(content);
         if (mode === "svg" && session.autoSound && name === "edit_file") requireValue(current.has(SVG_SCORE), "Use write_svg with the initial score first");
-        if (mode === "svg" && session.autoSound && name === "write_svg") {
+        if (mode === "svg" && session.autoSound && !session.frameRef && name === "write_svg") {
           const cues = args.score === undefined && current.has(SVG_SCORE) ? JSON.parse(current.get(SVG_SCORE)) : args.score;
           write(SVG_SCORE, JSON.stringify(cleanScore(cues, out.duration || session.promptDuration)));
         }
@@ -228,15 +269,11 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       } else if (name === "report_error") {
         out.status = "failed"; out.errorCode = "ANIMATION_AGENT_REPORTED"; out.note = line(args.error, 500);
       } else if (name === "complete" || name === "contract_check") {
-        checkProject(session, current);
+        if (!session.partialFill) checkProject(session, current);
         if (name === "complete") {
-          if (session.sound?.music === "original" && mode === "scenes") {
-            requireValue(projectScore(current,session.promptDuration).some(cue => !["air","sweep","tick"].includes(cue.sound)), "Add the requested background music using write_score before completing the film");
-          }
-          if (Array.isArray(onlyScene)) {
-            const missing=onlyScene.filter(i=>!session.revised?.includes(i) && !out.changes.has(scenePath(i)));
-            requireValue(!missing.length, `Write the remaining selected scenes: ${missing.join(", ")}`);
-          }
+          if (!session.partialFill) checkMusic(session,current);
+          const missing=remaining();
+          requireValue(!missing.length, `Write the remaining selected scenes: ${missing.join(", ")}`);
           requireValue(!error && (alreadyWritten || out.changes.size > 0), "Resolve errors and write the requested changes before completion");
           out.status = "completed"; out.note = line(args.message, 500);
         }
@@ -248,6 +285,26 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       const problem = line(failure.message, 300);
       out.problem = problem;
       reply({ ok: false, error: problem });
+    }
+  }
+  // A selected subset is a checkpoint, never a deliverable. Don't pay for
+  // another model turn just to learn that an unselected shot is still absent.
+  if (session.partialFill && !remaining().length) {
+    out.status="paused";
+    out.awaitingShots=true;
+    out.errorCode=null;
+    delete out.question;
+    out.names=out.names.filter(name=>name!=="complete");
+  } else if ((session.fillOnly || session.frameRef) && out.status==="running" && !error && out.changes.size && !remaining().length) {
+    // A lone, valid visual write needs no second paid call just to say complete;
+    // a configured frame review still runs in the normal settlement pipeline.
+    try {
+      checkProject(session,current);
+      checkMusic(session,current);
+      out.status="completed";
+    } catch (failure) {
+      out.problem=line(failure.message,300);
+      out.results.at(-1).content=JSON.stringify({ok:true,pending:out.problem});
     }
   }
   return out;
@@ -275,7 +332,8 @@ export function publicUsage(usage = {}) {
   const timing=fit ? {asset:fit.asset,index:fit.index,seconds:fit.seconds,slot:fit.slot,extend:fit.extend,tempo:fit.tempo}:null;
   const selected=usage?.sound?.voice;
   const recording=selected?.mode==="library"?{id:selected.id,provider:selected.provider,cost:selected.cost,meter:selected.meter,speed:selected.speed || 1}:null;
-  return {recording,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
+  const ref=usage?.frameRef;
+  return {...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
     design:usage?.design,heard:usage?.heard || [],fullNarration:fullNarration(usage),speech:Boolean(usage?.nativeVoice || fullNarration(usage)), reviewed:usage?.reviewed || 0, inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voiceLead, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources: cleanSources(sources), researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
 }
 

@@ -39,7 +39,7 @@ export async function cleanupStorage({ db = prisma, store = objectStorage(), now
       const posters = await tx.assetReference.findMany({ where: { entityId: asset.id, kind: "video_poster" }, select: { assetId: true } });
       await tx.assetReference.deleteMany({ where: { entityId: asset.id, kind: "video_poster" } });
       for (const poster of posters) if (!await tx.assetReference.count({ where: { assetId: poster.assetId } })) await tx.asset.updateMany({ where: { id: poster.assetId, userId: asset.userId, status: "active" }, data: { status: "deleted", deletedAt: now } });
-      await tx.processingStep.deleteMany({ where: { entityId: asset.id, kind: "video-media" } });
+      await tx.processingStep.deleteMany({ where: { entityId: asset.id, kind: { in: ["video-media", "video-share"] } } });
     });
     await db.asset.update({ where: { id: asset.id }, data: { status: "purged" } });
   }

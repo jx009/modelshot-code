@@ -22,7 +22,6 @@ export function spliceProject(session,files,change) {
   const locked=entry=>entry.scene.locked || entry.scene.captionsLocked;
   if (locked(target)) reject();
   if (change.kind==='split') {
-    if (source.length>=12) reject('ANIMATION_CUT_LIMIT');
     const issue=splitWarning(target.scene,change.at);
     const whole=!!plan.speechAsset;
     if (issue && issue!=='ANIMATION_CUT_SPEECH') reject(issue);

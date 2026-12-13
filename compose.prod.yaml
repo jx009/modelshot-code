@@ -6,9 +6,15 @@
 #   3. 迁移是独立的一次性服务，Web/Worker 等它成功后才启动，不在每个副本里自动迁移。
 #
 # 用法（必须带 --env-file，Compose 的变量替换读的是它，不是项目里的 .env）：
-#   docker compose --env-file .env.production -f compose.prod.yaml up -d --build
+#   docker compose --env-file .env.production -f compose.prod.yaml config -q
 #   docker compose --env-file .env.production -f compose.prod.yaml ps
 #   docker compose --env-file .env.production -f compose.prod.yaml logs -f web worker creation-worker creation-language
+#
+# 同机视频渲染（按需，Linux/amd64，须支持 Chromium 沙箱并有足够资源）：
+#   保留 docker/animation-render/seccomp.json 的相对路径。在 .env.production 中设置
+#   ANIMATION_RENDER_IMAGE 和 ANIMATION_RENDER_KEY；同机不要设置 ANIMATION_RENDER_URL。
+#   启动时使用 --profile video，已有独立渲染机则只保留原 URL/KEY，不设本机镜像。
+#   排队导出另用 --profile office-import，已有独立导出 Worker 则勿重复启动。
 #
 # 想省掉参数，可在服务器 shell 里导出：
 #   export COMPOSE_FILE=compose.prod.yaml COMPOSE_ENV_FILES=.env.production
@@ -43,6 +49,15 @@ x-app-environment: &app-environment
   TRUST_PROXY: ${TRUST_PROXY:-false}
   STUDIO_TOOLS_URL: http://tools:8090
   STUDIO_TOOLS_KEY: ${STUDIO_TOOLS_KEY:?STUDIO_TOOLS_KEY is required}
+  # 覆盖 env_file，避免非渲染调用方拿到密钥。
+  ANIMATION_RENDER_URL: ""
+  ANIMATION_RENDER_KEY: ""
+
+# 仅 Web、语言和导出 Worker 使用。未配置本地镜像或独立地址时不开放服务端导出。
+x-film-client: &film-client
+  <<: *app-environment
+  ANIMATION_RENDER_URL: ${ANIMATION_RENDER_URL:-${ANIMATION_RENDER_IMAGE:+http://animation-render:8094}}
+  ANIMATION_RENDER_KEY: ${ANIMATION_RENDER_KEY:-}
 
 x-modelshot-service: &modelshot-service
   <<: *modelshot-image
@@ -158,8 +173,21 @@ services:
       TOOLS_CONCURRENCY: ${TOOLS_CONCURRENCY:-2}
       OMP_NUM_THREADS: ${TOOLS_INFERENCE_THREADS:-2}
       OPENBLAS_NUM_THREADS: "1"
+      REQUIRE_VIDEO_MEDIA: ${ANIMATION_RENDER_IMAGE:+1}
     healthcheck:
-      test: ["CMD", "python", "-c", "import json,os,urllib.request; r=urllib.request.Request('http://127.0.0.1:8090/capabilities',headers={'Authorization':'Bearer '+os.environ['STUDIO_TOOLS_KEY']}); d=json.load(urllib.request.urlopen(r,timeout=5)); raise SystemExit(0 if 'remove-bg' in d.get('tools',[]) else 1)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json, os, urllib.request
+          r = urllib.request.Request('http://127.0.0.1:8090/capabilities', headers={'Authorization': 'Bearer ' + os.environ['STUDIO_TOOLS_KEY']})
+          with urllib.request.urlopen(r, timeout=5) as response:
+              d = json.load(response)
+          if 'remove-bg' not in d.get('tools', []):
+              raise SystemExit('Image tools are not ready')
+          if os.getenv('REQUIRE_VIDEO_MEDIA') == '1' and (d.get('speechInspection'), d.get('musicMaster'), d.get('audioWaveform')) != (2, 2, 1):
+              raise SystemExit('Video media checks require a matching tools image')
       interval: 10s
       timeout: 10s
       retries: 6
@@ -171,6 +199,64 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # 同机渲染仅在明确选择 video 时启动，不作为主站启动的硬依赖。
+  # 与 compose.video-nodes.yaml 的独立部署二选一；不继承主站的 env_file、存储和数据库配置。
+  animation-render:
+    profiles: [video]
+    image: ${ANIMATION_RENDER_IMAGE:-jxthdy/modelshot:animation-render-latest}
+    user: node
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./docker/animation-render/seccomp.json
+    networks: [film-render]
+    environment:
+      PORT: "8094"
+      HOME: /tmp
+      ANIMATION_RENDER_HOST: 0.0.0.0
+      ANIMATION_RENDER_KEY: ${ANIMATION_RENDER_IMAGE:+${ANIMATION_RENDER_KEY:-}}
+    # 先用与实际渲染一致的非 root 浏览器检查沙箱。失败时不宣告就绪、不降级。
+    entrypoint: ["node", "--input-type=module", "-e"]
+    command:
+      - |
+        import { chromium } from 'playwright-core';
+        if (process.getuid() === 0 || (process.env.ANIMATION_RENDER_KEY || '').length < 32)
+          throw new Error('Local video requires a non-root user, ANIMATION_RENDER_IMAGE and ANIMATION_RENDER_KEY (32+ characters)');
+        const browser = await chromium.launch({ chromiumSandbox: true, timeout: 15000,
+          env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+        try { await browser.newPage({ offline: true }); } finally { await browser.close(); }
+        process.env.ANIMATION_RENDER_ISOLATED = 'true';
+        await import('./src/workers/animation-render.mjs');
+    pids_limit: 512
+    # 同机 CPU 争用时，优先让出算力给主站。
+    cpu_shares: 256
+    cpus: 1.0
+    mem_limit: 2g
+    memswap_limit: 2g
+    shm_size: 256m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=640m,mode=1777
+    stop_grace_period: 45s
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:8094/ready', {headers:{Authorization:'Bearer '+process.env.ANIMATION_RENDER_KEY}})
+          .then(r=>r.json()).then(r=>{if(r.mix!==3||r.review!==2||r.indexedAudio!==true||r.frames!==true)process.exit(1)})
+          .catch(()=>process.exit(1))
+      start_period: 25s
+      interval: 30s
+      timeout: 8s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: "8m", max-file: "2"}
 
   # 一次性：应用正式迁移。禁止用 db push 代替。
   # 需要专用迁移账号时：docker compose ... run --rm -e DATABASE_URL=postgresql://migrator:...@postgres:5432/modelshot migrate
@@ -186,6 +272,7 @@ services:
 
   web:
     <<: *modelshot-service
+    environment: *film-client
     command: ["web"]
     # 默认只绑回环，由宿主机 Nginx/Caddy 终止 TLS 再转发；不想装反代就把 BIND_ADDR 改成 0.0.0.0。
     ports:
@@ -208,6 +295,7 @@ services:
     stop_grace_period: 30s
     networks:
       - app
+      - film-render
 
   # 必须独立常驻。停止时短暂等待正在执行的任务，超时交给恢复机制。
   worker:
@@ -248,6 +336,8 @@ services:
   # Office 参考附件的隔离解析与文件导出需另行配置，不能仅靠设置隔离标志启用。
   creation-language:
     <<: *modelshot-service
+    environment: *film-client
+    networks: [app, film-render]
     command: ["node", "src/workers/creation-language-main.mjs"]
     init: true
     depends_on:
@@ -266,6 +356,7 @@ services:
   # 专用导出镜像（export-latest），把 CREATION_EXPORT_IMAGE 指向它并打开下面三个运行时。
   creation-export:
     <<: *modelshot-service
+    networks: [app, film-render]
     image: ${CREATION_EXPORT_IMAGE:-${MODELSHOT_IMAGE:-modelshot:prod}}
     profiles: [office-import]
     entrypoint: ["node"]
@@ -283,7 +374,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=384m,mode=1777
     environment:
-      <<: *app-environment
+      <<: *film-client
       CREATION_EXPORT_ISOLATED: "true"
       # 只有专用导出镜像带 Chromium、Skia 与中文字体；普通镜像保持 false，否则启动探测会失败。
       CREATION_HTML_RUNTIME: ${CREATION_EXPORT_HTML_RUNTIME:-false}
@@ -357,6 +448,9 @@ services:
 networks:
   app:
     driver: bridge
+  film-render:
+    driver: bridge
+    internal: true
 
 volumes:
   postgres-data:

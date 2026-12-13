@@ -48,7 +48,7 @@ export default function VersionViewer({session,versions,initial,zh,close,restore
     compare({version,latest:!active,time});
   }
   const title=t("历史版本","Version history");
-  const actions={compose:t("分镜与混剪","Board & mix"),legacyCopy:t("旧工程升级","Legacy copy"),nativeBackfill:t("原生补录","Native voice backfill"),track:t("轨道调整","Track edit"),split:t("拆分镜头","Split"),merge:t("合并镜头","Merge"),restyle:t("更换风格","Restyle"),productionEdit:t("制作中修订","Revision during production"),vector:t("矢量动效","Vector motion"),vectorCopy:t("矢量副本","Vector copy"),reframe:t("画幅调整","Reframe"),restore:t("恢复历史","Restored"),mix:t("素材与混音","Media & mix"),arrange:t("调整分镜","Rearranged"),revoice:t("更换音色","New voice"),shot:t("局部修改","Shot edit"),revision:t("全片修改","Revision")};
+  const actions={compose:t("分镜与混剪","Board & mix"),legacyCopy:t("旧工程升级","Legacy copy"),nativeBackfill:t("原生补录","Native voice backfill"),track:t("轨道调整","Track edit"),split:t("拆分镜头","Split"),merge:t("合并镜头","Merge"),restyle:t("更换风格","Restyle"),fillShots:t("补生成画面","Filled visuals"),productionEdit:t("制作中修订","Revision during production"),vector:t("矢量动效","Vector motion"),vectorCopy:t("矢量副本","Vector copy"),reframe:t("画幅调整","Reframe"),restore:t("恢复历史","Restored"),mix:t("素材与混音","Media & mix"),arrange:t("调整分镜","Rearranged"),revoice:t("更换音色","New voice"),shot:t("局部修改","Shot edit"),revision:t("全片修改","Revision")};
   return <Modal label={title} onClose={close} className="an-version-dialog">
     <header><strong>{title}</strong>
       <Choice zh={zh} aria-label={title} value={version} onChange={e=>{compare(null);setVersion(Number(e.target.value));}}>{list.map(v=><option key={v} value={v}>V{v}</option>)}</Choice>
@@ -65,7 +65,7 @@ export default function VersionViewer({session,versions,initial,zh,close,restore
       })}
     </div>}
     {file?.mediaError && <MediaFailure {...{file,zh}} retry={()=>retry(n=>n+1)}/>}
-    {visible?.preview ? <AnimationPreview ref={player} key={visible.id} {...visible}
+    {visible?.preview ? <AnimationPreview ref={player} key={visible.id} {...visible} autoPlay={false}
       initialTime={view?.version===version?view.time:canCompare?matchingTime(latest,file,initialTime):0} zh={zh} svg={session.kind==="svg"}/> : <p className="m-auto" role="status">{current?.error ? <button onClick={()=>retry(n=>n+1)}>{t("加载失败，点击重试","Load failed. Retry")}</button> : t("加载版本…","Loading version…")}</p>}
     <footer><button type="button" onClick={close}>{t("返回当前版本","Back to current version")}</button>
       {restore && file && !active && version!==activeVersion && <button type="button" className="an-primary-action" onClick={()=>restore(version)}>{file.mediaError?t(`创建 V${version} 修复副本（素材仍需替换）`,`Copy V${version} to repair missing media`):t(`用 V${version} 创建新版`,`Restore V${version} as a new version`)}</button>}

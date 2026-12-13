@@ -1,0 +1,124 @@
+/* Advanced tools use the inspector scrollport, not a second scrolling table. */
+.vs-settings-pages {
+  flex:none; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px;
+  margin:14px 16px 0; padding:3px; border-radius:12px; background:var(--bg-page);
+  border:1px solid var(--divider); font-size:13px; line-height:1.45;
+}
+.vs-settings-pages button {
+  padding:6px 8px; min-height:34px; color:var(--secondary-text); border-radius:9px;
+  font-weight:500; overflow-wrap:anywhere;
+}
+.vs-settings-pages button[aria-pressed=true] {
+  color:var(--primary-text); background:var(--bg-card); font-weight:600;
+  box-shadow:0 1px 3px #0001,0 0 0 1px var(--divider);
+}
+.vs-settings:not([hidden]) {
+  display:grid; gap:20px; grid-template-columns:minmax(0,1fr); container:studio-settings / inline-size;
+  color:var(--primary-text); font-size:13px; line-height:1.55; overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums; padding-bottom:6px;
+}
+.vs-settings :is(h3,strong),.vs-billing-review :is(h3,strong) {font-weight:600;}
+.vs-settings :is(small,dt),.vs-billing-review :is(small,dt) {color:var(--secondary-text); font-size:12px; line-height:1.5; font-weight:400;}
+.vs-settings summary {list-style:none;}
+.vs-settings summary::-webkit-details-marker {display:none;}
+.vs-settings details[open]>summary>.vs-fold-icon {transform:rotate(180deg);}
+.vs-setting-group {display:grid; grid-template-columns:minmax(0,1fr); gap:10px;}
+.vs-setting-group+.vs-setting-group {border-top:1px solid var(--divider); padding-top:18px;}
+.vs-setting-group>.an-direct-mode {margin:0;}
+.vs-setting-group>.ad-choice {width:100%;}
+.an-work .vs-inspector .vs-setting-group>.ad-choice>button:first-child {min-height:40px; padding:8px 11px; font-size:13px;}
+.vs-setting-group>.ad-choice>button:first-child>span {white-space:normal; overflow-wrap:anywhere; line-height:1.5;}
+.vs-setting-link,.vs-setting-action,.vs-version-switch button {
+  display:flex; align-items:center; gap:9px; border-radius:10px; min-height:40px;
+  font-weight:500; padding:7px 10px; width:100%; text-align:start;
+}
+.vs-setting-link {padding-inline:6px;}
+.vs-setting-link svg,.vs-fold-icon {color:var(--secondary-text); flex:none;}
+.vs-setting-link>span:first-of-type {flex:1; min-width:0;}
+.vs-setting-link .vs-color-swatch {width:15px; height:15px; border-radius:50%; box-shadow:inset 0 0 0 1px var(--divider-strong);}
+.vs-setting-group>details+.vs-setting-link {margin-top:-7px;}
+.vs-setting-action {justify-content:center; text-align:center; border:1px solid var(--divider);}
+.vs-setting-action svg {flex:none;}
+.vs-setting-group>.vs-setting-action:not(:disabled):last-child {color:var(--primary); border-color:var(--vs-outline,var(--divider));}
+.vs-setting-check {display:flex; align-items:flex-start; gap:10px; padding-block:4px; min-height:44px; cursor:pointer;}
+.vs-setting-check>input {width:16px; height:16px; margin-top:2px; flex:none; accent-color:var(--primary);}
+.vs-setting-check:has(input:disabled) {cursor:default; color:var(--secondary-text);}
+.vs-setting-check small {display:block; margin-top:4px;}
+.vs-pause-limit {display:grid; gap:7px;}
+.vs-limit-input {
+  display:flex; align-items:center; gap:8px; padding-inline-end:12px; background:var(--bg-page);
+  color:var(--secondary-text); border-radius:10px; border:1px solid var(--divider);
+}
+.vs-limit-input input {flex:1; min-width:0; min-height:39px; padding:7px 11px; color:var(--primary-text); border-radius:10px; font:inherit;}
+.vs-setting-group details>textarea {width:100%; padding:10px; background:var(--bg-page); border-radius:10px; border:1px solid var(--divider); resize:vertical; margin:6px 0 10px;}
+
+/* Rate labels and values are shared by project settings and paid-action dialogs. */
+.vs-rates {display:grid; gap:10px; padding:12px; border-radius:11px; background:var(--bg-page); font-size:13px; font-variant-numeric:tabular-nums;}
+.vs-rate-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(62px,100%),1fr)); gap:8px;}
+.vs-rate-grid dd {font-weight:600; margin-top:3px; font-size:15px; line-height:1.4;}
+.vs-facts {display:grid; gap:7px; min-width:0; font-size:12px;}
+.vs-facts>div {display:flex; align-items:baseline; justify-content:space-between; gap:12px;}
+.vs-facts dt {flex:0 1 auto;}
+.vs-facts dd {max-width:68%; text-align:end; color:var(--primary-text); overflow-wrap:anywhere;}
+.vs-rates>.vs-facts {border-top:1px solid var(--divider); padding-top:10px;}
+.vs-billing-review {display:grid; gap:16px; grid-template-columns:minmax(0,1fr); color:var(--primary-text); line-height:1.6;}
+.vs-billing-review h3 {font-size:13px; margin-bottom:9px;}
+.vs-billing-review ul {list-style:disc; padding-inline-start:18px; color:var(--secondary-text); font-size:13px;}
+.vs-billing-review li+li {margin-top:8px;}
+.vs-billing-review li::marker {color:var(--primary);}
+
+/* The version selector and totals are independent of the number of steps. */
+.vs-version-switch {display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; color:var(--secondary-text); margin:-5px 0 -10px;}
+.vs-version-switch button {gap:3px; width:auto; justify-self:start; padding:6px; font-size:12px;}
+.vs-version-switch button:last-child {justify-self:end;}
+.vs-version-switch strong {font-size:14px; color:var(--primary-text);}
+.vs-statement {display:grid; grid-template-columns:minmax(0,1fr); gap:22px;}
+.vs-statement-total {border:1px solid var(--divider); border-radius:13px; background:var(--bg-page); padding:15px 14px 12px;}
+.vs-statement-total dl {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;}
+.vs-statement-total dl>div+div {border-inline-start:1px solid var(--divider); padding-inline-start:14px;}
+.vs-statement-total dd {font-size:23px; font-weight:600; line-height:1.3; margin-top:4px;}
+.vs-statement-total dl>div:first-child dd {color:var(--primary);}
+.vs-statement-total>small {display:block; margin-top:12px;}
+.vs-related-costs>div {display:flex; align-items:baseline; gap:10px; justify-content:space-between; margin-top:10px;}
+.vs-related-costs small {display:block; margin-top:2px;}
+.vs-related-costs strong {flex:none; max-width:42%; text-align:end;}
+.vs-charge-list h3 {display:flex; align-items:baseline; gap:8px; margin-bottom:7px;}
+.vs-charge-list h3 span {color:var(--secondary-text); font-weight:400; font-size:12px;}
+.vs-charge-list li+li {border-top:1px solid var(--divider);}
+.vs-charge-row {
+  display:grid; align-items:center; grid-template-columns:minmax(2ch,auto) minmax(0,1fr) fit-content(36%) 14px;
+  min-height:48px; padding:11px 4px; gap:8px; border-radius:9px;
+}
+.vs-step-index {font-size:12px; color:var(--secondary-text);}
+.vs-step-info,.vs-step-cost {display:grid; gap:2px;}
+.vs-step-info strong {font-weight:500;}
+.vs-step-cost {font-weight:600; text-align:end;}
+.vs-step-cost[data-refund=true],.vs-step-cost[data-refund=true] small {color:var(--success);}
+.vs-charge-list .vs-facts {padding:10px 12px; margin:0 0 10px; border-radius:9px; background:var(--bg-page);}
+.vs-charge-list .vs-setting-action {margin-top:8px;}
+.vs-receipt,.vs-usage-state {display:grid; justify-items:center; text-align:center; gap:7px;}
+.vs-usage-state {padding:18px 0; gap:12px; color:var(--secondary-text);}
+.vs-usage-state .vs-setting-action {width:auto; padding-inline:18px;}
+.vs-inspector:has(.vs-settings:not([hidden])) .vs-scroll {scrollbar-width:thin; scrollbar-color:var(--divider-strong) transparent; scroll-padding-block:10px;}
+.an-billing .vs-usage[aria-expanded=true] {color:var(--primary);}
+.an-billing .vs-usage[aria-expanded=true] svg {transform:rotate(180deg);}
+@media (hover:hover) {
+  .vs-settings-pages button:hover,.vs-settings button:not(:disabled,.ad-options button):hover,.vs-settings summary:hover {background:var(--bg-card-hover); color:var(--primary-text);}
+  .vs-settings summary:hover>.vs-fold-icon {color:var(--primary);}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .vs-settings .vs-fold-icon,.an-billing .vs-usage svg {transition:transform .15s ease-out;}
+  .vs-settings :is(summary,button),.vs-settings-pages button {transition:background-color .15s ease-out,color .15s ease-out;}
+}
+@media (pointer:coarse),(max-width:820px) {
+  .vs-settings-pages button,.vs-settings :is(button,summary),.an-work .vs-inspector .vs-setting-group>.ad-choice>button:first-child,.vs-limit-input input {min-height:44px;}
+  .vs-settings :is(input[type=number],textarea) {font-size:16px;}
+}
+@container studio-settings (max-width:260px) {
+  .vs-statement-total dl {grid-template-columns:minmax(0,1fr);}
+  .vs-statement-total dl>div {display:flex; align-items:baseline; justify-content:space-between; gap:10px;}
+  .vs-statement-total dl>div+div {border:none; padding:0;}
+  .vs-statement-total dd {font-size:19px; margin:0;}
+  .vs-charge-row {column-gap:5px; padding-inline:0;}
+  .vs-version-switch {gap:3px;}
+}

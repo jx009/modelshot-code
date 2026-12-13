@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from 'vitest';
 import {createHash} from 'node:crypto';
 import {resolveAudition,auditionIdentity,auditionMatches,applyAuditions,lockAuditionAssets,recordReuse} from '../../src/lib/domain/studio/audition-reuse.js';
+import {DEFAULT_VOICE_SAMPLE} from '../../src/lib/video/speech-selection.js';
 import {reuseTempo,auditionPlan} from '../../src/lib/video/audition-plan.js';
 import {speechProgress,speechWarnings} from '../../src/lib/video/clip-sources.js';
 import {plannedScoreBytes,scoreBytes} from '../../src/lib/video/animation-score.js';
@@ -19,6 +20,17 @@ function fixture() {
 }
 
 describe('V06/V12 • reuse settled whole-shot audio',()=>{
+  it('keys the welcome demo by its spoken copy without reusing an old locale demo or a script take',async()=>{
+    const db={speechAudition:{findMany:async()=>[]},asset:{findMany:async()=>[]}};
+    const speaker={...voice,speed:1.1};
+    const demo=await resolveAudition(db,'owner',speaker);
+    expect(DEFAULT_VOICE_SAMPLE).toBe('您好，欢迎使用来塔绘梦');
+    expect(demo).toEqual(auditionIdentity('owner',speaker,{demo:DEFAULT_VOICE_SAMPLE}));
+    for (const legacy of [true,false]) expect(demo.id).not.toBe(auditionIdentity('owner',speaker,legacy).id);
+    const script=await resolveAudition(db,'owner',speaker,DEFAULT_VOICE_SAMPLE);
+    expect(script).toEqual(auditionIdentity('owner',speaker,DEFAULT_VOICE_SAMPLE));
+    expect(demo.id).not.toBe(script.id);
+  });
   it('does not offer a partial read, a changed speaker, an unsettled sample, or a different account',async()=>{
     const {db,shots,selected,receipt}=fixture();
     const matches=await auditionMatches(db,'owner',voice,shots);

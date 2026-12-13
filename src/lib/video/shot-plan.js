@@ -1,3 +1,9 @@
+// The timeline's time resolution already bounds valid storyboard sizes. Don't
+// impose a second cap tied to how many calls the director has made.
+export const MIN_SHOT_SECONDS=.5;
+export const MAX_FILM_SECONDS=120;
+export const TIMELINE_SLOTS=MAX_FILM_SECONDS/MIN_SHOT_SECONDS;
+
 // Script and finished timeline use the same edit vocabulary. Only editable
 // fields travel back to the server; media is resolved from the source snapshot.
 export function editableShots(scenes) {
@@ -8,9 +14,9 @@ export function editableShots(scenes) {
 }
 export const planSeconds = rows => Math.round(rows.reduce((n,s)=>n+s.duration,0)*1000)/1000;
 export function planProblem(rows,finished=false) {
-  if (!rows?.length || rows.length>12 || rows.some(row=>!row.title?.trim() || (!finished && !row.description?.trim()) || !Number.isFinite(row.duration) || row.duration<.5)) return "fields";
+  if (!rows?.length || rows.some(row=>!row.title?.trim() || (!finished && !row.description?.trim()) || !Number.isFinite(row.duration) || row.duration<MIN_SHOT_SECONDS)) return "fields";
   const total = planSeconds(rows);
-  if (!Number.isInteger(total) || total<1 || total>120) return "duration";
+  if (!Number.isInteger(total) || total<1 || total>MAX_FILM_SECONDS) return "duration";
   if (new Set(rows.map(s=>s.shotId)).size!==rows.length) return "identity";
   return "";
 }
@@ -54,7 +60,7 @@ export function arrangementRows(scenes) {
 
 export function arrangementConflict(original,rows,wholeVoice) {
   const length=planSeconds(rows);
-  if (!rows.length || rows.length>12 || !Number.isInteger(length) || length<1 || length>120 ||
+  if (!rows.length || !Number.isInteger(length) || length<1 || length>MAX_FILM_SECONDS ||
       new Set(rows.map(r=>r.shotId)).size!==rows.length) return "ANIMATION_EDIT_CONFLICT";
   const changed=original.length!==rows.length || original.some((s,i)=>s.shotId!==rows[i].shotId || s.duration!==rows[i].duration);
   if (changed && wholeVoice) return "ANIMATION_WHOLE_TRACK";
@@ -67,7 +73,7 @@ export function arrangementConflict(original,rows,wholeVoice) {
   }
   for (const row of rows) {
     const src=lookup.get(row.source || row.shotId);
-    if (!src || (row.source && lookup.has(row.shotId)) || !Number.isFinite(row.duration) || row.duration<.5) return "ANIMATION_EDIT_CONFLICT";
+    if (!src || (row.source && lookup.has(row.shotId)) || !Number.isFinite(row.duration) || row.duration<MIN_SHOT_SECONDS) return "ANIMATION_EDIT_CONFLICT";
     if (src.voiceId && row.duration+.001<(src.voiceDuration || src.duration)+(src.voiceOffset || 0)) return "ANIMATION_VOICE_LONG";
     if (src.subtitles?.some(c=>c.end>row.duration+.001)) return "ANIMATION_CAPTION_RANGE";
     if (src.fx?.some(c=>c.start+c.duration>row.duration+.001)) return "ANIMATION_EFFECT_RANGE";

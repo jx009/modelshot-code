@@ -24,12 +24,13 @@ test("studio tools share a dismissible inspector without replacing the player", 
   const output = studio.locator(":scope > .an-output");
   const frame = output.locator(".an-stage iframe");
   const position = output.getByRole("slider", { name: "播放进度" });
+  const readTime = () => position.getAttribute("aria-valuenow");
   const timeline = output.locator(".an-timeline-wrap");
   const width = async target => (await target.boundingBox()).width;
   await expect(position).toBeEnabled();
   await output.locator(".an-clip-slot").nth(1).getByRole("button").click();
-  await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(0);
-  const time = await position.inputValue();
+  await expect.poll(async () => Number(await readTime())).toBeGreaterThan(0);
+  const time = await readTime();
   const original = await frame.elementHandle();
   const before = await width(frame);
   const trackWidth = await width(timeline);
@@ -42,13 +43,17 @@ test("studio tools share a dismissible inspector without replacing the player", 
     await expect(output).toHaveAttribute("inert", "");
     await expect(studio.locator(".vs-scrim")).toBeVisible();
   } else {
-    await expect.poll(() => width(frame)).toBeLessThan(before - 1);
+    // The rail reserves real space for the toolbar, canvas AND timeline.
+    // A height-limited frame can stay at exactly the same scale.
+    await expect.poll(() => width(timeline)).toBeLessThan(trackWidth - 1);
     const bounds = await card.boundingBox();
     const video = await frame.boundingBox();
     expect(video.x + video.width).toBeLessThanOrEqual(bounds.x);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual((await rail.boundingBox()).x);
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual((await output.locator(".an-transport").boundingBox()).y);
-    expect(await width(timeline)).toBeCloseTo(trackWidth, 0);
+    const tracks = await timeline.boundingBox();
+    expect(tracks.x + tracks.width).toBeLessThanOrEqual(bounds.x);
+    expect(bounds.height).toBeGreaterThan(video.height);
+    expect(video.width / video.height).toBeCloseTo(Number(await frame.getAttribute("width")) / Number(await frame.getAttribute("height")), 2);
   }
   await capture("guest-canvas-voice");
   await tool("配乐").click();
@@ -56,10 +61,11 @@ test("studio tools share a dismissible inspector without replacing the player", 
   await page.keyboard.press("Escape");
   await expect(card).toBeHidden();
   await expect.poll(() => width(frame)).toBeCloseTo(before, 0);
+  await expect.poll(() => width(timeline)).toBeCloseTo(trackWidth, 0);
   expect(await original.evaluate(node => node.isConnected)).toBe(true);
-  await expect(position).toHaveValue(time);
+  await expect(position).toHaveAttribute("aria-valuenow", time);
   await output.getByRole("button", { name: "播放", exact: true }).click();
-  await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(Number(time));
+  await expect.poll(async () => Number(await readTime())).toBeGreaterThan(Number(time));
   await tool("高级").click();
   await card.getByRole("button", { name: "收起工具" }).click();
   await expect(output.getByRole("button", { name: "暂停", exact: true })).toBeVisible();

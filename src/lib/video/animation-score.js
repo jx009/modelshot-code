@@ -1,6 +1,8 @@
+import {TIMELINE_SLOTS} from "./shot-plan.js";
 // The model composes a score, not executable code or URLs. Persist only the
 // cues. Both the browser and the offline renderer use the same PCM master.
 export const instruments = ["keys", "bell", "pad", "bass", "kick", "tick", "air", "sweep"];
+export const MAX_SCORE_CUES=TIMELINE_SLOTS*64;
 const rate = 24000;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi));
 const bounded = (value, fallback, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : fallback;
@@ -71,7 +73,7 @@ function voice(samples, cue, seed) {
 
 export function renderScore(cues, duration) {
   if (!cues?.length) return null;
-  if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || cues.length > 12 * 64) throw new Error("Invalid score duration or size");
+  if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || cues.length > MAX_SCORE_CUES) throw new Error("Invalid score duration or size");
   const samples = new Float32Array(Math.round(duration * rate));
   let work = 0,decode=0;
   for (const [i, cue] of cues.entries()) {

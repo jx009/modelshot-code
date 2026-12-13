@@ -1,0 +1,32 @@
+.va-player {container:va-preview / inline-size;min-width:0;width:100%;font-size:12px;line-height:1.45;color:var(--secondary-text);font-variant-numeric:tabular-nums;}
+.va-player>audio[hidden] {display:none;}
+.va-transport,.va-level {display:flex;align-items:center;gap:9px;min-width:0;}
+.va-player .va-transport>button {flex:none;display:grid;place-items:center;padding:0;width:33px;min-height:33px;color:var(--secondary-text);border-radius:50%;}
+.va-player .va-transport>.va-play {background:var(--primary-muted);color:var(--primary);}
+.va-player .va-transport>button:is(:hover,[aria-expanded=true]) {background:var(--bg-card-hover);color:var(--primary-text);}
+.va-player[data-active=true] .va-transport>.va-play,.va-player .va-transport>.va-play:hover {background:var(--primary);color:var(--primary-btn-text);}
+.va-transport output {font-size:11.5px;white-space:nowrap;}
+.va-scrub {position:relative;flex:1;min-width:16px;display:grid;align-items:center;height:36px;border-radius:5px;}
+.va-scrub:focus-within,.va-transport>button:focus-visible {outline:2px solid var(--primary);outline-offset:2px;}
+.va-scrub::before {content:"";height:4px;border-radius:5px;background:linear-gradient(to right,var(--primary) var(--played),var(--divider-strong) var(--played));}
+.va-scrub[data-wave=true]::before {display:none;}
+.va-scrub svg {width:100%;height:30px;opacity:.75;color:var(--secondary-text);}
+.va-scrub i {position:absolute;left:var(--played);width:9px;height:9px;transform:translateX(-50%);border-radius:50%;background:var(--primary);}
+.va-scrub[data-wave=true] i {height:29px;width:2px;border-radius:1px;}
+.va-player .va-scrub input[type=range] {display:block;position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;}
+.va-scrub:has(input:disabled) i {display:none;}
+.va-level {padding:6px 3px;}
+.va-player .va-level input[type=range] {margin:0;flex:1;min-width:0;accent-color:var(--primary);}
+.va-level output {min-width:4ch;text-align:end;}
+.va-player [role=alert] {display:block;font-size:12px;color:var(--danger);}
+@container va-preview (max-width:235px) {
+  .va-transport {gap:6px;}
+  .va-transport output span {display:none;}
+}
+@media(pointer:coarse),(max-width:820px) {
+  .va-player .va-transport>button,.va-scrub {min-height:44px;}
+  .va-player .va-transport>button {width:44px;}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .va-transport button {transition:color .15s ease,background .15s ease;}
+}

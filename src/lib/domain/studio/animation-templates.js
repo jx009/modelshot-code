@@ -63,14 +63,14 @@ const HTML_RUNTIME = `(function () {
     else if (timeline.time()>=timeline.duration()) {report();return;}
     audioFrame=requestAnimationFrame(audioTick);
   }
-  function report() {
+  function report(request) {
     if (!timeline) return;
     const time = timeline.time(), playing = timeline.isActive();
     const ended = running && !playing && time >= timeline.duration();
     if (ended) running = false;
-    if (time === lastTime && playing === lastPlaying && !ended) return;
+    if (!request && time === lastTime && playing === lastPlaying && !ended) return;
     lastTime = time; lastPlaying = playing;
-    post({ type: "time", time, playing, ended });
+    post({ type: "time", time, playing, ended, request });
   }
   function post(message) { message.source = "animation-preview"; parent.postMessage(message, "*"); }
   function ready() {
@@ -101,7 +101,7 @@ const HTML_RUNTIME = `(function () {
     else if (data.type === "speed" && [0.5,1,1.5,2].includes(data.value) && timeline.timeScale) timeline.timeScale(data.value);
     else if (data.type === "pause") timeline.pause();
     else if (data.type === "seek" && typeof data.time === "number") timeline.pause(data.time);
-    report();
+    report(Number.isSafeInteger(data.request) ? data.request : undefined);
   });
   setInterval(report, 100);
   if (document.readyState === "complete") ready(); else window.addEventListener("load", ready);
@@ -132,7 +132,7 @@ const SVG_RUNTIME = `(function () {
   };
 })();`;
 
-// 新工程优先使用内嵌 GSAP，浏览器原生暂停动画作后备。统一时钟负责切换分镜和定位，独立播放时无需 CDN。
+// 分镜只使用统一的采样时钟。旧版自由 HTML 仍可使用内嵌 GSAP。
 const SCENE_RUNTIME = `
 const imageLoads = [];
 const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,layers,overlays,chunks,layout,captionStyle,transition,vector}) => {
@@ -163,7 +163,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
     const node=stage.querySelector('.vector');
     const xml=new DOMParser().parseFromString(vector,'image/svg+xml');
     animatedVector=document.importNode(xml.documentElement,true);
-    node.append(animatedVector);
+    (node || stage).append(animatedVector);
     animatedVector.pauseAnimations();
   }
   for (const [slot, key] of Object.entries(layers || {})) {
@@ -219,63 +219,42 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
     }
   }
   if (chunks.length) {styleCaption(null);root.append(caption);}
-  // Only animate the requested channels. An opacity or stroke track must not
-  // reset an SVG element's existing translation, rotation or fill opacity.
-  function frame(track, {x=0,y=0,scale=1,rotate=0,opacity=1,strokeDashoffset=0}) {
-    const uses = key => key in track.from || key in track.to;
-    const values = {};
-    if (uses('strokeDashoffset')) values.strokeDashoffset = String(strokeDashoffset);
-    if (uses('opacity')) values.opacity = opacity;
-    if (['x','y','scale','rotate'].some(uses)) {
-      values.transform = 'translate('+x+'px,'+y+'px) rotate('+rotate+'deg) scale('+scale+')';
-    }
-    return values;
-  }
-  const curves = {
-    linear:['none','linear'], in:['power2.in','cubic-bezier(.32,0,.67,0)'],
-    inOut:['power2.inOut','cubic-bezier(.65,0,.35,1)'], out:['power2.out','cubic-bezier(.22,.68,.3,1)']
-  };
-  // Combine tracks per actual element (a class and an id can select the same node).
-  // Sampling absolute local time makes reverse seeks identical to linear playback.
+  // Resolve both single and overlapping tracks from the same absolute source clock.
+  // In particular, never ask a tween engine to decompose an SVG transform while
+  // its section (or an ancestor of the iframe) is display:none. Author transforms
+  // remain on the element; motion channels are independent CSS transforms.
   const grouped = new Map();
+  const defaults = {x:0,y:0,scale:1,rotate:0,opacity:1,strokeDashoffset:0};
   for (const track of tracks) stage.querySelectorAll(track.target).forEach((node,index) => {
-    if (!grouped.has(node)) grouped.set(node, []);
-    grouped.get(node).push({track,index});
+    if (!grouped.has(node)) grouped.set(node, Object.create(null));
+    const channels=grouped.get(node);
+    const start=track.start+index*(track.stagger || 0);
+    for (const key of new Set([...Object.keys(track.from),...Object.keys(track.to)])) {
+      (channels[key] ||= []).push({start,d:track.duration,a:track.from[key] ?? defaults[key],b:track.to[key] ?? defaults[key],ease:track.ease});
+    }
   });
-  const animations = Array.from(grouped, ([node,parts]) => {
-    if (parts.length > 1) {
-      const defaults = {x:0,y:0,scale:1,rotate:0,opacity:1,strokeDashoffset:0};
-      const channels = {};
-      for (const {track:t,index:i} of parts) {
-        const start = t.start + i*(t.stagger || 0);
-        for (const k of new Set([...Object.keys(t.from),...Object.keys(t.to)])) {
-          (channels[k] ||= []).push({start,d:t.duration,a:t.from[k] ?? defaults[k],b:t.to[k] ?? defaults[k],ease:t.ease});
-        }
+  const animations=Array.from(grouped, ([node,channels])=>{
+    const entries=Object.entries(channels);
+    for (const [,segments] of entries) segments.sort((a,b)=>a.start-b.start);
+    const values=Object.create(null);
+    return function sample(time) {
+      let changed=false;
+      for (const [key,segments] of entries) {
+        let seg=segments[0];
+        for (const next of segments) { if (next.start>time) break; seg=next; }
+        const u=Math.min(1,Math.max(0,(time-seg.start)/seg.d));
+        const p=seg.ease==='linear'?u:seg.ease==='in'?u**3:seg.ease==='inOut'?(u<.5?4*u**3:1-4*(1-u)**3):1-(1-u)**3;
+        const value=seg.a+(seg.b-seg.a)*p;
+        if (values[key]!==value) {changed=true;values[key]=value;}
       }
-      const entries = Object.entries(channels);
-      for (const [,segments] of entries) segments.sort((a,b)=>a.start-b.start);
-      return {set currentTime(ms){
-        const values = {}, time=ms/1000;
-        for (const [key,segments] of entries) {
-          let seg=segments[0];
-          for (const next of segments) { if (next.start>time) break; seg=next; }
-          const u=Math.min(1,Math.max(0,(time-seg.start)/seg.d));
-          const p=seg.ease==='linear'?u:seg.ease==='in'?u**3:seg.ease==='inOut'?(u<.5?4*u**3:1-4*(1-u)**3):1-(1-u)**3;
-          values[key]=seg.a+(seg.b-seg.a)*p;
-        }
-        Object.assign(node.style,frame({from:values,to:values},values));
-      }};
-    }
-    const [{track,index}] = parts;
-    const offset = track.start + index * (track.stagger || 0);
-    const [ease,easing] = curves[track.ease] || curves.out;
-    const from = frame(track,track.from), to = frame(track,track.to);
-    if (window.gsap) {
-      const tween = window.gsap.fromTo(node, from, {...to,paused:true,duration:track.duration,ease,immediateRender:true});
-      return {set currentTime(ms){tween.time(Math.max(0,ms/1000-offset),true)}};
-    }
-    const a = node.animate([from,to], {duration:track.duration*1000,delay:offset*1000,fill:'both',easing});
-    a.pause(); return a;
+      if (!changed) return;
+      const {x=0,y=0,scale,rotate,opacity,strokeDashoffset}=values;
+      if (channels.x || channels.y) node.style.translate=x+'px '+y+'px';
+      if (channels.rotate) node.style.rotate=rotate+'deg';
+      if (channels.scale) node.style.scale=String(scale);
+      if (channels.opacity) node.style.opacity=String(opacity);
+      if (channels.strokeDashoffset) node.style.strokeDashoffset=String(strokeDashoffset);
+    };
   });
   function pick(x,y) {
     const inside=rect=>x>=rect.left && x<=rect.right && y>=rect.top && y<=rect.bottom;
@@ -301,8 +280,8 @@ let time = 0, origin = 0, playing = false, raf = 0, speed = 1;
 function draw(t) {
   time = Math.max(0, Math.min(total,t));
   shots.forEach(({host,animations,start,duration,caption,chunks,transition,animatedVector,objects}, i) => {
-    const active = time >= start && (time < start+duration || i === shots.length-1);
     const next = shots[i+1];
+    const active = time >= start && (!next || time < next.start);
     const blend = next && (next.transition === 'fade' || next.transition === 'slide') && time >= next.start && time < next.start+Math.min(.4,next.duration/3);
     host.style.display = active || blend ? 'block' : 'none';
     if (!active && !blend) return;
@@ -325,7 +304,7 @@ function draw(t) {
     }
     const sourceTime=(data[i].from || 0)+elapsed*(data[i].rate || 1);
     if (animatedVector) animatedVector.setCurrentTime(sourceTime);
-    for (const animation of animations) animation.currentTime = sourceTime*1000;
+    for (const sample of animations) sample(sourceTime);
   });
 }
 function tick() {
@@ -337,9 +316,9 @@ const overflow = [],overlap=[];
 shots.forEach(({stage,start,duration,caption,chunks}, i) => {
   if (!data[i].ready) return;
   const shotIndex=data[i].index || i+1;
+  // Measure the settled composition, not just the entrance. A second sample
+  // catches a late pan carrying a partially visible label across an edge.
   draw(start + duration * 0.65);
-  const rect=stage.getBoundingClientRect();
-  const bounds={left:Math.max(0,rect.left),right:Math.min(innerWidth,rect.right),top:Math.max(0,rect.top),bottom:Math.min(innerHeight,rect.bottom)};
   const captionBoxes=[];
   if (chunks.length) {
     caption.hidden=false;
@@ -362,23 +341,32 @@ shots.forEach(({stage,start,duration,caption,chunks}, i) => {
     node.hidden=false;
     if ((node.scrollHeight>node.clientHeight+2 || node.scrollWidth>node.clientWidth+2) && !overflow.includes(shotIndex)) overflow.push(shotIndex);
   }
-  const nodes = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
-  let count = 0;
-  while (nodes.nextNode() && count++ < 150) {
-    if (!nodes.currentNode.textContent.trim()) continue;
-    const range = document.createRange();
-    range.selectNodeContents(nodes.currentNode);
-    const box = range.getBoundingClientRect();
-    if (!overlap.includes(shotIndex) && captionBoxes.some(c=>Math.min(box.right,c.right)-Math.max(box.left,c.left)>3 && Math.min(box.bottom,c.bottom)-Math.max(box.top,c.top)>3)) overlap.push(shotIndex);
-    if (box.width && box.height && (box.left < bounds.left-2 || box.top < bounds.top-2 || box.right > bounds.right+2 || box.bottom > bounds.bottom+2)) {
-      if (!overflow.includes(shotIndex)) overflow.push(shotIndex); break;
+  for (const fraction of [.65,.92]) {
+    if (fraction!==.65) draw(start+duration*fraction);
+    const rect=stage.getBoundingClientRect();
+    const bounds={left:Math.max(0,rect.left),right:Math.min(innerWidth,rect.right),top:Math.max(0,rect.top),bottom:Math.min(innerHeight,rect.bottom)};
+    const nodes = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
+    let count = 0;
+    while (nodes.nextNode() && count++ < 150) {
+      if (!nodes.currentNode.textContent.trim() || nodes.currentNode.parentElement.closest('defs,desc,title,style,script')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(nodes.currentNode);
+      const box = range.getBoundingClientRect();
+      if (!overlap.includes(shotIndex) && captionBoxes.some(c=>Math.min(box.right,c.right)-Math.max(box.left,c.left)>3 && Math.min(box.bottom,c.bottom)-Math.max(box.top,c.top)>3)) overlap.push(shotIndex);
+      if (box.width && box.height && box.right>bounds.left && box.left<bounds.right && box.bottom>bounds.top && box.top<bounds.bottom && (box.left < bounds.left-2 || box.top < bounds.top-2 || box.right > bounds.right+2 || box.bottom > bounds.bottom+2)) {
+        if (!overflow.includes(shotIndex)) overflow.push(shotIndex); break;
+      }
     }
+    if (overflow.includes(shotIndex) || !shots[i].animations.length) break;
   }
 });
 draw(0);
 window.mainTimeline = {
   pick(x,y) {
-    const index=shots.findLastIndex(s=>time>=s.start);
+    let index=shots.findLastIndex(s=>time>=s.start);
+    // A slide covers only part of the outgoing artwork. Hit test in viewport
+    // coordinates, just like Range.getClientRects() inside the shadow root.
+    if (index>0 && shots[index].transition==='slide' && x<shots[index].host.getBoundingClientRect().left) index--;
     const picked=shots[index].pick(x,y);
     const owner=data[index].index || index+1;
     if (picked.lane==='label') for (let j=0;j<index;j++) if (data[j].index===owner) picked.slot+=shots[j].labelCount;
@@ -447,7 +435,7 @@ export function previewDocument(kind, content, legacy = false, engine = "", dura
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'${legacy && !engine ? ` ${GSAP_URL}` : ""}; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">`;
   if (kind === "svg") {
     const svg = content.replace(/^\s*<\?xml[^>]*\?>/, "");
-    return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}svg{display:block;width:100%;height:100%}</style></head><body>${svg}<script>const total=${Number(duration)};${SVG_RUNTIME}${HTML_RUNTIME}</script></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}svg{display:block;width:100%;height:100%}</style></head><body>${svg}<script>const total=${Number(duration)};${SVG_RUNTIME}${Number.isFinite(stillTime)?`window.mainTimeline.pause(${stillTime});`:HTML_RUNTIME}</script></body></html>`;
   }
   // A poster has a single paused scene and no postMessage listener or polling loop.
   const tag = Number.isFinite(stillTime) ? `<script>window.mainTimeline.pause(${stillTime})</script>` : `<script>${HTML_RUNTIME}</script>`;
@@ -497,7 +485,7 @@ function sync(t,playing){for(const track of tracks){
 }}
 function update(t,playing){
   running=playing;time=Math.max(0,Math.min(total,t));slider.value=String(time);
-  toggle.textContent=playing?'Ⅱ':'▶';clock.textContent=time.toFixed(1)+' / '+total.toFixed(1)+'s';
+  toggle.textContent=playing?'Ⅱ':'▶';clock.textContent=time.toFixed(2)+' / '+total.toFixed(1)+'s';
   sync(time,playing);
 }
 function pause(){send({type:'pause'});update(time,false)}

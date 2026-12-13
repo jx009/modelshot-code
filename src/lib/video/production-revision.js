@@ -52,5 +52,24 @@ export function applyRevision(plan,impact,edit) {
 
 export function pendingVisuals(usage) {
   if (!Array.isArray(usage?.onlyScene)) return [];
-  return usage.onlyScene.filter(i=>!usage.revised?.includes(i));
+  return [...usage.onlyScene.filter(i=>!usage.revised?.includes(i)),...(usage.deferredVisuals || [])];
+}
+
+// Work from settled storyboard identities, never from a position supplied by the client.
+// A pending retake may still have its old file. It cannot be silently marked finished.
+export function fillableShots(run,file) {
+  if (file?.mode!=="scenes" || !["paused","failed","cancelled"].includes(run?.status) || run.busy || run.pendingEdit) return [];
+  const usage=run.usage;
+  if (usage.pendingCost || usage.timing || ["revoice","nativeBackfill"].includes(usage.operation) ||
+      (usage.scoped && !["productionEdit","fillShots"].includes(usage.operation))) return [];
+  return file.scenes.filter(s=>!s.locked && (!s.ready || usage.pendingVisuals?.includes(s.index)));
+}
+
+export function fillWork(run,file,shotIds) {
+  const selected=new Set(shotIds);
+  const onlyScene=fillableShots(run,file).filter(s=>selected.has(s.shotId)).map(s=>s.index);
+  if (!onlyScene.length || onlyScene.length!==shotIds.length || selected.size!==shotIds.length) return null;
+  const deferredVisuals=file.scenes.filter(s=>!selected.has(s.shotId) &&
+    (!s.ready || run.usage.pendingVisuals?.includes(s.index))).map(s=>s.index);
+  return {operation:"fillShots",onlyScene,deferredVisuals,nativeVoice:false,voicePending:false,voiceLead:false};
 }

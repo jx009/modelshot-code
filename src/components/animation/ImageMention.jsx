@@ -1,5 +1,6 @@
 "use client";
 
+import {ImagePlus} from "lucide-react";
 import {useState} from "react";
 import Modal from "@/components/ui/Modal";
 import {imageMention} from "@/lib/video/image-references";
@@ -17,7 +18,7 @@ export default function ImageMention({scenes,zh,insert,disabled}) {
   const matches=rows.filter(row=>`${row.tag} ${row.title}`.toLowerCase().includes(query.trim().toLowerCase()));
   const title=t('引用已保存的图片','Reference a saved image');
   return <>
-    <button type="button" className="text-primary text-xs" disabled={disabled} onClick={()=>{search('');show(true);}}>@ {title}</button>
+    <button type="button" className="vs-mention" aria-label={title} title={title} disabled={disabled} onClick={()=>{search('');show(true);}}><ImagePlus size={16}/></button>
     {open && <Modal className="an-style-dialog an-mention" label={title} onClose={()=>show(false)}>
       <header><h2>{title}</h2><button type="button" onClick={()=>show(false)}>{t('返回','Back')}</button></header>
       <p>{t('选择原图后补充修改要求。只替换已选镜头的主配图并重绘该镜，其他引用不变。只换图片可用素材库，免费。','Pick a source and describe your edit. Only the selected shot gets new artwork. For a free image swap, use Assets.')}</p>

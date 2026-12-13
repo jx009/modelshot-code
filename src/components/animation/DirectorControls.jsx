@@ -18,8 +18,11 @@ export function useDecision(zh) {
   }),[]);
   useEffect(()=>()=>{pending.current?.(false);pending.current=null;},[]);
   const title=question?.title || (zh?"确认操作":"Confirm changes");
-  const dialog=question && <Modal label={title} className="ad-confirm" onClose={()=>answer(false)}>
-    <h2>{title}</h2><p>{question.description}</p>
+  const dialog=question && <Modal label={title} className="ad-confirm ad-decision" onClose={()=>answer(false)}>
+    <h2>{title}</h2>
+    <div className="ad-decision-body">
+      {typeof question.description === "string" ? question.description.split("\n").filter(Boolean).map((line,i)=><p key={i}>{line}</p>) : question.description}
+    </div>
     <footer><button type="button" onClick={()=>answer(false)}>{question.decline || (zh?"返回":"Back")}</button>
       <button type="button" onClick={()=>answer(true)}>{question.accept || (zh?"确认继续":"Continue")}</button></footer>
   </Modal>;

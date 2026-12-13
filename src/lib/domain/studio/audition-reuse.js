@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {AppError} from '../../http.js';
 import {verifyHeldTake} from './audition-history.js';
 import {alignCorrection} from '../../video/voice-correction.js';
+import {DEFAULT_VOICE_SAMPLE} from '../../video/speech-selection.js';
 import {reuseTempo} from '../../video/audition-plan.js';
 
 // Keep the digest used by the existing audition endpoints. In particular,
@@ -24,7 +25,8 @@ function identities(userId,voice,text) {
 // New equivalent requests always claim the same key, even across workers.
 // Older paid, pending or uncertain attempts keep their original key.
 export async function resolveAudition(db,userId,voice,text) {
-  const candidates=identities(userId,voice,text);
+  // Keep demo receipts distinct from old locale-only keys and literal shot text.
+  const candidates=identities(userId,voice,text || {demo:DEFAULT_VOICE_SAMPLE});
   if (candidates.length===1) return candidates[0];
   const ids=candidates.map(item=>item.id);
   const rows=await db.speechAudition.findMany({where:{userId,id:{in:ids}},select:{id:true,status:true}});

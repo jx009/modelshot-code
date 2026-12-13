@@ -1,6 +1,7 @@
 "use client";
 
 import LaneClip from "./LaneClip";
+import {frameClock} from "@/lib/video/frame-reference";
 import { LockKeyhole,LockKeyholeOpen,AudioLines, Film, Captions, Mic, Music, Plus, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useState, useRef } from "react";
 import TimelineClips from "./TimelineClips";
@@ -80,7 +81,13 @@ const seconds = value => `${Number(value.toFixed(1))}s`;
 export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor, scenes, total, time, active, disabled, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, editTimeline, onSelectScene, onMix, svg }) {
   const peaks = usePeaks(tracks);
   const [zoom, setZoom] = useState(1);
-  const strip = useRef(null);
+  const strip = useRef(null), dragging=useRef(false);
+  const [trackWidth,measure]=useState(0);
+  useEffect(()=>{
+    const observer=new ResizeObserver(([entry])=>measure(entry.contentRect.width));
+    observer.observe(strip.current);
+    return ()=>observer.disconnect();
+  },[]);
   const t = (cn, en) => zh ? cn : en;
   const channels=(tracks || []).map((track,index)=>({...track,index,kind:track.kind==="speech"?"voice":track.kind || (track.loop?"music":"voice")}));
   const lanes=[
@@ -104,7 +111,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
       return cues.length ? cues.map((c,event)=>({event,shot:s.index,start:s.start+c.start,duration:c.end-c.start,text:c.text})) : [{shot:s.index,start:s.start,duration:s.duration,empty:true}];
     }) : rows;
     const clips=cells.length?cells:[{start:0,duration:total,empty:true}];
-    return <div className="an-lane" data-kind={key} key={key}>
+    return <div className="an-lane" data-locked={locks.includes(key)} data-muted={monitor?.mutes.includes(key) || (!!monitor?.solo && monitor.solo!==key && key!=="text")} data-kind={key} key={key}>
       {clips.map((cell,i)=>{
         const title=`${label} ${cell.shot||""} · ${seconds(cell.start)} – ${seconds(cell.start+cell.duration)} ${cell.text||""}`;
         return <LaneClip key={i} lane={key} source={key==="effects" && cell.shot?sources?.[`scenes/${cell.shot}.json`]:null} {...{cell,scenes,time,total,title}}
@@ -116,17 +123,57 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
     </div>;
   }
   const percent = time / total * 100;
-  const count = Math.min(5 * zoom, Math.ceil(total * 5));
+  // A range thumb reserves browser-dependent padding at both ends. Sample
+  // the actual ruler instead so a pointer at a cut lands on that exact cut.
+  function scrub(event,finish=false) {
+    const drag=dragging.current;
+    if (!drag || drag.id!==event.pointerId) return;
+    const rect=event.currentTarget.getBoundingClientRect();
+    const at=rect.width?Math.min(total,Math.max(0,total*(event.clientX-rect.left)/rect.width)):time;
+    const value=Math.round(at*100)/100;
+    if (finish) {dragging.current=null;seek(value,true);}
+    else if (value!==drag.value) {drag.value=value;seek(value,false,true);}
+  }
+  function beginSeek(event) {
+    if (disabled || !event.isPrimary || event.button!==0) return;
+    event.preventDefault();
+    event.currentTarget.focus({preventScroll:true});
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragging.current={id:event.pointerId};
+    scrub(event);
+  }
+  function cancelSeek(event) {
+    if (dragging.current?.id!==event.pointerId) return;
+    const {value}=dragging.current;
+    dragging.current=null;
+    seek(value ?? time,true);
+  }
+  function seekByKey(event) {
+    if (disabled || dragging.current || event.altKey || event.metaKey || event.ctrlKey) return;
+    const step=event.shiftKey?1:.01;
+    const next={Home:0,End:total,PageUp:time+5,PageDown:time-5,ArrowUp:time+step,ArrowRight:time+step,ArrowDown:time-step,ArrowLeft:time-step}[event.key];
+    if (!Number.isFinite(next)) return;
+    event.preventDefault();
+    seek(Math.max(0,Math.min(total,Math.round(next*100)/100)),true);
+  }
+  const pixels=Math.max(trackWidth*zoom,zoom===1?0:scenes.length*84);
+  const tick=[.1,.25,.5,1,2,5,10,15,20,30,60,120].find(step=>pixels*step/total>=70) || total;
+  const count=Math.ceil(total/tick);
+  const levels=[1,1.5,2,3,4,6,8];
   useEffect(() => {
     const el = strip.current;
     const x = el.scrollWidth * percent / 100;
-    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, x - el.clientWidth * .2);
-  }, [percent, zoom]);
+    if (!dragging.current && (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth)) el.scrollLeft = Math.max(0, x - el.clientWidth * .2);
+  }, [percent, zoom,trackWidth]);
   return <div className="an-timeline" aria-label={t("分镜时间轴", "Scene timeline")}>
     <div className="an-legend">
-      <button type="button" aria-label={zoom === 1 ? t("放大时间轴", "Zoom in") : t("适应全片", "Fit timeline")} onClick={() => setZoom(zoom === 1 ? 2 : 1)}>{zoom === 1 ? <ZoomIn size={15}/> : <ZoomOut size={15}/>}</button>
-      <span><Film size={14}/><em>{svg ? "SVG" : t("画面", "Video")}</em></span>
-      {lanes.map(([key,Icon,label])=><span key={key} title={label}><Icon size={14}/><em>{label}</em>
+      <div className="vs-timeline-zoom" role="group" aria-label={t("时间轴缩放","Timeline zoom")}>
+        <button type="button" aria-label={t("缩小时间轴","Zoom out")} disabled={zoom===1} onClick={()=>setZoom(levels[levels.indexOf(zoom)-1])}><ZoomOut size={15}/></button>
+        <button type="button" aria-label={t("适应全片","Fit timeline")} onClick={()=>setZoom(1)}>{zoom}×</button>
+        <button type="button" aria-label={t("放大时间轴","Zoom in")} disabled={zoom===levels.at(-1)} onClick={()=>setZoom(levels[levels.indexOf(zoom)+1])}><ZoomIn size={15}/></button>
+      </div>
+      <span title={t("画面","Video")}><Film size={14}/><em>{svg ? "SVG" : t("画面", "Video")}</em></span>
+      {lanes.map(([key,Icon,label])=><span key={key} title={label} data-kind={key}><Icon size={14}/><em>{label}</em>
         {onLane && <button type="button" className="an-lane-lock" disabled={disabled} aria-pressed={locks.includes(key)}
           aria-label={`${label} · ${t("锁定轨道","Lock track")}`} onClick={()=>onLane({lane:key,edge:"lock"},time,`${label} · ${locks.includes(key)?t("解锁","Unlock"):t("锁定","Lock")}`)}>
           {locks.includes(key)?<LockKeyhole size={12}/>:<LockKeyholeOpen size={12}/>}
@@ -139,9 +186,14 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
     </div>
     <div className="an-strip" ref={strip}>
       <div className="an-tracks" style={{width:`${zoom*100}%`,minWidth:zoom===1?0:scenes.length*84}}>
-        <div className="an-ruler">
-          {Array.from({length:count+1}, (_, i) => <span aria-hidden key={i} style={{left:`${100*i/count}%`}}>{seconds(total*i/count)}</span>)}
-          <input type="range" min="0" max={total} step="0.01" value={time} disabled={disabled} onChange={event => seek(Number(event.target.value))} aria-label={t("播放进度", "Playback position")} />
+        <div className="an-ruler" style={{"--tick":`${100*tick/total/5}%`}}>
+          {Array.from({length:count}, (_,i)=>i*tick).filter(v=>!v || pixels*(total-v)/total>54).map(v=><span aria-hidden key={v} style={{left:`${100*v/total}%`}}>{Number(v.toFixed(2))}s</span>)}
+          {pixels>95 && <span aria-hidden className="vs-end-tick" style={{left:"100%"}}>{seconds(total)}</span>}
+          <div role="slider" tabIndex={disabled?-1:0} aria-disabled={disabled} aria-valuemin={0} aria-valuemax={total}
+            aria-valuenow={time} aria-valuetext={frameClock(time)} aria-label={t("播放进度", "Playback position")}
+            title={t("拖动定位，方向键微调，Shift 跳一秒","Drag to seek, arrows to nudge, Shift for one second")}
+            onKeyDown={seekByKey} onPointerDown={beginSeek} onPointerMove={event=>scrub(event)}
+            onPointerUp={event=>scrub(event,true)} onPointerCancel={cancelSeek} onLostPointerCapture={cancelSeek}/>
         </div>
         <TimelineClips {...{scenes,total,time,disabled,selectedScene,active,zh,seek,onSelectScene,selectedIds,editTimeline,sources,pictures,width,height,captions,svg}}/>
         {lanes.map(([key,,label])=>lane(key,label))}

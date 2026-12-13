@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState,useEffectEvent,useRef} from "react";
+import {TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {api} from "@/lib/client-api";
 import Modal from "@/components/ui/Modal";
 
@@ -17,7 +18,7 @@ function remember(key,value) {
 }
 function compatible(value,script,ids) {
   if (!value || script!==value.script || (!value.mix && !value.rows)) return false;
-  if (value.rows && (!Array.isArray(value.rows) || !value.rows.length || value.rows.length>12 ||
+  if (value.rows && (!Array.isArray(value.rows) || !value.rows.length || value.rows.length>TIMELINE_SLOTS ||
       value.rows.some(r=>!r || typeof r.title!=="string" || !Number.isFinite(r.duration) ||
       (script ? typeof r.description!=="string" || typeof r.narration!=="string" : !ids.includes(r.source || r.shotId))))) return false;
   if (!value.mix) return true;

@@ -73,7 +73,6 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   animationStyles: z.array(z.object({ id: z.string().regex(/^[a-z0-9_-]{1,64}$/), zh: z.string().trim().min(1).max(30), en: z.string().trim().min(1).max(40),
     title: z.string().trim().min(1).max(16), brief: z.string().trim().min(1).max(500), paper: z.string().regex(/^#[a-f0-9]{6}$/i),
     ink: z.string().regex(/^#[a-f0-9]{6}$/i), accent: z.string().regex(/^#[a-f0-9]{6}$/i) }).strict()).max(20).refine(items => new Set(items.map(item => item.id)).size === items.length).optional(),
-  animationMaxSteps: z.number().int().min(4).max(64).optional(),
   animationReviewFrames: z.number().int().min(0).max(12).optional(),
   animationSupportsVision: z.boolean().optional(),
   animationSupportsPromptCache: z.boolean().optional(),
@@ -112,14 +111,13 @@ function safeConfig(configStr, row) {
       ...(cfg.videoPricing ? { videoPricing: cfg.videoPricing, perSecond: Object.fromEntries(RESOLUTIONS.map(resolution => [resolution, perSecondCredits(cfg.videoPricing, resolution)])) } : {}) } : {}),
     ...(channelCapability(row, cfg) === "voice" ? { voiceOptions: cfg.voiceOptions || { voices: [] },
       speechRollback:cfg.speechRollback?{at:cfg.speechRollback.at,creditCost:cfg.speechRollback.creditCost}:null,
-      speechProofs:currentProofs(row.kind,cfg).map(({id,voice,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,sha256,costUsd,requestId})=>({id,voice,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,hashed:!!sha256,costUsd,requestId:/^[a-zA-Z0-9_.:-]{1,160}$/.test(requestId || "")?requestId:null,src:proofUrl(row.name,{id},true)})) } : {}),
+      speechProofs:currentProofs(row.kind,cfg).map(({id,voice,sampleText,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,sha256,costUsd,requestId})=>({id,voice,sampleText,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,hashed:!!sha256,costUsd,requestId:/^[a-zA-Z0-9_.:-]{1,160}$/.test(requestId || "")?requestId:null,src:proofUrl(row.name,{id},true)})) } : {}),
     ...(channelCapability(row, cfg) === "animation" ? {
       animationPricing: cfg.animationPricing,
       animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
       animationStyles: cfg.animationStyles,
       animationStreaming: Boolean(cfg.animationStreaming),
       animationPexels: Boolean(cfg.animationPexels),
-      animationMaxSteps: cfg.animationMaxSteps ?? 24,
       animationReviewFrames: cfg.animationReviewFrames ?? 0,
       animationSupportsVision: cfg.animationSupportsVision !== false,
       animationSupportsPromptCache: cfg.animationSupportsPromptCache || false,
@@ -356,7 +354,7 @@ export async function PUT(req) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const priority = (await tx.modelProvider.aggregate({ _max: { priority: true } }))._max.priority || 0;
       const config = { model: input.model, ...(input.chatModel ? { chatModel: input.chatModel } : {}), ...(input.baseURL ? { baseURL: normalizeBaseURL(input.baseURL) } : {}), ...(input.apiKey.trim() ? { apiKeyEnc: encryptSecret(input.apiKey.trim()) } : {}) };
-      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationStreaming", "animationPexels", "animationMaxSteps", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
+      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationStreaming", "animationPexels", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
       if (input.pexelsKey && config.studioCapability === "animation") config.pexelsKeyEnc = encryptSecret(input.pexelsKey);
       if (config.animationPexels && !config.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
       if (config.videoPricing && !pricedResolutions(config.videoPricing).length) delete config.videoPricing;

@@ -1,3 +1,5 @@
+import {fillWork,fillableShots} from "../../src/lib/video/production-revision.js";
+import {arrangementConflict,arrangementRows,planProblem} from "../../src/lib/video/shot-plan.js";
 import {mixGain,mixPlan} from "../../src/lib/video/audio-plan.js";
 import { describe, expect, it, vi } from "vitest";
 import { directorCatalog, directorHistory, directorInputSchema, directorRequest, directorResultSchema, resolveProposal } from "../../src/lib/video/director.js";
@@ -6,9 +8,9 @@ import { animationChannelReady, animationCharge } from "../../src/lib/studio/ani
 import { sceneRequest, waveform } from "../../src/lib/video/animation-media.js";
 import { checkSvg, checkScene } from "../../src/lib/domain/studio/animation-checks.js";
 import { cleanScore, renderScore, scoreBytes } from "../../src/lib/video/animation-score.js";
-import { directBrief, captionMode, scriptLimit, soundDefaults, soundFlags, applySound, deliveryBrief, narrationFits, captionChunks, shotCaptions, subtitleFile } from "../../src/lib/video/animation-director.js";
+import { directBrief, captionMode, plannedShots, soundDefaults, soundFlags, applySound, deliveryBrief, narrationFits, captionChunks, shotCaptions, subtitleFile } from "../../src/lib/video/animation-director.js";
 import { nativeNarration, narrationChannel, audioRequest } from "../../src/lib/domain/studio/animation-voice.js";
-import { projectScore, applyToolCalls, checkProject, MANIFEST, reuseSceneImage, nextUsage, publicUsage, settledAnimationStep, researchSources, reviewSamples, scenePath, timeline, validatedPlan } from "../../src/lib/domain/studio/animation-project.js";
+import { productionProgress, STALL_THRESHOLD, projectScore, applyToolCalls, checkProject, MANIFEST, reuseSceneImage, nextUsage, publicUsage, settledAnimationStep, researchSources, reviewSamples, scenePath, timeline, validatedPlan } from "../../src/lib/domain/studio/animation-project.js";
 import { animationStudy } from "../../src/components/animation/animation-study.js";
 import { animationStyles } from "../../src/lib/video/animation-styles.js";
 import { ANIMATION_RATIOS, previewDocument, sceneDocument, standaloneDocument } from "../../src/lib/domain/studio/animation-templates.js";
@@ -379,7 +381,8 @@ describe("spoken explainer direction", () => {
     expect(audioRequest("user").audio.voice).toBe("user");
     expect(narrationChannel({ animationAudioVoice: "myVoice" }).animationAudioVoice).toBe("myVoice");
     expect(directBrief("20秒历史讲解，只要背景音乐，无字幕")).toMatchObject({ seconds: 20, noVoice: true, noCaptions: true });
-    expect(scriptLimit(23, true, true)).toBe(10);
+    expect(plannedShots("60 秒，15 个分镜",60)).toBe(15);
+    expect(plannedShots("History",120)).toBe(17);
   });
   it("uses the provider default without a library, validates suggestions and respects an explicit voice", () => {
     const sound = soundDefaults("中国历代王朝更替讲解");
@@ -448,5 +451,70 @@ describe("spoken explainer direction", () => {
     expect(() => checkScene({ ...alias, tracks:[first,{ ...first,target:".other" }] },2)).toThrow(/Overlapping opacity/);
     expect(() => checkScene({ ...alias, tracks:[first,{ ...movement,target:".other" }] },2,true)).not.toThrow();
     expect(() => checkScene({ ...shot,html:'<div id="hero"></div>' },2,true)).toThrow(/keyword/);
+  });
+});
+
+
+describe("uninterrupted production and selective visual recovery",()=>{
+  const rows=Array.from({length:9},(_,i)=>({...script.scenes[0],shotId:`id${i+1}`,duration:i===8?6:6.75,voiceId:`take-${i}`,narration:"line",subtitles:[{text:"line",start:0,end:1}]}));
+  const project={kind:"html",promptDuration:60,visualOnly:true,productionEdit:true,fillOnly:true};
+  const saved=count=>new Map([[MANIFEST,JSON.stringify({scenes:rows,music:"bed"})],...rows.slice(0,count).map((_,i)=>[scenePath(i+1),JSON.stringify(shot)])]);
+  const file=files=>({mode:"scenes",scenes:timeline(files)});
+  const old={status:"failed",steps:24,errorCode:"ANIMATION_STEP_LIMIT",usage:publicUsage({nativeVoice:true,credits:24})};
+  const draw=index=>call("write_scene",{index,...shot});
+  it("repairs the ninth visual without re-authorizing or rewriting any of nine recordings",()=>{
+    const files=saved(8);
+    const work=fillWork(old,file(files),["id9"]);
+    expect(work).toMatchObject({onlyScene:[9],deferredVisuals:[],nativeVoice:false,voicePending:false});
+    const next={...nextUsage({},{nativeVoice:true,credits:24},60),...work};
+    expect(publicUsage(next)).toMatchObject({credits:0,fullNarration:true,recordingEnabled:false,pendingVisuals:[9]});
+    const result=applyToolCalls(project,{tool_calls:[draw(9)]},files,false,false,next.onlyScene);
+    expect(result.status).toBe("completed");
+    expect([...result.changes.keys()]).toEqual([scenePath(9)]);
+    const repaired=new Map([...files,...result.changes]);
+    expect(timeline(repaired).every(s=>s.ready)).toBe(true);
+    expect(repaired.get(MANIFEST)).toBe(files.get(MANIFEST));
+    expect(()=>checkProject(project,repaired)).not.toThrow();
+  });
+  it("stops on the chosen subset, keeps all other gaps and allows another selection",()=>{
+    const files=saved(6);
+    const work=fillWork({...old,status:"paused"},file(files),["id9","id7"]);
+    expect(work).toMatchObject({onlyScene:[7,9],deferredVisuals:[8]});
+    const subset={...project,partialFill:true};
+    const first=applyToolCalls(subset,{tool_calls:[draw(7),call("complete")]},files,false,false,work.onlyScene);
+    expect(first.status).toBe("running");
+    const savedFirst=new Map([...files,...first.changes]);
+    const last=applyToolCalls({...subset,revised:[7]},{tool_calls:[draw(9),call("complete")]},savedFirst,false,true,work.onlyScene);
+    expect(last).toMatchObject({status:"paused",awaitingShots:true});
+    const current=new Map([...savedFirst,...last.changes]);
+    const paused={status:"paused",usage:publicUsage({...work,revised:[7,9],awaitingShots:true})};
+    expect(paused.usage.pendingVisuals).toEqual([8]);
+    expect(fillWork(paused,file(current),["id8"])).toMatchObject({onlyScene:[8],deferredVisuals:[]});
+    expect(()=>checkProject(project,current)).toThrow(/scene 8/);
+  });
+  it("rejects stale selections, locked or unsettled shots and writes outside consent",()=>{
+    const files=saved(7),board=file(files);
+    for (const ids of [[],["id1"],["gone"],["id8","id8"],["id9","gone"]]) expect(fillWork(old,board,ids)).toBeNull();
+    board.scenes[8].locked=true;
+    expect(fillWork(old,board,["id9"])).toBeNull();
+    for (const change of [{status:"running"},{status:"completed"},{busy:true},{pendingEdit:{}},{usage:{pendingCost:5}},{usage:{timing:{}}}]) {
+      expect(fillableShots({...old,...change},board)).toEqual([]);
+    }
+    for (const command of [draw(1),draw(9),call("set_duration",{duration:12}),call("confirm_script",script),call("write_score",{index:1,score:[]})]) {
+      expect(applyToolCalls({...project,autoSound:true},{tool_calls:[command]},files,false,false,[8]).changes.size).toBe(0);
+    }
+  });
+  it("allows longer boards and progress beyond 24 calls, but detects repeated rewrites",()=>{
+    const scenes=Array.from({length:30},(_,i)=>({...script.scenes[0],shotId:`s${i}`,transition:"cut"}));
+    expect(validatedPlan({scenes},60).scenes).toHaveLength(30);
+    expect(planProblem(scenes)).toBe("");
+    expect(arrangementConflict(scenes,arrangementRows(scenes),false)).toBeNull();
+    let usage={};
+    const step=i=>productionProgress(usage,{changes:new Map([[scenePath(i),"visual"]]),names:["write_scene"],status:"running"});
+    for (let i=1;i<=30;i++) usage=step(i);
+    expect(usage.stalled).toBe(0);
+    for (let i=0;i<STALL_THRESHOLD;i++) usage=step(1+i%2);
+    expect(usage.stalled).toBe(STALL_THRESHOLD);
+    expect(step(31).stalled).toBe(0);
   });
 });

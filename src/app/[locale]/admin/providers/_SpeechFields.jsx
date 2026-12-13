@@ -3,6 +3,7 @@
 import {useState} from "react";
 import {useLocale} from "next-intl";
 import {DOUBAO_TTS,doubaoPreset,isDoubaoChannel} from "@/lib/studio/doubao-speech";
+import {DEFAULT_VOICE_SAMPLE} from "@/lib/video/speech-selection";
 import {Choice} from "@/components/animation/DirectorControls";
 
 export function SpeechFields({value,onChange,applyPreset}) {
@@ -57,14 +58,17 @@ export function SpeechChecks({provider:p,busy,probe,onPatch}) {
     {p.config.speechRollback && !p.config.studioDefault && <button type="button" disabled={busy} className="text-primary" onClick={()=>onPatch(p.id,{rollbackSpeech:p.updatedAt},"已恢复音色和计价配置。请复核样音后重新启用。")}>回滚音色配置与计价至 {new Date(p.config.speechRollback.at).toLocaleString()} · {p.config.speechRollback.creditCost} 积分上限（不回滚密钥或地址，立即停用待复核）</button>}
     <p>内部名：{p.name} · 今日准入 {p.speechUsage?.requests ?? 0} 次，{p.speechUsage?.characters ?? 0} 字符</p>
     <h3 className="font-bold">上架检查 · {visible.filter(v=>checks.some(c=>c.approved && c.voice===v.id)).length}/{visible.length} 个可见音色已验收</h3>
-    <p className="text-secondary-text">先保存配置。每个音色生成一次短句，会产生供应商费用。播放后核对人声、专名和尾音；所有可见音色通过后再启用。当前指定通道如需更换密钥或重测，请先切换到另一通道或停用。</p>
-    <p>试音成本：{p.config.voiceOptions.supplierUSD==null?"未配置供应商成本，实际费用请核对供应商账单":`USD ${p.config.voiceOptions.supplierUSD} / ${{minute:"分钟音频",thousandCharacters:"千字符"}[p.config.voiceOptions.supplierUnit] || "段"}`}。试音不扣普通用户积分。</p>
+    <p>默认试音：「{DEFAULT_VOICE_SAMPLE}」。上架后，用户点击免费试听就能听到这里验收的录音。</p>
+    <p className="text-secondary-text">先保存配置，合成后完整试听，核对品牌名和尾音。所有可见音色通过后再启用。当前指定通道如需重测，请先切换到另一通道或停用。</p>
+    {checks.some(item=>item.sampleText!==DEFAULT_VOICE_SAMPLE) && <p className="text-secondary-text">标记为「旧版样音」的录音不会自动更新。要换成新文案，请逐个重新合成并验收。</p>}
+    <p>合成试音会产生供应商费用，{p.config.voiceOptions.supplierUSD==null?"未配置供应商成本，实际费用请核对供应商账单":`USD ${p.config.voiceOptions.supplierUSD} / ${{minute:"分钟音频",thousandCharacters:"千字符"}[p.config.voiceOptions.supplierUnit] || "段"}`}。试音不扣普通用户积分。</p>
     {p.config.voiceOptions.voices.map(v=>{
       const item=checks.find(c=>c.voice===v.id);
       return <div key={v.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-divider p-3">
         <b>{v.label}</b><span>{v.id}{v.hidden?" · 未上架":""}</span>
         {!p.isActive && <button className="text-primary" type="button" disabled={busy} onClick={()=>probe(p,v.id)}>{item?"重新合成（付费）":"合成试音（付费）"}</button>}
-        {item && <><audio className="h-9 max-w-full" controls preload="none" src={item.src} onEnded={e=>{
+        {item && item.sampleText!==DEFAULT_VOICE_SAMPLE && <span className="text-secondary-text">旧版样音</span>}
+        {item && <><audio key={item.id} className="h-9 max-w-full" controls preload="none" src={item.src} onEnded={e=>{
             const audio=e.currentTarget,played=audio.played;
             const full=played.length===1 && played.start(0)<.12 && played.end(0)>=item.duration-.12 && !audio.muted && audio.volume>0;
             setHeard(old=>({...old,[item.id]:full}));

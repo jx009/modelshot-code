@@ -1,6 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import {DesignFields} from "./DesignLock";
+import { BillingPermission, BillingReview, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
 import { Choice,useDecision } from "./DirectorControls";
 import { chooseSpeech, speechReady,rateLabel } from "@/lib/video/speech-selection";
 import {uploadImage} from "@/lib/upload-image";
@@ -11,7 +12,7 @@ import AnimationPreview from "./AnimationPreview";
 import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
-import { directBrief, generatedSpeech, soundDefaults } from "@/lib/video/animation-director";
+import { directBrief, generatedSpeech, soundDefaults, plannedShots } from "@/lib/video/animation-director";
 import { animationEstimate,animationStyles, styleBrief } from "@/lib/video/animation-styles";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
@@ -127,19 +128,19 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       if (kind === "svg" && upload && (upload.size > 100000 || !/\.svg$/i.test(upload.name))) throw new Error("ANIMATION_INVALID_SVG");
       const svg = kind === "svg" && upload ? await upload.text() : undefined;
       if (autoApprove || background || research || reference || material) {
-        const count=kind==="svg"?1:Math.max(1,Math.min(12,Math.round(seconds/7)));
+        const count=kind==="svg"?1:plannedShots(prompt,seconds);
         const clips=kind==="html" && generatedSpeech(sound)?count:0;
         const libraryVoice=sound.voice.mode==="library";
-        const costs=animationEstimate({animationPricing:selected.pricing,animationMaxOutputTokens:selected.maxOutputTokens},count,libraryVoice?0:clips,!!selected.reviewFrames,selected.maxSteps).map(v=>v+(libraryVoice?clips*sound.voice.cost:0));
+        const costs=animationEstimate({animationPricing:selected.pricing,animationMaxOutputTokens:selected.maxOutputTokens},count,libraryVoice?0:clips,!!selected.reviewFrames).map(v=>v+(libraryVoice?clips*sound.voice.cost:0));
         const price=t(`预计制作 ${count} 镜，后续约 ${costs.join("–")} 积分，按实际用量结算，并非上限。`,`Estimated ${count} shots, ${costs.join("–")} credits for production. Billed by actual usage; not a cap.`);
-        const details=[`${selected.label} · ${ratio} · ${seconds}s`,price,
+        const details=[`${ratio} · ${seconds}s`,
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
           autoApprove && t("不再等待审稿，自动继续计费。","Continue billing without a script review."),
           research && t("将创作需求交给搜索服务核实。","The search service will receive the brief."),
-          background && t("关页后仍会继续制作和计费。","Production and billing continue after leaving.")].filter(Boolean).join("\n");
-        if (!await ask(details,t("本次制作授权","Production permissions"),t("开始制作","Start"))) {submitting.current=false;setBusy(false);return;}
+          background && t("关页后仍会继续制作和计费。","Production and billing continue after leaving.")];
+        if (!await ask(<BillingReview zh={zh} model={selected} price={price} notes={details}/>,t("本次制作授权","Production permissions"),t("开始制作","Start"))) {submitting.current=false;setBusy(false);return;}
       }
       const body = { kind, ratio,design,recommended:kind==="html" && preferredSound.voice.mode==="auto" && sound.voice.mode==="library",material:material?{...material,consent:true}:undefined,reference:reference?{id:reference.id,role:referenceRole,consent:true}:undefined, flexible:automatic, direction: direction.trim() || undefined, sound: kind === "html" ? sound : undefined, autoSound: autoSound && !intent.silent, duration: seconds, prompt: prompt.trim(), model: selected.id, terms: selected.terms, research: Boolean(kind === "html" && selected.webSearch && research), style: kind === "html" ? style : undefined, autoApprove: kind === "html" && autoApprove, background, svg, pauseAt: pauseAt ? Number(pauseAt) : undefined };
       const digest = JSON.stringify(body);
@@ -211,30 +212,35 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           <DirectorSound panel={panel || "closed"} prompt={prompt} duration={seconds} extend={duration=>update({duration,manualDuration:true})} automatic={preferredSound.voice.mode==="auto"} intent={intent} model={selected} {...{ zh,library,sound,guest }} disabled={busy} onBusy={setProcessing} patch={patch => update({ audio:{ ...audio, ...patch } })}/>
         {panel==="voice" && !guest && <button type="button" className="text-primary" disabled={busy || processing} onClick={()=>refresh(n=>n+1)}>{t("刷新音色和价格","Refresh voices & prices")}</button>}
       </div>}
-      <div hidden={panel!=="settings"} className="vs-fields">
-            <details><summary>{t("视觉约束","Visual constraints")} {design?.color}</summary><DesignFields value={design} patch={design=>update({design})} zh={zh} disabled={busy}/></details>
-        {!svg && <>
-          <div className="an-direct-mode" role="group" aria-label={t("导演模式","Director mode")}>
-            <button type="button" disabled={busy} aria-pressed={!autoApprove} onClick={() => {
-              setAutoApprove(false);
-            }}>{t("先审脚本","Review script")}</button>
-            <button type="button" disabled={busy} aria-pressed={autoApprove} onClick={() => setAutoApprove(true)}>{t("本次全自动 · 持续计费","Auto · keep billing")}</button>
+      <div hidden={panel!=="settings"} className="vs-settings">
+        <section className="vs-setting-group">
+          <h3>{guest ? t("视觉设计", "Visual design") : t("导演模型", "Director model")}</h3>
+          {!guest && !models && <small role="status">{t("正在加载模型…", "Loading models…")}</small>}
+          {!guest && models?.length===0 && <button type="button" className="vs-setting-action" onClick={()=>refresh(n=>n+1)}>{t("重新加载模型", "Reload models")}</button>}
+          {selected && <>
+            <Choice zh={zh} aria-label={t("动画模型", "Animation model")} value={selected.id} disabled={busy} onChange={event => { setProvider(event.target.value); setResearch(false); }}>
+              {models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </Choice>
+            <DirectorRates model={selected} zh={zh} expanded/>
+          </>}
+          <DesignEntry design={design} zh={zh}><DesignFields value={design} patch={design=>update({design})} zh={zh} disabled={busy}/></DesignEntry>
+        </section>
+        {!svg && <section className="vs-setting-group">
+          <h3>{t("导演模式", "Director mode")}</h3>
+          <div className="an-direct-mode" role="group" aria-label={t("导演模式", "Director mode")}>
+            <button type="button" disabled={busy} aria-pressed={!autoApprove} onClick={()=>setAutoApprove(false)}>{t("先审脚本", "Review script")}</button>
+            <button type="button" disabled={busy} aria-pressed={autoApprove} onClick={()=>setAutoApprove(true)}>{t("全自动 · 持续计费", "Auto · keep billing")}</button>
           </div>
-          {selected?.webSearch && <label className="an-research"><input type="checkbox" disabled={busy} checked={research} onChange={event => setResearch(event.target.checked)}/>{t("联网核实资料 · 将需求交给搜索服务，按 token 计费", "Research online · share brief with search, token billed")}</label>}
-        </>}
-            <h2>{t("模型与计费", "Model and pricing")}</h2>
-      {selected && <div className="space-y-2">
-        <Choice zh={zh} aria-label={t("动画模型", "Animation model")} value={selected.id} className={field} disabled={busy} onChange={event => { setProvider(event.target.value); setResearch(false); }}>
-          {models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </Choice>
-        <p className="text-xs text-secondary-text">{t("每百万 token 积分 · 输入 / 缓存 / 输出", "Credits per million tokens · input / cached / output")} {selected.pricing.inputTokensPer1M} / {selected.pricing.cachedInputTokensPer1M} / {selected.pricing.outputTokensPer1M} · {t("最低余额", "Minimum balance")} {selected.minBalance} · {t("每版最多", "Per version: up to")} {selected.maxSteps} {t("步", "steps")} · {t("自查最多", "Review up to")} {selected.reviewFrames} {t("帧", "frames")}</p>
-      </div>}
-      <label className="block space-y-1 text-xs text-secondary-text"><span>{t("本版累计使用多少积分后暂停（可选）", "Pause after spending this many credits (optional)")}</span>
-        <input type="number" className={field} min="1" max="1000000" value={pauseAt} onChange={event => setPauseAt(event.target.value)} placeholder={t("不设置", "No threshold")} />
-        {pauseAt && (!Number.isInteger(Number(pauseAt)) || Number(pauseAt)<1 || Number(pauseAt)>1000000) && <span role="alert">{t("请输入 1 到 1000000 之间的整数。","Enter a whole number from 1 to 1000000.")}</span>}
-        <span>{t("每步结算后检查，最后一步可能超过阈值。", "Checked after each step. The last step can exceed the threshold.")}</span>
-      </label>
-      <label className="flex items-center gap-2 text-xs text-secondary-text"><input type="checkbox" disabled={!backgroundReady && !background} checked={background} onChange={event => setBackground(event.target.checked)} />{backgroundReady?t("允许关页后继续生成并计费，直到等待确认、暂停或完成。","Continue generating and billing after leaving until approval, pause or completion."):t("后台制作暂不可用，请保持页面打开。","Background worker unavailable. Keep this page open.")}</label>
+          {selected?.webSearch && <label className="vs-setting-check">
+            <input type="checkbox" disabled={busy} checked={research} onChange={event=>setResearch(event.target.checked)}/>
+            <span>{t("联网核实资料", "Research online")}<small>{t("将创作需求交给搜索服务，按 token 计费。", "Shares your brief with the search service. Billed per token.")}</small></span>
+          </label>}
+        </section>}
+        <section className="vs-setting-group">
+          <h3>{t("制作与计费", "Production & billing")}</h3>
+          <PauseLimit zh={zh} value={pauseAt} change={setPauseAt} disabled={busy}/>
+          <BillingPermission zh={zh} ready={backgroundReady} checked={background} change={setBackground} disabled={busy}/>
+        </section>
       </div>
     </Inspector>
     <section className="vs-start" hidden={mobilePreview}>

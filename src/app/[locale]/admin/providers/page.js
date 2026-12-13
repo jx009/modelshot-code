@@ -256,7 +256,7 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
   const [creditCost, setCreditCost] = useState(p.creditCost);
   const voiceListRef = useRef(null);
   const [voiceOptions,setVoiceOptions] = useState(p.config.voiceOptions || {voices:[]});
-  const [animation, setAnimation] = useState(() => ({ animationStyles: p.config.animationStyles, animationStreaming: p.config.animationStreaming, animationPexels: p.config.animationPexels, animationSupportsWebSearch: p.config.animationSupportsWebSearch, animationSupportsVision: p.config.animationSupportsVision, animationMaxSteps: p.config.animationMaxSteps, animationReviewFrames: p.config.animationReviewFrames, animationPricing: p.config.animationPricing, animationMaxOutputTokens: p.config.animationMaxOutputTokens, animationMinBalance: p.config.animationMinBalance }));
+  const [animation, setAnimation] = useState(() => ({ animationStyles: p.config.animationStyles, animationStreaming: p.config.animationStreaming, animationPexels: p.config.animationPexels, animationSupportsWebSearch: p.config.animationSupportsWebSearch, animationSupportsVision: p.config.animationSupportsVision, animationReviewFrames: p.config.animationReviewFrames, animationPricing: p.config.animationPricing, animationMaxOutputTokens: p.config.animationMaxOutputTokens, animationMinBalance: p.config.animationMinBalance }));
   const [costPerImage, setCost] = useState(p.costPerImage);
   const testMode = scope === "language" ? "planner" : "image", imageTest = testResult[`${p.id}:${testMode}`];
   const save = () => {

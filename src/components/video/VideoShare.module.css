@@ -1,0 +1,23 @@
+.trigger { display:inline-flex; align-items:center; gap:6px; }
+.dialog { margin:auto; width:min(444px, calc(100vw - 28px)); max-height:calc(100dvh - 28px); overflow:auto; overscroll-behavior:contain; padding:22px; color:var(--primary-text); background:var(--bg-elevated); border:1px solid var(--divider-strong); border-radius:20px; box-shadow:var(--shadow-elevated); font-size:14px; }
+.dialog::backdrop { background:color-mix(in srgb,var(--bg-page) 68%,transparent); backdrop-filter:blur(5px); }
+.dialog header, .film, .dialog footer, .row, .dialog button, .dialog a, .symbol { display:flex; align-items:center; gap:8px; }
+.symbol { background:var(--primary-muted); color:var(--primary); justify-content:center; width:36px; height:36px; border-radius:12px; }
+.dialog h2 { font-size:18px; font-weight:650; }
+.dialog button, .dialog a { justify-content:center; border-radius:12px; cursor:pointer; min-height:40px; }
+.dialog button:disabled { opacity:.55; cursor:wait; }
+.dialog header button { margin-left:auto; color:var(--secondary-text); width:38px; }
+.dialog button:hover:not(:disabled) { background:var(--bg-popover-selected); }
+.film { margin-top:20px; }
+.film strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.film span { background:var(--bg-popover-selected); color:var(--secondary-text); padding:2px 8px; border-radius:20px; font-size:12px; }
+.dialog p { font-size:13px; line-height:1.7; margin:10px 0 18px; color:var(--secondary-text); }
+.dialog input { color:var(--secondary-text); width:100%; border:1px solid var(--divider-strong); padding:12px; background:var(--bg-canvas); border-radius:12px; margin-bottom:12px; }
+.row button, .dialog > button { background:var(--bg-popover-selected); padding:8px; width:100%; min-height:44px; font-weight:600; }
+.dialog .primary { color:var(--primary-btn-text); background:var(--primary); }
+.dialog button.primary:hover:not(:disabled) { background:var(--primary-hover); }
+.dialog .danger { color:var(--danger); }
+.dialog footer { justify-content:space-between; color:var(--secondary-text); font-size:13px; border-top:1px solid var(--divider); padding-top:8px; }
+.dialog footer button { margin-left:auto; padding:0 8px; }
+.dialog a:hover { color:var(--primary); }
+.dialog p.notice { color:var(--success); margin:12px 0 0; }

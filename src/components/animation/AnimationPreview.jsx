@@ -1,5 +1,7 @@
 "use client";
+import {frameClock,frameScene} from "@/lib/video/frame-reference";
 import {playableWindow,retainPlayhead} from "@/lib/video/preview-window";
+import {TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {shotCaptions} from "@/lib/video/animation-director";
 import { Choice } from "./DirectorControls";
 
@@ -8,7 +10,7 @@ import { downloadBlob, recordStage, recordingType } from "@/lib/video/export";
 import { Flyout } from "./AnimationWorkspace";
 import AnimationTimeline from "./AnimationTimeline";
 import { soundtrack } from "@/lib/video/animation-media";
-import { Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, Video, PencilLine } from "lucide-react";
+import { Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine } from "lucide-react";
 
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 // 沙箱 iframe 没有同源身份，只能用 "*" 作为目标源；消息里只有播放指令，不含任何用户数据。
@@ -19,9 +21,10 @@ const post = (frame, message) => frame.current?.contentWindow?.postMessage(messa
  * preview 是服务端拼好运行时脚本的完整文档，放进只允许脚本、不带 allow-same-origin 的沙箱 iframe；
  * 时间以 iframe 回报的为准，父页面不自己计时。更换文件时由父组件用 key 重建本组件。
  */
-export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false }) {
+export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, watch = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false }) {
   const t = (cn, en) => zh ? cn : en;
   const frame = useRef(null), stage = useRef(null);
+  const sequence=useRef(0), requested=useRef(null), scrubbing=useRef(false);
   const jump = useRef(retainPlayhead(scenes,initialTime,duration));
   const playingWindow=useRef(null),captureClock=useRef(null);
   const canvas = useRef(null), capture = useRef(null);
@@ -32,12 +35,39 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
   const [monitor,setMonitor]=useState({mutes:[],solo:null});
   const [muted, setMuted] = useState(demo);
   const [speed, setSpeed] = useState(1);
-  const [loop, setLoop] = useState(Boolean(svg)), [background, setBackground] = useState("white");
+  const [loop, setLoop] = useState(Boolean(svg) && !watch), [background, setBackground] = useState("white");
   const [recording, setRecording] = useState(false), [captureError, setCaptureError] = useState(false);
   const [fitScale, setScale] = useState(1);
   const [magnification,zoom]=useState(1),[guides,showGuides]=useState(safeArea);
   const scale=fitScale*(recording?1:magnification);
   const [timelineSize,resizeTimeline]=useState(1);
+  const [trackHeight,setTrackHeight]=useState(null);
+  const grip=useRef(null), timelineBox=useRef(null);
+  // Leave a usable stage when a tall custom timeline is carried into a short
+  // window, a split screen or a phone rotated into landscape.
+  useEffect(()=>{
+    const root=player.current,box=timelineBox.current;
+    if (!root || !box) return;
+    const transport=root.querySelector(":scope > .an-transport");
+    if (!transport) return;
+    const measure=()=>{
+      const available=root.clientHeight-transport.offsetHeight-16;
+      box.style.setProperty("--vs-track-limit",`${Math.max(0,Math.floor(available*.58))}px`);
+    };
+    const observer=new ResizeObserver(measure);
+    observer.observe(root);observer.observe(transport);measure();
+    return ()=>observer.disconnect();
+  },[watch]);
+  const [enterTime,setEnterTime]=useState(false);
+  const fit=()=>{
+    zoom(1);
+    if (stage.current) { stage.current.scrollLeft=0; stage.current.scrollTop=0; }
+  };
+  function resizeTracks(event) {
+    if (event.pointerId!==grip.current?.id) return;
+    const {height,y}=grip.current;
+    setTrackHeight(Math.max(84,Math.min(window.innerHeight*.48,height+y-event.clientY)));
+  }
   const [interval,setIntervalLoop]=useState(null);
   const range=interval && scenes.find(s=>s.index===interval);
   function playFrom(value) {
@@ -89,7 +119,15 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
     const play=playing && !document.hidden && !obscured && at<total && at<(playingWindow.current?.end ?? total);
     audio.current?.sync(at,play,capture.current ? 1 : speed);
   });
-  const active = scenes.find(scene => scene.start <= time && time < scene.start + scene.duration) || scenes.at(-1);
+  const active=frameScene(scenes,time,total);
+  // Acknowledge a deliberate pause or settled seek, including a re-seek to
+  // the same frame. Ignore probes, background pauses and stale drag replies.
+  const receiveFrame=useEffectEvent(data=>{
+    if (!requested.current || data.request!==requested.current.id || data.playing || data.ended) return;
+    const {focus}=requested.current;
+    requested.current=null;
+    if (Number.isFinite(data.time) && !obscured && !document.hidden && !capture.current) onFrame?.(data.time,focus);
+  });
 
   useEffect(() => {
     const cancel = () => { if (document.hidden) { capture.current?.abort(); post(frame, { type: "pause" }); } };
@@ -99,6 +137,7 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
 
   async function record(format) {
     if (capture.current) { capture.current.abort(); return; }
+    requested.current=null;scrubbing.current=false;onFrame?.(null);
     const controller = new AbortController();
     capture.current = controller;playingWindow.current=null;
     setCaptureError(false); setRecording(true);
@@ -135,7 +174,10 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
       onMix(data.index,"text",{slot:Math.max(0,slot)});
     }
     if (data.lane==="image" && ["background","icon","overlay"].includes(data.layer)) onMix(data.index,"image",{layer:data.layer});
-    if (data.lane==="shot") onEdit?.(data.index);
+    if (data.lane==="shot") {
+      if (onFrame && data.index===active?.index) position({type:"pause"},true,true);
+      else onEdit?.(data.index);
+    }
   });
   const onInterval=useEffectEvent((time,playing,ended)=>{
     if (range && (playing || ended) && time>=range.start+range.duration-.001 && !capture.current && !obscured && !document.hidden) {
@@ -154,13 +196,17 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
   });
   useEffect(() => {
     const timer = setTimeout(() => setState(current => current.ready ? current : { ...current, ready: true }), 10000);
-    let autoplay = !jump.current && (demo || (svg && !tracks?.length)) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let autoplay = autoPlay && !watch && !jump.current && (demo || (svg && !tracks?.length)) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const onMessage = event => {
       const data = event.data;
       if (event.source !== frame.current?.contentWindow || data?.source !== "animation-preview") return;
-      if (data.type==="audio-clock") {syncClock(data.time,true);return;}
+      if (data.type==="audio-clock") {
+        if (!requested.current && !scrubbing.current) syncClock(data.time,true);
+        return;
+      }
       if (data.type==="picked") {picked(data);return;}
       if (jump.current > 0 && data.type === "ready" && data.controllable) {
+        autoplay = false;
         post(frame, { type:"seek", time:jump.current });
         jump.current = 0;
       }
@@ -168,10 +214,14 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
         autoplay = false;
         post(frame, { type: "play", time: 0 });
       }
-      if (data.type === "ready") setState(current => ({ ...current, ready:true,overlap:Array.isArray(data.overlap)?data.overlap.filter(n=>Number.isInteger(n) && n>=1 && n<=12).slice(0,12):[], overflow: Array.isArray(data.overflow) ? data.overflow.filter(n => Number.isInteger(n) && n >= 1 && n <= 12).slice(0, 12) : [], controllable: Boolean(data.controllable), total: Number.isFinite(data.duration) && data.duration > 0 && data.duration <= 120 ? data.duration : 0 }));
+      if (data.type === "ready") setState(current => ({ ...current, ready:true,overlap:Array.isArray(data.overlap)?data.overlap.filter(n=>Number.isInteger(n) && n>=1 && n<=TIMELINE_SLOTS).slice(0,TIMELINE_SLOTS):[], overflow: Array.isArray(data.overflow) ? data.overflow.filter(n => Number.isInteger(n) && n >= 1 && n <= TIMELINE_SLOTS).slice(0, TIMELINE_SLOTS) : [], controllable: Boolean(data.controllable), total: Number.isFinite(data.duration) && data.duration > 0 && data.duration <= 120 ? data.duration : 0 }));
       else if (data.type === "time") {
+        // During a drag the UI already tracks the pointer. Queued replies to
+        // old seeks must neither rewind it nor restart a loop or its audio.
+        if (scrubbing.current || (data.request || requested.current) && data.request!==requested.current?.id) return;
         const time = Number.isFinite(data.time) ? Math.max(0, data.time) : 0;
         const playing = Boolean(data.playing);
+        if (data.request) receiveFrame(data);
         syncClock(time,playing,data.ended);
         setState(current => current.playing === playing && current.time === time ? current : { ...current, time, playing });
         if (!onInterval(time,playing,data.ended) && data.ended) onEnded();
@@ -180,7 +230,7 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
     window.addEventListener("message", onMessage);
     post(frame, { type: "probe" });
     return () => { clearTimeout(timer); window.removeEventListener("message", onMessage); };
-  }, [svg, demo, tracks]);
+  }, [svg, demo, tracks, watch, autoPlay]);
 
   useEffect(() => {
     const node = stage.current;
@@ -193,6 +243,7 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
         hidden = true;
       } else {
         setScale(Math.min(rect.width / width, rect.height / height));
+        if (node.dataset.pan!=="true") {node.scrollLeft=0;node.scrollTop=0;}
         // Mobile starts on the chat tab. A ready event may have arrived offscreen.
         if (hidden) post(frame, { type: "probe" });
         hidden = false;
@@ -203,6 +254,7 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
   }, [width, height]);
 
   const startRequested=useEffectEvent(request=>{
+    requested.current=null;scrubbing.current=false;onFrame?.(null);
     enableAudio();
     if (Number.isFinite(request.time)) {
       setIntervalLoop(null);
@@ -217,23 +269,37 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
       played.current=playRequest; startRequested(playRequest); onPlayed?.(null);
     }
   },[playRequest,obscured,state.controllable,onPlayed]);
-  const toggle = () => { enableAudio(); post(frame, state.playing ? { type: "pause" } : { type: "play", time:playFrom(time) }); };
-  const seek = value => {
+  function position(message,reference,focus=false) {
+    const request=reference && onFrame && state.controllable && !capture.current ? ++sequence.current : null;
+    requested.current=request ? {id:request,focus} : null;
+    post(frame,request?{...message,request}:message);
+  }
+  const toggle = () => {
+    scrubbing.current=false;
+    if (state.playing) position({type:"pause"},true);
+    else {onFrame?.(null);enableAudio(); position({type:"play",time:playFrom(time)},false);}
+  };
+  const seek = (value,reference=false,drag=false) => {
+    if (drag && !scrubbing.current) audio.current?.sync(time,false);
+    scrubbing.current=drag;
     value=retainPlayhead(scenes,value,total);
+    if (!reference) onFrame?.(null);
     if (range && (value<range.start || value>=range.start+range.duration)) setIntervalLoop(null);
-    setState(current => ({ ...current, time: value, playing: false })); post(frame, { type: "seek", time: value }); };
+    setState(current => ({ ...current, time: value, playing: false }));
+    position({type:"seek",time:value},reference);
+  };
 
   useEffect(() => {
-    if (obscured) {capture.current?.abort();post(frame, { type: "pause" });}
+    if (obscured) {scrubbing.current=false;requested.current=null;capture.current?.abort();post(frame, { type: "pause" });}
   }, [obscured]);
   useEffect(() => {
     onRecording?.(recording);
     return () => { if (recording) onRecording?.(false); };
   }, [onRecording, recording]);
   useEffect(() => {
-    const change = () => setFull(document.fullscreenElement === player.current);
+    const change = () => { fit(); setFull(document.fullscreenElement === player.current); };
     const escape = e => {
-      if (e.key !== "Escape" || e.isComposing || !expanded || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.isComposing || !expanded || e.defaultPrevented || player.current?.querySelector(".an-fly[open],.ad-options")) return;
       e.preventDefault();
       setExpanded(false);
     };
@@ -245,24 +311,46 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
     };
   }, [expanded]);
   async function toggleFull() {
+    fit();
     if (expanded) return setExpanded(false);
     try {
       if (full) await document.exitFullscreen();
       else await player.current.requestFullscreen();
     } catch { setExpanded(!full); }
   }
-  useImperativeHandle(ref, () => ({ seek, pause:()=>post(frame,{type:"pause"}),time:()=>time, record() {
-    if (type && exportName && state.controllable && !recording && !obscured) void record(type);
+  useImperativeHandle(ref, () => ({ seek, pendingFrame:()=>!!(requested.current || scrubbing.current), reference:()=>position({type:"pause"},true), pause:()=>post(frame,{type:"pause"}),time:()=>time, record(gif=false) {
+    if (type && exportName && state.controllable && !recording && !obscured && (!gif || total<=15)) void record(gif?"image/gif":type);
   } }));
   const partial=playableWindow(scenes,time);
   const disabled = recording || !state.controllable || partial?.end===0;
   const jumpShot=delta=>{
     const next=scenes[(active?.index || 1)-1+delta];
-    if (next?.ready) {seek(next.start);onSelectScene?.(next.index);}
+    if (next?.ready) {seek(next.start,!!onFrame);if (!onFrame) onSelectScene?.(next.index);}
   };
+  const artwork = <iframe ref={frame} title={watch ? t("视频作品", "Shared film") : t("动画预览", "Animation preview")} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview} width={width} height={height} style={{ width, height, maxWidth: "none", maxHeight:"none", display:"block", pointerEvents: "none", border: 0, position: "absolute", top: 0, left: 0, transform: `scale(${scale})`, transformOrigin: "top left" }} />;
+  // The public viewer uses the same sandbox, audio clock, seek and fullscreen
+  // behavior, without loading a project into the timeline or editor controls.
+  if (watch) {
+    const playLabel = state.playing ? t("暂停", "Pause") : time >= total ? t("重播", "Replay") : t("播放", "Play");
+    return <div ref={player} className="film-watch" data-expanded={expanded}>
+      <div ref={stage} className="film-screen">
+        <div style={{ width: width * scale, height: height * scale }}>{artwork}</div>
+        {disabled ? <span role="status">{state.ready ? t("播放器未就绪，请刷新重试", "Player unavailable. Refresh to retry.") : t("正在准备画面…", "Preparing film…")}</span>
+          : <button type="button" aria-label={playLabel} onClick={toggle}>{!state.playing && <span>{time >= total ? <RotateCcw size={26}/> : <Play size={26} fill="currentColor"/>}</span>}</button>}
+      </div>
+      <div className="film-controls">
+        <button type="button" disabled={disabled} onClick={toggle} aria-label={playLabel}>{state.playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button>
+        <time>{clock(time)} / {clock(total)}</time>
+        <input aria-label={t("播放进度", "Seek")} type="range" min="0" max={total} step="0.01" value={time} disabled={disabled} onChange={event => seek(Number(event.target.value))}/>
+        {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启声音", "Unmute") : t("静音", "Mute")} disabled={disabled} onClick={() => { enableAudio(!muted); setMuted(!muted); }}>{muted ? <VolumeX size={17}/> : <Volume2 size={17}/>}</button>}
+        <button type="button" aria-label={full || expanded ? t("退出全屏", "Exit fullscreen") : t("全屏", "Fullscreen")} onClick={toggleFull}>{full || expanded ? <Minimize size={17}/> : <Maximize size={17}/>}</button>
+      </div>
+      {audioError && <p role="alert">{t("声音未能播放，请暂停后重试。", "Audio unavailable. Pause and try again.")}</p>}
+    </div>;
+  }
   return <div ref={player} className="an-player" data-expanded={expanded}>
     <div ref={stage} className="an-stage" data-pan={!recording && magnification>1}>
-      <div ref={canvas} style={{ width: width * scale, height: height * scale, background: background === "grid" ? "repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 / 20px 20px" : background }} className="relative overflow-hidden shadow-lg">
+      <div ref={canvas} style={{ flex:"none", minWidth:0, minHeight:0, width: width * scale, height: height * scale, background: background === "grid" ? "repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 / 20px 20px" : background }} className="relative overflow-hidden shadow-lg">
         {(onMix || onVectorPick) && !full && !expanded && !recording && !obscured && <button type="button" className="an-pick-layer" disabled={disabled}
           aria-label={onVectorPick?t("点选矢量图形，回车选择画布中央的图形","Pick a vector shape. Enter picks the center."):t("点选文字、图片或字幕，回车编辑当前镜头","Pick text, artwork or captions. Enter edits this shot")}
           onClick={e=>{
@@ -271,54 +359,68 @@ export default function AnimationPreview({ ref,onVectorPick,onStart,playRequest,
             post(frame,{type:"pick",x:(e.clientX-rect.left)*width/rect.width,y:(e.clientY-rect.top)*height/rect.height});
           }}/>}
         {guides && !recording && <div aria-hidden="true" className="pointer-events-none absolute inset-[6%] z-10 border border-dashed border-white/80"/>}
-        <iframe ref={frame} title={t("动画预览", "Animation preview")} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview} width={width} height={height} style={{ maxWidth: "none", pointerEvents: "none", border: 0, position: "absolute", top: 0, left: 0, transform: `scale(${scale})`, transformOrigin: "top left" }} />
+        {artwork}
       </div>
     </div>
 
     {partial && <p role="status" className="text-xs text-secondary-text">{t(`已完成片段 ${partial.start.toFixed(1)}–${partial.end.toFixed(1)} 秒 · 未完成处自动暂停`,`Saved range ${partial.start.toFixed(1)}–${partial.end.toFixed(1)}s · pauses at unfinished shots`)}</p>}
-    <div className="an-transport">
-      <button type="button" onClick={() => seek(0)} disabled={disabled} aria-label={t("回到开头", "Back to start")}><RotateCcw size={15}/></button>
+    <div className="an-transport" role="group" aria-label={t("播放与剪辑","Playback and editing")}>
+      <button type="button" onClick={() => seek(0,true)} disabled={disabled} aria-label={t("回到开头", "Back to start")}><RotateCcw size={15}/></button>
       <button type="button" className="an-play" onClick={toggle} disabled={disabled} aria-label={state.playing ? t("暂停", "Pause") : t("播放", "Play")}>{state.playing ? <Pause size={15} fill="currentColor"/> : <Play size={15} fill="currentColor"/>}</button>
       {scenes.length>1 && !demo && <>
         <button type="button" disabled={disabled || !scenes[(active?.index || 1)-2]?.ready} aria-label={t("上一镜","Previous shot")} onClick={()=>jumpShot(-1)}><SkipBack size={15}/></button>
         <button type="button" disabled={disabled || !scenes[active?.index]?.ready} aria-label={t("下一镜","Next shot")} onClick={()=>jumpShot(1)}><SkipForward size={15}/></button>
       </>}
-      {onSplice && active && !full && !expanded && <>
-        <button type="button" disabled={disabled || active.locked || active.captionsLocked || scenes.length>=12}
+      {enterTime ? <input autoFocus className="vs-time-entry" type="number" min="0" max={total} step="0.01" defaultValue={time.toFixed(2)} aria-label={t("跳转到秒","Seek to second")}
+        onFocus={e=>e.target.select()} onBlur={()=>setEnterTime(false)} onKeyDown={e=>{
+          if (e.key==="Escape") {e.stopPropagation();setEnterTime(false);}
+          if (e.key==="Enter" && e.target.value && e.target.reportValidity()) {seek(e.target.valueAsNumber,true);setEnterTime(false);}
+        }}/> : <button className="vs-clock" type="button" disabled={disabled} title={t("输入秒数定位","Enter seconds to seek")} onClick={()=>{position({type:"pause"},state.playing);setEnterTime(true);}}>
+        <time>{frameClock(time)}<span> / {clock(total)}</span></time>
+      </button>}
+      <i className="vs-control-gap"/>
+      {onSplice && active && !full && !expanded && <Flyout up label={t("剪辑","Edit")} icon={<Scissors size={15}/>}>
+        <button type="button" disabled={disabled || active.locked || active.captionsLocked}
           title={t("在播放头处拆分，切点两侧各留至少 0.5 秒","Cut at the playhead. Leave at least 0.5s per side.")}
-          onClick={()=>{seek(time);onSplice(active,"split",time);}}>{t("拆分","Split")}</button>
+          data-dismiss onClick={()=>{seek(time);onSplice(active,"split",time);}}>{t("拆分","Split")}</button>
         <button type="button" disabled={disabled || active.locked || active.captionsLocked || !scenes[active.index]}
-          onClick={()=>{seek(time);onSplice(active,"merge",time);}}>{t("合并下一镜","Join next")}</button>
-      </>}
-      <time>{clock(time)}<span> / {clock(total)}</span></time>
-      <button type="button" aria-label={t("循环播放", "Loop")} title={t("循环播放", "Loop")} disabled={recording} aria-pressed={loop} onClick={() => {setIntervalLoop(null);setLoop(!loop);}}><Repeat size={15}/></button>
-      {active?.ready && !demo && <button type="button" disabled={disabled} aria-pressed={!!range} title={t("循环当前镜头","Loop this shot")} onClick={()=>{setLoop(false);setIntervalLoop(range?null:active.index);}}>{t("本镜循环","Loop shot")}</button>}
+          data-dismiss onClick={()=>{seek(time);onSplice(active,"merge",time);}}>{t("合并下一镜","Join next")}</button>
+      </Flyout>}
+      <Flyout up label={range?t("单镜循环","Loop shot"):loop?t("全片循环","Loop film"):t("循环","Loop")} icon={<Repeat size={15} className={range || loop?"text-primary":undefined}/>}>
+        <button data-dismiss type="button" disabled={recording} aria-pressed={!loop && !range} onClick={()=>{setLoop(false);setIntervalLoop(null);}}>{t("播放一次","Play once")}</button>
+        <button data-dismiss type="button" disabled={recording} aria-pressed={loop} onClick={()=>{setIntervalLoop(null);setLoop(true);}}>{t("循环全片","Loop film")}</button>
+        {active?.ready && !demo && <button data-dismiss type="button" disabled={disabled} aria-pressed={!!range} onClick={()=>{setLoop(false);setIntervalLoop(active.index);}}>{t(`循环第 ${active.index} 镜`,`Loop shot ${active.index}`)}</button>}
+      </Flyout>
       {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启预览声音", "Unmute preview") : t("预览静音", "Mute preview")} title={t("仅影响试听，不影响导出", "Preview only, exports keep the mix")} disabled={disabled} onClick={() => {
         enableAudio(!muted); setMuted(!muted);
-        if (muted && !state.playing) post(frame, { type: "play", time:playFrom(time) });
+        // Monitoring changes must not resume playback or discard a paused reference.
       }}>{muted ? <VolumeX size={16}/> : <Volume2 size={16}/>}{muted && <span className="an-wide">{t("开启声音", "Sound on")}</span>}</button>}
       <Choice zh={zh} value={speed} aria-label={t("播放速度", "Playback speed")} disabled={recording} onChange={event => { const value = Number(event.target.value); setSpeed(value); post(frame, { type: "speed", value }); }}>{[0.5, 1, 1.5, 2].map(n => <option key={n} value={n}>{n}×</option>)}</Choice>
       {!demo && !recording && <Flyout up label={magnification===1?t("适应","Fit"):`${Math.round(magnification*100)}%`} icon={<Scan size={15}/>}>
         <div className="an-shot-tools">
-          {[.5,.75,1,1.25,1.5,2,3].map(value=><button type="button" key={value} aria-pressed={value===magnification} onClick={()=>zoom(value)}>{value===1?t("适应画布","Fit canvas"):`${value*100}%`}</button>)}
+          {[.5,.75,1,1.25,1.5,2,3].map(value=><button type="button" key={value} aria-pressed={value===magnification} data-dismiss onClick={()=>value===1?fit():zoom(value)}>{value===1?t("适应画布","Fit canvas"):`${value*100}%`}</button>)}
         </div>
         <label><input type="checkbox" checked={guides} onChange={event=>showGuides(event.target.checked)}/> {t("显示 6% 安全区","Show 6% safe area")}</label>
         <p>{t("仅影响预览，不会写入导出。","Preview only. Exports stay unchanged.")}</p>
       </Flyout>}
-      <button type="button" title={t("调整时间轴高度","Resize timeline")} aria-label={t("调整时间轴高度","Resize timeline")} onClick={()=>resizeTimeline(n=>(n+1)%3)}><PanelBottom size={15}/></button>
+      <button type="button" title={timelineSize?t("收起时间轴","Hide timeline"):t("展开时间轴","Show timeline")} aria-label={timelineSize?t("收起时间轴","Hide timeline"):t("展开时间轴","Show timeline")} aria-expanded={!!timelineSize} onClick={()=>resizeTimeline(n=>n?0:1)}><PanelBottom size={15}/></button>
       <div className="an-end" />
       {svg && <Choice zh={zh} aria-label={t("预览背景", "Preview background")} disabled={recording} value={background} onChange={event => setBackground(event.target.value)}><option value="white">{t("浅色", "Light")}</option><option value="#15171c">{t("深色", "Dark")}</option><option value="grid">{t("透明网格", "Grid")}</option></Choice>}
-      {active && onEdit && !full && !expanded && <button type="button" disabled={recording} aria-label={t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)} onClick={() => onEdit(active.index)}><PencilLine size={14}/><span className="an-wide">{t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)}</span></button>}
-      {recording ? <button type="button" onClick={() => capture.current?.abort()}>{t("取消录制", "Cancel")}</button> : exportName && state.controllable && !obscured && <Flyout label={t("录制", "Record")} icon={<Video size={15}/>} up>
-        {type ? <>
-          <button type="button" data-dismiss onClick={() => record(type)}>{t("录制", "Record")} {type.includes("mp4") ? "MP4" : "WebM"}</button>
-          {total <= 15 && <button type="button" data-dismiss onClick={() => record("image/gif")}>{t("录制静音 GIF", "Record silent GIF")}</button>}
-          <p>{t("请选择当前标签页并保持画面无遮挡。视频按预览尺寸录制并包含工程音轨。GIF 最长 15 秒，长边 480px。", "Share this tab and keep it clear. Video uses preview size and project audio. GIF up to 15s, 480px.")}</p>
-        </> : t("当前浏览器不支持区域录制", "Region recording unavailable")}
-      </Flyout>}
+      {active && onEdit && !full && !expanded && <button type="button" className="vs-edit-frame" title={t("引用当前帧修改","Edit this frame")} disabled={disabled} aria-label={t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)} onClick={() => onFrame?position({type:"pause"},true,true):onEdit(active.index)}><PencilLine size={14}/><span className="an-wide">{t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)}</span></button>}
+      {recording && <button type="button" onClick={() => capture.current?.abort()}>{t("取消录制", "Cancel")}</button>}
       <button type="button" disabled={recording} aria-label={full || expanded ? t("退出全屏", "Exit fullscreen") : t("全屏", "Fullscreen")} onClick={toggleFull}>{full || expanded ? <Minimize size={16}/> : <Maximize size={16}/>}</button>
     </div>
-    <div hidden={!timelineSize} className="an-timeline-wrap" data-size={timelineSize}><AnimationTimeline {...{ monitor,setMonitor,locks,scenes, total, time, active, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, onSelectScene, svg }} onLane={full || expanded || recording ? null : onLane} editTimeline={full || expanded || recording ? null : editTimeline} disabled={disabled} onMix={full || expanded || recording ? null : onMix} /></div>
+    {!!timelineSize && !demo && <div className="vs-track-resize" role="separator" tabIndex={0} aria-orientation="horizontal"
+      aria-label={t("拖动调整时间轴高度，双击复位","Resize tracks, double-click to reset")} aria-valuemin={84} aria-valuenow={Math.round(trackHeight || 84)} aria-valuetext={trackHeight?`${Math.round(trackHeight)}px`:t("自动","Auto")}
+      onDoubleClick={()=>setTrackHeight(null)} onPointerDown={e=>{
+        if (e.button!==0 || !e.isPrimary) return;
+        grip.current={id:e.pointerId,y:e.clientY,height:timelineBox.current.offsetHeight};e.currentTarget.setPointerCapture(e.pointerId);
+      }} onPointerMove={resizeTracks} onLostPointerCapture={()=>{grip.current=null;}} onKeyDown={e=>{
+        if (e.key==="Home") setTrackHeight(null);
+        if (!["ArrowDown","ArrowUp"].includes(e.key)) return;
+        e.preventDefault();setTrackHeight(Math.max(84,Math.min(window.innerHeight*.48,timelineBox.current.offsetHeight+(e.key==="ArrowUp"?24:-24))));
+      }}/>}
+    <div ref={timelineBox} hidden={!timelineSize} className="an-timeline-wrap" data-size={trackHeight>300?2:1} style={trackHeight?{height:trackHeight,maxHeight:"min(48dvh,var(--vs-track-limit,48dvh))"}:undefined}><AnimationTimeline {...{ monitor,setMonitor,locks,scenes, total, time, active, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, onSelectScene, svg }} onLane={full || expanded || recording ? null : onLane} editTimeline={full || expanded || recording ? null : editTimeline} disabled={disabled} onMix={full || expanded || recording ? null : onMix} /></div>
     {audioError && <p role="alert" className="text-xs text-secondary-text">{t("无法播放工程声音，请检查浏览器声音权限后重新播放。", "Project audio unavailable. Check browser audio permissions and play again.")}</p>}
     {captureError && <p role="alert" className="text-xs text-secondary-text">{t("录制不完整，未保存。请共享当前标签页、保持画面可见并核对声音，或用云端导出。", "Incomplete capture was discarded. Share this tab, keep it visible and check audio, or export on the server.")}</p>}
     {state.overlap?.length>0 && !demo && <div role="status" className="flex flex-wrap gap-2 text-xs text-secondary-text">

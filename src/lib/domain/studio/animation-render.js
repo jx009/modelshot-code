@@ -15,6 +15,7 @@ import { objectStorage } from "../../infra/storage/s3.js";
 import { imagePreview } from "../assets/preview.js";
 import { ownedAsset } from "../assets/service.js";
 import { activeTrack } from "./music-library.js";
+import {frameScene,frameWindow,sourcePosition} from "../../video/frame-reference.js";
 import { ANIMATION_MEDIA_BYTES, canvasSize, previewDocument, sceneDocument, standaloneDocument } from "./animation-templates.js";
 import { renderScore } from "../../video/animation-score.js";
 import { projectScore, checkProject, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
@@ -35,7 +36,15 @@ async function renderInputs(userId, session, files, times,signal) {
   if (!["scenes", "svg"].includes(mode)) throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503);
   try { checkProject(session, files); } catch { throw new AppError("ANIMATION_INVALID_FILE", 422); }
   const [width, height] = canvasSize(session.promptRatio), duration = session.promptDuration;
-  const plan = readPlan(files), scenes = timeline(files), pictures = {}, audio = [], tracks = [];
+  const plan = readPlan(files), pictures = {}, audio = [], tracks = [];
+  let scenes=timeline(files);
+  if (mode==="scenes" && times?.length===1) {
+    const shot=frameScene(scenes,times[0],duration);
+    if (!shot?.ready) throw new AppError("ANIMATION_FRAME_REFERENCE",422);
+    const part=JSON.parse(files.get(scenePath(shot.index)));
+    const {transition}=sourcePosition(shot,part,times[0]);
+    scenes=frameWindow(scenes,shot.index,transition);
+  }
   let remaining = ANIMATION_MEDIA_BYTES;
   function encode(bytes) {
     remaining -= bytes.length;
@@ -84,13 +93,15 @@ async function renderInputs(userId, session, files, times,signal) {
     if (key) sources.set(key,{input,type});
     tracks.push({...track,type,length,input});
   }
-  const content = mode === "svg" ? files.get("animation.svg") : sceneDocument(scenes.map(scene => ({ ...scene, ...JSON.parse(files.get(scenePath(scene.index))) })), width, height, duration, captionMode(plan), pictures);
+  const content = mode === "svg" ? files.get("animation.svg") : sceneDocument(scenes.map(scene => ({ ...scene, ...JSON.parse(files.get(scenePath(scene.index))),ready:false })), width, height, duration, captionMode(plan), pictures);
   const notices=times?"":await filmNotices(files,plan);
-  return { notices,preview: previewDocument(session.kind, content, false, mode === "svg" ? "" : await animationEngine(), duration), width, height, duration, times, audio, tracks };
+  return { notices,preview: previewDocument(session.kind, content, false, "", duration), width, height, duration, times, audio, tracks };
 }
 
-export async function sharedDocument(userId, session, files) {
-  const { preview, width, height, tracks, audio,notices } = await renderInputs(userId, session, files);
+export async function sharedDocument(userId, session, files, { playback = false, signal } = {}) {
+  const { preview, width, height, duration, tracks, audio, notices } = await renderInputs(userId, session, files, null, signal);
+  // Only the compiled sandbox document and the public mix. Reused audio is sent once.
+  if (playback) return { kind: session.kind, preview, width, height, duration, tracks, audio, notices };
   return standaloneDocument(preview, width, height, tracks.map(({ type, length,input, ...track }) => ({
     ...track,src: `data:${type};base64,${audio[input]}`,duration:length,
   })),notices);

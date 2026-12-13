@@ -5,7 +5,7 @@
 .ad-choice > button > svg { flex:none; opacity:.75; }
 .ad-choice .ad-options { display:block; position:fixed; z-index:1000; inset:auto; margin:0; width:max-content; max-width:min(340px,calc(100vw - 24px)); padding:5px; overflow:auto; overscroll-behavior:contain; outline:0; border:1px solid var(--divider-strong); border-radius:14px; color:var(--primary-text); background:var(--bg-elevated); box-shadow:0 12px 46px #0003; text-align:left; }
 .ad-options [role=listbox], .ad-options [role=listbox] > span { display:block; }
-.ad-choice .ad-options button[role=option] { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; height:auto; border:none; padding:9px 11px; border-radius:9px; color:inherit; background:none; font:500 13px/1.45 inherit; text-align:left; white-space:normal; cursor:pointer; overflow-wrap:anywhere; }
+.ad-choice .ad-options button[role=option] { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; height:auto; border:none; padding:9px 11px; border-radius:9px; color:inherit; background:none; font-family:inherit; font-size:13px; font-weight:500; line-height:1.45; text-align:left; white-space:normal; cursor:pointer; overflow-wrap:anywhere; }
 .ad-choice .ad-options button[role=option][data-focused=true] { background:var(--bg-card-hover); }
 .ad-choice .ad-options button[role=option][aria-selected=true] {color:var(--primary)}
 .ad-choice .ad-options button[role=option]:disabled { opacity:.45; cursor:default; }
@@ -19,9 +19,25 @@
 .ad-confirm footer { display:flex; flex-wrap:wrap; justify-content:flex-end;gap:8px; }
 .ad-confirm footer button { border-radius:11px;padding:9px 16px;font-size:13px;background:var(--bg-elevated);border:1px solid var(--divider); }
 .ad-confirm footer button:last-child { background:var(--primary);color:var(--primary-btn-text);font-weight:600;border-color:transparent; }
-.an-track-match,.an-loop-picker[open] { display:grid; gap:8px; min-width:0; padding:10px; border:1px solid var(--divider); border-radius:12px; background:var(--bg-page); font-size:12px; }
-.an-track-match button { display:grid; text-align:left; gap:2px; border-radius:8px; padding:6px; overflow-wrap:anywhere; }
-.an-track-match button[aria-pressed=true],.an-track-match button:hover { background:var(--primary-muted); color:var(--primary); }
-.an-track-match small { color:var(--secondary-text); }
+/* The content, not the actions, scrolls when a consent dialog has many terms. */
+.ad-confirm.ad-decision[open] {
+  display:flex; flex-direction:column; width:min(454px,calc(100% - 28px)); max-height:calc(100dvh - 32px);
+  overflow:hidden; padding:0; --decision-pad:clamp(16px,4vw,24px); overflow-wrap:anywhere;
+}
+.ad-decision>h2 {flex:none; padding:var(--decision-pad) var(--decision-pad) 14px; line-height:1.45;}
+.ad-decision-body {min-height:0; padding:2px var(--decision-pad) 18px; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain; font-size:14px;}
+.ad-decision-body>p {margin:0; line-height:1.65;}
+.ad-decision-body>p+p {margin-top:10px;}
+.ad-confirm.ad-decision>footer {position:static; flex:none; padding:14px var(--decision-pad); border-top:1px solid var(--divider);}
+.ad-decision>footer button {min-height:40px; line-height:1.45;}
+.ad-decision>footer button:hover {filter:brightness(.95);}
+@media (pointer:coarse),(max-width:820px) {
+  .ad-decision>footer button {min-height:44px;}
+}
+@media (max-height:420px) {
+  .ad-confirm.ad-decision[open] {display:block; overflow:auto;}
+  .ad-confirm.ad-decision>footer {position:sticky; bottom:0;}
+}
+.an-loop-picker[open] { display:grid; gap:8px; min-width:0; padding:10px; border:1px solid var(--divider); border-radius:12px; background:var(--bg-page); font-size:12px; }
 .an-loop-picker input[type=number] { display:block; width:100%; border:1px solid var(--divider); border-radius:8px; padding:6px; }
 .an-loop-picker summary { cursor:pointer; }

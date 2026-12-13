@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "@/components/ui/NavigationLink";
+import { VideoShareButton } from "./VideoShare";
 import { api, requestKey } from "@/lib/client-api";
 import { appendVideoScenes, replaceVideoScene, videoMediaInput } from "@/lib/video/composition-actions";
 import { videoMessage } from "@/lib/video/messages";
@@ -74,6 +75,7 @@ export default function VideoResultActions({ result, zh, onReuse, onReference, o
   }
   return <div className="vg-result-actions">
     <div className="vg-result-buttons">
+      <VideoShareButton assetId={result.assetId} zh={zh} />
       {onReuse && result.sourceJobId && <button type="button" disabled={busy} onClick={() => act(reuse)}>{text("复用创作参数", "Reuse settings")}</button>}
       {onReference && <button type="button" disabled={busy || !allowReference} title={!allowReference ? text("当前模型不支持视频参考", "This model does not support video references") : undefined} onClick={() => act(async () => onReference(videoMediaInput(await media())))}>{text("作为视频参考", "Use as reference")}</button>}
       <button type="button" disabled={busy} onClick={() => act(prepareComposition)}>{text("加入分镜", "Add to composition")}</button>

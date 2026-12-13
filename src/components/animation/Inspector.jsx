@@ -10,18 +10,21 @@ const sections={
 export function ToolRail({zh,tools,active,choose,locked,disabled=[]}) {
   return <nav className="vs-rail" aria-label={zh?'创作工具':'Studio tools'}>{tools.map(id=>{
     const [Icon,cn,en]=sections[id];
-    return <button key={id} type="button" data-tool={id} aria-pressed={active===id} aria-expanded={active===id} disabled={locked || (active!==id && disabled.includes(id))} onClick={()=>choose(active===id?'':id)}>
+    return <button key={id} type="button" title={zh?cn:en} data-tool={id} aria-pressed={active===id} aria-expanded={active===id} disabled={locked || (active!==id && disabled.includes(id))} onClick={()=>choose(active===id?'':id)}>
       <Icon size={18} strokeWidth={1.7}/>{zh?cn:en}</button>;
   })}</nav>;
 }
-export function Inspector({zh,active,close,mixing=false,children}) {
+export function Inspector({zh,active,close,mixing=false,navigation,scrollKey,children}) {
   const pane=useRef(null),dismiss=useRef(null);
   const label=sections[active]?.[zh?1:2];
+  const Icon=sections[active]?.[0];
+  // Keep the section switcher outside the scroll area and preserve keyboard focus
+  // when switching pages within the same inspector.
+  useLayoutEffect(()=>{ pane.current.scrollTop=0; },[active,scrollKey]);
   useLayoutEffect(()=>{
     if(!active) return;
     const node=pane.current, workspace=node.closest('.an-work');
     const before=document.activeElement;
-    node.scrollTop=0;
     dismiss.current.focus({preventScroll:true});
     // The phone sheet has a scrim. Keep tab stops on the tools and workspace
     // switches, not on inputs and timeline actions covered by the sheet.
@@ -61,7 +64,8 @@ export function Inspector({zh,active,close,mixing=false,children}) {
   },[active,close]);
   return <><button type="button" tabIndex={-1} aria-hidden="true" hidden={!active} className="vs-scrim" onClick={close}/>
     <aside className="vs-inspector" hidden={!active} aria-label={label} data-mixing={mixing} data-source={active==='code'}>
-      <header><strong>{label}</strong><button ref={dismiss} type="button" onClick={close} aria-label={zh?'收起工具':'Close tool'}><X size={17}/></button></header>
+      <header><strong>{Icon && <Icon size={17} strokeWidth={1.8}/>}{label}</strong><button ref={dismiss} type="button" onClick={close} aria-label={zh?'收起工具':'Close tool'}><X size={17}/></button></header>
+      {navigation}
       <div className="vs-scroll" ref={pane}>{children}</div>
     </aside></>;
 }

@@ -6,7 +6,7 @@ import TakePlayer from "./TakePlayer";
 import ShotFields, { ShotToolbar } from "./ShotFields";
 import { planProblem } from "@/lib/video/shot-plan";
 import { useState } from "react";
-import { AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText } from "lucide-react";
+import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText } from "lucide-react";
 import { directBrief, narrationFits } from "@/lib/video/animation-director";
 import { Poster } from "./AnimationTimeline";
 
@@ -67,7 +67,7 @@ function ShotNotes({scene,references,zh}) {
   </details>;
 }
 
-export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, editCopy, run, onJump, edits,revise,selectedIds=[],selectShot }) {
+export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, editCopy, run, onJump, edits,revise,selectedIds=[],selectShot,selectReady=true,fill,startFill }) {
   const [transcript, setTranscript] = useState(false);
   const t = (a, b) => zh ? a : b;
   const history = directBrief(session.messages[0]?.text).history;
@@ -125,16 +125,20 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       {!scenes.length && [1,2,3].map(i => <div key={i} className="an-skeleton" data-active={running}><Sketch history={history} index={i} palette={palette}/></div>)}
       {scenes.map((scene,i) => {
         const source = scene.ready && file?.sources?.[`scenes/${scene.index || i+1}.json`];
-        return <article key={scene.shotId || i} data-active={i===next || i===recording || selectedIds.includes(scene.shotId)}>
+        const fillable=fill?.shots.find(s=>s.shotId===scene.shotId);
+        return <article key={scene.shotId || i} data-fillable={!!fillable} data-active={i===next || i===recording || selectedIds.includes(scene.shotId)}>
           <div className="an-card-top"><b>{pad(i+1)}</b><time>{clock(start[i])} – {clock(start[i+1])}</time>
-            {source && selectShot && !edits?.dirty && <button type="button" aria-pressed={selectedIds.includes(scene.shotId)} onClick={e=>selectShot(i+1,e.shiftKey?"range":e.ctrlKey || e.metaKey?"toggle":"pick")}>{selectedIds.includes(scene.shotId)?t("已选","Selected"):t("选中","Select")}</button>}
-            {source && onJump ? <button type="button" onClick={() => onJump(start[i] + scene.duration * .35,i+1)}><Play size={12}/>{t("定位预览", "View shot")}</button> : source ? <Check size={15}/> : t("构图草案", "Layout draft")}</div>
-          <div className="an-frame-art">{source ? <Poster large source={source} scene={scene} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/> : <Sketch {...{history,index:i,scene,palette}}/>}</div>
+            {(fillable || source && selectReady) && selectShot && !edits?.dirty && <button type="button" aria-pressed={selectedIds.includes(scene.shotId)} onClick={e=>selectShot(i+1,e.shiftKey?"range":e.ctrlKey || e.metaKey?"toggle":"pick")}>{selectedIds.includes(scene.shotId)?t("已选","Selected"):t("选中","Select")}</button>}
+            {source && onJump ? <button type="button" onClick={() => onJump(start[i] + scene.duration * .35,i+1)}><Play size={12}/>{t("定位预览", "View shot")}</button> : source ? <Check size={15}/> : fillable ? t("待生成","Missing") : t("构图草案", "Layout draft")}</div>
+          <div className="an-frame-art" style={{aspectRatio:`${session.width}/${session.height}`}}>{source ? <Poster large source={source} scene={scene} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/> : <Sketch {...{history,index:i,scene,palette}}/>}</div>
           <div className="an-copy">{edits && <>
             {edits.finished && <label className="an-lock"><input type="checkbox" disabled={edits.disabled} checked={!!scene.locked} onChange={e=>edits.update(edits.history.rows.map((row,k)=>k===i ? {...row,locked:e.target.checked} : row))}/>{t("锁定位置和画面","Lock position & visuals")}</label>}
             <ShotFields {...edits} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
           </>}
           {!edits && <h3>{scene.title}</h3>}
+          {fillable && <button type="button" className="an-fill-shot" disabled={fill.disabled} onClick={()=>startFill([fillable])}>
+            <Sparkles size={14}/>{t(`只生成第 ${scene.index} 镜画面`,`Generate shot ${scene.index} only`)}
+          </button>}
           {(!edits || edits.finished) && <ShotNotes {...{scene,references,zh}}/>}
           {source && run.usage.pendingVisuals?.includes(scene.index) && <small>{t("待重绘 · 当前为旧画面","Pending redraw · previous artwork")}</small>}
           {running && (i===next || i===recording) && <strong className="text-xs text-primary">{i===recording?t("正在配音","Recording"):t("正在制作画面","Drawing")}</strong>}
@@ -170,8 +174,11 @@ export function ProductionLog({ events, zh, labels }) {
   const summary = [shots.size && t(`${shots.size} 镜画面`, `${shots.size} shots`), tools.includes("review_frames") && t("关键帧复核", "Frames reviewed"), voices && t(`${voices} 段人声`, `${voices} voices`)].filter(Boolean);
   const names=[...new Set(tools)].filter(name=>Object.hasOwn(labels,name) && !name.startsWith("read_") && !["complete","contract_check"].includes(name));
   if (!summary.length && !names.length) return null;
-  return <details className="an-process-history"><summary>{t("制作记录","Production history")} · {summary.join(" · ") || t("查看详情","Details")}</summary>
-    <p>{names.map(name=>t(...labels[name])).join(" · ")}</p>
+  return <details className="an-process-history"><summary><ListChecks size={15}/><span>{t("制作记录","Production log")}</span><small>{summary.join(" · ") || t("查看详情","Details")}</small><ChevronDown size={14}/></summary>
+    <ol>{names.map(name=>{
+      const count=tools.filter(item=>item===name).length;
+      return <li key={name}><span>{t(...labels[name])}</span><small>{t(`${count} 次`,`${count}×`)}</small></li>;
+    })}</ol>
     {shots.size>0 && <div className="an-shot-list">{[...shots].map(index=><span key={index}><Check size={12}/>{pad(index)}</span>)}</div>}
   </details>;
 }

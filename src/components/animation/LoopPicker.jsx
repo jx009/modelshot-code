@@ -1,4 +1,5 @@
 "use client";
+import StudioAudio from "./StudioAudio";
 import {useEffect,useRef,useState} from 'react';
 import {validLoop} from '@/lib/video/music-region';
 
@@ -40,8 +41,8 @@ export default function LoopPicker({src,duration,initial,zh,apply,disabled,admin
     try {node.currentTime=region.from;await node.play();} catch {if (node.isConnected) {fail(true);preview(false);}}
   }
   return <details className="an-loop-picker" onToggle={event=>{if (!event.currentTarget.open) {preview(false);audio.current?.pause();}}}>
-    <summary>{admin?t('设置推荐循环点','Suggested loop'):t('选择反复播放的片段','Select a repeating excerpt')} · {region.from}–{region.to}s</summary>
-    <audio ref={audio} controls preload="none" src={src} className="w-full h-9" onError={()=>{preview(false);fail(true);}}
+    <summary>{admin?t('设置推荐循环点','Suggested loop'):t('循环片段','Loop excerpt')} · {region.from}–{region.to}s</summary>
+    <StudioAudio zh={zh} label={t("循环片段","Loop excerpt")} audioRef={audio} src={src} duration={duration} onError={()=>{preview(false);fail(true);}}
       onPause={e=>{if (!e.currentTarget.ended) preview(false);}}
       onEnded={event=>{if (repeat && valid) {const a=event.currentTarget;a.currentTime=region.from;a.play().catch(()=>preview(false));}}}
       />

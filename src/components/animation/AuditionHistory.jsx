@@ -1,10 +1,11 @@
 "use client";
+import StudioAudio from "./StudioAudio";
 import {useRef,useState} from "react";
 import {api} from "@/lib/client-api";
 import {useDecision} from "./DirectorControls";
 import {animationMessage} from "./messages";
 
-export default function AuditionHistory({zh,disabled,onRedeem}) {
+export default function AuditionHistory({zh,disabled,onRedeem,library=[]}) {
   const t=(cn,en)=>zh?cn:en;
   const [ask,dialog]=useDecision(zh);
   const [items,show]=useState([]),[busy,work]=useState(false),[error,fail]=useState("");
@@ -32,6 +33,7 @@ export default function AuditionHistory({zh,disabled,onRedeem}) {
   }
   const states={running:t("正在处理，请稍后刷新。","Processing. Refresh later."),uncertain:t("结果未确认，未自动重发。","Unknown outcome. Not resubmitted."),
     unavailable:t("已结算的录音不可用，未重新合成。","Settled recording unavailable. Not re-recorded."),rejected:t("未发出请求，未扣费。","Not submitted. No charge.")};
+  const names=new Map(library.flatMap(p=>p.voices.map(v=>[v.id,v.label])));
   return <details className="an-audition-history" onToggle={e=>{if (e.currentTarget.open) load();else e.currentTarget.querySelectorAll("audio").forEach(a=>a.pause());}}>
     <summary>{t("最近试听与待取回录音","Recent samples & held takes")}</summary>
     {dialog}
@@ -42,10 +44,10 @@ export default function AuditionHistory({zh,disabled,onRedeem}) {
     {error && <p role="alert">{error}</p>}
     {!busy && !error && !items.length && <p>{held?t("没有待取回的录音。","No held recordings."):t("没有试听记录。","No samples yet.")}</p>}
     {items.map(item=><div key={item.id} className="space-y-1 border-t border-divider py-2">
-      <span>{item.voice} · {new Date(item.createdAt).toLocaleString()}</span>
-      <small className="block break-all">{item.characters!=null && t(`${item.characters} 字 · `,`${item.characters} characters · `)}{item.audioMs!=null && `${(item.audioMs/1000).toFixed(2)}s · `}{item.id}</small>
+      <div className="vs-track-title"><strong>{names.get(item.voice) || t("旁白试听","Speech sample")}</strong><small>{new Date(item.createdAt).toLocaleString(zh?"zh-CN":"en-US",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</small></div>
+      {item.characters!=null && <small>{t(`${item.characters} 字`,`${item.characters} characters`)}</small>}
       {item.status==="succeeded"?<><small>{t(`已结算 ${item.credits} 积分，重播免费`,`Settled ${item.credits} credits. Free replay.`)}</small>
-        <audio controls className="h-9 w-full" preload="none" src={`/api/assets/${encodeURIComponent(item.id)}`} onError={()=>mark(ids=>ids.includes(item.id)?ids:[...ids,item.id])}/>
+        <StudioAudio zh={zh} duration={item.audioMs/1000} label={names.get(item.voice) || t("旁白试听","Speech sample")} src={`/api/assets/${encodeURIComponent(item.id)}`} onError={()=>mark(ids=>ids.includes(item.id)?ids:[...ids,item.id])}/>
         {missing.includes(item.id) && <p role="alert">{states.unavailable}</p>}</>:
         item.status==="held"?<button type="button" className="text-primary" disabled={busy || disabled} onClick={()=>load(item)}>{t("按原价取回","Release")} · {item.credits}</button>:<p>{states[item.status]}</p>}
     </div>)}

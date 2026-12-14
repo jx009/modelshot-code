@@ -166,10 +166,10 @@ function systemPrompt(session, files, revising) {
     svg: `Create one standalone SVG with xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}". Only inline presentation attributes and SMIL (animate, animateTransform, animateMotion, set). No script, style elements, external resources, events, or foreignObject. Sequence with begin offsets, fill="freeze". Read existing artwork before editing. Preserve its identity. For new work design a recognizable silhouette, bespoke paths and coherent stroke weights. Animate the mechanism itself (e.g. an ink trace revealing a mark, a linked mechanism or a signal following a route). Use grouped secondary details, phased timing, splines and an intentional settled pose. Loops must match their first and last states. Avoid a lone rotating primitive unless explicitly requested.`,
     legacy: `Edit the existing index.html. Read first, prefer edit_file. Use one paused window.mainTimeline = gsap.timeline({paused:true}). Only permitted dependency: ${GSAP_URL}.`,
     plan: `Propose an HTML motion video via confirm_script, never a Markdown script in chat. Locked project format: ${session.promptRatio}, exactly ${seconds}s. This overrides all research notes. Use plain text in tool fields. Give the visual style, then scenes of at least 0.5 seconds each with concrete on-screen text, visual direction and durations totaling ${seconds}s. Direct a short film, not a slide deck. For an explainer start inside a concrete situation, visualize cause and effect, then show the result. Set composition on every scene. Assign distinct visual jobs (object study, spatial route, side-by-side comparison, process, wide reveal), not arbitrary random layouts. Align actions with measured sentenceEnds when present. Choose a recurring visual subject and describe how each shot inherits its position, shape or direction. Vary framing (establishing, close detail, payoff). Specify a distinctive illustration, actual movement and final composition in each description. For longer shots plan several timed beats. Keep the style field under 500 characters including palette, type scale, recurring motif and layout. Write natural narration timed to the shot unless silent. Never invent statistics. Do not produce code until approved. Revise and resubmit if user requests changes.`,
-    scenes: `Approved HTML storyboard: ${JSON.stringify({ style: readPlan(files)?.style, ...(readPlan(files)?.originalDirection ? { previous: readPlan(files).originalDirection, instruction: "Use the new style in every shot, overriding old visual cues. Retain story, transitions and sonic intent." } : {}), scenes: timeline(files).map(s=>({index:s.index,title:s.title,description:s.description,intent:s.intent,handoff:s.handoff,actionClock:actionClock(s),duration:s.duration,transition:s.transition,narration:s.narration,composition:compositionFor(s),locked:s.locked,ready:s.ready,image:Boolean(s.imageId),voice:Boolean(s.voiceId),
+    scenes: `Approved HTML storyboard: ${JSON.stringify({ style: readPlan(files)?.style, ...(readPlan(files)?.originalDirection ? { previous: readPlan(files).originalDirection, instruction: "Use the new style in every shot, overriding old visual cues. Retain story, transitions and sonic intent." } : {}), scenes: timeline(files).map(s=>({index:s.index,filmStart:s.start,title:s.title,description:s.description,intent:s.intent,handoff:s.handoff,actionClock:actionClock(s),duration:s.duration,transition:s.transition,narration:s.narration,composition:compositionFor(s),locked:s.locked,ready:s.ready,image:Boolean(s.imageId),voice:Boolean(s.voiceId),
       ...(s.voiceDuration?{spokenSeconds:s.voiceDuration,...(s.voiceTiming?.marks?{sentenceEnds:s.voiceTiming.marks.map(([,end])=>Number((end*s.voiceDuration).toFixed(2)))}:{})}:{})})) })}.
 Follow the approved composition for each shot. Use actionClock as local seconds: establish subject at start, show changes at beats, arrive at the handoff pose by settle. Match the next shot to that pose. Animate the subject itself rather than only the title. Time actions to spokenSeconds and sentenceEnds when available. Use write_scene for each missing scene. Never overwrite an unrelated finished scene. Read a scene before revising it. Only use confirm_script again for major changes to the plan. Write one self-contained fragment per scene with scoped CSS (no scripts, external resources, CSS animations or event attributes). The parent has the full canvas dimensions. Construct detailed original vector artwork in inline SVG with precise paths, grouped silhouettes, subtle texture, lighting and depth appropriate to the style. Give the subject most of the frame. Avoid generic cards, rows of badges, giant step numbers and static text reveals. Keep labels short, close to what they identify, and leave the lower 14% clear for captions. Avoid repeating the narration on screen. Use real canvas pixels, measure line lengths, use explicit SVG viewBox and text anchors. Keep text out of clipping masks. Do not nest a full document or use SVG animation elements. Declare Web Animations tracks with #id or .class targets, start/duration in scene seconds and numeric from/to transforms x,y,rotate,scale,opacity. Use a single track for simultaneous properties; sequence successive moves without overlapping the same property. Optional track ease: linear for continuous motion, inOut for camera moves, out for entrances, in for exits. Optional stagger in seconds for a class (include last delay in duration budget). Draw an SVG path with pathLength="1" stroke-dasharray="1" and strokeDashoffset from 1 to 0. Put static transforms on a separate parent. For SVG set transform-box:fill-box and transform-origin:center where needed.
-Make frame zero meaningful. Stage a focal action, timed supporting reactions and a readable final hold. Spread intentional motion through the shot, not just the first second. Match the outgoing and incoming compositions. Use cut for match cuts. Use a slow nested camera push for changes of scale. Respect explicit minimalist briefs. Keep each tool response small enough to finish, preferably write one detailed shot per turn when budget allows.`,
+At frame zero inherit the previous handoff: keep the shared subject visible at the same position and scale, then continue its motion in the same direction. Keep a readable final pose. The player composites transitions; never fade the entire canvas to blank or restart a shared diagram from scratch. For an original score keep a single beat grid using filmStart, but write cue times in local seconds. Do not restart a phrase at each shot. Stage a focal action, timed supporting reactions and a readable final hold. Spread intentional motion through the shot, not just the first second. Use a slow nested camera push for changes of scale. Respect explicit minimalist briefs. Keep each tool response small enough to finish, preferably write one detailed shot per turn when budget allows.`,
   }[mode];
   const brief = session.direction;
   const directing = mode === "plan" ? `A one-line topic is enough. Act as researcher, writer and director. Infer audience and scope. State the audience and premise (the question and its answer). Map hook, evidence, and payoff to specific shots. Give each shot an intent (the new information) and a handoff (a concrete shared visual transition). Never put citations, URLs or Markdown in narration. ${brief.sourceCount?`For claims grounded in the ${brief.sourceCount} supplied sources, return their 1-based numbers in the relevant scene.sources. Do not imply a source supports more than it says.`:"No verified research citations were supplied. Do not claim external verification or fabricate references."} Write the voiceover as one connected script, then stage each sentence as a visual action. Supply a short film title, not the prompt. Design a new art direction from the subject, never limit yourself to presets. Follow any chosen direction. Use the shot count requested by the user when it fits the duration. Otherwise target about ${brief.shots} shots, adjusting to the pacing and narration. No more than 3 Chinese characters or 1.8 English words per second of narration.
@@ -879,6 +879,42 @@ export async function editVector(userId,data) {
 
 async function rememberFrame(tx,session) {
   await tx.$executeRaw`UPDATE "AnimationRun" SET "tokenUsage"=jsonb_set(COALESCE("tokenUsage",'{}'::jsonb),'{ratio}',to_jsonb(${session.promptRatio}::text)) WHERE "sessionId"=${session.id} AND "userId"=${session.userId} AND "tokenUsage"->>'ratio' IS NULL`;
+}
+
+// A project copy starts at V1. Keep the saved media and attribution, never the
+// original conversation, sharing permissions, generation jobs or billing state.
+export async function copyAnimationProject(userId, data, key) {
+  const id = createHash("sha256").update(`animation:${userId}:${key}`).digest("hex").slice(0, 32);
+  const requestDigest = createHash("sha256").update(JSON.stringify(["projectCopy", data])).digest("hex");
+  async function replay() {
+    const prior = await prisma.animationRun.findFirst({ where: { sessionId: id, userId, version: 1 }, select: { tokenUsage: true } });
+    if (prior && prior.tokenUsage?.requestDigest !== requestDigest) throw new AppError("IDEMPOTENCY_CONFLICT", 409);
+    return !!prior;
+  }
+  if (await replay()) return { sessionId: id };
+  const { session, run } = await currentRun(userId, data);
+  if (session.updatedAt.getTime() !== data.sessionRevision || run.updatedAt.getTime() !== data.revision) throw new AppError("ANIMATION_EDIT_CONFLICT", 409);
+  if (run.status !== "completed" || run.pendingEdit || run.lockedUntil || run.tokenUsage?.pendingSettlement) throw busy();
+  const files = await projectFiles(run.id);
+  if (!["scenes", "svg"].includes(projectMode(session, files))) throw new AppError("ANIMATION_INVALID_FILE", 422);
+  checkProject(session, files);
+  assertDelivery(run.tokenUsage, files);
+  const { kind, promptRatio, promptDuration } = session;
+  const tokenUsage = { ...nextUsage({}, run.tokenUsage, promptDuration), requestDigest, ratio: promptRatio, written: true, operation: "projectCopy" };
+  try {
+    await prisma.$transaction(async tx => {
+      const current = await tx.animationRun.findFirst({ where: { id: run.id, userId, updatedAt: run.updatedAt,
+        session: { currentVersion: run.version, updatedAt: session.updatedAt } }, select: { id: true } });
+      if (!current) throw new AppError("ANIMATION_EDIT_CONFLICT", 409);
+      await tx.animationSession.create({ data: { userId, id, kind, name: data.name, currentVersion: 1, promptRatio, promptDuration,
+        messages: [uiMessage("user", data.name), uiMessage("assistant", data.zh ? "已创建独立副本，原项目保持不变。" : "Created a separate copy. The original project is unchanged.")] } });
+      const next = await tx.animationRun.create({ data: { userId, sessionId: id, version: 1, status: "completed", completedAt: new Date(), tokenUsage } });
+      await saveFiles(tx, next.id, files);
+    });
+  } catch (error) {
+    if (error.code !== "P2002" || !await replay()) throw error;
+  }
+  return { sessionId: id };
 }
 
 // Legacy JS never reaches the isolated renderer. Both preview and copy compile
@@ -1795,8 +1831,10 @@ export async function stepAnimationSession(userId, data) {
         const frame=prior?.pieces?.at(-1) || prior;
         const palette = frame && [...new Set(`${frame.html} ${frame.css}`.match(/#[a-f0-9]{6}\b/gi))].slice(0, 8);
         if (prior?.score?.length) {
-          const motif = prior.score.slice(-8).map(({ sound, note, duration }) => [sound, note, duration]);
-          messages[0].content += `\nPrevious musical phrase (sound, MIDI, seconds): ${JSON.stringify(motif)}`;
+          const priorStart=scenes[first-2].start;
+          const motif = [...prior.score].sort((a,b)=>a.start-b.start).slice(-8).map(({ sound, note, endNote, start, duration }) =>
+            [sound,note,endNote ?? note,Number((priorStart+start).toFixed(3)),duration]);
+          messages[0].content += `\nPrevious musical phrase (sound, MIDI, end MIDI, film start in seconds, duration): ${JSON.stringify(motif)}`;
         }
         messages[0].content += `\nTarget shot ${first} for this turn (${channel.animationMaxOutputTokens} output tokens). Only these shots remain in scope: ${missing.map(scene=>scene.index).join(", ")}. Preserve detail by using reusable SVG definitions and grouped paths. Keep the tool arguments complete. ${palette?.length ? `Previous shot colors: ${palette.join(", ")}. Preserve the subject's colors.` : ""} ${missing.length === 1 ? "Include complete as your final tool call." : ""}`;
       }
@@ -2198,8 +2236,10 @@ async function projectView(session,run,latest,files,version) {
 }
 
 export async function renameAnimation(userId,{sessionId,name,revision}) {
-  const result=await prisma.animationSession.updateMany({where:{id:sessionId,userId,updatedAt:new Date(revision)},data:{name}});
+  const updatedAt = new Date();
+  const result=await prisma.animationSession.updateMany({where:{id:sessionId,userId,updatedAt:new Date(revision)},data:{name,updatedAt}});
   if (!result.count) throw new AppError("ANIMATION_EDIT_CONFLICT",409);
+  return { name, updatedAt, revision: updatedAt.getTime() };
 }
 
 export async function olderAnimationVersions(userId,sessionId,before) {

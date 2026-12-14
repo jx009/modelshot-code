@@ -13,7 +13,7 @@ export function DirectorChoice({zh,models,director,disabled,change,compact=false
   const name=director?.label;
   const short=name?.replace(/^OpenAI 兼容\s*·\s*/,"").replace(/\s*[（(]SVG\s*\/\s*HTML[）)]$/i,"");
   return <Choice zh={zh} className={compact?"vs-director-chip":""} icon={compact?Bot:undefined}
-    aria-label={compact && name?`${title} · ${name}`:title} displayValue={compact?(short || (zh?"模型":"Model")):undefined}
+    aria-label={compact && name?`${title} · ${name}`:title} displayValue={compact?<>{short && <small>{zh?"模型":"Model"}</small>}{short || title}</>:undefined}
     value={director?.id || ""} disabled={disabled} onChange={e=>{if(e.target.value!==director?.id) change(e.target.value);}}>
     {!director && <option value="" disabled>{zh?"请选择导演模型":"Select a director"}</option>}
     {models.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
@@ -24,7 +24,7 @@ function Parameter({title,value,icon,open,active,popup,disabled}) {
   const description=value && value!==title?`${title} · ${value}`:title;
   return <button type="button" title={description} aria-label={description} disabled={disabled || !open}
     aria-expanded={open?active:undefined} aria-haspopup={popup} onClick={open}>
-    {icon}<span>{value || title}</span>{open && <ChevronDown size={12}/>}
+    {icon}<span>{value && value!==title && <small>{title}</small>}{value || title}</span>{open && <ChevronDown size={12}/>}
   </button>;
 }
 

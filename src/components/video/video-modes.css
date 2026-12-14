@@ -79,9 +79,6 @@
 .vx-options .vx-art { position:relative; }
 .vx-options .vx-art iframe { position:absolute; top:50%; left:50%; transform:scale(0); border:none; max-width:none; max-height:none; pointer-events:none; }
 
-.vx-param-panel .an-styles {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
-.vx-param-panel .an-swatch {width:100%;aspect-ratio:1.6;}
-.vx-param-panel input {width:68px;padding:6px 8px;background:var(--bg-page);border-radius:8px;color:var(--primary-text);}
 .vx-param-panel button:disabled {opacity:.4;}
 .vx-speakers {display:grid;gap:6px;margin-top:10px;}
 .vx-speaker {display:flex;gap:10px;align-items:center;padding:8px;border:1px solid var(--divider);border-radius:12px;color:var(--primary-text);}
@@ -95,6 +92,8 @@
 .cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param {background:transparent;border-color:var(--divider-strong);max-width:148px;}
 .cr-shell.ls .lh-composer .vx-launch .vx-param span {overflow:hidden;text-overflow:ellipsis;}
 .cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param:hover {background:var(--bg-card-hover);}
+.cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param[aria-expanded=true] {background:var(--bg-card-hover);border-color:var(--secondary-text);}
+.cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param[data-parameter=sound] {max-width:195px;}
 .cr-shell.ls .lh-composer .vx-launch .vx-try span {display:none;}
 @media(min-width:541px) {
   .cr-shell.ls .lh-composer .vx-launch .vx-options .vx-art {width:80px;height:46px;}

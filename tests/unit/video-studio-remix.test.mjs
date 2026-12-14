@@ -51,7 +51,12 @@ describe('V02 • customizable, bounded public recipes',()=>{
     expect(parts[0].html).toContain('A &lt; B &amp; C');
     expect(remixProblem(item,{...draft,chart:{...data,values:[0]}})).toBe('chart');
     expect(remixProblem(find('waves'),draft)).toBe('chart');
-    expect(remixProblem(find('orbit'),{...remixDefaults(find('orbit'),false),duration:61})).toBe('duration');
+  });
+  it('allows two-minute SVG template previews without exceeding the renderer limit',()=>{
+    const item=find('orbit'),options={...remixDefaults(item,false),duration:120};
+    expect(remixProblem(item,options)).toBeNull();
+    expect(filmPreview(item,false,{},options).duration).toBe(120);
+    expect(remixProblem(item,{...options,duration:121})).toBe('duration');
   });
   it('copies an available voice preference without granting permission to spend',()=>{
     const offers=[{provider:'studio',cost:10,voices:[{id:'a',sample:'/approved/1',label:'A'}]}];

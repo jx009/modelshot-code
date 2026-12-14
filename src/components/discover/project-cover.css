@@ -1,0 +1,15 @@
+.mp-film {position:absolute;inset:0;display:grid;place-items:center;background:var(--bg-elevated);color:var(--secondary-text);isolation:isolate;overflow:hidden;pointer-events:none;}
+.mp-film>.mp-still {display:block;width:100%;height:100%;position:absolute;inset:0;}
+.mp-film iframe {display:block;border:0;max-width:none;max-height:none;}
+.mp-film>span {position:absolute;display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border-radius:6px;color:white;background:rgb(12 12 15 / .76);font-size:11px;font-weight:500;line-height:1.35;}
+.mp-film-format {bottom:10px;left:10px;}
+.mp-film-clock {bottom:10px;right:10px;font-variant-numeric:tabular-nums;}
+.mp-film-status {top:10px;left:10px;}
+.mp-film-status::before {content:"";width:6px;height:6px;border-radius:50%;background:var(--primary);}
+@media(max-width:520px) {
+  .cr-home-project-card .mp-film>span {padding:3px 5px;font-size:10px;gap:3px;}
+  .cr-home-project-card .mp-film-format {left:5px;bottom:5px;}
+  .cr-home-project-card .mp-film-clock {right:5px;bottom:5px;}
+  .cr-home-project-card .mp-film-status {left:5px;top:5px;}
+  .cr-home-project-card .mp-film-format svg {display:none;}
+}

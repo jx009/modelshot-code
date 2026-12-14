@@ -2,6 +2,7 @@
 // the editor's local shapes and numeric tracks, never upstream page scripts.
 import {box,dot,fitted,geometry,gradient,group,layer,line,move,paint,repeat,shape,type} from './open-art.js';
 import {variableDefaults} from './film-variables.js';
+import {creatorScene} from './creator-scenes.js';
 
 const white='#fffaf0',ink='#231633';
 const trace='class="trace" pathLength="1" stroke-dasharray="1"';
@@ -154,7 +155,7 @@ export function openScene(item,i,width,height,seconds,title,zh,shots,variant) {
       (mode==='pill'?box(-textWidth*.55,-79,textWidth*1.1,158,'#211527',79):'')+copy));
   }
   const backdrop=data?gradient('bg',['#153861','#0a1029'],'radial')+paper(paint('bg'))+grid(w,h,65,'#486aa5'):'';
-  const svg=wrap(backdrop+builders[item.id]({i,w,h,frame,title,paper,shots,values:stats?.values}));
+  const svg=wrap(item.topic?creatorScene(item,{i,w,h,tall,title,zh,paper}):backdrop+builders[item.id]({i,w,h,frame,title,paper,shots,values:stats?.values}));
   const tracks=[];
   function cue(name,from,to,at,length,spread=0,ease='out') {
     const count=svg.split(`class="${name}"`).length-1;
@@ -163,6 +164,15 @@ export function openScene(item,i,width,height,seconds,title,zh,shots,variant) {
       ...(count>1 && spread?{stagger:seconds*spread/(count-1)}:{})});
   }
   cue('title',{opacity:.22,y:50},{opacity:1,y:0},0,.29);
+  if (item.topic) {
+    cue('settle',{scale:.95},{scale:1},0,1,0,'inOut');
+    cue('outgoing',{x:-36},{x:91},0,.84,0,'linear');
+    cue('returning',{x:98},{x:-37},0,.84,0,'linear');
+    cue('reach',{rotate:-12},{rotate:5},.08,.36,0,'inOut');
+    cue('reach',{rotate:5},{rotate:-9},.45,.43,0,'inOut');
+    cue('stride',{x:-41,y:43},{x:0,y:0},.05,.78,0,'inOut');
+    cue('hoist',{y:0},{y:-62},.26,.51,0,'inOut');
+  }
   cue('splitA',{x:-51},{x:8},0,.32,0,'inOut');
   cue('splitB',{x:48},{x:-9},.04,.3,0,'inOut');
   cue('scan',{y:-h*.4},{y:h*.4},0,1,0,'linear');
@@ -184,6 +194,6 @@ export function openScene(item,i,width,height,seconds,title,zh,shots,variant) {
       .06+(item.id==='rings'?index*.11:0),.58));
     cue('tip',{opacity:0},{opacity:1},.58,.12);
   } else cue('trace',{strokeDashoffset:1},{strokeDashoffset:0},.04,.53,.24,'inOut');
-  const css='svg{display:block;width:100%;height:100%}.pop,.card,.turn,.breathe,.flight{transform-origin:center;transform-box:fill-box}';
+  const css='svg{display:block;width:100%;height:100%}.pop,.card,.turn,.breathe,.flight{transform-origin:center;transform-box:fill-box}'+(item.topic?'.settle,.reach{transform-origin:center;transform-box:fill-box}':'');
   return {svg,part:{html:`<div class="composition">${svg}</div>`,css:`.composition{position:absolute;inset:0}${css}`,tracks}};
 }

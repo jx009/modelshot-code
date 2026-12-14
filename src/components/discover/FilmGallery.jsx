@@ -7,10 +7,12 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import { useVideoDrafts, useVideoMode } from "@/components/video/VideoDrafts";
 import { api, requestKey } from "@/lib/client-api";
+import { invalidateProjectLists } from "@/lib/studio/project-list";
 import FilmRemix,{filmOptions} from "./FilmRemix";
 import {remixDefaults,remixProblem} from "@/lib/video/film-remix";
 import {filmPreview} from "@/lib/video/film-art";
 import {filmGenres,filmRecipe,filmTemplates,recipeDraft,recipeText,templateDirection} from "@/lib/video/film-templates";
+import {creatorTopics} from "@/lib/video/creator-films";
 import { animationMessage } from "@/components/animation/messages";
 import { Choice } from "@/components/animation/DirectorControls";
 import AnimationPreview from "@/components/animation/AnimationPreview";
@@ -20,8 +22,26 @@ import "./film-gallery.css";
 
 const icons = {history:BookOpen, explain:GraduationCap, product:ShoppingBag, story:Clapperboard, data:ChartColumn, motion:Orbit, class:GraduationCap, brand:Sparkles};
 const genreOf = (item,zh) => filmGenres.find(([id]) => id === item.genre)?.[zh?1:2];
-const filters = [["all","全部","All"],["featured","精选","Featured"],["open","开源改编","Open adaptations"],["recent","最近使用","Recent"],["saved","收藏","Saved"]];
+const filters = [["all","全部","All"],["creators","自媒体","Creators"],["featured","精选","Featured"],["open","开源改编","Open adaptations"],["recent","最近使用","Recent"],["saved","收藏","Saved"]];
+const topics=shelf=>shelf==="creators"?creatorTopics:filmGenres;
+const topicOf=(item,zh)=>creatorTopics.find(([id])=>item.topic===id)?.[zh?1:2] || genreOf(item,zh);
+function matchesFilm(item,shelf,genre,query) {
+  if (shelf==="creators" && !item.topic) return false;
+  if (genre!=="all" && genre!==(shelf==="creators"?item.topic:item.genre)) return false;
+  const text=[recipeText(item,true),recipeText(item,false),genreOf(item,true),genreOf(item,false),topicOf(item,true),topicOf(item,false),
+    item.kind,item.style,item.adaptation?.name,item.adaptation?.repo,item.topic && "自媒体 creators"];
+  return text.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+}
 const ratioOf = item => item.ratio.replace(":","/");
+function FilmCollections({zh,shelf,filter,category,formatAs}) {
+  return <div className="film-collections" role="group" aria-label={zh?"片单":"Collection"}>
+    {filters.map(([id,cn,en])=><button type="button" key={id} aria-pressed={shelf===id} onClick={()=>{
+      if ((id==="creators")!==(shelf==="creators")) category("all");
+      if (id==="creators") formatAs("");
+      filter(id);
+    }}>{zh?cn:en}</button>)}
+  </div>;
+}
 function readList(key) {
   try {
     const ids = JSON.parse(localStorage.getItem(key));
@@ -66,7 +86,7 @@ function FilmDetail({item, zh, busy, error, close, copy, style, saved, favorite,
       {result?<AnimationPreview key={JSON.stringify(applied)} {...result} ref={player} onStart={pauseSample}/>:
         <div className="film-loading" role="status">{original?.error ? <button onClick={()=>setRetry(n=>n+1)}>{t("素材加载失败，重试","Media unavailable. Retry")}</button> : t("正在读取样片…","Loading film…")}</div>}
       <aside ref={sidebar}>
-        <small>{genreOf(item,zh)}　·　{item.kind.toUpperCase()}　·　{applied.ratio}　·　{applied.duration}s</small>
+        <small>{topicOf(item,zh)}　·　{item.kind.toUpperCase()}　·　{applied.ratio}　·　{applied.duration}s</small>
         <h2>{applied.title}</h2><p>{applied.variant?variableDescription(applied.variant,zh):applied.chart?`${applied.chart.unit} · ${applied.chart.source}`:t(item.motif,item.motifEn)}</p>
         <button className="film-configure" type="button" aria-expanded={editing} onClick={()=>{pauseSample();edit(!editing);}}>{editing?t("查看分镜节奏","View sequence"):t("改成我的内容 · 先预览","Customize & preview")}</button>
         {editing?<FilmRemix {...{item,zh,account,busy,draft,update,player,modified}} login={()=>login(draft)} apply={()=>{
@@ -108,8 +128,7 @@ export default function FilmGallery({films,zh,account,modes,onDetail,selected,vi
   const featured=films.filter(f=>f.featured);
   const starters=films.filter(f=>f.starter).filter((f,i,all)=>i===all.findIndex(other=>other.genre===f.genre)).slice(0,6);
   const candidates=shelf==="recent"?recent.map(id=>films.find(f=>f.id===id)).filter(Boolean):shelf==="featured"?featured:shelf==="open"?films.filter(f=>f.adaptation):films;
-  const results=candidates.filter(row=> (shelf!=="saved"||saved.includes(row.id)) && (genre==="all"||row.genre===genre) && (!kind||kind===row.kind) && (!ratio||ratio===row.ratio) && (!length||(length==="short"?row.duration<=15:row.duration>15)) &&
-    [recipeText(row,true),recipeText(row,false),genreOf(row,true),genreOf(row,false),row.kind,row.style,row.adaptation?.name,row.adaptation?.repo].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const results=candidates.filter(row=> (shelf!=="saved"||saved.includes(row.id)) && matchesFilm(row,shelf,genre,query) && (!kind||kind===row.kind) && (!ratio||ratio===row.ratio) && (!length||(length==="short"?row.duration<=15:row.duration>15)));
   function card(row,key) {
     return { type:"button",onMouseEnter:()=>hover(key),onMouseLeave:()=>hover(""),onFocus:()=>hover(key),onBlur:()=>hover(""),
       onClick:()=>{setError("");hover("");onDetail(row.id);} };
@@ -130,15 +149,16 @@ export default function FilmGallery({films,zh,account,modes,onDetail,selected,vi
         const Icon=icons[row.genre] || Sparkles,key=`start-${row.id}`;
         return <button key={key} {...card(row,key)} className="lh-scene" style={{"--i":i}}>
           <span className="lh-scene-art"><FilmTile item={row} zh={zh} portrait playing={!item && active===key}/><span className="lh-scene-go">{t("做同款","Remix")}<ArrowUpRight size={13}/></span></span>
-          <span className="lh-scene-label"><Icon size={15}/>{genreOf(row,zh)}</span></button>;
+          <span className="lh-scene-label"><Icon size={15}/>{topicOf(row,zh)}</span></button>;
       })}</div>
     </section>}
     <section id="film-inspiration" className="cr-inspiration ig-section">
       <div className="cr-section-heading"><div><h2><Sparkles size={18}/>{t("灵感发现","Discover")}</h2><p>{t(`${films.length} 套视频模板 · 先看样片，再带着分镜和配乐开始创作。`,`${films.length} video templates · Preview a film and start with its scenes and score.`)}</p></div></div>
-      <div className="cr-filter-bar"><div className="cr-categories">{[["all","全部场景","All topics"],...filmGenres].map(([id,cn,en])=><button key={id} className={genre===id?"active":""} aria-pressed={genre===id} onClick={()=>category(id)}>{t(cn,en)}</button>)}</div>
+      <div className="cr-filter-bar"><div className="cr-categories">{[["all","全部场景","All topics"],...topics(shelf)].map(([id,cn,en])=><button key={id} className={genre===id?"active":""} aria-pressed={genre===id} onClick={()=>category(id)}>{t(cn,en)}</button>)}</div>
         <label className="cr-search"><Search size={15}/><input type="search" value={query} onChange={e=>search(e.target.value)} aria-label={t("搜索视频","Search films")} placeholder={t("搜索作品或提示词","Search films or prompts")}/></label></div>
-      <div className="film-filters">{filters.map(([id,cn,en])=><button key={id} aria-pressed={shelf===id} onClick={()=>filter(id)}>{t(cn,en)}</button>)}
-        <Choice zh={zh} value={kind} onChange={e=>setKind(e.target.value)}><option value="">{t("全部方式","All formats")}</option><option value="html">HTML</option><option value="svg">SVG</option></Choice>
+      <div className="film-filters">
+        <FilmCollections {...{zh,shelf,filter,category}} formatAs={setKind}/>
+        {shelf!=="creators" && <Choice zh={zh} value={kind} onChange={e=>setKind(e.target.value)}><option value="">{t("全部方式","All formats")}</option><option value="html">HTML</option><option value="svg">SVG</option></Choice>}
         <Choice zh={zh} value={ratio} onChange={e=>setRatio(e.target.value)}><option value="">{t("画幅","Frame")}</option>{["16:9","9:16","1:1","4:3"].map(r=><option key={r}>{r}</option>)}</Choice>
         <Choice zh={zh} value={length} onChange={e=>setLength(e.target.value)}><option value="">{t("时长","Duration")}</option><option value="short">≤ 15s</option><option value="long">&gt; 15s</option></Choice>
       </div>
@@ -170,6 +190,7 @@ function useRemix({item,account,zh,drafts,auth,router,onDetail,remember,setMode,
     lock.current=true; setBusy(true); setError("");
     try {
       const {sessionId}=await api("/api/animation/agent?action=template",{method:"POST",key:operation.current.key,body});
+      invalidateProjectLists(account);
       operation.current=null; drafts.edit(item.kind,{filmRemix:null});remember(item.id); setMode(item.kind); onDetail(null);
       router.push(`/animation/${sessionId}`);
     } catch (failure) { setError(animationMessage(failure.code||failure.message,zh)); }
@@ -203,9 +224,8 @@ export function StudioTemplates({account,zh,kind,close,applyStyle,guest=false,in
   if (item) return <FilmDetail {...{item,zh,busy,error,account}} {...remix} inStudio enabled={(guest || !!account) && modes.includes(item.kind)} saved={saved.includes(item.id)}
     favorite={()=>favorite(item.id,saved.includes(item.id))} close={()=>{if(!busy)onDetail(null);}}
     style={()=>{remember(item.id);applyStyle(templateDirection(item),item);}}/>;
-  const rows=(films || []).filter(f=>(genre==="all" || f.genre===genre) && (!format || f.kind===format) &&
-    (shelf==="all" || shelf==="recent" && recent.includes(f.id) || shelf==="saved" && saved.includes(f.id) || shelf==="featured" && f.featured || shelf==="open" && f.adaptation) &&
-    [recipeText(f,zh),recipeText(f,!zh),genreOf(f,zh),f.kind,f.style,f.adaptation?.name,f.adaptation?.repo].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
+  const rows=(films || []).filter(f=>matchesFilm(f,shelf,genre,query) && (!format || f.kind===format) &&
+    (shelf==="all" || shelf==="creators" || shelf==="recent" && recent.includes(f.id) || shelf==="saved" && saved.includes(f.id) || shelf==="featured" && f.featured || shelf==="open" && f.adaptation))
     .sort((a,b)=>shelf==="recent"?recent.indexOf(a.id)-recent.indexOf(b.id):Number(b.kind===kind)-Number(a.kind===kind));
   return <Modal className="film-dialog film-shelf" label={title} onClose={close}>
     <button type="button" className="film-close" aria-label={t("关闭","Close")} onClick={close}><X size={18}/></button>
@@ -213,9 +233,13 @@ export function StudioTemplates({account,zh,kind,close,applyStyle,guest=false,in
     <p>{t("做同款会创建独立工程。只用风格不会替换讲稿、画幅或声音。","Remix creates a separate project. Style only keeps your script, frame and sound.")}</p>
     <input type="search" aria-label={title} value={query} onChange={e=>search(e.target.value)} placeholder={t("查找主题、场景或方式","Search by subject or format")}/>
     <div className="film-shelf-filters">
-      <Choice zh={zh} aria-label={t("片单","Collection")} value={shelf} onChange={e=>filter(e.target.value)}>{filters.map(([id,cn,en])=><option value={id} key={id}>{t(cn,en)}</option>)}</Choice>
-      <Choice zh={zh} aria-label={t("题材","Genre")} value={genre} onChange={e=>category(e.target.value)}><option value="all">{t("全部场景","All topics")}</option>{filmGenres.map(([id,cn,en])=><option value={id} key={id}>{t(cn,en)}</option>)}</Choice>
-      <Choice zh={zh} aria-label={t("方式","Format")} value={format} onChange={e=>formatAs(e.target.value)}><option value="">{t("全部方式","All formats")}</option><option value="html">HTML</option><option value="svg">SVG</option></Choice>
+      <FilmCollections {...{zh,shelf,filter,category,formatAs}}/>
+      {shelf==="creators"?<div className="film-topics" role="group" aria-label={t("题材","Genre")}>
+        {[["all","全部场景","All topics"],...creatorTopics].map(([id,cn,en])=><button key={id} type="button" aria-pressed={genre===id} onClick={()=>category(id)}>{t(cn,en)}</button>)}
+      </div>:<>
+        <Choice zh={zh} aria-label={t("题材","Genre")} value={genre} onChange={e=>category(e.target.value)}><option value="all">{t("全部场景","All topics")}</option>{filmGenres.map(([id,cn,en])=><option value={id} key={id}>{t(cn,en)}</option>)}</Choice>
+        <Choice zh={zh} aria-label={t("方式","Format")} value={format} onChange={e=>formatAs(e.target.value)}><option value="">{t("全部方式","All formats")}</option><option value="html">HTML</option><option value="svg">SVG</option></Choice>
+      </>}
     </div>
     {selected && films && !item && <p role="alert">{t("之前选择的模板已撤下，请选择替代作品。","The previous template was removed. Choose another film.")}</p>}
     {films===null?<p role="status">{t("正在加载…","Loading…")}</p>:!films?.length?<p>{films===false?t("模板加载失败。","Could not load templates."):t("暂无上架模板。","No published templates.")} <button type="button" onClick={()=>retry(n=>n+1)}>{t("重试","Retry")}</button></p>:!rows.length?<p>{t("没有匹配的模板。","No matching templates.")}</p>:null}

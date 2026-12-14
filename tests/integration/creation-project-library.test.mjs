@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { domainFixture } from "../support/domain-fixture.mjs";
 import { listProjectLibrary } from "../../src/lib/domain/creation/project-library.js";
+import { projectCovers } from "../../src/lib/domain/studio/project-covers.js";
 import { readProject, updateProject } from "../../src/lib/domain/creation/projects.js";
 import { listProjectFiles } from "../../src/lib/domain/creation/project-files.js";
 
@@ -13,9 +14,49 @@ afterAll(async () => {
   await fixture.db.creationRun.deleteMany({ where: { userId: { in: users } } });
   await fixture.db.creationProject.deleteMany({ where: { userId: { in: users } } });
   await fixture.db.studioDocument.deleteMany({ where: { userId: { in: users } } });
+  await fixture.db.animationSession.deleteMany({ where: { userId: { in: users } } });
   await fixture.cleanup();
 });
 async function user() { const row = await fixture.user(); users.push(row.id); return row; }
+
+it("includes owned films in the mixed cursor order and keeps legacy and animation filters separate", async () => {
+  const owner = await user(), stranger = await user(), db = fixture.db;
+  const date = new Date("2026-10-25T00:00:00Z"), prefix = randomUUID();
+  const ids = Array.from({ length: 25 }, (_, i) => `${prefix}-${String(i).padStart(2, "0")}`);
+  await db.animationSession.createMany({ data: ids.map((id, i) => ({ userId: owner.id, id, name: `Film ${i}`, kind: i ? "html" : "svg", updatedAt: date, currentVersion: 2 })) });
+  await db.studioDocument.create({ data: { id: ids[2], userId: owner.id, kind: "video", name: "Old clip", content: {}, updatedAt: date } });
+  await db.creationProject.create({ data: { id: ids[2], userId: owner.id, kind: "slides", name: "Slides", createKey: prefix, updatedAt: date } });
+  await db.animationRun.createMany({ data: [1, 2, 3].map(version => ({ sessionId: ids[2], userId: owner.id, version, status: version === 2 ? "completed" : "discarded" })) });
+  const first = await listProjectLibrary(owner.id, {}, db);
+  const second = await listProjectLibrary(owner.id, { cursor: first.nextCursor }, db);
+  expect(first.items).toHaveLength(24);
+  expect(first.items.at(-1)).toMatchObject({ id: ids[2], source: "creation" });
+  expect(second.items).toHaveLength(3);
+  expect(second.items[0]).toMatchObject({ id: ids[2], source: "animation", currentVersion: 2, status: "completed" });
+  expect(second.items[0]).not.toHaveProperty("messages");
+  expect((await listProjectLibrary(owner.id, { kind: "films", allowedKinds: ["video"] }, db)).items.map(row => row.name)).toEqual(["Old clip"]);
+  expect((await listProjectLibrary(owner.id, { kind: "films", q: "film 0", allowedKinds: ["animation"] }, db)).items[0].kind).toBe("svg");
+  expect((await listProjectLibrary(owner.id, { kind: "html", allowedKinds: [] }, db)).items).toEqual([]);
+  expect((await listProjectLibrary(owner.id, { kind: "video" }, db)).items).toHaveLength(1);
+  expect((await listProjectLibrary(owner.id, { kind: "trash" }, db)).items).toEqual([]);
+  expect((await listProjectLibrary(stranger.id, { kind: "films" }, db)).items).toEqual([]);
+});
+
+it("serves only the owner's active opening shot and leaves unrendered cards usable", async () => {
+  const owner = await user(), stranger = await user(), db = fixture.db;
+  const session = await db.animationSession.create({ data: { userId: owner.id, kind: "html", name: "Opening", currentVersion: 1 } });
+  const run = await db.animationRun.create({ data: { userId: owner.id, sessionId: session.id, version: 1 } });
+  expect(await projectCovers(owner.id, [session.id], db)).toEqual([]);
+  await db.animationFile.createMany({ data: [
+    { runId: run.id, path: "timeline.json", content: JSON.stringify({ scenes: [{duration:5}, {duration:5, narration:"private second shot"}] }) },
+    { runId: run.id, path: "scenes/1.json", content: JSON.stringify({html:"<div>Opening artwork</div>", css:"", tracks:[]}) },
+  ] });
+  const covers = await projectCovers(owner.id, [session.id], db);
+  expect(covers[0].preview).toContain("Opening artwork");
+  expect(covers[0].preview).not.toContain("private second shot");
+  expect(await projectCovers(stranger.id, [session.id], db)).toEqual([]);
+  await expect(projectCovers(owner.id, Array(9).fill(session.id), db)).rejects.toThrow("INVALID_INPUT");
+});
 
 it("paginates tied timestamps and cross-table ID collisions without duplicate or missing projects", async () => {
   const owner = await user(), stranger = await user(), date = new Date("2026-10-24T00:00:00Z"), prefix = randomUUID();

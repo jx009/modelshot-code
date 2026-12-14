@@ -30,6 +30,31 @@ async function checkFrame(iframe, expected) {
 const blue=[0,0,255],red=[255,0,0],white=[255,255,255],green=[0,255,0];
 const settled=[[253,blue],[583,white],[920,red],[1000,red],[1260,white]];
 
+test("a transition holds the outgoing overlay and switches captions on the film clock",async({page})=>{
+  const shots=["cut","fade","slide"].map((transition,i)=>({index:i+1,start:i*2,duration:2,transition,
+    html:`<div style="height:100%;background:${["red","lime","blue"][i]}"></div>`,css:"",tracks:[],
+    subtitles:[{start:0,end:2,text:`Caption ${i+1}`}],
+    layers:i?[]:[{type:"text",id:"old",text:"Label",size:24,align:"left",color:"white",entrance:"none",
+      start:0,end:2,x:25,y:25,w:50,h:50,rotation:0,opacity:1}]}));
+  await page.setViewportSize({width:1280,height:720});
+  await page.setContent(sceneDocument(shots,1280,720,6,"outline"));
+  const at=t=>page.evaluate(time=>{
+    const clock=window.mainTimeline;
+    clock.pause(time);
+    return {center:clock.pick(640,360),caption:clock.pick(640,650)};
+  },t);
+  for (const t of [2,2.1,4.1,2.1]) {
+    const {center,caption}=await at(t);
+    expect(caption).toMatchObject({lane:"text",index:t<4?2:3});
+    if (t<4) expect(center).toMatchObject({lane:"layer",index:1,layerId:"old"});
+    else expect(center.index).toBe(2);
+    if (t===2) await checkFrame(page,[[640,red]]);
+    if (t===4.1) await checkFrame(page,[[640,green],[1120,blue]]);
+  }
+  await at(2.41);
+  await checkFrame(page,[[640,green]]);
+});
+
 test("a hidden SVG pan survives backward seeks, repeated pauses, resizing and standalone playback", async ({page},info)=>{
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.setViewportSize({width:800,height:540});

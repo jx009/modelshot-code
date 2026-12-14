@@ -8,6 +8,7 @@ import {uploadImage} from "@/lib/upload-image";
 import { sendOnEnter } from "@/lib/video/composer-keys";
 
 import AnimationWorkspace from "./AnimationWorkspace";
+import VideoProjectManager, { useVideoProjects } from "@/components/video/VideoProjectManager";
 import AnimationPreview from "./AnimationPreview";
 import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
@@ -16,17 +17,19 @@ import { directBrief, generatedSpeech, soundDefaults, plannedShots } from "@/lib
 import { animationEstimate,animationStyles, styleBrief } from "@/lib/video/animation-styles";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
-import { ArrowUp, ArrowUpRight, AudioLines, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
+import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import VideoModes from "@/components/video/VideoModes";
 import {useVideoDrafts,useVideoMode} from "@/components/video/VideoDrafts";
 import { canvasSize } from "@/lib/domain/studio/animation-templates";
-import FrameParameters from "../video/FrameParameters";
+import FrameParameters, { SoundParameter } from "../video/FrameParameters";
+import { filmSeconds } from "@/lib/video/shot-plan";
 import {Inspector,ToolRail} from "./Inspector";
 import StudioInspiration from "./StudioInspiration";
 import { animationExample } from "@/lib/video/animation-examples";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import { api, requestKey } from "@/lib/client-api";
+import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { animationMessage } from "./messages";
 
 const StudioTemplates=dynamic(()=>import("@/components/discover/FilmGallery").then(m=>m.StudioTemplates));
@@ -44,6 +47,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const [shelf,showShelf]=useState(()=>resume?.origin==="studio"?resume.template:false);
   useEffect(()=>{if (resume?.origin==="studio") consume("studio");},[consume,resume]);
   const router = useNavigationRouter();
+  const projects = useVideoProjects();
   const request = useRef(null);
   const [mobilePreview, setMobilePreview] = useState(false);
   const editor = useRef(null);
@@ -65,7 +69,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
   const demoMusic = kind === "svg" ? autoSound : sound.music === "original";
   const automatic = kind === "html" && !manualDuration;
-  const duration = automatic ? intent.seconds : requestedDuration;
+  const seconds = automatic ? intent.seconds : filmSeconds(requestedDuration);
   const [autoApprove, setAutoApprove] = useState(false);
   const selected = models?.find(item => item.id === provider) || models?.[0];
   const styles = selected?.styles ?? animationStyles;
@@ -112,7 +116,6 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const maxDuration = kind === "html" ? 120 : 60;
 
   async function create(event) {
     event.preventDefault();
@@ -124,7 +127,6 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     if (pauseAt && (!Number.isInteger(Number(pauseAt)) || Number(pauseAt)<1 || Number(pauseAt)>1000000)) {setPanel("settings");return;}
     submitting.current = true; setBusy(true); setError("");
     try {
-      const seconds = Math.max(1, Math.min(maxDuration, Math.round(Number(duration) || 1)));
       if (kind === "svg" && upload && (upload.size > 100000 || !/\.svg$/i.test(upload.name))) throw new Error("ANIMATION_INVALID_SVG");
       const svg = kind === "svg" && upload ? await upload.text() : undefined;
       if (autoApprove || background || research || reference || material) {
@@ -146,6 +148,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       const digest = JSON.stringify(body);
       if (request.current?.digest !== digest) request.current = { digest, key: requestKey() };
       const { sessionId } = await api("/api/animation/agent?action=create", { method: "POST", key: request.current.key, body });
+      invalidateProjectLists(account);
       drafts.clear(kind);
       router.push(`/animation/${sessionId}`);
     } catch (failure) {
@@ -155,7 +158,6 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     }
   }
 
-  const seconds = Math.max(1, Math.min(maxDuration, Math.round(Number(duration) || 1)));
   const svg = kind === "svg";
   const palette = svg ? null : (selected?.styles ?? animationStyles).find(item => item.id === style);
   const example = animationExample(kind, subject, zh);
@@ -169,7 +171,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const label=speaker?.label || (sound.voice.mode==="off"?t("无人声","No speech"):sound.voice.mode==="upload"?t("已上传","Uploaded"):t("默认旁白","Narration"));
   const studyId=`${kind}-${ratio}-${seconds}-${subject}-${palette?.id}-${demoMusic}`;
   const tools=svg?["assets","style","settings"]:["assets","voice","music","effects","captions","style","settings"];
-  return <AnimationWorkspace creating tool={panel} canvasId={mobilePreview?studyId:null} {...{zh,kind,mobilePreview,setMobilePreview}} title={t("视频工作台","Video workspace")}>
+  return <AnimationWorkspace creating tool={panel} canvasId={mobilePreview?studyId:null} {...{zh,kind,mobilePreview,setMobilePreview}} title={t("视频工作台","Video workspace")}
+    onProjects={guest ? () => auth.open() : projects.show} projectsOpen={projects.open} projectsDisabled={busy || processing || uploading}>
+    {projects.open && <VideoProjectManager {...{ projects, router, account, zh }} />}
     {decision}
     {shelf && (guest || account) && <StudioTemplates {...{kind,zh,guest,modes}} initial={typeof shelf==="string"?shelf:null} key={guest?"guest":account} account={guest?null:account} close={()=>showShelf(false)} applyStyle={value=>{
       update({style:"",direction:value});showShelf(false);setMobilePreview(false);closePanel();
@@ -253,9 +257,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
             <button type="button" aria-label={t("素材","Media")} onClick={()=>setPanel("assets")}><FileUp size={15}/>{[material,reference,svg && upload].filter(Boolean).length || ""}</button>
             <FrameParameters {...{zh,ratio,seconds,automatic,svg}} disabled={busy} edit={update}/>
             {!svg && <button type="button" onClick={()=>setPanel("voice")}><Mic size={15}/>{label}</button>}
-          {svg && <label><AudioLines size={14}/><Choice zh={zh} aria-label={t("声音设计", "Sound design")} disabled={busy} value={autoSound ? "auto" : "off"} onChange={event => update({ autoSound: event.target.value === "auto" })}>
-            <option value="auto">{t("自动配乐", "AI score")}</option><option value="off">{t("仅画面", "Silent")}</option>
-          </Choice></label>}
+            {svg && <SoundParameter {...{zh,autoSound}} disabled={busy} edit={update}/>}
             <button type="button" onClick={()=>setPanel("style")}><Palette size={15}/>{palette?t(palette.zh,palette.en):direction?t("自定义","Custom"):t("风格","Style")}</button>
             <button type="button" onClick={()=>setPanel("settings")}><SlidersHorizontal size={15}/>{selected?.label || t("高级","Settings")}</button>
             <span className="an-submit">
@@ -287,7 +289,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <span className="an-wide">{ratio} · {canvasSize(ratio).join(" × ")}</span>
         <button type="button" className="an-end" onClick={useExample} disabled={busy}>{t("做同款", "Use prompt")}<ArrowUpRight size={14}/></button>
       </div>
-      <Study key={studyId} {...{ kind, ratio, seconds, zh, subject, palette }} autoSound={demoMusic} obscured={shelf}/>
+      <Study key={studyId} {...{ kind, ratio, seconds, zh, subject, palette }} autoSound={demoMusic} obscured={!!shelf || projects.open}/>
     </section>}
   </AnimationWorkspace>;
 }

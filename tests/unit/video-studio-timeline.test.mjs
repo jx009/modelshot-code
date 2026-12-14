@@ -2,7 +2,7 @@ import {describe,it,expect,vi} from "vitest";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {join} from "node:path";
-import {mixPlan,mixProblem,mixGain,publicTrack,defaultBed,speechFit} from "../../src/lib/video/audio-plan.js";
+import {mixPlan,mixProblem,mixGain,offlineGain,publicTrack,defaultBed,speechFit} from "../../src/lib/video/audio-plan.js";
 import {accents,musicBeds} from "../../src/lib/video/audio-library.js";
 import {editIntent} from "../../src/lib/video/edit-intent.js";
 import {arrangementConflict,rollingCut,moveSelection,retimePart} from "../../src/lib/video/shot-plan.js";
@@ -53,6 +53,39 @@ describe("V05 / V08: non-destructive editing",()=>{
 });
 
 describe("V06 / V07 / V10: one mix across destinations",()=>{
+  it("keeps music steady through shot pauses, including when a trimmed loop starts in the gap",()=>{
+    const shots=[{start:0,duration:6,index:1,voiceId:"a",voiceDuration:3.272,
+      fx:[{asset:"chime",start:4,duration:.4,gain:.5,offset:0}]},
+      {start:6,duration:7,index:2,voiceId:"b",voiceOffset:.12,voiceDuration:5.4}];
+    const plan={musicAsset:"bed",volume:.5,bed:{...defaultBed,start:4,offset:1,region:{from:1,to:2}}};
+    const tracks=mixPlan(plan,shots,[{sound:"pad",start:0,duration:4}],13);
+    const music=tracks.find(t=>t.kind==="music"),score=tracks.find(t=>t.kind==="score");
+    expect(tracks.filter(t=>t.kind==="music")).toHaveLength(1);
+    expect(music.ducking).toEqual([[0,7.52]]);
+    expect(score.ducking).toEqual([[0,11.52]]);
+    expect(tracks.find(t=>t.kind==="effects").ducking).toEqual([]);
+    for (const time of [4,5,5.99,6,6.12,6.5]) expect(mixGain(music,time)).toBeCloseTo(.19);
+    const steady=mixPlan({...plan,bed:{...plan.bed,duck:false}},shots,[],13).find(t=>t.kind==="music");
+    expect(steady.ducking).toEqual([]);
+    expect(mixGain(steady,6.5)).toBe(.5);
+  });
+  it("lets music recover in a long pause with the same envelope in the embedded player and renderer",()=>{
+    const shots=[{start:0,duration:4,voiceId:"first",voiceDuration:2},
+      {start:4,duration:4,voiceId:"muted",voiceGain:0},{start:8,duration:4,voiceId:"last",voiceDuration:3}];
+    const music=mixPlan({musicAsset:"bed",bed:defaultBed,volume:.5},shots,[],12).find(t=>t.kind==="music");
+    expect(music.ducking).toEqual([[0,2],[8,11]]);
+    expect(mixGain(music,2.25)).toBeCloseTo(.19);
+    expect(mixGain(music,2.975)).toBeCloseTo(.345);
+    expect(mixGain(music,4)).toBeCloseTo(.5);
+    expect(mixGain(music,7.75)).toBeCloseTo(.345);
+    const gainAt=Function(`${offlineGain};return gainAt`)();
+    for (const time of [1.9,2.1,2.975,4,7.75,8,11.95]) {
+      expect(gainAt(publicTrack(music),time)).toBeCloseTo(mixGain(music,time),6);
+    }
+    const filter=audioFilter({...publicTrack(music),length:12},0,12);
+    expect(filter).toContain('cos(PI*');
+    expect(filter).toContain('(3.65-t)/1.35');
+  });
   it("keeps the measured take for a timing decision rather than truncating or billing a repeat",()=>{
     expect(speechFit({duration:6},7.2,60)).toEqual({conflict:true,tempo:1.2,extend:2});
     expect(speechFit({duration:6},7.2,60,true)).toEqual({tempo:1,extend:2});

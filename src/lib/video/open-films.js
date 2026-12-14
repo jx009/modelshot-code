@@ -1,3 +1,4 @@
+import {creatorFilms} from './creator-films.js';
 // Pinned upstream designs, not executable imports. See public/video/open-films/*.txt.
 // Paths are defined here, never by a listing, uploaded file or remix request.
 const sources = {
@@ -104,6 +105,7 @@ const palettes={
   seal:['#e9f8dc','#154535'],morph:['#ffe4ed','#271842'],ribbons:['#25223c','#fffaf0'],reveal:['#151422','#fffaf0'],
 };
 export const openFilms = [
+  ...creatorFilms,
   ...stories.map(([id,key,name,genre,style,ratio,duration,title,titleEn,cn,en,motif,motifEn,motion,script,scriptEn])=>({
     id,kind:'html',genre,style,ratio,duration,title,titleEn,beats:cn.split('|'),beatsEn:en.split('|'),motif,motifEn,motion,
     palette:palettes[id] || ['#0a1029','#fffaf0','#50e5ff'],narration:script.split('|'),narrationEn:scriptEn.split('|'),adaptation:credit(key,name),
@@ -111,5 +113,5 @@ export const openFilms = [
   ...loops.map(([id,key,name,style,ratio,duration,title,titleEn,motif,motifEn,color,motion])=>({
     id,kind:'svg',genre:'motion',style,ratio,duration,title,titleEn,beats:[motif],beatsEn:[motifEn],motif,motifEn,motion,color,palette:[...palettes[id],color],adaptation:credit(key,name),
   })),
-].map(item=>({...item,art:null,icon:null,version:1,tone:({class:'teacher',story:'warm',product:'energy'})[item.genre] || 'auto'}));
+].map(item=>({...item,art:null,icon:null,version:1,tone:item.tone || ({class:'teacher',story:'warm',product:'energy'})[item.genre] || 'auto'}));
 export const openFilmById = new Map(openFilms.map(item=>[item.id,item]));

@@ -5,7 +5,10 @@
 }
 .cr-shell.ls.ls.cr-shell-creation:is([data-workspace="animation"], [data-workspace="video"]:has(.an-work)) .cr-topbar { flex-basis: var(--cr-topbar-height); height: var(--cr-topbar-height); }
 .an-project, .an-history { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--secondary-text); }
-.an-project { background: var(--bg-elevated); min-width: 0; }
+.an-project { background: var(--bg-elevated); min-width: 0; border: 0; text-align: left; cursor: pointer; }
+.an-project:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.an-project:disabled { cursor: default; }
+.an-project[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .an-project span { display: grid; min-width: 0; max-width: min(30vw, 360px); }
 .an-project strong { color: var(--primary-text); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .an-project small { font-size: 10px; line-height: 1.3; }

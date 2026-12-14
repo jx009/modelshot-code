@@ -81,7 +81,10 @@
 .cr-shell[data-workspace=video] .cr-topbar-actions { flex:none; gap:6px; }
 .cr-workspace-header-title { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
 .cr-workspace-header-actions { display:flex; align-items:center; gap:3px; }
-.cr-workspace-header-title .vm-project-name { min-width:0; width:100%; max-width:280px; border:0; background:transparent; color:var(--primary-text); font:inherit; font-size:12px; padding:4px; text-overflow:ellipsis; }
+.cr-workspace-header-title .vm-project-name { display:inline-flex; align-items:center; gap:8px; min-width:0; max-width:280px; height:36px; border:0; border-radius:10px; background:var(--bg-elevated); color:var(--secondary-text); font:inherit; font-size:13px; padding:0 10px; cursor:pointer; }
+.vm-project-name strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--primary-text); }
+.vm-project-name svg { flex:none; }
+.vm-project-name:is(:hover,[aria-expanded="true"]) { background:var(--bg-card-hover); }
 .cr-workspace-header-title .vm-save-status { color:var(--secondary-text); font-size:12px; }
 .cr-workspace-header-actions :is(button,a,summary) { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:4px; min-width:30px; min-height:30px; padding:5px; border:0; border-radius:6px; background:transparent; color:var(--primary-text); font:inherit; font-size:12px; cursor:pointer; text-decoration:none; }
 .cr-workspace-header-actions :is(button,a,summary):hover { background:var(--bg-card-hover); }

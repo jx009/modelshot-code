@@ -3,7 +3,7 @@ import {mentionedImage} from "../../video/image-references.js";
 import {pendingVisuals} from "../../video/production-revision.js";
 import {compositionFor,sceneMotionIssue,graphicSignature} from "../../video/shot-composition.js";
 import {fullNarration} from "../../video/clip-sources.js";
-import { MIN_SHOT_SECONDS, TIMELINE_SLOTS } from "../../video/shot-plan.js";
+import { MAX_FILM_SECONDS, MIN_SHOT_SECONDS, TIMELINE_SLOTS } from "../../video/shot-plan.js";
 import { narrationFits,shotCaptions } from "../../video/animation-director.js";
 import { cleanScore } from "../../video/animation-score.js";
 import { checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
@@ -242,7 +242,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         write(path, content);
       } else if (name === "set_duration") {
         requireValue(!onlyScene, "A visual edit cannot change project duration");
-        requireValue(Number.isInteger(args.duration) && args.duration >= 1 && args.duration <= (mode === "svg" ? 60 : 120), "Invalid duration");
+        requireValue(Number.isInteger(args.duration) && args.duration >= 1 && args.duration <= MAX_FILM_SECONDS, "Invalid duration");
         if (mode === "svg" && current.has(SVG_SCORE)) {
           const cues = JSON.parse(current.get(SVG_SCORE)).filter(cue => cue.start < args.duration);
           write(SVG_SCORE, JSON.stringify(cues.map(cue => ({ ...cue, duration: Math.min(cue.duration, args.duration - cue.start) }))));

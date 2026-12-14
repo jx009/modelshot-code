@@ -2,6 +2,7 @@
 // impose a second cap tied to how many calls the director has made.
 export const MIN_SHOT_SECONDS=.5;
 export const MAX_FILM_SECONDS=120;
+export const filmSeconds = value => Math.max(1, Math.min(MAX_FILM_SECONDS, Math.round(Number(value) || 1)));
 export const TIMELINE_SLOTS=MAX_FILM_SECONDS/MIN_SHOT_SECONDS;
 
 // Script and finished timeline use the same edit vocabulary. Only editable

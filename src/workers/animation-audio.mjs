@@ -1,3 +1,5 @@
+import {duckProfile} from "../lib/video/ducking.mjs";
+
 // Build filter chains exclusively from bounded numbers. Source scripts, labels,
 // text, URLs and provider responses never enter the FFmpeg filter grammar.
 const finite=(v,lo,hi)=>Number.isFinite(v) && v>=lo && v<=hi;
@@ -22,10 +24,12 @@ export function audioFilter(track,index,total) {
   if (fadeIn) filters.push(`afade=t=in:st=0:d=${fmt(fadeIn)}`);
   if (fadeOut) filters.push(`afade=t=out:st=${fmt(length-fadeOut)}:d=${fmt(fadeOut)}`);
   let gain=String(fmt(volume)),previous=0;
+  const {attack,hold,release,depth}=duckProfile(track.kind);
   for (const span of ducking) {
     if (!Array.isArray(span) || span.length!==2 || !finite(span[0],previous,length) || !finite(span[1],span[0],length+.001)) throw new Error("Invalid ducking");
     const [a,b]=span.map(fmt);
-    gain+=`*(1-0.62*clip(min((t-${a}+0.12)/0.12,(${b}+0.24-t)/0.24),0,1))`;
+    const phase=`clip(min((t-${a}+${attack})/${attack},(${fmt(b+hold+release)}-t)/${release}),0,1)`;
+    gain+=`*(1-${depth}*(1-cos(PI*${phase}))/2)`;
     previous=span[1];
   }
   filters.push(`volume='${gain}':eval=frame`,`adelay=${Math.round(start*1000)}:all=1`);

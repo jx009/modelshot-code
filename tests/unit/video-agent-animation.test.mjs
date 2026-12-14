@@ -101,6 +101,9 @@ describe("automatic sound design", () => {
     const out = applyToolCalls(session, { tool_calls: [call("write_svg", { content: svg, score: [cue] }), call("set_duration", { duration: 1 })] }, new Map());
     expect(out.changes.get("animation.svg")).toBe(svg);
     expect(projectScore(out.changes, 1)).toMatchObject([{ duration: .75 }]);
+    const retime = duration => applyToolCalls(session, {tool_calls:[call("set_duration", {duration})]}, out.changes);
+    expect(retime(120).duration).toBe(120);
+    expect(retime(121).problem).toBe("Invalid duration");
     expect(nextUsage({}, { autoSound: true, voicePending: true }, 2)).toMatchObject({ autoSound: true });
     expect(nextUsage({}, { voicePending: true }, 2)).not.toHaveProperty("voicePending");
   });

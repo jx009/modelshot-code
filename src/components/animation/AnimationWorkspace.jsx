@@ -7,7 +7,7 @@ import Link from "@/components/ui/NavigationLink";
 import "./animation.css";
 import "./workbench.css";
 
-export function Flyout({ label, icon, children, align = "right", up, primary }) {
+export function Flyout({ label, icon, children, align = "right", up, primary, className="", hint }) {
   const ref = useRef(null);
   const [open, setOpen] = useState(false);
   // The transport, composer and action bar may scroll independently. Anchor
@@ -56,17 +56,17 @@ export function Flyout({ label, icon, children, align = "right", up, primary }) 
       document.removeEventListener("keydown", close);
     };
   }, [open]);
-  return <details className="an-fly" ref={ref} data-up={up} data-align={align} data-primary={primary} onToggle={event => {if (event.target===event.currentTarget) setOpen(event.currentTarget.open);}}>
-    <summary aria-label={label} title={label}>{icon}<span>{label}</span><ChevronDown size={12} /></summary>
+  return <details className={className?`an-fly ${className}`:"an-fly"} ref={ref} data-up={up} data-align={align} data-primary={primary} onToggle={event => {if (event.target===event.currentTarget) setOpen(event.currentTarget.open);}}>
+    <summary aria-label={label} aria-description={hint} title={hint?`${label} · ${hint}`:label}>{icon}<span>{label}</span><ChevronDown size={12} /></summary>
     <div className="an-pop" popover="manual" style={{position:"fixed",margin:0,right:"auto",bottom:"auto",visibility:open?"visible":"hidden"}} onClick={e => {
       if (e.target.closest("[data-dismiss]")) {ref.current.open=false;ref.current.querySelector("summary").focus({preventScroll:true});}
     }}>{children}</div>
   </details>;
 }
 
-export default function AnimationWorkspace({ tool,closeTool,creating,zh, title, kind, version, children, mobilePreview, setMobilePreview, actions, locked, collapsed, setCollapsed,views }) {
+export default function AnimationWorkspace({ tool,closeTool,creating,zh, title, kind, version, children, mobilePreview, setMobilePreview, actions, locked, collapsed, setCollapsed,views, onProjects, projectsOpen, projectsDisabled }) {
   const t = (cn, en) => zh ? cn : en;
-  const projects = t("我的动画", "My animations");
+  const projects = t("我的项目", "Your projects");
   const toggle = collapsed ? t("展开对话", "Show chat") : t("收起对话", "Hide chat");
   const workspace=useRef(null);
   const inspecting=!!tool;
@@ -89,9 +89,10 @@ export default function AnimationWorkspace({ tool,closeTool,creating,zh, title, 
   },[]);
   return <main ref={workspace} className="an-work" data-active-tool={tool || undefined} data-tool-open={inspecting} data-creating={!!creating} data-collapsed={collapsed} data-preview={mobilePreview}>
     <WorkspaceHeader title={<>
-      <Link className="an-project" href="/animation/sessions" aria-label={`${title} · ${projects}`} title={projects}>
+      <button type="button" className="an-project" aria-label={`${title} · ${projects}`} title={projects}
+        aria-haspopup="dialog" aria-expanded={projectsOpen} disabled={locked || projectsDisabled} onClick={onProjects}>
         <Clapperboard size={17} /><span><strong>{title}</strong><small>{kind.toUpperCase()} · {version ? `V${version}` : t("新项目", "New project")}</small></span><ChevronDown size={14}/>
-      </Link>
+      </button>
       {version && <Link href={`/video?mode=${kind}`} className="an-history" title={t("新建动画", "New animation")} aria-label={t("新建动画", "New animation")}><Plus size={17}/></Link>}
     </>} actions={actions} />
     {!creating && <nav className="an-mobile" aria-label={t("工作区","Workspace")}>

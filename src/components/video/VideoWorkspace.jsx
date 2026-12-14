@@ -3,7 +3,6 @@ import Image from "@/components/studio/AssetImage";
 import { sceneImage } from "@/components/discover/hero-wall";
 import VideoModes from "./VideoModes";
 import { useEffect, useRef, useState } from "react";
-import { useLocale } from "next-intl";
 import { api, requestKey, terminalStatus } from "@/lib/client-api";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import Link from "@/components/ui/NavigationLink";
@@ -35,7 +34,7 @@ import "./video.css";
 import "./video-director.css";
 import BrandLoader from "@/components/ui/BrandLoader";
 import VideoPlayer from "@/components/ui/VideoPlayer";
-import ProjectManager from "@/components/studio/ProjectManager";
+import VideoProjectManager, { useVideoProjects } from "./VideoProjectManager";
 
 const errorCopy = {
   VISION_NOT_CONFIGURED: "管理员尚未配置后台语言模型，智能导演暂不可用。",
@@ -110,7 +109,7 @@ export default function VideoWorkspace({ documentId, initialMode, userId, zh, mo
   const prompt = video.prompt || "", setPrompt = prompt => change(current => ({ ...current, content: { ...current.content, video: { ...current.content.video, prompt } } }));
   const { data: caps, error: capsError, retry: retryCapabilities } = useVideoCapabilities(Boolean(userId));
   const director = useVideoDirector(project, caps);
-  const locale = useLocale(), [projectsOpen, setProjectsOpen] = useState(false);
+  const projects = useVideoProjects();
   const directorOn = director.enabled;
   const [view, setView] = useState("table"), [treeOpen, setTreeOpen] = useState(false), [chatOpen, setChatOpen] = useState(true), [tab, setTab] = useState("chat");
   const [time, setTime] = useState(.7), [selected, setSelected] = useState(null), [resultId, setResultId] = useState(null), [drop, setDrop] = useState(false);
@@ -223,8 +222,8 @@ export default function VideoWorkspace({ documentId, initialMode, userId, zh, mo
     setTreeOpen(value => !value); setTab("preview");
   }
   if (caps && !loading && !caps[video.mode]) return <div className="vm-empty" role="alert"><p>{text("此模块暂未向当前账号开放，请联系管理员。", "This module is not enabled for your account.")}</p><Link href="/">{text("返回首页", "Back home")}</Link></div>;
-  return <section className={`vm-workspace ${chatOpen ? "" : "chat-closed"} tab-${tab}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDrop(true); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDrop(false); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); setDrop(false); upload(event.dataTransfer.files); }}>
-    <VideoWorkspaceHeader onProjects={() => setProjectsOpen(true)} project={project} zh={zh} disabled={disabled} motion={motion} editing={editing} chatOpen={chatOpen} tab={tab} treeOpen={treeOpen} history={history} onTravel={travel} onChat={toggleChat} onFiles={toggleFiles} onEdit={() => { setView(value => value === "table" ? "preview" : "table"); setResultId(null); setTab("preview"); }} onDownloadProject={downloadProject} onRender={async () => { if (await project.submit("motion-render", "", renderOffer)) setView("preview"); }} renderOffer={renderOffer} result={result} showMotion={showMotion} onImport={() => jsonInput.current?.click()} />
+  return <><section className={`vm-workspace ${chatOpen ? "" : "chat-closed"} tab-${tab}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDrop(true); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDrop(false); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); setDrop(false); upload(event.dataTransfer.files); }}>
+    <VideoWorkspaceHeader projects={projects} project={project} zh={zh} disabled={disabled} motion={motion} editing={editing} chatOpen={chatOpen} tab={tab} treeOpen={treeOpen} history={history} onTravel={travel} onChat={toggleChat} onFiles={toggleFiles} onEdit={() => { setView(value => value === "table" ? "preview" : "table"); setResultId(null); setTab("preview"); }} onDownloadProject={downloadProject} onRender={async () => { if (await project.submit("motion-render", "", renderOffer)) setView("preview"); }} renderOffer={renderOffer} result={result} showMotion={showMotion} onImport={() => jsonInput.current?.click()} />
 
     {capsError && <div className="vm-error" role="alert"><span>{videoMessage(capsError, zh)}</span><button onClick={retryCapabilities}>{text("重试加载视频能力", "Retry video capabilities")}</button></div>}
     {video.canvasOrigin && <Link className="vm-source-link" href={`/studio-v2?document=${video.canvasOrigin.documentId}`}>{text("返回来源画布", "Return to source canvas")}</Link>}
@@ -280,9 +279,8 @@ export default function VideoWorkspace({ documentId, initialMode, userId, zh, mo
     </WorkspaceSplit>
     <input ref={input} hidden type="file" multiple={motion || Boolean(offer?.mediaLimits)} accept={motion || offer?.mediaLimits?.video || offer?.mediaLimits?.audio ? VIDEO_MEDIA_ACCEPT : "image/png,image/jpeg,image/webp"} onChange={event => { upload(event.target.files); event.target.value = ""; }} />
     <input ref={jsonInput} hidden type="file" accept=".json" onChange={event => { void importProject(event.target.files?.[0]); event.target.value = ""; }} />
-    {projectsOpen && <ProjectManager userId={userId} locale={locale} kinds={["video", "motion"]} currentId={project.id} ready={!project.saving} onClose={() => setProjectsOpen(false)}
-      creates={[{ label: text("新建视频", "New video"), onClick: () => router.push(`/video?new=${requestKey()}`) }]}
-      onChoose={row => { setProjectsOpen(false); router.push(`/video?document=${row.id}`); }} />}
     {drop && <div className="vm-drop"><Upload size={32} />{text("松开即可上传素材", "Drop to upload media")}</div>}
-  </section>;
+  </section>
+    {projects.open && <VideoProjectManager {...{ projects, router, project, zh, disabled }} account={userId} />}
+  </>;
 }

@@ -10,6 +10,7 @@ import StudioAudio from "./StudioAudio";
 import MusicBrowser,{songTitle} from "./MusicBrowser";
 import RecordingFit from "./RecordingFit";
 import TakePlayer from "./TakePlayer";
+import VoicePicker from "./VoicePicker";
 import LayerStack from "./LayerStack";
 import {layerProblem} from "@/lib/video/scene-layers";
 import MediaShelf from "./MediaShelf";
@@ -21,8 +22,8 @@ import CaptionEditor from "./CaptionEditor";
 import { validCaptions } from "@/lib/video/animation-director";
 import { Choice, useDecision } from "./DirectorControls";
 
-import { useEffect, useRef, useState, useReducer } from "react";
-import { Undo2, Redo2, Upload, ChevronDown, FileText, Eye, Save, Ban, Trash2 } from "lucide-react";
+import { useEffect, useImperativeHandle, useRef, useState, useReducer } from "react";
+import { Undo2, Redo2, Upload, ChevronDown, FileText, Eye, Save, Ban, Trash2, Blend } from "lucide-react";
 import { api, requestKey, terminalStatus } from "@/lib/client-api";
 import { uploadImage } from "@/lib/upload-image";
 import { animationMessage } from "./messages";
@@ -44,7 +45,7 @@ export function mixerSection(lane) {
   return lane==="text"?"captions":["voice","speech"].includes(lane)?"voice":lane==="effects"?"effects":["music","score"].includes(lane)?"music":"assets";
 }
 
-export default function AnimationMixer({ openVoices,combined,correctVoice,recovered,file, width, height, locate, seek, playhead, review, sessionId, runId, usage, zh, save, disabled, onState, active, index, setIndex, targetLane }) {
+export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,refreshVoices,onListen,combined,correctVoice,recovered,file, width, height, locate, seek, playhead, review, sessionId, runId, usage, zh, save, disabled, onState, active, index, setIndex, targetLane }) {
   const [ask,decision] = useDecision(zh);
   const t = (cn, en) => zh ? cn : en;
   const section=mixerSection(targetLane?.lane);
@@ -81,7 +82,6 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
   const [batch, setBatch] = useState(null);
   const missingVoices = scenes.flatMap((item, i) => item.narration.trim() && !item.voiceId ? [i] : []);
   const dirty=history.present!==history.base;
-  useEffect(()=>{onState({id:file.id,busy,dirty,draft:dirty?history.present:null});},[busy,dirty,file.id,onState,history.present]);
   useEffect(() => {
     const container=panel.current;
     if (active) container.scrollTop=0;
@@ -113,6 +113,10 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
     editBed({...defaultBed,duck:bed.duck,offset,...(region?{region}:{})});
   }
   const clip={...file.scenes[index],...scene};
+  // Sliced shots can be two halves of one continuous camera move.
+  const canDissolve=(item,i)=>i>0 && (item.transition || "cut")==="cut" &&
+    [file.scenes[i-1],file.scenes[i]].every(s=>s.ready && !s.locked && !s.panels);
+  const cutCount=section==="assets" && !combined?scenes.filter(canDissolve).length:0;
   if (clip.voiceId!==file.scenes[index].voiceId) {
     delete clip.voiceReview;delete clip.voiceTiming;delete clip.takes;delete clip.voiceDuration;delete clip.voiceTempo;delete clip.voiceSourceOffset;
   }
@@ -246,9 +250,14 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
   const correctionText=changedScript?scene.narration.trim():spokenCaptions(scene.subtitles);
   const correctionAvailable=correctVoice && !speechAsset && !file.speechAsset && !scene.captionsLocked && !clip.locked && !file.scenes[index].captionsLocked &&
     !file.locks?.some(l=>l==="text" || l==="voice") && !!correctionText && correctionText!==original[index].narration;
-  function correct() {
+  const canRecordEdit=changedScript && correctionAvailable && correctionText.length<=400 && validCaptions(scene.subtitles,clip.duration) && canCorrect(history.base,history.present,index);
+  const voiceReason=voiceLocked?t("人声轨已锁定，请先在时间轴解锁。","Unlock the voice track first."):
+    speechAsset || file.speechAsset?t("请先移除整轨旁白并保存，再逐镜换声。","Remove the full recording and save before replacing individual takes."):
+    !scene.narration.trim()?t("本镜还没有旁白，请在下方填写文稿。","Add narration below for this shot."):
+    combined || (dirty && !canRecordEdit)?t("可免费听样音。换声前请先保存或撤销其他修改。","Save or undo other edits before replacing speech."):null;
+  function correct(initialVoice) {
     panel.current.querySelectorAll("audio").forEach(a=>a.pause());
-    correctVoice(index+1,{shotId:clip.shotId,text:correctionText,cues:changedScript?null:scene.subtitles,style:scene.captionStyle});
+    correctVoice(index+1,{shotId:clip.shotId,text:correctionText,cues:changedScript?null:scene.subtitles,style:scene.captionStyle},initialVoice);
   }
   async function saveChanges() {
     if (scenes.some(s=>s.labels.some(label=>!label.text.trim()))) return setError("ANIMATION_INVALID_FILE");
@@ -264,6 +273,8 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
   const invalidCue=scenes.findIndex((s,i)=>!validCaptions(s.subtitles,file.scenes[i].duration));
   const conflictedVoice=Boolean(speechAsset && scenes.some(item=>item.voiceId));
   const blocked=disabled || busy || !!issue || invalidCue>=0 || conflictedVoice;
+  useEffect(()=>{onState({id:file.id,busy,dirty,blocked,draft:dirty?history.present:null});},[busy,dirty,blocked,file.id,onState,history.present]);
+  useImperativeHandle(ref,()=>({save(){if (dirty && !blocked) return saveChanges();}}));
   const fixCaption=invalidCue>=0 && (section!=="captions" || index!==invalidCue);
   const fixTake=unfit>=0 && (section!=="voice" || index!==unfit);
   const musicTitle=musicAsset?assetLabel(sounds,musicAsset,t("上传的配乐","Uploaded music")):track?songTitle(track):t("背景音乐","Music");
@@ -274,7 +285,7 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
       <button type="button" className={button} onClick={() => { stopBatch.current = true; setBatch(t("即将停止", "Stopping")); }}>{t("本段完成后停止", "Stop after this clip")}</button></div>}
     <fieldset disabled={disabled || busy} className="vt-mixer-fields">
       {(dirty || history.past.length>0 || history.future.length>0) && <div className="vt-history">
-        <span role="status">{dirty?t("草稿未保存","Unsaved"):t("编辑记录","History")}</span>
+        <span>{t("编辑记录","History")}</span>
         <button type="button" aria-label={t("撤销","Undo")} title={t("撤销","Undo")} disabled={!history.past.length} onClick={()=>dispatch({type:"undo"})}><Undo2 size={15}/></button>
         <button type="button" aria-label={t("重做","Redo")} title={t("重做","Redo")} disabled={!history.future.length} onClick={()=>dispatch({type:"redo"})}><Redo2 size={15}/></button>
         <button type="button" disabled={!dirty} onClick={async()=>{if(await ask(t("放弃本次素材、声音与字幕修改？已上传素材仍可复用。","Discard media, audio and subtitle edits? Uploads remain available.")))dispatch({type:"reset"});}}>{t("放弃修改","Discard")}</button>
@@ -283,11 +294,19 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
       <Choice zh={zh} className={`${field} w-full`} aria-label={t("当前分镜", "Scene")} value={index} onChange={event => setIndex(Number(event.target.value))}>
         {file.scenes.map((item, i) => <option key={i} value={i}>{i+1} · {item.title}</option>)}
       </Choice></div>}
-      {section==="voice" && original[index].narration.trim() && !changedScript && <button type="button" className="an-primary-action" onClick={()=>openVoices(index+1)}>{t("试听音色与选择换声范围","Preview voices & choose scope")}</button>}
-      {section==="assets" && <div className="vt-field"><span>{t("入场", "Entrance")}</span>
-        <Choice zh={zh} aria-label={t("入场", "Entrance")} value={scene.transition} disabled={clip.locked} onChange={event=>patch({transition:event.target.value})}>
-          {[["cut","切入"],["fade","淡入"],["slide","滑入"]].map(([key,name])=><option key={key} value={key}>{t(name,key)}</option>)}
-        </Choice></div>}
+      {active && section==="voice" && <VoicePicker key={clip.shotId} library={voiceLibrary} {...{zh,onListen}} refresh={refreshVoices} speaker={clip.voiceId===original[index].voiceId?clip.speaker:null}
+        reason={voiceReason} correction={canRecordEdit} review={key=>canRecordEdit?correct(key):openVoices(index+1,key)}/>}
+      {section==="assets" && scenes.length>1 && <div>
+        {index>0 && <div className="vt-field"><span>{t("画面转场", "Transition")}</span>
+          <Choice zh={zh} aria-label={t("画面转场", "Transition")} value={scene.transition || "cut"} disabled={clip.locked} onChange={event=>patch({transition:event.target.value})}>
+            <option value="cut">{t("直接切换","Cut")}</option>
+            <option value="fade">{t("柔和叠化","Dissolve")}</option>
+            <option value="slide">{t("滑入","Slide")}</option>
+          </Choice></div>}
+        {cutCount>0 && <button type="button" className="vt-link" onClick={()=>setScenes(items=>items.map((item,i)=>canDissolve(item,i)?{...item,transition:"fade"}:item))}>
+          <Blend size={15}/>{t(`将 ${cutCount} 处硬切改为叠化`,`Dissolve ${cutCount} ${cutCount===1?"cut":"cuts"}`)}
+        </button>}
+      </div>}
       {section==="captions" && <fieldset disabled={textLocked} className="vt-presets">
         <legend>{t("全片字幕样式","Film captions")}</legend>
         {[["off","关闭","Off"],["outline","描边","Outline"],["panel","底色","Panel"],["top","顶部","Top"]].map(([key,cn,en])=>
@@ -315,11 +334,11 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
         <p>{scene.captionsLocked?t("请先解锁本镜字幕。","Unlock this shot’s captions first."):t("修改文稿会移除草稿中本镜的录音。","Editing the script removes this shot’s recording from the draft.")}</p>
         <textarea aria-label={t("旁白文稿","Narration")} disabled={textLocked || voiceLocked || clip.locked || scene.captionsLocked} data-lane="voice" className="w-full" rows={4} value={scene.narration} maxLength={400} onChange={event=>patch({narration:event.target.value,voiceId:null,voiceOffset:0})}/>
       </details>
-      {correctionAvailable && <section className="an-script-note">
+      {correctionAvailable && !(section==="voice" && canRecordEdit && voiceLibrary?.length) && <section className="an-script-note">
         <p>{changedScript?t("用修改后的朗读稿重新生成本镜字幕与人声；手改分句和逐句样式保留在原版。","Use the revised script for new speech and captions. Manual breaks and per-line styles stay in the original."):t("也可以按修改后的字幕重录这一镜。保留断句与样式，按新录音对齐时间。","Re-record this shot from the captions. Keep breaks and styles and align to the new take.")}</p>
         {correctionText.length>400 || !validCaptions(scene.subtitles,clip.duration)?<p role="alert">{t("请检查字幕时间和字数，朗读稿最多 400 字。","Check cue timing and the 400-character script limit.")}</p>:
           !canCorrect(history.base,history.present,index)?<p>{t("请先保存或撤销其他编辑，避免覆盖。","Save or undo unrelated edits first.")}</p>:
-          <button type="button" className="text-primary" onClick={correct}>{t("同时修正朗读 · 先试听与核价","Correct speech too · review price")}</button>}
+          <button type="button" className="text-primary" onClick={()=>correct()}>{t("同时修正朗读 · 先试听与核价","Correct speech too · review price")}</button>}
       </section>}
       </div>
       <div className="space-y-3" hidden={section!=="voice"}>
@@ -389,7 +408,14 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
             <BedEditor value={bed} change={editBed} duration={duration} sourceDuration={track?.duration || musicDuration} zh={zh}/>
             {musicAsset && musicDuration>=.5 && <LoopPicker key={musicAsset} src={assetUrl(musicAsset)} duration={musicDuration} initial={bed.region} zh={zh} apply={region=>editBed({...bed,region:region || undefined,loop:true,offset:region?.from || 0})}/>}
           </section>}
-          <label className="vt-toggle">{t("旁白时降低配乐和音效","Lower music and effects during speech")}<input type="checkbox" checked={bed.duck} onChange={e=>editBed({...bed,duck:e.target.checked})}/></label>
+          <div className="vt-field"><span>{t("配乐与音效","Music & FX")}</span>
+            <div className="vt-scope" role="group" aria-label={t("配乐与音效","Music & FX")}>
+              <button type="button" aria-pressed={!bed.duck} title={t("不随旁白调低音量","Keep levels steady during narration")}
+                onClick={()=>{if(bed.duck) editBed({...bed,duck:false});}}>{t("恒定音量","Steady")}</button>
+              <button type="button" aria-pressed={!!bed.duck} title={t("旁白时降低配乐和音效，短暂停顿保持配乐稳定","Lower music and effects for speech, keeping the music steady through short pauses")}
+                onClick={()=>{if(!bed.duck) editBed({...bed,duck:true});}}>{t("旁白优先","Voice first")}</button>
+            </div>
+          </div>
           {hasScore && !scoreLocked && <div className="vt-field"><span>{t("选新配乐时","When selecting music")}</span>
             <Choice zh={zh} aria-label={t("选新配乐时","When selecting music")} value={layerScore?"layer":"replace"} onChange={e=>setLayerScore(e.target.value==="layer")}>
               <option value="replace">{t("替换原创配乐，保留音效","Replace score, keep effects")}</option>
@@ -419,7 +445,7 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
       {fixTake && <button type="button" disabled={disabled || busy} onClick={()=>locate({lane:"voice",index:unfit})}>{t(`处理第 ${unfit+1} 镜超长录音`,`Resolve long take in shot ${unfit+1}`)}</button>}
     </div>}
     <button type="button" className={button} disabled={blocked} onClick={()=>{panel.current.querySelectorAll("audio").forEach(a=>a.pause());review(draft,index);}}><Eye size={15}/>{t("预览草稿","Preview")}</button>
-    <button type="button" disabled={blocked || !dirty} className="an-save bg-primary px-3 py-2 text-primary-btn-text" onClick={saveChanges}><Save size={15}/>{busy?t("处理中…","Processing…"):combined && dirty?t("一起保存分镜和混剪","Save board and mix"):t("保存新版","Save version")}</button>
+    <button type="button" disabled={blocked || !dirty} className="an-save bg-primary px-3 py-2 text-primary-btn-text" onClick={saveChanges}><Save size={15}/>{busy?t("处理中…","Processing…"):combined && dirty?t("一起保存分镜和混剪","Save board and mix"):t("保存为新版","Save version")}</button>
   </div>
   </div>;
 }

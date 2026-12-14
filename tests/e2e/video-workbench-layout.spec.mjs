@@ -1,12 +1,17 @@
 import {test,expect} from "@playwright/test";
 import {previewDocument,sceneDocument} from "../../src/lib/domain/studio/animation-templates.js";
 import {renderScore} from "../../src/lib/video/animation-score.js";
+import {baseEdition,filmTemplates} from "../../src/lib/video/film-templates.js";
 
 // Render the real client route without a model, account media or paid writes.
 // Keep the project deliberately small so changes in controls are easy to see.
 const id="studio-layout-fixture";
+const voices=[{provider:"fixture",managed:true,language:"普通话",cost:2,quote:"mock",textLimit:400,defaultVoice:"calm",voices:[
+  {id:"calm",label:"知性温婉女声",traits:"自然",sample:"/api/assets/fixture-voice"},
+  {id:"clear",label:"清朗讲解男声",traits:"清晰",sample:"/api/assets/fixture-voice"},
+]}];
 const scene={index:1,shotId:"shot-1",ready:true,start:0,duration:6,title:"一枚简放不下的年代",
-  voiceId:"fixture-voice",voiceDuration:3.272,
+  voiceId:"fixture-voice",speaker:{provider:"fixture",id:"calm"},voiceDuration:3.272,
   narration:"公元二百三十年，谁在统治中国？",transition:"cut",description:"竹简上的年代",layers:[],fx:[]};
 const voice=Buffer.from(renderScore([{sound:"tick",start:0,duration:.025,gain:0,note:60,endNote:60}],scene.voiceDuration));
 const source={html:'<div id="date">230</div>',css:"",tracks:[]};
@@ -20,7 +25,7 @@ const file={id:"layout-file",mode:"scenes",title:"历史长卷",scenes,preview,c
 const assets=Array.from({length:9},(_,i)=>({id:`fixture-${i}`,name:`Cover ${i+1}`,kind:"upload",contentType:"image/png",width:640,height:360}));
 const model={id:"director",label:"动画导演 · Long director name for Chinese and English projects (SVG / HTML)",
   pricing:{inputTokensPer1M:1,cachedInputTokensPer1M:1,outputTokensPer1M:2},styles:[],frameVision:true};
-const snapshot={session:{id,name:file.title,kind:"html",ratio:"16:9",width:1280,height:720,duration,messages:[
+const snapshot={session:{id,revision:123,name:file.title,kind:"html",ratio:"16:9",width:1280,height:720,duration,messages:[
   {id:"brief",role:"user",text:"讲讲中国历史"},
   {id:"plan",role:"assistant",kind:"script",plan:{title:file.title,scenes,captions:"outline"},estimate:[10,30]},
   {id:"made",role:"assistant",shots:[1],tools:["native_voice","native_voice"]},
@@ -29,20 +34,58 @@ const snapshot={session:{id,name:file.title,kind:"html",ratio:"16:9",width:1280,
 
 for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption inspector (${locale})`,async({page,isMobile},info)=>{
   const errors=[];
+  const zh=locale==="zh",width=isMobile?320:1440;
+  // Only the Chinese fixture has a cloud journal. All production actions stay blocked.
+  let cursor=0,payload=null;
+  let projectName=file.title;
+  const renamed="历史长卷 · 定稿";
+  const copyKeys=[];
   page.on("pageerror",error=>errors.push(error.message));
   await page.emulateMedia({reducedMotion:"reduce"});
+  await page.route("**/api/creation/project-library*",route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if (params.get("kind")!=="films") return route.fallback();
+    const updatedAt=new Date().toISOString();
+    const rows=[{id,name:projectName,source:"animation",kind:"html",currentVersion:1,status:"completed",promptDuration:duration,updatedAt},
+      {id,name:"山川",source:"studio",kind:"video",updatedAt},
+      {id:"logo",name:"标志动效",source:"animation",kind:"svg",currentVersion:2,status:"running",promptDuration:6,updatedAt}];
+    return route.fulfill({json:{items:rows.filter(row=>row.name.includes(params.get("q")||"")),nextCursor:null}});
+  });
   await page.route("**/api/animation/**",route=>{
     const req=route.request(),url=new URL(req.url());
+    if(req.method()==="GET" && url.pathname.endsWith("/templates")) return route.fulfill({json:{items:filmTemplates.map(baseEdition).map(({id,version})=>({id,version,builtin:true}))}});
+    if(req.method()==="GET" && url.pathname.endsWith("/covers")) return route.fulfill({json:{covers:[]}});
+    if(req.method()==="POST" && url.searchParams.get("action")==="auditionMatches") return route.fulfill({json:{items:[]}});
+    if(zh && req.method()==="POST" && url.searchParams.get("action")==="rename") {
+      const body=req.postDataJSON();
+      if (body.sessionId!==id || body.revision!==123 || body.name!==renamed) errors.push("Wrong rename cursor");
+      projectName=body.name;
+      return route.fulfill({json:{ok:true,name:projectName,revision:456}});
+    }
+    if(zh && req.method()==="POST" && url.searchParams.get("action")==="projectCopy") {
+      const body=req.postDataJSON();
+      if (body.sessionRevision!==456 || body.revision!==1 || body.runId!==snapshot.run.id || body.name!==`${renamed} · 副本`) errors.push("Wrong copy source");
+      copyKeys.push(req.headers()["idempotency-key"]);
+      return route.fulfill({status:503,json:{code:"REQUEST_TIMEOUT"}});
+    }
+    if(zh && req.method()==="POST" && url.pathname.endsWith("/agent") && url.searchParams.get("action")==="draft") {
+      const body=req.postDataJSON();
+      if ("payload" in body) {
+        if (body.cursor!==cursor) errors.push("Unexpected draft revision");
+        payload=body.payload;
+        cursor++;
+      }
+      return route.fulfill({json:{cursor,payload}});
+    }
     if(req.method()!=="GET"){errors.push(req.method());return route.abort();}
     const json=url.pathname.endsWith("/files")?file:url.pathname.endsWith("/media")?{assets,voices:[],imageCost:null}:
-      url.pathname.endsWith("/export")?{jobs:[]}:url.searchParams.has("catalog")?{models:[model],voices:[]}:snapshot;
+      url.pathname.endsWith("/export")?{jobs:[]}:url.searchParams.has("catalog")?{models:[model],voices,account:zh?"layout-account":null}:snapshot;
     return route.fulfill({json});
   });
   await page.route("**/api/assets/**",route=>route.fulfill({contentType:"image/png",
     body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")}));
   await page.route("**/api/assets/fixture-voice*",route=>route.fulfill({contentType:"audio/wav",body:voice}));
   await page.route("**/api/video/music*",route=>route.fulfill({json:{tracks:[]}}));
-  const zh=locale==="zh",width=isMobile?320:1440;
   await page.setViewportSize({width,height:isMobile?844:900});
   await page.goto(`/${locale}/animation/${id}`);
   await page.evaluate(theme=>document.documentElement.dataset.theme=theme,zh?"dark":"light");
@@ -55,6 +98,36 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
     await info.attach(`${name}-${locale}-${width}`,{body:await element.screenshot(),contentType:"image/png"});
   };
   await expect(studio.locator('[data-tool="captions"]')).toBeVisible();
+  const trigger=page.locator("button.an-project"),projects=page.locator("dialog.pj-films");
+  if (zh) {
+    const url=page.url();
+    await trigger.click();
+    await expect(projects).toHaveAccessibleName("我的项目");
+    await expect(projects.locator(".pj-card[aria-current=true]")).toHaveCount(1);
+    await expect(projects.locator(".pj-card.is-current")).toContainText(file.title);
+    await expect(projects.locator(".mp-film")).toHaveCount(3);
+    await expect(projects.locator(".pj-copy")).toBeEnabled();
+    await capture("video-projects",projects);
+    await projects.getByRole("searchbox").fill("山川");
+    await expect(projects.locator(".pj-card")).toHaveCount(1);
+    await expect(projects.locator(".pj-card")).toBeEnabled();
+    await projects.locator(".pj-current input").fill(renamed);
+    await projects.locator(".pj-save").click();
+    await expect(projects).toHaveCount(0);
+    await expect(trigger).toContainText(renamed);
+    await trigger.click();
+    await expect(projects.locator(".pj-card.is-current")).toContainText(renamed);
+    for (let attempt=0;attempt<2;attempt++) {
+      await projects.locator(".pj-copy").click();
+      await expect(projects.locator(".pj-save-error")).toBeVisible();
+    }
+    expect(copyKeys).toHaveLength(2);
+    expect(copyKeys[0]).toBeTruthy();
+    expect(copyKeys[1]).toBe(copyKeys[0]);
+    await page.keyboard.press("Escape");
+    await expect(projects).toHaveCount(0);
+    expect(page.url()).toBe(url);
+  }
   const outline=studio.locator(".vs-outline-card");
   await outline.locator("summary").click();
   await expect(outline.locator("li time").first()).toHaveText("6s");
@@ -70,6 +143,11 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   const params=prompt.locator(".vs-parameters"),modelMenu=params.locator(".vs-director-chip");
   await expect(params.locator(":scope > button,:scope > .vs-director-chip > button")).toHaveCount(4);
   await expect(params.locator(":scope > button").first()).toContainText("16:9");
+  const voiceTrigger=params.getByRole("button",{name:/知性温婉女声/});
+  await expect(voiceTrigger).toBeVisible();
+  await expect(modelMenu).toContainText("Long director name for Chinese and English projects");
+  expect(await params.locator(":scope > button > span,.vs-director-chip > button > span").evaluateAll(labels=>labels.every(el=>
+    el.clientWidth>0 && el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1))).toBe(true);
   await expect(prompt.locator(".vs-copy-count")).toHaveText(`${"调整右侧的年份\n".length}/2000`);
   await capture("prompt",prompt);
   await modelMenu.locator(":scope > button").click();
@@ -101,6 +179,25 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
     await fit.click();
     await expect(fit).not.toHaveText("1×");
   }
+  const more=studio.locator(".vs-more");
+  await more.locator(":scope > summary").click();
+  await expect(more.locator(".vs-rating button")).toHaveCount(5);
+  await expect(more.locator(".vs-cut-help summary")).toBeVisible();
+  await capture("more",more.locator(".an-pop"));
+  await page.keyboard.press("Escape");
+  if (zh) {
+    await studio.locator(".an-toolbar").getByRole("button",{name:"模板库",exact:true}).click();
+    const templates=page.locator(".film-shelf");
+    await templates.getByRole("button",{name:"自媒体",exact:true}).click();
+    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(15);
+    await templates.getByRole("button",{name:"火柴人",exact:true}).click();
+    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(3);
+    await capture("creator-templates",templates);
+    await templates.getByRole("searchbox").fill("Better together");
+    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(1);
+    await expect(templates.locator(".film-shelf-grid")).toContainText("一个人搬不动");
+    await templates.locator(".film-close").click();
+  }
   await studio.locator(".vs-clock").click();
   const seconds=studio.locator(".vs-time-entry");
   await seconds.fill("38.60");
@@ -128,6 +225,25 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await prompt.locator(".vs-shot-picker button").first().click();
   await prompt.locator(".vs-shot-context > button:last-child").click();
 
+  await (isMobile?mobile.nth(2):views.first()).click();
+  const thumbnails=studio.locator(".vs-chat-shot");
+  await expect(thumbnails).toHaveCount(scenes.length);
+  await expect(thumbnails.last()).toBeDisabled();
+  await thumbnails.nth(1).click();
+  await expect(copy).toBeFocused();
+  await expect(copy).toHaveValue("调整右侧的年份\n");
+  await expect(prompt.locator(".vs-shot-context strong")).toHaveText(zh?"仅改第 2 镜":"Only shot 2");
+  await expect(prompt.locator(".vs-shot-context small")).toContainText("场景 2");
+  await capture("shot-chat",prompt);
+  await submit.click();
+  const dialog=page.locator(".ad-decision");
+  await expect(dialog.locator(".vs-billing-review")).toContainText(zh?"只改第 2 镜画面":"Edit shots 2: visuals only");
+  await dialog.getByRole("button",{name:zh?"返回":"Back",exact:true}).click();
+  await expect(copy).toHaveValue("调整右侧的年份\n");
+  await prompt.locator(".vs-shot-context > button:last-child").click();
+  await (isMobile?mobile.nth(1):views.last()).click();
+  if (isMobile) await mobile.first().click();
+
   await prompt.getByRole("button",{name:zh?"素材库":"Media library",exact:true}).click();
   const shelf=pane.locator(".an-media-shelf"),rows=shelf.locator(".an-shelf-rows article");
   await expect(shelf.locator(".an-file input[type=file]")).toHaveCount(1);
@@ -143,11 +259,41 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await expect(rows).toHaveCount(0);
   await shelf.locator(".vt-shelf-nav > button").click();
   await expect(rows).toHaveCount(6);
-  await open("assets");
-  await expect(copy).toBeVisible();
-  await open("voice");
   const save=pane.locator(".vs-apply-mix .an-save");
   const undo=pane.getByRole("button",{name:zh?"撤销":"Undo",exact:true});
+  // The opening frame and the locked final shot are excluded from the batch.
+  const dissolve=pane.getByRole("button",{name:zh?"将 6 处硬切改为叠化":"Dissolve 6 cuts"});
+  await dissolve.click();
+  await expect(dissolve).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  await undo.click();
+  await expect(dissolve).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(studio.locator(".vs-draft-menu")).toHaveCount(0);
+  await open("assets");
+  await expect(copy).toBeVisible();
+  await voiceTrigger.click();
+  const picker=pane.locator(".vt-voice-picker");
+  await expect(picker.locator("[data-selected=true]")).toContainText("知性温婉女声");
+  await picker.getByRole("searchbox").fill("清晰");
+  const row=picker.locator(".vt-voice-list > div");
+  await expect(row).toHaveCount(1);
+  const sample=row.locator("button").first();
+  await sample.click();
+  await expect(sample).toHaveAttribute("aria-pressed","true");
+  await sample.click();
+  await expect(sample).toHaveAttribute("aria-pressed","false");
+  await row.locator("button").last().click();
+  await expect(row).toHaveAttribute("data-selected","true");
+  await capture("voice-picker",picker);
+  await picker.getByRole("button",{name:zh?"试配文稿与选择换声范围":"Review voice & scope"}).click();
+  const center=page.locator(".an-voice-dialog");
+  await expect(center.locator(".an-voice-list [data-active=true]")).toContainText("清朗讲解男声");
+  await center.getByRole("button",{name:zh?"关闭":"Close",exact:true}).click();
+  await expect(save).toBeDisabled();
+  await open("voice");
+  await open("voice");
+  await expect(picker).toBeVisible();
   const slider=name=>pane.getByRole("slider",{name,exact:true});
   const volume=slider(zh?"全片人声音量":"Narration volume");
   const gain=slider(zh?"本镜人声音量":"Shot gain");
@@ -187,6 +333,11 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await undo.click();
   await expect(save).toBeDisabled();
   await open("music");
+  const steady=pane.getByRole("button",{name:zh?"恒定音量":"Steady",exact:true});
+  await steady.click();
+  await expect(steady).toHaveAttribute("aria-pressed","true");
+  await undo.click();
+  await expect(steady).toHaveAttribute("aria-pressed","false");
   const search=pane.locator(".vt-library input[type=search]");
   await search.fill("no-such-track");
   await pane.locator(".vt-library .vt-empty button").click();
@@ -198,6 +349,31 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await pane.locator(".vt-listening .vt-accent").click();
   await expect(pane.locator(".vt-history")).toBeVisible();
   await expect(save).toBeEnabled();
+  await open("music");
+  if (isMobile) await mobile.nth(1).click();
+  const draft=studio.locator(".an-toolbar .vs-draft-menu");
+  const exportMenu=studio.locator('.an-toolbar .an-fly[data-primary="true"]');
+  await expect(studio.locator(".an-output > button.text-primary")).toHaveCount(0);
+  await expect(draft.locator("summary")).toHaveAccessibleName(zh?"草稿已同步":"Edit draft",{timeout:8000});
+  if (zh) {
+    expect(payload?.mix).toBeTruthy();
+    await trigger.click();
+    await expect(projects.locator(".pj-copy")).toBeDisabled();
+    await expect(projects.locator(".pj-head")).toContainText("请先应用草稿");
+    await projects.locator(".pj-close").click();
+    await expect(draft.locator("summary")).toHaveAccessibleName("草稿已同步");
+  }
+  await exportMenu.locator("summary").click();
+  await expect(exportMenu.locator(".vs-export-version strong")).toHaveText(zh?"将导出 V1":"Export V1");
+  await expect(exportMenu.locator(".vs-export-version p")).toHaveText(zh?"不包含草稿修改":"Excludes draft edits");
+  await page.keyboard.press("Escape");
+  await draft.locator("summary").click();
+  await expect(draft.locator(".vs-draft-summary p")).toHaveText(zh?"预览和导出仍使用 V1，不含本次修改。":"Preview and export use V1 without these edits.");
+  await expect(draft.locator(".vs-draft-save")).toBeEnabled();
+  await capture("draft",draft.locator(".an-pop"));
+  await draft.getByRole("button",{name:zh?"继续编辑":"Continue editing"}).click();
+  await expect(studio.locator('[data-tool="music"]')).toHaveAttribute("aria-pressed","true");
+  await expect(save).toBeEnabled();
   await open("effects");
   await expect(pane.locator(".vt-effects .va-transport output").first()).toHaveText("0.757s");
   await capture("effects",pane);
@@ -208,6 +384,11 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await capture("captions",pane);
   await cue.fill("");
   await expect(save).toBeDisabled();
+  await open("captions");
+  await draft.locator("summary").click();
+  await expect(draft.locator(".vs-draft-save")).toBeDisabled();
+  await draft.getByRole("button",{name:zh?"检查修改":"Check edits"}).click();
+  await expect(cue).toHaveValue("");
   await open("music");
   await pane.locator(".vt-preflight button").click();
   await expect(cue).toBeVisible();

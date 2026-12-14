@@ -5,6 +5,8 @@ import {checkScene,checkSvg} from '../../src/lib/domain/studio/animation-checks.
 import {publicFilmCatalog,defaultListing} from '../../src/lib/domain/studio/film-catalog.js';
 import {filmNotices,NOTICE_FILE,attributedSvg} from '../../src/lib/domain/studio/film-notices.js';
 import {openFilms,openFilmById} from '../../src/lib/video/open-films.js';
+import {creatorFilms,creatorTopics} from '../../src/lib/video/creator-films.js';
+import {creatorSymbols} from '../../src/lib/video/creator-symbols.js';
 import {baseEdition,filmRecipe,recipeDraft} from '../../src/lib/video/film-templates.js';
 import {baseCover,compileFilm,filmPreview} from '../../src/lib/video/film-art.js';
 import {remixDefaults,remixProblem} from '../../src/lib/video/film-remix.js';
@@ -17,15 +19,29 @@ const loops=openFilms.filter(f=>f.kind==='svg');
 
 describe('Open film adaptations',()=>{
   it('mixes both formats into the first page and never revives a managed draft',async()=>{
-    expect(html).toHaveLength(12);
+    expect(html).toHaveLength(27);
     expect(loops).toHaveLength(12);
-    expect(new Set(openFilms.map(item=>item.adaptation.repo)).size).toBe(6);
+    expect(new Set(openFilms.map(item=>item.adaptation.repo)).size).toBe(7);
     const rows=await publicFilmCatalog(null,[]);
     const first=rows.slice(0,12).map(row=>filmRecipe(row.id,row.version));
     expect(first.some(f=>!f.adaptation)).toBe(true);
     for(const kind of ['html','svg']) expect(first.some(f=>f.kind===kind && f.adaptation)).toBe(true);
     const hidden=await publicFilmCatalog(null,openFilms.map(defaultListing));
     expect(hidden.some(row=>openFilmById.has(row.id))).toBe(false);
+  });
+  it('offers three scripts per creator topic with pinned, locally bundled symbols',()=>{
+    for (const [topic] of creatorTopics) expect(creatorFilms.filter(item=>item.topic===topic)).toHaveLength(3);
+    for (const item of creatorFilms) {
+      expect(item.adaptation.source).toContain(`/icons/${item.symbol}.svg`);
+      expect(baseCover(item,true)).toContain(creatorSymbols[item.symbol]);
+      const edit=remixDefaults(item,false);
+      edit.shots[0].title='A & <B>';
+      for (const ratio of ['16:9','9:16','1:1','4:3']) {
+        const film=compileFilm(item,false,{...edit,ratio});
+        expect(film.parts[0].html).toContain('A &amp; &lt;B&gt;');
+        for (const part of film.parts) checkScene(part,item.duration/3,true);
+      }
+    }
   });
   it.each(openFilms)('preserves the pinned source and original license for $id',async item=>{
     const {licensePath,source,author,license}=item.adaptation;

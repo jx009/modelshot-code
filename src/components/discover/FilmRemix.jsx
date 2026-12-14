@@ -7,6 +7,7 @@ import {api} from '@/lib/client-api';
 import {changeChart,chartSummary,validChart,remixDefaults,remixProblem,voiceSuggestion} from '@/lib/video/film-remix';
 import {narrationFits} from '@/lib/video/animation-director';
 import {rateLabel} from '@/lib/video/speech-selection';
+import {MAX_FILM_SECONDS} from '@/lib/video/shot-plan';
 
 function VoiceSample({zh,account,voice,select,login,player,canLogin}) {
   const t=(cn,en)=>zh?cn:en;
@@ -86,7 +87,7 @@ export default function FilmRemix({item,zh,draft,update,busy,account,player,logi
     <label>{t('项目名称','Project name')}<input maxLength={60} value={draft.title} onChange={e=>patch({title:e.target.value,manual:[...new Set([...(draft.manual || []),'project'])]})}/></label>
     <div className="film-pair">
       <label>{t('画幅','Frame')}<Choice zh={zh} value={draft.ratio} aria-label={t('画幅','Frame')} onChange={e=>patch({ratio:e.target.value})}>{['16:9','9:16','1:1','4:3'].map(r=><option key={r}>{r}</option>)}</Choice></label>
-      <label>{item.kind==='svg'?t('循环 · 2–60 秒','Loop · 2–60 s'):t('总长 · 6–120 秒','Duration · 6–120 s')}<input type="number" min={item.kind==='svg'?2:6} max={item.kind==='svg'?60:120} value={draft.duration || ''} onChange={e=>patch({duration:Number(e.target.value)})}/></label>
+      <label>{item.kind==='svg'?t('循环 · 2','Loop · 2'):t('总长 · 6','Duration · 6')}–{MAX_FILM_SECONDS}{t(' 秒',' s')}<input type="number" min={item.kind==='svg'?2:6} max={MAX_FILM_SECONDS} value={draft.duration || ''} onChange={e=>patch({duration:Number(e.target.value)})}/></label>
     </div>
     <FilmVariables {...{item,zh,draft,update}}/>
     {draft.chart && <ChartFields key={reset} {...{draft,patch,zh}}/>}

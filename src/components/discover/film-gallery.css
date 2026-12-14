@@ -3,12 +3,21 @@
 .film-tile:has(iframe) { background-color:#101117; }
 .lh-wall .lh-wall-img:has(.film-tile) { position:relative; flex:none; overflow:hidden; }
 .film-grid { columns:5; column-gap:16px; margin-top:22px; }
+#film-inspiration {scroll-margin-top:90px;}
+.film-collections,.film-topics {display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;}
+.film-collections button,.film-topics button {min-height:34px;font-size:13px;line-height:1.4;padding:6px 11px;color:var(--secondary-text);border-radius:99px;}
+.film-collections button {background:var(--bg-card-hover);}
+.film-collections button:hover,.film-topics button:hover {color:var(--primary-text);background:var(--divider);}
+.film-collections button[aria-pressed=true] {color:var(--primary);background:var(--primary-muted);}
+.film-topics {flex-basis:100%;padding-top:8px;border-top:1px solid var(--divider);}
+.film-topics button[aria-pressed=true] {background:var(--primary-text);color:var(--bg-page);}
+@media (pointer:coarse) { .film-collections button,.film-topics button {min-height:44px;} }
 .film-grid .ig-card { width:100%; break-inside:avoid; display:inline-block; margin-bottom:16px; text-align:left; font-size:13px; }
 .film-grid .ig-cover { display:block; margin-bottom:8px; position:relative; border-radius:14px; overflow:hidden; }
 .film-grid small { position:absolute; bottom:9px; right:10px; color:#fff; background:#1119; padding:3px 7px; border-radius:6px; font:500 11px system-ui; }
 .film-filters,.film-dialog footer { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:16px; }
-.film-filters > button,.film-more,.film-dialog footer button,.film-close { display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:99px; background:var(--bg-card-hover); }
-.film-filters > button[aria-pressed=true],.film-dialog footer button[aria-pressed=true],.film-dialog a { color:var(--primary); }
+.film-more,.film-dialog footer button,.film-close { display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:99px; background:var(--bg-card-hover); }
+.film-dialog footer button[aria-pressed=true],.film-dialog a { color:var(--primary); }
 .film-more { display:flex; margin:20px auto; }
 .film-dialog { position:fixed; inset:0; margin:auto; padding:0; width:min(1220px,95vw); max-height:92dvh; color:var(--primary-text); background:var(--bg-elevated); border:1px solid var(--divider); border-radius:22px; overflow:auto; overscroll-behavior:contain; }
 .film-dialog::backdrop { background:#080809b8; }

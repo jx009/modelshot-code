@@ -102,4 +102,9 @@ test("same-ID studio and creation projects have distinct UI identity and destina
   expect(projectIdentity(old)).toBe(projectIdentity({ ...old, source: "studio" }));
   expect(projectHref(old)).toBe("/studio-v2?document=shared-id");
   expect(projectHref(creation)).toBe("/creation?project=shared-id");
+  const film = { id: "shared-id", source: "animation", kind: "html" };
+  expect(projectIdentity(film)).toBe("animation:shared-id");
+  expect(projectHref(film)).toBe("/animation/shared-id");
+  expect(projectHref({ ...film, kind: "svg" })).toBe("/animation/shared-id");
+  expect(projectHref({ ...old, kind: "video" })).toBe("/video?document=shared-id");
 });

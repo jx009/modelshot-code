@@ -1,6 +1,7 @@
 import {validLoop} from "./music-region.js";
 import {speechSlices} from "./clip-sources.js";
 import {bundledMusic,bundledEffect} from "./audio-library.js";
+import {duckProfile,musicDuck,effectDuck} from "./ducking.mjs";
 // One declarative mix plan for browser playback, offline HTML, shared versions
 // and the isolated renderer. All offsets are seconds, relative to the clip.
 export const isEffect = cue => ["air","sweep","tick"].includes(cue.sound);
@@ -39,17 +40,29 @@ export function mixProblem(plan,duration) {
   return null;
 }
 
-// Merge neighboring speech regions first: no gain pumping at edit points.
-export function speechWindows(voices,start,duration) {
+// Merge on the film clock before trimming: a song can begin in a pause
+// between two takes, or a loop can wrap in the middle of the same sentence.
+function speechPhrases(voices,profile) {
   const spans=[];
-  for (const voice of voices) {
-    const from=ms(Math.max(0,voice.start-start)),to=ms(Math.min(duration,voice.start+voice.duration-start));
+  for (const voice of voices.filter(v=>v.volume!==0).sort((a,b)=>a.start-b.start)) {
+    const from=ms(voice.start),to=ms(voice.start+voice.duration);
     if (from>=to) continue;
     const last=spans.at(-1);
-    if (last && from-last[1]<.36) last[1]=Math.max(to,last[1]);
+    if (last && ms(from-last[1])<=profile.bridge) last[1]=Math.max(to,last[1]);
     else spans.push([from,to]);
   }
   return spans;
+}
+
+function localWindows(spans,start,duration) {
+  return spans.flatMap(([from,to])=>{
+    const a=ms(Math.max(0,from-start)),b=ms(Math.min(duration,to-start));
+    return a<b?[[a,b]]:[];
+  });
+}
+
+export function speechWindows(voices,start,duration) {
+  return localWindows(speechPhrases(voices,musicDuck),start,duration);
 }
 
 export function mixGain(track,time) {
@@ -58,9 +71,10 @@ export function mixGain(track,time) {
   let gain=track.volume;
   if (track.fadeIn) gain*=clamp(local/track.fadeIn,0,1);
   if (track.fadeOut) gain*=clamp((track.duration-local)/track.fadeOut,0,1);
+  const {attack,hold,release,depth}=duckProfile(track.kind);
   for (const [start,end] of track.ducking || []) {
-    const amount=clamp(Math.min((local-start+.12)/.12,(end+.24-local)/.24),0,1);
-    gain*=1-.62*amount;
+    const phase=clamp(Math.min((local-start+attack)/attack,(end+hold+release-local)/release),0,1);
+    gain*=1-depth*(1-Math.cos(Math.PI*phase))/2;
   }
   return gain;
 }
@@ -73,18 +87,20 @@ export function mixPlan(plan,scenes,score,duration) {
     : scenes.flatMap(s=>speechSlices(s).map((take,event)=>({kind:"voice",event,asset:take.asset,shot:s.index,tempo:take.tempo,offset:take.offset,
       start:s.start+(s.voiceOffset || 0)+take.start,duration:take.duration,...(take.fadeIn?{fadeIn:take.fadeIn}:{}),...(take.fadeOut?{fadeOut:take.fadeOut}:{}),volume:voiceLevel*(s.voiceGain ?? 1)*take.gain,loop:false})));
   const tracks=voices.slice(),bed=plan.bed || defaultBed;
+  const phrases=plan.bed && bed.duck?speechPhrases(voices,musicDuck):[];
+  const dialogue=plan.bed && bed.duck?speechPhrases(voices,effectDuck):[];
   if ((plan.musicAsset || plan.music) && plan.volume!==0) {
     const builtin=bundledMusic(plan.music);
     const length=(bed.end ?? duration)-bed.start;
     tracks.push({kind:"music",...(plan.musicAsset?{asset:plan.musicAsset}:builtin?{builtin}:{library:plan.music}),start:bed.start,duration:length,offset:bed.offset,
-      loop:bed.loop,...(bed.loop && bed.region?{region:bed.region}:{}),volume:plan.volume ?? .18,fadeIn:bed.fadeIn,fadeOut:bed.fadeOut,ducking:plan.bed && bed.duck?speechWindows(voices,bed.start,length):[]});
+      loop:bed.loop,...(bed.loop && bed.region?{region:bed.region}:{}),volume:plan.volume ?? .18,fadeIn:bed.fadeIn,fadeOut:bed.fadeOut,ducking:localWindows(phrases,bed.start,length)});
   }
   // Legacy snapshots used one pre-ducked master. Keep their byte budget and
   // gain staging unchanged until an explicit mix edit separates the stems.
   const separate=!!plan.bed;
   const notes=separate?score.filter(c=>!isEffect(c)):score;
   if (notes.length && plan.scoreVolume!==0) tracks.push({kind:"score",cues:notes,start:0,duration,volume:plan.scoreVolume ?? 1,loop:false,
-    ducking:separate && bed.duck?speechWindows(voices,0,duration):[]});
+    ducking:localWindows(phrases,0,duration)});
   if (separate && plan.effects!==false && plan.fxVolume!==0) {
     const effects=score.filter(isEffect);
     for (const scene of scenes) for (const [n,fx] of (scene.fx || []).entries()) {
@@ -93,7 +109,7 @@ export function mixPlan(plan,scenes,score,duration) {
       const source=fx.library?{library:fx.library}:fx.sample?{builtin:bundledEffect(fx.sample)}:{asset:fx.asset};
       tracks.push({kind:"effects",shot:scene.index,event:n,start,...source,offset:fx.offset,duration:fx.duration,
         volume:fx.gain*(plan.fxVolume ?? 1),loop:false,fadeIn:fx.fadeIn||0,fadeOut:fx.fadeOut||0,
-        ducking:bed.duck?speechWindows(voices,start,fx.duration):[]});
+        ducking:localWindows(dialogue,start,fx.duration)});
     }
     if (effects.length) {
       const start=Math.min(...effects.map(c=>c.start));
@@ -103,7 +119,7 @@ export function mixPlan(plan,scenes,score,duration) {
       const length=Math.min(duration-origin,Math.max(end-origin,work/4));
       // Short Foley events should not allocate an extra two minutes of PCM.
       if (end>origin) tracks.push({kind:"effects",start:origin,duration:length,loop:false,volume:plan.fxVolume ?? 1,
-        cues:effects.map(c=>({...c,start:c.start-origin})),ducking:bed.duck?speechWindows(voices,origin,length):[]});
+        cues:effects.map(c=>({...c,start:c.start-origin})),ducking:localWindows(dialogue,origin,length)});
     }
   }
   return tracks;
@@ -120,7 +136,11 @@ export const offlineGain=`function gainAt(track,local) {
   let gain=track.volume;
   if(track.fadeIn)gain*=Math.min(1,local/track.fadeIn);
   if(track.fadeOut)gain*=Math.min(1,(track.duration-local)/track.fadeOut);
-  for(const [from,to] of track.ducking||[])gain*=1-.62*Math.max(0,Math.min(1,(local-from+.12)/.12,(to+.24-local)/.24));
+  const {attack,hold,release,depth}=track.kind==='music'||track.kind==='score'?${JSON.stringify(musicDuck)}:${JSON.stringify(effectDuck)};
+  for(const [from,to] of track.ducking||[]){
+    const phase=Math.max(0,Math.min(1,(local-from+attack)/attack,(to+hold+release-local)/release));
+    gain*=1-depth*(1-Math.cos(Math.PI*phase))/2;
+  }
   return Math.max(0,Math.min(1,gain));
 }`;
 // Duration decisions are made from measured samples, not estimated character

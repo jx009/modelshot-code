@@ -11,10 +11,10 @@ import {synthesizeSpeech} from '../../src/lib/domain/studio/voice.js';
 vi.mock('../../src/lib/prisma.js',()=>({prisma:{}}));
 const catalog=rows=>publicFilmCatalog({filmListing:{findMany:async()=>rows}});
 describe('public editions are distinct from operations-managed listings',()=>{
-  it('offers 48 projects and six entry points without records',async()=>{
+  it('offers 63 projects and six entry points without records',async()=>{
     const items=await catalog([]);
-    expect(items).toHaveLength(48);
-    expect(filmTemplates.filter(item=>item.kind==='html')).toHaveLength(30);
+    expect(items).toHaveLength(63);
+    expect(filmTemplates.filter(item=>item.kind==='html')).toHaveLength(45);
     expect(filmTemplates.filter(item=>item.kind==='svg')).toHaveLength(18);
     expect(new Set(items.filter(row=>row.starter).map(row=>filmRecipe(row.id,row.version).genre)).size).toBe(6);
     expect(items.filter(r=>r.starter)).toHaveLength(6);

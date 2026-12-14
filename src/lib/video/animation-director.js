@@ -1,4 +1,4 @@
-import {MIN_SHOT_SECONDS} from "./shot-plan.js";
+import {MIN_SHOT_SECONDS, filmSeconds} from "./shot-plan.js";
 import {sentenceChunks,wordAligned} from "./speech-timing.js";
 import {defaultBed,recordingWindow} from "./audio-plan.js";
 // Shared defaults for the launcher, the studio and the server-side director.
@@ -12,7 +12,7 @@ export function directBrief(text = "") {
   const noCaptions = noText || /(?:不要|不需要|不加|无需|无)字幕|no (?:subtitles|captions)/i.test(text);
   const match = text.match(/(\d+(?:\.\d+)?)\s*(分钟|秒|seconds?\b|s\b|min(?:utes?)?\b)/i);
   const seconds = match ? Math.round(Number(match[1]) * (/分钟|min/i.test(match[2]) ? 60 : 1)) : /两分钟|二分钟/.test(text) ? 120 : /一分钟/.test(text) ? 60 : lesson ? 60 : 12;
-  return { lesson, history, spoken, noVoice, silent, noCaptions, noText, seconds: Math.max(1, Math.min(120, seconds)) };
+  return { lesson, history, spoken, noVoice, silent, noCaptions, noText, seconds: filmSeconds(seconds) };
 }
 
 export function captionMode(plan) {

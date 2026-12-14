@@ -2,7 +2,8 @@ import {baseEdition,filmTemplates,posterUrl} from "../../video/film-templates.js
 
 // Interleave code editions instead of appending the entire collection after
 // the first gallery page. Only defaults: operational rows retain their order.
-const front=['soda','sunset','song','reel','rings','waves','liquid','heartbeat','orbit','tempo','compare','daynight',
+const front=['teach-back','chip-lanes','stick-summit','sky-light','song','daynight',
+  'cold-brew','wifi-room','soda','reel','priority-map','orbit','sunset','rings','waves','liquid','heartbeat','tempo','compare',
   'rain','lens','garden','aurora','route','inbox','citrus','voyage','glitch','petal','dial','whale'];
 const ranks=new Map([...new Set([...front,...filmTemplates.map(t=>t.id)])].map((id,i)=>[id,i+1]));
 function placement(item,i) {

@@ -1,14 +1,35 @@
 "use client";
 
 import { animationStyles } from "@/lib/video/animation-styles";
+import { Check, Sparkles } from "lucide-react";
 
-export default function AnimationStyles({ value, onChange, zh, styles = animationStyles, disabled = false }) {
-  return <div className="an-styles" role="radiogroup" aria-label={zh ? "视觉风格" : "Visual style"}>
-    {[null, ...styles].map(style => <button key={style?.id || "auto"} type="button" disabled={disabled} role="radio" aria-checked={value === (style?.id || "")} onClick={() => onChange(style?.id || "")} className="min-w-0 rounded-xl border border-divider p-1 text-left text-xs text-secondary-text motion-safe:transition-colors aria-checked:border-primary aria-checked:text-primary">
+export default function AnimationStyles({ value, onChange, zh, styles = animationStyles, disabled = false, compact = false }) {
+  const title = zh ? "视觉风格" : "Visual style";
+  const auto = zh ? "AI 自动选" : "Auto style";
+  function move(event) {
+    if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+    const items = Array.from(event.currentTarget.querySelectorAll('button[role=radio]'));
+    const index = items.indexOf(event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const columns = getComputedStyle(event.currentTarget).gridTemplateColumns.split(' ').length;
+    const next = { ArrowUp: index-columns, ArrowDown: index===0 ? 1 : index+columns,
+      ArrowLeft: index-1, ArrowRight: index+1, Home: 0, End: items.length-1 }[event.key];
+    items[Math.min(items.length-1, Math.max(0,next))].focus();
+  }
+  return <div className="an-styles" role="radiogroup" aria-label={title} onKeyDown={compact ? move : undefined}>
+    {compact && <div className="vx-style-head">
+      <strong>{title}</strong>
+      <button type="button" className="vx-auto-style" role="radio" aria-checked={value===''} disabled={disabled} onClick={()=>onChange('')}>
+        <Sparkles size={14}/>{auto}{value==='' && <Check size={13}/>}
+      </button>
+    </div>}
+    {(compact ? styles : [null, ...styles]).map(style => <button key={style?.id || "auto"} type="button" disabled={disabled} role="radio" aria-checked={value === (style?.id || "")} onClick={() => onChange(style?.id || "")} className="min-w-0 rounded-xl border border-divider p-1 text-left text-xs text-secondary-text motion-safe:transition-colors aria-checked:border-primary aria-checked:text-primary">
       {style ? <span aria-hidden className="relative flex an-swatch items-center overflow-hidden rounded-lg px-2" style={{ backgroundColor: style.paper, color: style.ink }}>
         <Swatch style={style} />
       </span> : <span className="grid an-swatch place-items-center rounded-lg bg-primary-muted text-2xl text-primary">✧</span>}
-      <span className="block truncate px-1 py-1.5">{style ? (zh ? style.zh : style.en) : (zh ? "AI 自动选" : "Auto style")}</span>
+      <span className="block truncate px-1 py-1.5">{style ? (zh ? style.zh : style.en) : auto}</span>
+      {compact && value===style.id && <i className="vx-style-check"><Check size={12} strokeWidth={3}/></i>}
     </button>)}
   </div>;
 }

@@ -1,5 +1,58 @@
 import { expect, test } from "@playwright/test";
 
+test("video launcher anchors compact panels and keeps a two-minute SVG draft", async ({ page, isMobile }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await page.goto("/zh");
+  await page.getByRole("tab", { name: "视频", exact: true }).click();
+  const launcher = page.locator(".vx-launch");
+  const button = name => launcher.getByRole("button", { name, exact: true });
+  const popup = name => page.getByRole("dialog", { name, exact: true });
+  const capture = async name => info.attach(name, { body: await page.screenshot(), contentType: "image/png" });
+  await button("视觉风格").click();
+  const styles = popup("视觉风格");
+  await expect(styles.getByRole("radio")).toHaveCount(19);
+  const layout = await styles.evaluate(el => ({
+    columns: getComputedStyle(el.querySelector(".an-styles")).gridTemplateColumns.split(" ").length,
+    width: el.clientWidth, height: el.clientHeight, overflow: el.scrollWidth - el.clientWidth,
+    verticalOverflow: el.scrollHeight - el.clientHeight,
+  }));
+  expect(layout.columns).toBe(isMobile ? 3 : 6);
+  expect(layout.overflow).toBeLessThanOrEqual(1);
+  if (!isMobile) {
+    expect(layout.width).toBeGreaterThan(layout.height * 1.7);
+    expect(layout.verticalOverflow).toBeLessThanOrEqual(1);
+  }
+  await capture("launcher-styles");
+  await styles.getByRole("radio", {name:"动感字排"}).click();
+  await expect(button("视觉风格")).toContainText("动感字排");
+  await button("SVG 动画").click();
+  await button("声音设计").click();
+  const sound = popup("声音设计");
+  await expect(sound).toBeVisible();
+  const pill = await button("声音设计").boundingBox(), menu = await sound.boundingBox();
+  const gap = Math.max(pill.y - menu.y - menu.height, menu.y - pill.y - pill.height);
+  expect(gap).toBeGreaterThanOrEqual(4);
+  expect(gap).toBeLessThanOrEqual(12);
+  await capture("launcher-sound");
+  await sound.getByRole("button", { name: "仅画面" }).click();
+  await button("视频时长").click();
+  const duration = popup("视频时长"), slider = duration.getByRole("slider");
+  await expect(slider).toHaveValue("6");
+  const bar = await slider.boundingBox(), y = bar.y + bar.height / 2;
+  await page.mouse.move(bar.x + 10, y);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + bar.width - 2, y, {steps:8});
+  await page.mouse.up();
+  await expect(duration.getByRole("spinbutton")).toHaveValue("120");
+  await capture("launcher-duration");
+  await duration.getByRole("button", { name: "完成" }).click();
+  await expect(button("视频时长")).toContainText("120s");
+  await button("进入工作台").click();
+  await expect(page.locator(".vs-pills").getByRole("button", { name:"视频时长" })).toContainText("120s");
+  await expect(page.locator(".vs-pills").getByRole("button", { name:"声音设计" })).toContainText("仅画面");
+});
+
 // Exercise the real guest route, not the static layout sample. No model or paid action.
 test("studio tools share a dismissible inspector without replacing the player", async ({ page, isMobile }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });

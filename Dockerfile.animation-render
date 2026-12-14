@@ -11,6 +11,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && chmod -R a+rX /opt/animation-browsers \
     && rm -rf /var/lib/apt/lists/*
 COPY src/workers/animation-render.mjs src/workers/animation-audio.mjs ./src/workers/
+COPY src/lib/video/ducking.mjs ./src/lib/video/
 USER node
 EXPOSE 8094
 ENTRYPOINT ["node", "src/workers/animation-render.mjs"]

@@ -4,7 +4,7 @@ import {afterAll,beforeAll,expect,it,vi} from 'vitest';
 import {createHash,randomUUID} from 'node:crypto';
 import {domainFixture} from '../support/domain-fixture.mjs';
 import {auditionIdentity,resolveAudition} from '../../src/lib/domain/studio/audition-reuse.js';
-import {animationEvidence,animationStatement,controlAnimation,matchingAuditions,narrateAnimation,redeemAudition} from '../../src/lib/domain/studio/animation-agent.js';
+import {animationEvidence,animationStatement,controlAnimation,copyAnimationProject,matchingAuditions,narrateAnimation,redeemAudition,renameAnimation} from '../../src/lib/domain/studio/animation-agent.js';
 import {enqueueExport,cancelExport,exportHistory,queueHeartbeat} from '../../src/lib/domain/studio/animation-exports.js';
 import {filmDraft} from '../../src/lib/domain/studio/animation-drafts.js';
 import {MANIFEST,scenePath} from '../../src/lib/domain/studio/animation-project.js';
@@ -57,6 +57,36 @@ async function film(userId) {
   return {plan,cursor:address(session.runs[0])};
 }
 function address(run) {return {runId:run.id,sessionId:run.sessionId,steps:run.eventSequence,revision:run.updatedAt.getTime()};}
+
+it('project picker: rename and copy the selected revision once, without sharing or billing state',async()=>{
+  const {db}=test.fixture,userId=await owner(),other=await owner();
+  const {cursor}=await film(userId);
+  const original=await db.animationSession.findUniqueOrThrow({where:{id:cursor.sessionId}});
+  const source=await db.animationRun.update({where:{id:cursor.runId},data:{tokenUsage:{credits:8,favorite:true,background:true,
+    shareHash:'private',shareUntil:Date.now()+60000,terms:'old',channel:'original',autoSound:true}}});
+  const rename={sessionId:original.id,name:'Edited title',revision:original.updatedAt.getTime()};
+  await expect(renameAnimation(other,rename)).rejects.toMatchObject({code:'ANIMATION_EDIT_CONFLICT'});
+  const renamed=await renameAnimation(userId,rename);
+  const input={...address(source),name:'Independent copy',zh:false,sessionRevision:renamed.revision},key=randomUUID();
+  await expect(copyAnimationProject(other,input,key)).rejects.toMatchObject({code:'ANIMATION_SESSION_NOT_FOUND'});
+  await expect(copyAnimationProject(userId,{...input,sessionRevision:renamed.revision-1},key)).rejects.toMatchObject({code:'ANIMATION_EDIT_CONFLICT'});
+  await expect(copyAnimationProject(userId,{...input,revision:input.revision-1},key)).rejects.toMatchObject({code:'ANIMATION_EDIT_CONFLICT'});
+  const copy=await copyAnimationProject(userId,input,key);
+  expect(await copyAnimationProject(userId,input,key)).toEqual(copy);
+  await expect(copyAnimationProject(userId,{...input,name:'Different'},key)).rejects.toMatchObject({code:'IDEMPOTENCY_CONFLICT'});
+  const saved=await db.animationSession.findUniqueOrThrow({where:{id:copy.sessionId},include:{runs:true}});
+  expect(saved).toMatchObject({userId,name:input.name,kind:'html',currentVersion:1,promptDuration:original.promptDuration,promptRatio:original.promptRatio});
+  expect(saved.runs).toHaveLength(1);
+  const [run]=saved.runs;
+  expect(run).toMatchObject({status:'completed',version:1,tokenUsage:{credits:0,terms:null,channel:null,background:false,favorite:false,autoSound:true}});
+  expect(run.tokenUsage.shareHash).toBeUndefined();
+  expect(run.tokenUsage.shareUntil).toBeUndefined();
+  const files=runId=>db.animationFile.findMany({where:{runId},select:{path:true,content:true},orderBy:{path:'asc'}});
+  expect(await files(run.id)).toEqual(await files(source.id));
+  expect(await db.animationSession.findUniqueOrThrow({where:{id:original.id}})).toMatchObject({name:rename.name,currentVersion:1});
+  expect(await db.animationCharge.count({where:{runId:run.id}})).toBe(0);
+  expect((await db.user.findUniqueOrThrow({where:{id:userId}})).credits).toBe(20);
+});
 
 it('V06/V11/V12: racing redemptions settle once; reuse links the original debit without resynthesis or a new charge',async()=>{
   const {db}=test.fixture,userId=await owner(),other=await owner();

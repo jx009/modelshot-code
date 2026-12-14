@@ -6,7 +6,7 @@ import TakePlayer from "./TakePlayer";
 import ShotFields, { ShotToolbar } from "./ShotFields";
 import { planProblem } from "@/lib/video/shot-plan";
 import { useState } from "react";
-import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText } from "lucide-react";
+import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText, MessageSquareText, LockKeyhole } from "lucide-react";
 import { directBrief, narrationFits } from "@/lib/video/animation-director";
 import { Poster } from "./AnimationTimeline";
 
@@ -67,7 +67,7 @@ function ShotNotes({scene,references,zh}) {
   </details>;
 }
 
-export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, editCopy, run, onJump, edits,revise,selectedIds=[],selectShot,selectReady=true,fill,startFill }) {
+export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, editCopy, run, onJump, edits,revise,selectedIds=[],selectShot,selectReady=true,fill,startFill,chatShot,multi }) {
   const [transcript, setTranscript] = useState(false);
   const t = (a, b) => zh ? a : b;
   const history = directBrief(session.messages[0]?.text).history;
@@ -106,9 +106,9 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         <ShotToolbar {...edits} zh={zh}/>
         {!edits.finished && edits.reviewPrice && <button type="button" className="an-primary-action" disabled={edits.disabled} onClick={edits.reviewPrice}>{t("核对声音和费用 →","Review audio & pricing →")}</button>}
         {edits.dirty && <div className="an-shot-tools">
-          <span>{edits.finished ? t("待保存 · 预览仍为原版","Pending · preview uses saved version") : t("待确认脚本","Pending approval")}</span>
+          {!edits.finished && <span>{t("待确认脚本","Pending approval")}</span>}
           <button type="button" disabled={edits.disabled} onClick={edits.reset}>{t("还原修改","Discard edits")}</button>
-          {edits.finished && <button type="button" className="an-primary-action" disabled={edits.disabled || !!planProblem(scenes,true)} onClick={edits.save}>{edits.combined?t("去素材台一起保存","Save together in Media"):t("保存新版","Save version")}</button>}
+          {edits.finished && <button type="button" className="an-primary-action" disabled={edits.disabled || !!planProblem(scenes,true)} onClick={edits.save}>{edits.combined?t("去混剪面板一起保存","Review board and mix"):t("保存为新版","Save as new version")}</button>}
         </div>}
       </div>}
     </header>
@@ -126,11 +126,21 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       {scenes.map((scene,i) => {
         const source = scene.ready && file?.sources?.[`scenes/${scene.index || i+1}.json`];
         const fillable=fill?.shots.find(s=>s.shotId===scene.shotId);
+        const locked=scene.locked || file?.scenes?.[i]?.locked;
+        const action=edits?.dirty?t("先保存分镜","Save board first"):locked?t("画面已锁定","Visuals locked"):multi?t("多选","Select"):t("对话修改","Edit in chat");
         return <article key={scene.shotId || i} data-fillable={!!fillable} data-active={i===next || i===recording || selectedIds.includes(scene.shotId)}>
           <div className="an-card-top"><b>{pad(i+1)}</b><time>{clock(start[i])} – {clock(start[i+1])}</time>
             {(fillable || source && selectReady) && selectShot && !edits?.dirty && <button type="button" aria-pressed={selectedIds.includes(scene.shotId)} onClick={e=>selectShot(i+1,e.shiftKey?"range":e.ctrlKey || e.metaKey?"toggle":"pick")}>{selectedIds.includes(scene.shotId)?t("已选","Selected"):t("选中","Select")}</button>}
             {source && onJump ? <button type="button" onClick={() => onJump(start[i] + scene.duration * .35,i+1)}><Play size={12}/>{t("定位预览", "View shot")}</button> : source ? <Check size={15}/> : fillable ? t("待生成","Missing") : t("构图草案", "Layout draft")}</div>
-          <div className="an-frame-art" style={{aspectRatio:`${session.width}/${session.height}`}}>{source ? <Poster large source={source} scene={scene} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/> : <Sketch {...{history,index:i,scene,palette}}/>}</div>
+          <div className="an-frame-art" style={{aspectRatio:`${session.width}/${session.height}`}}>
+            {source ? <Poster large source={source} scene={scene} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/> : <Sketch {...{history,index:i,scene,palette}}/>}
+            {source && chatShot && !fillable && <button type="button" className="vs-chat-shot" disabled={edits?.disabled || edits?.dirty || locked || file.scenes[i]?.shotId!==scene.shotId}
+              aria-label={t(`第 ${i+1} 镜 · ${action}`,`Shot ${i+1} · ${action}`)} aria-pressed={selectedIds.includes(scene.shotId)}
+              onClick={event=>{
+                if (multi || event.shiftKey || event.ctrlKey || event.metaKey) return selectShot?.(i+1,event.shiftKey?"range":"toggle");
+                chatShot(i+1);
+              }}><span>{locked?<LockKeyhole size={14}/>:multi?<ListChecks size={14}/>:<MessageSquareText size={14}/>}{action}</span></button>}
+          </div>
           <div className="an-copy">{edits && <>
             {edits.finished && <label className="an-lock"><input type="checkbox" disabled={edits.disabled} checked={!!scene.locked} onChange={e=>edits.update(edits.history.rows.map((row,k)=>k===i ? {...row,locked:e.target.checked} : row))}/>{t("锁定位置和画面","Lock position & visuals")}</label>}
             <ShotFields {...edits} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>

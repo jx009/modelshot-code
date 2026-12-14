@@ -138,14 +138,20 @@ const imageLoads = [];
 const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,layers,overlays,chunks,layout,captionStyle,transition,vector}) => {
   const host = document.createElement('section');
   document.body.append(host);
-  const root = host.attachShadow({mode:'closed'});
+  // Composite each scene as one opaque frame. Captions stay on the film clock,
+  // outside the moving artwork and independent of its opacity and z-indexes.
+  host.style.isolation='isolate';
+  const artwork = document.createElement('div');
+  artwork.style.cssText='position:absolute;inset:0;isolation:isolate;overflow:hidden;background:white';
+  host.append(artwork);
+  const root = artwork.attachShadow({mode:'closed'});
   const style = document.createElement('style');
   style.textContent = '*{box-sizing:border-box}'+css;
   const stage = document.createElement('div');
   stage.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden';
   if (layout?.css) style.textContent+=layout.css;
   else if (layout) {
-    host.style.background='#101116';
+    artwork.style.background='#101116';
     stage.style.width=layout.w+'px';stage.style.height=layout.h+'px';
     stage.style.transformOrigin='top left';
     stage.style.transform='translate('+layout.left+'px,'+layout.top+'px) scale('+layout.scale+')';
@@ -206,7 +212,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
     const value=cue?.style || captionStyle || null;
     if (value===currentStyle) return;
     currentStyle=value;
-    caption.style.cssText = 'position:absolute;left:6%;width:88%;text-align:center;font:600 32px/1.4 system-ui;color:white;overflow-wrap:anywhere;padding:8px;z-index:200;text-shadow:0 1px 4px black,0 0 3px black;white-space:pre-line;' +
+    caption.style.cssText = 'position:absolute;box-sizing:border-box;left:6%;width:88%;text-align:center;font:600 32px/1.4 system-ui;color:white;overflow-wrap:anywhere;padding:8px;z-index:200;text-shadow:0 1px 4px black,0 0 3px black;white-space:pre-line;' +
       (captions==='top'?'top:6%':'bottom:6%') + (captions==='panel'?';background:#000a;border-radius:12px':'');
     if (value) {
       caption.style.fontFamily=value.font;
@@ -218,7 +224,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
       caption.style.top='auto'; caption.style.bottom=value.bottom+'%';
     }
   }
-  if (chunks.length) {styleCaption(null);root.append(caption);}
+  if (chunks.length) {styleCaption(null);host.append(caption);}
   // Resolve both single and overlapping tracks from the same absolute source clock.
   // In particular, never ask a tween engine to decompose an SVG transform while
   // its section (or an ancestor of the iframe) is display:none. Author transforms
@@ -256,9 +262,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
       if (channels.strokeDashoffset) node.style.strokeDashoffset=String(strokeDashoffset);
     };
   });
-  function pick(x,y) {
-    const inside=rect=>x>=rect.left && x<=rect.right && y>=rect.top && y<=rect.bottom;
-    if (chunks.length && !caption.hidden && inside(caption.getBoundingClientRect())) return {lane:'text',time};
+  function pick(inside) {
     for (let i=objects.length-1;i>=0;i--) {
       const {node,item}=objects[i];
       if (!node.hidden && inside(node.getBoundingClientRect())) return {lane:'layer',layerId:item.id};
@@ -274,25 +278,29 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
     }
     return {lane:'shot'};
   }
-  return {host,stage,animations,start,duration,caption,chunks,transition,animatedVector,objects,styleCaption,pick,labelCount:texts.length};
+  return {host,artwork,stage,animations,start,duration,caption,chunks,transition,animatedVector,objects,styleCaption,pick,labelCount:texts.length};
 });
 let time = 0, origin = 0, playing = false, raf = 0, speed = 1;
 function draw(t) {
   time = Math.max(0, Math.min(total,t));
-  shots.forEach(({host,animations,start,duration,caption,chunks,transition,animatedVector,objects}, i) => {
+  shots.forEach(({host,artwork,animations,start,duration,caption,chunks,transition,animatedVector,objects}, i) => {
     const next = shots[i+1];
     const active = time >= start && (!next || time < next.start);
     const blend = next && (next.transition === 'fade' || next.transition === 'slide') && time >= next.start && time < next.start+Math.min(.4,next.duration/3);
     host.style.display = active || blend ? 'block' : 'none';
     if (!active && !blend) return;
-    const elapsed = Math.min(duration,time-start), progress = i === 0 ? 1 : Math.min(1,elapsed/Math.min(.4,duration/3));
-    if (transition==='fade') host.style.opacity = progress;
-    if (transition==='slide') host.style.transform = 'translateX('+((1-progress)*100)+'%)';
+    // Layers have an exclusive end. Hold the last visible pose of the outgoing
+    // frame instead of dropping its overlays at the very start of a dissolve.
+    const elapsed = blend ? Math.max(0,duration-.00001) : Math.min(duration,time-start);
+    const u = i === 0 ? 1 : Math.min(1,elapsed/Math.min(.4,duration/3));
+    const progress = u*u*(3-2*u);
+    if (transition==='fade') artwork.style.opacity = progress;
+    if (transition==='slide') artwork.style.transform = 'translateX('+((1-progress)*100)+'%)';
     if (chunks.length) {
-      const cue=chunks.find(c=>elapsed>=c.start && elapsed<c.end);
+      const cue=active && chunks.find(c=>elapsed>=c.start && elapsed<c.end);
       shots[i].styleCaption(cue);
       caption.hidden=!cue;
-      caption.textContent=cue?.text || '';
+      if (caption.textContent!==(cue?.text || '')) caption.textContent=cue?.text || '';
     }
     for (const {item,node} of objects) {
       node.hidden=elapsed<item.start || elapsed>=item.end;
@@ -364,10 +372,11 @@ draw(0);
 window.mainTimeline = {
   pick(x,y) {
     let index=shots.findLastIndex(s=>time>=s.start);
-    // A slide covers only part of the outgoing artwork. Hit test in viewport
-    // coordinates, just like Range.getClientRects() inside the shadow root.
-    if (index>0 && shots[index].transition==='slide' && x<shots[index].host.getBoundingClientRect().left) index--;
-    const picked=shots[index].pick(x,y);
+    const inside=rect=>x>=rect.left && x<=rect.right && y>=rect.top && y<=rect.bottom;
+    const {artwork,caption,chunks,transition}=shots[index];
+    if (chunks.length && !caption.hidden && inside(caption.getBoundingClientRect())) return {index:data[index].index || index+1,lane:'text',time};
+    if (index>0 && (transition==='slide' && x<artwork.getBoundingClientRect().left || transition==='fade' && Number(artwork.style.opacity)<.5)) index--;
+    const picked=shots[index].pick(inside);
     const owner=data[index].index || index+1;
     if (picked.lane==='label') for (let j=0;j<index;j++) if (data[j].index===owner) picked.slot+=shots[j].labelCount;
     return {index:owner,...picked};

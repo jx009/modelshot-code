@@ -12,6 +12,7 @@ import { VIDEO_LABELS } from "@/components/video/VideoModes";
 import "@/components/discover/projects.css";
 import Link from "@/components/ui/NavigationLink";
 import { api } from "@/lib/client-api";
+import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { animationMessage } from "./messages";
 
 const VersionViewer=dynamic(()=>import("./VersionViewer"));
@@ -50,6 +51,7 @@ export default function AnimationSessions() {
     working(true);fail("");
     try {
       await api("/api/animation/agent?action=rename",{method:"POST",body:{sessionId:editing.id,name:editing.name.trim(),revision:Date.parse(editing.updatedAt)}});
+      invalidateProjectLists(userId);
       rename(null);setRevision(v=>v+1);
     } catch {fail(t("项目可能已改变，请刷新后再试。","The project may have changed. Refresh and retry."));} finally {working(false);}
   }

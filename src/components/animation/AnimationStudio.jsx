@@ -8,7 +8,7 @@ import ReviewTakes from "./ReviewTakes";
 import DesignLock from "./DesignLock";
 import AnimationStatement from "./AnimationStatement";
 import { BillingPermission, BillingReview, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
-import ProjectDraft from "./ProjectDraft";
+import ProjectDraft,{DraftMenu} from "./ProjectDraft";
 import Modal from "@/components/ui/Modal";
 import VideoShareDialog from "@/components/video/VideoShare";
 import { Choice, useDecision } from "./DirectorControls";
@@ -29,12 +29,14 @@ import StudioComposer, { ComposerParameters, DirectorChoice } from "./StudioComp
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
-import { ScanLine, History, PanelsTopLeft, Film, ListChecks, ChevronDown, X, Download, LoaderCircle, Ellipsis, CodeXml, Clapperboard, Share2 } from "lucide-react";
+import { ScanLine, History, PanelsTopLeft, Film, ListChecks, ChevronDown, X, Download, LoaderCircle, Ellipsis, CodeXml, Clapperboard, Share2, Star, Bookmark, RotateCcw, Keyboard, ChevronRight } from "lucide-react";
 import Link from "@/components/ui/NavigationLink";
 import AnimationWorkspace, { Flyout } from "./AnimationWorkspace";
+import VideoProjectManager, { useVideoProjects } from "@/components/video/VideoProjectManager";
 import { downloadBlob, recordingType } from "@/lib/video/export";
 import { registerNavigationGuard } from "@/lib/navigation-guard";
 import { api, requestKey } from "@/lib/client-api";
+import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { standaloneDocument } from "@/lib/domain/studio/animation-templates";
 import { prepareAnimation, sceneRequest } from "@/lib/video/animation-media";
 import AnimationMixer, { AnimationSource, mixerSection } from "./AnimationMixer";
@@ -208,7 +210,7 @@ export default function AnimationStudio({ sessionId }) {
     const cancel = new AbortController();
     api("/api/animation/agent?catalog=1",{signal:cancel.signal}).then(data=>{
       if (!cancel.signal.aborted) setCatalog(data);
-    }).catch(()=>{if (!cancel.signal.aborted) setCatalog({models:[]});});
+    }).catch(()=>{if (!cancel.signal.aborted) setCatalog({models:[],voices:[]});});
     return ()=>cancel.abort();
   },[sessionId,catalogRevision]);
   const [scriptEdits,setScriptEdits] = useState(null);
@@ -218,6 +220,7 @@ export default function AnimationStudio({ sessionId }) {
     viewVersion(version?{version,time:at ?? player.current?.time() ?? 0}:null);
   }
   const router=useNavigationRouter();
+  const projects = useVideoProjects();
   const [vector,showVector]=useState(false),[voiceCopy,setVoiceCopy]=useState("");
   const copyKey=useRef(null);
   const [designOpen,showDesign]=useState(false);
@@ -227,6 +230,7 @@ export default function AnimationStudio({ sessionId }) {
   const [voiceCenter,showVoices]=useState(false);
   const [view, setView] = useState(null);
   const player = useRef(null);
+  const mixerRef = useRef(null);
   const [recovery,recover]=useState(null);
   const [mixState, setMixState] = useState(null);
   const [reviewHost,setReviewHost]=useState(null);
@@ -290,6 +294,9 @@ export default function AnimationStudio({ sessionId }) {
   const [mixTarget, setMixTarget] = useState(null);
   const session = snapshot?.session, run = snapshot?.run, fileId = snapshot?.fileId;
   const runId = run?.id, paused = run?.status === "paused", completed = run?.status === "completed";
+  useEffect(() => {
+    if (catalog?.account && runId) invalidateProjectLists(catalog.account);
+  }, [catalog?.account, runId, run?.status, run?.revision]);
   const models = catalog?.models || [];
   const modelId = modelChoice?.runId === runId && modelChoice ? modelChoice.id : run?.channel;
   const director = modelId ? models.find(model=>model.id===modelId) : models[0];
@@ -343,7 +350,7 @@ export default function AnimationStudio({ sessionId }) {
     const unregister = registerNavigationGuard({
       async prepare() {
         const prompt = recording ? (zh ? "离开将中止录制，确定离开？" : "Stop recording and leave?")
-          : (zh ? "有修改尚未保存，确定离开？" : "Discard unsaved changes and leave?");
+          : (zh ? "本次修改尚未应用，确定离开？" : "Leave with unapplied edits?");
         if (mediaBusy || !await ask(prompt)) throw new Error("NAVIGATION_CANCELLED");
       },
     });
@@ -494,7 +501,7 @@ export default function AnimationStudio({ sessionId }) {
     }
     if (["message", "narrate", "arrange", "mix", "reframe"].includes(action)) {
       const discarding = (dirty && action !== "mix" && !(action==="narrate" && args.correction)) || (unsavedShots && action!=="arrange" && !args.rows && !args.approve);
-      if ((mediaBusy && action!=="mix") || (discarding && !await ask(t("将放弃未保存的修改，继续吗？", "Discard unsaved edits and continue?")))) return;
+      if ((mediaBusy && action!=="mix") || (discarding && !await ask(t("将放弃当前草稿中的修改，继续吗？", "Discard draft edits and continue?")))) return;
     }
     if (inFlight.current) return;
     inFlight.current = true; observe(null);setSending(true);
@@ -540,6 +547,7 @@ export default function AnimationStudio({ sessionId }) {
         const digest=JSON.stringify(body);
         if (copyKey.current?.digest!==digest) copyKey.current={digest,key:requestKey()};
         const copy=await api(`/api/animation/agent?action=${action}`,{method:"POST",body,key:copyKey.current.key});
+        invalidateProjectLists(catalog?.account);
         router.push(`/animation/${copy.sessionId}`); return;
       }
       const next = await api(`/api/animation/agent?action=${action}`, { method: "POST", body: { sessionId, runId, steps, ...args },
@@ -630,6 +638,9 @@ export default function AnimationStudio({ sessionId }) {
     if (!args && player.current?.pendingFrame()) return setHold({code:"ANIMATION_FRAME_PENDING"});
     if (recording || sending || candidate || run?.pendingEdit || !text.trim() || running || paused) return;
     if (!args && completed && session.kind==="html" && !file) return setHold({code:"ANIMATION_MEDIA_MISSING"});
+    if (!args && canMix && selection.length===1 && file.scenes[editIndex-1]?.shotId!==selection[0]) {
+      return setHold({code:"ANIMATION_SCENE_REFERENCE"});
+    }
     const explicitShot=namesShot(text) || /^@(?:分镜|scene)/i.test(text.trim());
     const explicitImage=!!readMention(text.trim());
     const scopedFrame=!args && frame && !fullFilmRequest(text) && !explicitImage;
@@ -704,7 +715,7 @@ export default function AnimationStudio({ sessionId }) {
       kinds.has("music") && t("背景音乐","Music"),kinds.has("score") && t("原创乐谱","Score"),kinds.has("effects") && t("音效","Effects")].filter(Boolean).join(" · ");
     const captions=file.captions!=="off" && file.scenes?.some(s=>s.narration || s.subtitles?.length) ? t("含字幕","Captions") : t("无字幕","No captions");
     const mode=exportQueue.online?t("云端排队，关页后继续，文件保留 7 天。","Cloud queue. Continues after leaving. Download within 7 days."):t("同步渲染，请保持页面打开。","Direct render. Keep this page open.");
-    const warning=dirty || unsavedShots ? t("未保存的修改不在此版本中。","Unsaved edits are not included."):"";
+    const warning=dirty || unsavedShots ? t("此次导出不包含草稿修改。","This export excludes draft edits."):"";
     if (!await ask(`${info}\n${audio} · ${captions}\n${mode} ${warning}`,t("确认导出版本","Confirm export version"),t("开始导出","Export"))) return;
     if (exportQueue.online) {setHold(null);return exportQueue.request(run);}
     const controller = new AbortController();
@@ -919,12 +930,10 @@ export default function AnimationStudio({ sessionId }) {
       {id:"canvas",title:t("画布","Canvas"),disabled:pendingScript || !file?.preview,open:()=>switchView(false)},
       ...(session.kind==="html"?[{id:"board",title:t("分镜","Board"),open:()=>switchView(true)}]:[]),
     ]};
-  const saveState=sending?t("正在处理…","Working…"):hold?.code?t("请检查最新操作","Check last action"):dirty || unsavedShots?t("有待应用修改","Unsaved changes"):run?.pendingEdit?t("修订待确认","Revision pending"):t("已保存","Saved");
+  const saveState=sending?t("正在处理…","Working…"):hold?.code?t("请检查最新操作","Check last action"):run?.pendingEdit?t("修订待确认","Revision pending"):dirty || unsavedShots?null:t("已保存","Saved");
   const actions=<div className="an-header-actions">
-    <span>{saveState}</span>
-    {dirty && <button type="button" onClick={()=>{setTab("mix");setMobilePreview(true);}}>{t("查看并保存","Review edits")}</button>}
+    {saveState && <span>{saveState}</span>}
     {pendingScript && editable && <button type="button" className="an-header-export" disabled={sending} onClick={reviewPrice}>{t("核价与确认","Review & approve")}</button>}
-    {!dirty && unsavedShots && !pendingScript && <button type="button" disabled={sending || recording} onClick={()=>{setView({id:runId,board:true});setMobilePreview(true);edits?.save();}}>{t("保存新版","Save")}</button>}
     {deliverable && file.mode!=="legacy" && <button type="button" className="an-header-share" aria-label={t("分享","Share")} aria-haspopup="dialog" disabled={sending || recording} onClick={()=>setShareTarget({runId,version:run.version})}><Share2 size={15}/><span>{t("分享","Share")}</span></button>}
   </div>;
   const reviewing=pendingScript && !run.pendingEdit;
@@ -936,6 +945,22 @@ export default function AnimationStudio({ sessionId }) {
   const showPanel=tab==="settings" || (tab==="code" && !!file?.sources) || (reviewing && panelTabs.includes(tab)) || (styling && tab==="style");
   const showingUsage=tab==="usage" && !!run;
   const activeTool=mixing?mixerSection(mixTarget?.lane):showingUsage?"settings":showPanel?tab:"";
+  const hasDraft=editable && (dirty || unsavedShots);
+  const draftBusy=recording || sending || mediaBusy;
+  const checkBoard=unsavedShots && !!planProblem(history.rows,!pendingScript);
+  function returnToDraft() {
+    if (draftBusy) return;
+    setMobilePreview(true);
+    if (dirty && !checkBoard) setTab("mix");
+    else switchView(true);
+  }
+  const draftMenu={zh,version:pendingScript?null:run?.version,disabled:draftBusy,edit:returnToDraft,
+    blocked:checkBoard || !!(dirty && mixState.blocked),save:pendingScript?null:()=>{
+      if (draftBusy || checkBoard) return;
+      returnToDraft();
+      if (dirty) mixerRef.current?.save();
+      else edits?.save();
+    }};
   const styleBlocked=!director || sending || mediaBusy || dirty || unsavedShots || !!frameIssue;
   const directorProps={zh,models,director,change:changeDirector,disabled:!run || sending || running || !!pendingCost || run?.busy || !!run?.pendingEdit || !!run?.usage.timing || candidate || (paused && run.usage.operation==="revoice") || recording || !models.length};
   const approval=reviewing && approvalPicks?.runId===runId?approvalPicks:null;
@@ -958,20 +983,18 @@ export default function AnimationStudio({ sessionId }) {
     requestAnimationFrame(()=>editor.current?.focus());
   }
   function pickReference(index) {
+    const shot=file?.scenes?.[index-1];
+    if (!canMix || !shot?.ready || !shot.shotId || shot.locked || unsavedShots || recording || sending || mediaBusy) return;
     setMulti(false);selectShot(index);
-    const time=file.scenes[index-1].start;
+    closePanel();setCollapsed(false);setMobilePreview(false);
+    const time=shot.start;
     if (!board) player.current?.seek(time);
     else setView({id:runId,fileId,board:true,time});
     requestAnimationFrame(()=>editor.current?.focus({preventScroll:true}));
   }
   function pickVoice() {
     if (frameIssue) return;
-    const narrated=focusShots.find(shot=>shot.narration?.trim());
-    if (reviewing || !canMix || dirty || unsavedShots || file.speechAsset ||
-      (focusShots.length ? !narrated : !file.scenes.some(shot=>shot.narration?.trim()))) {
-      return openTool(activeTool==="voice"?null:"voice");
-    }
-    showVoices({index:narrated?.index,at:frame?.time,scope:focusShots.length>1?"selection":focusShots.length?"shot":"all"});
+    return openTool(activeTool==="voice"?null:"voice");
   }
   function openTool(id) {
     if(!id) return closePanel();
@@ -987,7 +1010,12 @@ export default function AnimationStudio({ sessionId }) {
     // The mobile inspector overlays either workspace. Return to its opener on close.
     openMixer(editIndex || (frame && !frameIssue && frame.index) || Math.min(mixIndex+1,file.scenes.length),lanes[id],{fromRail:true});
   }
-  return <AnimationWorkspace tool={activeTool} closeTool={closePanel} views={mobileViews} actions={actions} {...{ zh, mobilePreview, setMobilePreview }} kind={session.kind} title={session.name} version={run?.version} collapsed={collapsed} setCollapsed={setCollapsed} locked={recording}>
+  return <AnimationWorkspace tool={activeTool} closeTool={closePanel} views={mobileViews} actions={actions} {...{ zh, mobilePreview, setMobilePreview }} kind={session.kind} title={session.name} version={run?.version} collapsed={collapsed} setCollapsed={setCollapsed} locked={recording}
+    onProjects={projects.show} projectsOpen={projects.open} projectsDisabled={sending || mediaBusy || !!conflict}>
+    {projects.open && <VideoProjectManager {...{ projects, router, zh, session, run, deliverable }} account={catalog?.account}
+      draftPending={!!(dirty || unsavedShots || workingDraft)} legacy={file?.mode === "legacy"} disabled={sending || mediaBusy || !!hold?.wait}
+      onRename={(name, revision) => setSnapshot(prev => prev?.session.id === session.id && prev.session.revision === session.revision
+        ? { ...prev, session: { ...prev.session, name, revision } } : prev)} />}
     {decision}
     {shareTarget && <VideoShareDialog key={shareTarget.runId} {...shareTarget} sessionId={sessionId} steps={steps} name={session.name} zh={zh}
       onClose={()=>setShareTarget(null)} onChange={share=>command("feedback",{runId:shareTarget.runId,share})} />}
@@ -1012,12 +1040,12 @@ export default function AnimationStudio({ sessionId }) {
     {versionViewer && <VersionViewer {...{session,zh}} initial={versionViewer.version} initialTime={versionViewer.time} activeVersion={run.version} latest={(candidate || completed) && file ? {...file,width,height,duration,ratio:session.ratio}:null} versions={snapshot.versions} close={()=>showVersion(null)} restore={!candidate && !running && !paused && run.status!=="waiting_input" && !sending ? v=>{showVersion(null); send(t(`恢复第 ${v} 版`,`Restore V${v}`),{restore:v});}:null}/>}
     {vector && file && <VectorEditor {...{file,session,run,zh}} busy={sending} initial={editIndex} close={()=>showVector(false)} save={args=>command("vector",args)}/>}
     {reframe && file && <ReframeDialog {...{file,session,run,zh}} busy={sending} initial={editIndex} close={()=>showFrame(false)} save={args=>command("reframe",args)}/>}
-    {voiceCenter && file && <VoiceCenter key={runId} {...{file,run,sessionId,zh,catalog}} correction={voiceCenter.correction} current={voiceCenter.index || editIndex} at={voiceCenter.at} openMedia={canMix?(index,lane)=>{
+    {voiceCenter && file && <VoiceCenter key={runId} {...{file,run,sessionId,zh,catalog}} initialVoice={voiceCenter.initialVoice} correction={voiceCenter.correction} current={voiceCenter.index || editIndex} at={voiceCenter.at} openMedia={canMix?(index,lane)=>{
       showVoices(false);selectShot(index);setMobilePreview(true);openMixer(index,lane);
     }:null} preferredScope={voiceCenter.scope} initialShots={selection} close={()=>showVoices(false)} busy={sending} refresh={()=>refreshCatalog(v=>v+1)} submit={command}/>}
     {conflict && <Modal label={t("检测到其他修改","Project changed")} className="ad-confirm" onClose={()=>setConflict(null)}>
       <h2>{t("其他窗口更新了工程","Another window updated this project")}</h2>
-      <p>{t(`当前 V${run.version}，云端 V${conflict.run.version}。未覆盖你的本地输入。载入云端会放弃未保存的工程修改。`,`Local V${run.version}, saved V${conflict.run.version}. Your draft is intact. Loading the saved version discards unsaved edits.`)}</p>
+      <p>{t(`当前为 V${run.version}，云端为 V${conflict.run.version}。载入云端版本会放弃当前编辑区的修改。`,`Current version: V${run.version}. Cloud version: V${conflict.run.version}. Loading the cloud version discards your current edits.`)}</p>
       <footer><button type="button" onClick={()=>setConflict(null)}>{t("保留本地草稿","Keep local draft")}</button><button type="button" onClick={()=>adoptLatest(conflict)}>{t("载入已保存版本","Load saved version")}</button></footer>
     </Modal>}
     <ToolRail zh={zh} active={activeTool} tools={tools} locked={recording} choose={openTool}
@@ -1033,14 +1061,15 @@ export default function AnimationStudio({ sessionId }) {
         }}/>
       </div>}
       {canMix && mixOpen===file.id && <div className="vs-mix" hidden={!mixing}>
-        <AnimationMixer openVoices={index=>showVoices({index})} combined={unsavedShots} height={height} locate={use=>{
+        <AnimationMixer ref={mixerRef} library={catalog?.voices} refreshVoices={()=>refreshCatalog(v=>v+1)} onListen={()=>player.current?.pause()}
+          openVoices={(index,initialVoice)=>showVoices({index,initialVoice,at:frame?.index===index?frame.time:undefined,scope:selection.length>1?"selection":"shot"})} combined={unsavedShots} height={height} locate={use=>{
           selectShot(use.index+1);
           const scene=file.scenes[use.index];
           const part=use.panel!=null && JSON.parse(file.sources[`scenes/${scene.index}.json`]);
           const offset=part?part.pieces.slice(0,use.panel).reduce((n,p)=>n+p.length,0):use.start || 0;
           player.current?.seek(scene.start+offset);
           openMixer(scene.index,use.lane || (use.layerId?"layer":"image"),use.layerId?{layerId:use.layerId}:{});
-        }} correctVoice={!unsavedShots?(index,correction)=>showVoices({index,scope:"shot",correction}):null} recovered={recovery?.id===file.id?recovery.mix:null} playhead={()=>player.current?.time() ?? file.scenes[mixIndex]?.start ?? 0} review={(mix,index)=>{
+        }} correctVoice={!unsavedShots?(index,correction,initialVoice)=>showVoices({index,scope:"shot",correction,initialVoice}):null} recovered={recovery?.id===file.id?recovery.mix:null} playhead={()=>player.current?.time() ?? file.scenes[mixIndex]?.start ?? 0} review={(mix,index)=>{
           if (unsavedShots && planProblem(history.rows,true)) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
           const rows=unsavedShots?history.rows:null;
           const focus=rows?Math.max(0,rows.findIndex(row=>row.shotId===file.scenes[index].shotId)):index;
@@ -1163,17 +1192,17 @@ export default function AnimationStudio({ sessionId }) {
               switchView(true);setMobilePreview(true);
             }}><Clapperboard size={16}/>{t("在分镜板选择镜头","Pick shots on board")}</button>}
             {canMix && <div className="vs-shot-picker" role="group" aria-label={t("引用分镜","Reference shot")}>
-              {file.scenes.map(shot=><button data-dismiss type="button" key={shot.shotId} disabled={recording || sending || !shot.ready || shot.locked}
+              {file.scenes.map(shot=><button data-dismiss type="button" key={shot.shotId} disabled={recording || sending || mediaBusy || unsavedShots || !shot.ready || shot.locked}
                 aria-pressed={selection.includes(shot.shotId)} onClick={()=>pickReference(shot.index)} title={shot.title}>
                 <b>{String(shot.index).padStart(2,"0")}</b><span>{shot.title}</span><small>{shot.locked?t("锁定","Locked"):`${shot.duration}s`}</small>
               </button>)}
             </div>}
           </>}>
           {frame && <FrameReference {...{frame,file,session,zh}} invalid={frameIssue} disabled={sending || recording} vision={director?.frameVision} clear={()=>setFrame(null)} locate={locateFrame}/>}
-          {canMix && editIndex && <div className="vs-shot-context">
+          {canMix && editIndex && <div className="vs-shot-context" aria-live="polite">
             <button type="button" title={selectionTime} onClick={()=>{switchView(true);setMobilePreview(true);}}>
               <Clapperboard size={15}/><span><strong>{selectedShots.length>1 ? t(`仅改所选 ${selectedShots.length} 镜`,`Only ${selectedShots.length} shots`) : t(`仅改第 ${editIndex} 镜`,`Only shot ${editIndex}`)}</strong>
-              <small>{selectedShots.length>1 ? selectedShots.map(s=>s.index).join(zh?"、":", ") : selectedShots[0]?.title}</small></span>
+              <small>{selectedShots.length>1 ? selectedShots.map(s=>s.index).join(zh?"、":", ") : `${selectedShots[0]?.title || ""} · ${selectionTime}`}</small></span>
             </button>
             <button type="button" aria-label={t("取消选择镜头","Clear shot selection")} disabled={sending || recording} onClick={editFullFilm}><X size={15}/></button>
           </div>}
@@ -1195,7 +1224,7 @@ export default function AnimationStudio({ sessionId }) {
       <div className="an-toolbar" role="group" aria-label={t("视频工具","Film actions")}>
     {catalog?.account && editable && <ProjectDraft key={`${catalog.account}:${runId}:${editingId}`} account={catalog.account} sessionId={sessionId} run={run}
       script={pendingScript} ids={persisted.map(s=>s.shotId)} rows={unsavedShots?history.rows:null} mix={dirty?mixState.draft:null}
-      index={mixIndex} disabled={recording || sending || mediaBusy} zh={zh} apply={draft=>{
+      index={mixIndex} menu={draftMenu} apply={draft=>{
         const base=pendingScript?editableShots(persisted):arrangementRows(persisted);
         setScriptEdits(draft.rows?{id:editingId,past:[base],rows:draft.rows,future:[]}:null);
         setMobilePreview(true);setView({id:runId,board:!draft.mix});setMixState(draft.mix?{id:fileId,busy:false,dirty:true,draft:draft.mix}:null);
@@ -1204,6 +1233,7 @@ export default function AnimationStudio({ sessionId }) {
           recover({id:fileId,mix:draft.mix,key:requestKey()});selectShot(i+1);openMixer(i+1);
         } else {recover(null);setMixOpen(null);setTab("preview");}
       }}/>}
+    {!catalog?.account && hasDraft && <DraftMenu {...draftMenu}/>}
 
 
         {canSelect && <button type="button" aria-pressed={multi} disabled={recording || sending} title={t("多选","Select")} aria-label={t("多选","Select")} onClick={()=>{if (frame) selectShot(frame.index);setMulti(v=>!v);}}><ListChecks size={15}/><span className="an-wide">{t("多选","Select")}</span> {selectedShots.length || ""}</button>}
@@ -1222,8 +1252,20 @@ export default function AnimationStudio({ sessionId }) {
         {snapshot.versions?.length>0 && <button type="button" disabled={recording} title={t("历史版本","History")} aria-label={t("历史版本","History")} onClick={()=>showVersion(snapshot.versions.find(v=>v!==run.version) || run.version)}><History size={16}/><span className="an-wide">{t("历史版本","History")}</span></button>}
 
         {file?.sources && <button type="button" disabled={recording} aria-label={t("代码", "Code")} aria-pressed={activeTool==="code"} aria-expanded={activeTool==="code"} onClick={() => setTab(tab === "code" ? "preview" : "code")}><CodeXml size={16}/><span className="an-wide">{t("代码", "Code")}</span></button>}
-        {(completed || snapshot.shared?.length > 0 || snapshot.versions?.some(v => v !== run?.version)) && <Flyout label={t("更多", "More")} icon={<Ellipsis size={16}/>}>
-      {canMix && !board && <details className="vs-cut-help"><summary>{t("剪辑快捷操作", "Timeline shortcuts")}</summary>
+        {(completed || snapshot.shared?.length > 0 || snapshot.versions?.some(v => v !== run?.version)) && <Flyout className="vs-more" label={t("更多", "More")} icon={<Ellipsis size={16}/>}>
+      {completed && file && <button type="button" disabled={sending} aria-pressed={Boolean(run.usage.favorite)} onClick={()=>command("feedback",{favorite:!run.usage.favorite})}>
+        <Bookmark size={16} fill={run.usage.favorite?"currentColor":"none"}/>{run.usage.favorite?t("已收藏","Saved"):t("收藏此版本","Save version")}<small>V{run.version}</small>
+      </button>}
+      {snapshot.versions?.some(v=>v!==run?.version) && <details>
+        <summary><RotateCcw size={16}/>{t("恢复历史版本","Restore version")}<ChevronDown size={14}/></summary>
+        {snapshot.versions.filter(v=>v!==run?.version).map(version=><button type="button" key={version} data-dismiss disabled={candidate || recording || running || paused || sending || run?.status==="waiting_input"} onClick={async()=>{
+          if (await ask(t(`以第 ${version} 版新建一个副本？当前版本将保留。`, `Restore v${version} as a new copy? Your current version will be preserved.`))) send(t(`恢复第 ${version} 版`, `Restored v${version}`), { restore: version });
+        }}>{t(`恢复第 ${version} 版`,`Restore v${version}`)}<ChevronRight size={14}/></button>)}
+      </details>}
+      {snapshot.shared?.map(item=><button type="button" key={item.runId} disabled={sending} data-dismiss aria-haspopup="dialog" onClick={()=>setShareTarget(item)}>
+        <Share2 size={16}/>{t("管理分享链接","Manage share link")}<small>V{item.version}</small><ChevronRight size={14}/>
+      </button>)}
+      {canMix && !board && <details className="vs-cut-help"><summary><Keyboard size={16}/>{t("剪辑快捷操作", "Timeline shortcuts")}<ChevronDown size={14}/></summary>
         <dl>
           <div><dt>{t("分镜", "Shots")}</dt><dd>{t("拖动排序，拖边调整相邻时长。按住 Shift 多选。", "Drag to reorder or drag an edge to roll a cut. Shift selects a range.")}</dd></div>
           <div><dt>{t("声音与字幕", "Audio & text")}</dt><dd>{t("拖动或用方向键移动，拖边裁剪。移动音效时默认吸附重音，按 Alt 暂停吸附。", "Drag or use arrow keys to move. Drag edges to trim. Effects snap by accent; hold Alt to bypass.")}</dd></div>
@@ -1231,17 +1273,15 @@ export default function AnimationStudio({ sessionId }) {
           <div><dt>{t("试听", "Monitor")}</dt><dd>{t("M 静音，S 独听，不影响导出。", "M mutes, S solos. Export is unchanged.")}</dd></div>
         </dl>
       </details>}
-        {snapshot.versions?.some(v => v !== run?.version) && <Choice zh={zh} aria-label={t("恢复版本", "Restore version")} value="" disabled={candidate || recording || running || paused || sending || run?.status === "waiting_input"} className="ml-auto rounded-lg border border-divider bg-bg-card p-2 text-xs" onChange={async event => {
-          const version = Number(event.target.value);
-          if (version && await ask(t(`以第 ${version} 版新建一个副本？当前版本将保留。`, `Restore v${version} as a new copy? Your current version will be preserved.`))) send(t(`恢复第 ${version} 版`, `Restored v${version}`), { restore: version });
-        }}><option value="">{t("恢复版本", "Restore version")}</option>{snapshot.versions.filter(v => v !== run?.version).map(v => <option key={v} value={v}>V{v}</option>)}</Choice>}
-      {snapshot.shared?.length > 0 && <div className="flex flex-wrap gap-2 text-xs text-primary">{snapshot.shared.map(item => <button type="button" key={item.runId} disabled={sending} data-dismiss aria-haspopup="dialog" onClick={() => setShareTarget(item)}>{t(`管理分享 V${item.version}`, `Manage link V${item.version}`)}</button>)}</div>}
-      {completed && file && <div className="flex flex-wrap items-center gap-3 text-xs text-secondary-text">
-        <button type="button" disabled={sending} aria-pressed={Boolean(run.usage.favorite)} onClick={() => command("feedback", { favorite: !run.usage.favorite })} className="aria-pressed:text-primary">{run.usage.favorite ? t("★ 已收藏", "★ Saved") : t("☆ 收藏", "☆ Save")}</button>
-        <span>{t("本版评分", "Rate version")} {[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={`px-1 text-base ${run.usage.rating >= n ? "text-primary" : "opacity-50"}`} aria-label={`${n}/5`} disabled={sending} onClick={() => command("feedback", { rating: n })}>★</button>)}</span>
+      {completed && file && <div className="vs-rating" role="group" aria-label={t("本版评分","Rate version")}>
+        {t("本版评分","Rate version")}<span>{[1,2,3,4,5].map(n=><button type="button" key={n} title={`${n}/5`} aria-label={`${n}/5`} aria-pressed={run.usage.rating===n} data-filled={run.usage.rating>=n} disabled={sending} onClick={()=>command("feedback",{rating:n})}><Star size={16}/></button>)}</span>
       </div>}
         </Flyout>}
         {deliverable && <Flyout primary label={rendering ? t("导出中", "Exporting") : t("导出", "Export")} icon={<Download size={14}/>}>
+        {hasDraft && <div className="vs-export-version">
+          <Film size={16}/><div><strong>{t(`将导出 V${run.version}`,`Export V${run.version}`)}</strong><p>{t("不包含草稿修改","Excludes draft edits")}</p></div>
+          <button type="button" data-dismiss disabled={draftBusy} onClick={returnToDraft}>{t("继续编辑","Edit draft")}</button>
+        </div>}
         {snapshot.serverExport && completed && file && file.mode !== "legacy" && <button type="button" data-dismiss disabled={recording || sending} onClick={renderVideo} className="whitespace-nowrap rounded-lg bg-primary px-3 py-2 text-xs text-primary-btn-text">{rendering ? t("取消导出", "Cancel export") : t("导出 MP4", "Export MP4")}</button>}
         {recordType ? <>
           <button type="button" data-dismiss disabled={recording || rendering} onClick={() => {
@@ -1261,8 +1301,6 @@ export default function AnimationStudio({ sessionId }) {
         </Flyout>}
       </div>
       <ExportPanel exports={exportQueue} run={run} zh={zh} onShare={sending || recording || conflict ? null : setShareTarget} retry={deliverable && !rendering && snapshot.serverExport ? renderVideo:null}/>
-      {unsavedShots && !pendingScript && !board && <button className="text-xs text-primary" onClick={()=>switchView(true)}>{t("分镜修改待保存，预览和导出仍使用原版。返回分镜","Shot edits are pending. Preview and export still use the saved version. Back to board")}</button>}
-      {dirty && tab !== "mix" && <button className="text-xs text-primary" disabled={recording} onClick={() => setTab("mix")}>{t("素材修改尚未保存，预览和导出仍使用上一版。返回编辑", "Unsaved media edits are not in preview or exports. Return to editor")}</button>}
       {hold && !hold.wait && !running && <p role="alert" className="vs-output-alert text-xs text-primary">{animationMessage(hold.code,zh)} <button type="button" onClick={()=>setHold(null)}>{t("关闭","Dismiss")}</button></p>}
       {!file && stageFile && <p role="status" className="text-xs text-secondary-text">{t("新片段载入中，当前仍在预览上一个保存点。","Loading the new cut. Preview shows the previous checkpoint.")}</p>}
       {file?.mediaError && <MediaFailure {...{file,zh}} disabled={sending || mediaBusy || recording} retry={()=>setReload(value=>value+1)} open={canMix?issue=>{
@@ -1272,8 +1310,8 @@ export default function AnimationStudio({ sessionId }) {
       }:null}/>}
       <div className="an-desk">
       {fileError?.id === fileId && fileId ? <p role="alert" className="m-auto text-sm text-secondary-text">{animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>
-        : !board ? <AnimationPreview onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={!!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null} tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={previewScenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
-        : <DirectorBoard fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={(running || paused) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
+        : !board ? <AnimationPreview onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null} tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={previewScenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
+        : <DirectorBoard chatShot={canMix?pickReference:null} multi={multi} fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={(running || paused) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
             const original={title:scene.title,narration:scene.narration || "",transition:scene.transition || "cut",composition:scene.composition || "auto"};
             const spoken=run.usage.recordingEnabled;
             const canChangeLine=canReviseLine(scene,file,run.usage);

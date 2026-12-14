@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { History, FolderOpen, X } from "lucide-react";
+import { History, FolderOpen, Film, X } from "lucide-react";
 import Link from "@/components/ui/NavigationLink";
 import { peekProjectList, readProjectList } from "@/lib/studio/project-list";
 import { usePageVisible } from "@/components/ui/LocalNavigation";
-import { projectHref, projectIdentity } from "@/lib/creation/project-links";
+import { projectHref, projectIdentity, isVideoProject } from "@/lib/creation/project-links";
 import "./recent-projects.css";
 
 export default function RecentProjects({ zh, onChoose, disabled, userId }) {
@@ -26,7 +26,8 @@ export default function RecentProjects({ zh, onChoose, disabled, userId }) {
   return <div className="mr-recent" ref={root}><button className="mr-trigger" disabled={disabled || !userId} ref={trigger} aria-label={zh ? "最近项目" : "Recent projects"} aria-expanded={open} onClick={() => { if (!open) setSnapshot({ userId, rows: peekProjectList(userId, query)?.items ?? null }); setOpen(value => !value); setError(""); }}><History size={18} /></button>{open && <section className="mr-popover" aria-label={zh ? "我的项目库" : "Project library"}><header><strong>{zh ? "我的项目库" : "Project library"}</strong><button aria-label={zh ? "关闭最近项目" : "Close recent projects"} onClick={() => setOpen(false)}><X size={16} /></button></header>{error ? <p role="alert">{error}</p> : rows === null ? <p>{zh ? "正在加载…" : "Loading…"}</p> : !rows.length ? <p>{zh ? "还没有项目" : "No projects yet"}</p> : <div className="mr-list">{rows.map((row, i) => {
     const date = new Date(row.updatedAt), day = date.toLocaleDateString(), today = day === new Date().toLocaleDateString();
     const label = today ? zh ? "今日" : "Today" : date.toLocaleDateString(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric" });
-    const child = <><FolderOpen size={16} /><span>{row.name}</span><time>{date.toLocaleTimeString(zh ? "zh-CN" : "en-US", { hour: "2-digit", minute: "2-digit" })}</time></>;
+    const Icon = isVideoProject(row) ? Film : FolderOpen;
+    const child = <><Icon size={16} /><span>{row.name}</span><time>{date.toLocaleTimeString(zh ? "zh-CN" : "en-US", { hour: "2-digit", minute: "2-digit" })}</time></>;
     return <div key={projectIdentity(row)}>{(!i || new Date(rows[i - 1].updatedAt).toLocaleDateString() !== day) && <h3>{label}</h3>}{onChoose && row.kind === "canvas" ? <button onClick={() => { setOpen(false); onChoose(row.id); }}>{child}</button> : <Link href={projectHref(row)}>{child}</Link>}</div>;
   })}</div>}
     {!onChoose && <Link className="mr-all" href="/animation/sessions" onClick={() => setOpen(false)}>{zh ? "我的动画" : "My animations"}</Link>}

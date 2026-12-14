@@ -1,13 +1,13 @@
 "use client";
 
 import { sendOnEnter } from "@/lib/video/composer-keys";
-import { Choice } from "@/components/animation/DirectorControls";
+import { filmSeconds } from "@/lib/video/shot-plan";
 import { animationStyles, styleBrief } from "@/lib/video/animation-styles";
 import { soundDefaults, directBrief } from "@/lib/video/animation-director";
 import { useRef } from "react";
-import { Palette, Mic, ArrowUpRight, AudioLines, WandSparkles } from "lucide-react";
+import { Palette, Mic, ArrowUpRight, WandSparkles } from "lucide-react";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
-import FrameParameters,{FilmParameter} from "./FrameParameters";
+import FrameParameters,{FilmParameter, SoundParameter} from "./FrameParameters";
 import LauncherVoices from "./LauncherVoices";
 import AnimationStyles from "@/components/animation/AnimationStyles";
 import { animationExample } from "@/lib/video/animation-examples";
@@ -23,7 +23,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh,account }) {
   const sound = { ...soundDefaults(prompt,autoSound), ...audio };
   const palette = animationStyles.find(style => style.id === styleId || styleBrief(style) === direction);
   const automatic = !svg && !manualDuration;
-  const seconds = automatic ? intent.seconds : Math.min(svg ? 60 : 120, Math.max(1, Math.round(Number(duration) || 1)));
+  const seconds = automatic ? intent.seconds : filmSeconds(duration);
   function open() {
     router.push(`/video?mode=${mode}`);
   }
@@ -34,11 +34,9 @@ export default function AnimationLauncher({ mode, modes, onMode, zh,account }) {
       onChange={event => edit({ prompt: event.target.value })} onKeyDown={event => sendOnEnter(event,open)} />
     <div className="vx-tools">
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}}/>
-      {svg ? <Choice zh={zh} icon={AudioLines} aria-label={t("声音设计", "Sound design")} value={autoSound ? "auto" : "off"} onChange={e => edit({ autoSound: e.target.value === "auto" })}>
-          <option value="auto">{t("自动配乐与音效", "AI score & effects")}</option><option value="off">{t("仅画面", "Silent")}</option>
-        </Choice> : <>
-        <FilmParameter zh={zh} icon={Palette} title={t("视觉风格","Visual style")} width={376} label={palette?t(palette.zh,palette.en):direction?t("自定义风格","Custom"):t("自动风格","Style")}>
-          {close=><AnimationStyles zh={zh} value={palette?.id || ""} onChange={style=>{edit({style,direction:""});close();}}/>}
+      {svg ? <SoundParameter {...{zh,autoSound,edit}}/> : <>
+        <FilmParameter icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={palette?t(palette.zh,palette.en):direction?t("自定义风格","Custom"):t("自动风格","Style")}>
+          {close=><AnimationStyles compact zh={zh} value={palette?.id ?? (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
         </FilmParameter>
         <FilmParameter icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):t("已选旁白","Voice")}>
           {close=><LauncherVoices {...{zh,account}} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();open();}}/>}

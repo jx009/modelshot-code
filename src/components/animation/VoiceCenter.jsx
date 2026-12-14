@@ -1,5 +1,6 @@
 "use client";
 import StudioAudio from "./StudioAudio";
+import {voiceOptions} from "./VoicePicker";
 
 import {voiceSuggestion} from "@/lib/video/film-remix";
 import {narrationFits} from "@/lib/video/animation-director";
@@ -88,14 +89,14 @@ function useVoiceShelf(account,name) {
     try {localStorage.setItem(key,JSON.stringify(next));} catch { /* session only */ }
   }];
 }
-export default function VoiceCenter({file,run,sessionId,zh,correction,current,preferredScope,openMedia,at,initialShots=[],catalog,close,submit,busy,refresh}) {
+export default function VoiceCenter({file,run,sessionId,zh,correction,current,preferredScope,openMedia,at,initialShots=[],initialVoice,catalog,close,submit,busy,refresh}) {
   const t=(cn,en)=>zh?cn:en;
   const [ask,decision]=useDecision(zh);
   const [saved,favorite]=useVoiceShelf(catalog?.account,"saved"),[recent,remember]=useVoiceShelf(catalog?.account,"recent");
-  const options=(catalog?.voices || []).flatMap(p=>p.voices.map((v,i)=>({...v,label:v.label && v.label!==v.id?v.label:t(`音色 ${i+1}`,`Voice ${i+1}`),p,key:`${p.provider}:${v.id}`})));
+  const options=voiceOptions(catalog?.voices,zh);
   const suggestion=voiceSuggestion(catalog?.voices,file.voiceSuggestion);
-  const [chosen,select]=useState(()=>suggestion?`${suggestion.provider}:${suggestion.id}`:null), [speed,setSpeed]=useState(1), [filter,setFilter]=useState("all"), [query,search]=useState("");
-  const [userSelected,markSelected]=useState(false);
+  const [chosen,select]=useState(()=>initialVoice || (suggestion?`${suggestion.provider}:${suggestion.id}`:null)), [speed,setSpeed]=useState(1), [filter,setFilter]=useState("all"), [query,search]=useState("");
+  const [userSelected,markSelected]=useState(!!initialVoice);
   const [facets,refine]=useState({language:"",trait:"",scene:""});
   const [badSamples,unavailable]=useState([]);
   const [processing,setProcessing]=useState(false),[error,setError]=useState("");

@@ -1,11 +1,14 @@
 import {test,expect} from "@playwright/test";
 import {previewDocument,sceneDocument} from "../../src/lib/domain/studio/animation-templates.js";
+import {renderScore} from "../../src/lib/video/animation-score.js";
 
 // Render the real client route without a model, account media or paid writes.
 // Keep the project deliberately small so changes in controls are easy to see.
 const id="studio-layout-fixture";
 const scene={index:1,shotId:"shot-1",ready:true,start:0,duration:6,title:"一枚简放不下的年代",
+  voiceId:"fixture-voice",voiceDuration:3.272,
   narration:"公元二百三十年，谁在统治中国？",transition:"cut",description:"竹简上的年代",layers:[],fx:[]};
+const voice=Buffer.from(renderScore([{sound:"tick",start:0,duration:.025,gain:0,note:60,endNote:60}],scene.voiceDuration));
 const source={html:'<div id="date">230</div>',css:"",tracks:[]};
 const scenes=Array.from({length:8},(_,i)=>({...scene,index:i+1,shotId:`shot-${i+1}`,start:i*scene.duration,
   title:i?`场景 ${i+1}`:scene.title,locked:i===7}));
@@ -37,6 +40,7 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   });
   await page.route("**/api/assets/**",route=>route.fulfill({contentType:"image/png",
     body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")}));
+  await page.route("**/api/assets/fixture-voice*",route=>route.fulfill({contentType:"audio/wav",body:voice}));
   await page.route("**/api/video/music*",route=>route.fulfill({json:{tracks:[]}}));
   const zh=locale==="zh",width=isMobile?320:1440;
   await page.setViewportSize({width,height:isMobile?844:900});
@@ -141,6 +145,47 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await expect(rows).toHaveCount(6);
   await open("assets");
   await expect(copy).toBeVisible();
+  await open("voice");
+  const save=pane.locator(".vs-apply-mix .an-save");
+  const undo=pane.getByRole("button",{name:zh?"撤销":"Undo",exact:true});
+  const slider=name=>pane.getByRole("slider",{name,exact:true});
+  const volume=slider(zh?"全片人声音量":"Narration volume");
+  const gain=slider(zh?"本镜人声音量":"Shot gain");
+  const offset=slider(zh?"本镜配音起点":"Voice start");
+  await volume.scrollIntoViewIfNeeded();
+  const box=await volume.boundingBox(),y=box.y+box.height/2;
+  await page.mouse.move(box.x+box.width*.25,y);
+  await page.mouse.down();
+  try {
+    await expect(volume).toHaveAttribute("aria-valuetext",/^2\d%$/);
+    await page.mouse.move(box.x+box.width*.75,y-36,{steps:6});
+    await expect(volume).toHaveAttribute("aria-valuetext",/^7\d%$/);
+    await expect(save).toBeDisabled();
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(volume).toHaveValue(/^0\.7\d$/);
+  await expect(save).toBeEnabled();
+  await undo.click();
+  await expect(volume).toHaveValue("1");
+  await expect(save).toBeDisabled();
+  if (isMobile) await gain.tap();
+  else await gain.click();
+  await expect(gain).toHaveAttribute("aria-valuetext",/^5[01]%$/);
+  await expect(volume).toHaveValue("1");
+  await undo.click();
+  await expect(gain).toHaveValue("1");
+  await offset.scrollIntoViewIfNeeded();
+  const timing=await offset.boundingBox();
+  await offset.click({position:{x:timing.width-2,y:timing.height/2}});
+  await expect(offset).toHaveValue("2.728");
+  await expect(save).toBeEnabled();
+  await undo.click();
+  await expect(offset).toHaveValue("0");
+  await volume.press("ArrowLeft");
+  await expect(volume).toHaveValue("0.99");
+  await undo.click();
+  await expect(save).toBeDisabled();
   await open("music");
   const search=pane.locator(".vt-library input[type=search]");
   await search.fill("no-such-track");
@@ -148,7 +193,6 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await expect(pane.locator(".vt-songs button")).toHaveCount(3);
   await expect(pane.locator(".vt-listening .va-play")).toBeVisible();
   await expect(pane.locator("audio[controls]")).toHaveCount(0);
-  const save=pane.locator(".vs-apply-mix .an-save");
   await expect(save).toBeDisabled();
   await capture("music",pane);
   await pane.locator(".vt-listening .vt-accent").click();

@@ -326,7 +326,7 @@ export default function AnimationMixer({ openVoices,combined,correctVoice,recove
       <fieldset disabled={voiceLocked} className="space-y-3">
       <div className="an-mix-options">
         <Level label={t("全片人声音量","Narration volume")} value={voiceVolume} min={.01} change={setVoiceVolume}/>
-        {scene.voiceId && <><OffsetEditor voice={clip} patch={patch} zh={zh}/>
+        {scene.voiceId && <><OffsetEditor key={`${index}-${scene.voiceId}`} voice={clip} patch={patch} zh={zh}/>
           <VoiceFades value={scene.voiceFade || (clip.takes?.length?{fadeIn:clip.takes[0].fadeIn || 0,fadeOut:clip.takes.at(-1).fadeOut || 0}:undefined)} change={voiceFade=>patch({voiceFade})} zh={zh} locked={file.locks?.includes("voice")}/></>}
         {speechAsset && <VoiceFades value={speechFade} change={setSpeechFade} zh={zh} locked={file.locks?.includes("voice")}/>}
         <div className="vt-actions">

@@ -2,8 +2,8 @@
 
 import {effectAnchor} from "@/lib/video/lane-edit";
 import {actionPoints,alignEffect} from "@/lib/video/motion-edit";
-import {useState,useMemo} from "react";
-import {ChevronDown, Crosshair, Plus, Trash2, Upload, Volume2} from "lucide-react";
+import {useState,useMemo,useRef} from "react";
+import {ChevronDown, Clock3, Crosshair, Plus, Trash2, Upload, Volume2} from "lucide-react";
 import StudioAudio from "./StudioAudio";
 import {motionNames} from "./MotionEditor";
 import {accents,bundledEffect} from "@/lib/video/audio-library";
@@ -15,11 +15,51 @@ const bound=(value,max)=>Math.max(0,Math.min(max,value));
 function Seconds({label,value,max,change,min=0}) {
   return <label>{label}<input type="number" min={min} max={max} step={.01} value={value} onChange={e=>change(Math.max(min,bound(Number(e.target.value),max)))}/></label>;
 }
-export function Level({label,value,change,min=0,lane,disabled}) {
-  const percent=Math.round(value*100);
-  return <label className="vt-level"><span><Volume2 size={14}/>{label}<output>{percent}%</output></span>
-    <input data-lane={lane} disabled={disabled} aria-label={label} aria-valuetext={`${percent}%`} type="range" min={min} max={1} step={.01} value={value}
-      style={{"--gain":`${percent}%`}} onChange={e=>change(Number(e.target.value))}/></label>;
+const thumbSize=16;
+function AudioSlider({label,value,change,min=0,max=1,lane,disabled,seconds=false}) {
+  // Keep the gesture local: writing the mix on every move rebuilds the preview and undo history.
+  const drag=useRef(null);
+  const [preview,setPreview]=useState(null);
+  const current=preview ?? value, step=seconds ? 0.001 : 0.01;
+  const text=seconds?`${round(current)}s`:`${Math.round(current*100)}%`;
+  const fill=max>min?bound((current-min)/(max-min),1):0;
+  function at(clientX) {
+    const {origin,travel}=drag.current;
+    const ratio=bound((clientX-origin)/travel,1);
+    return round(min+Math.round(ratio*(max-min)/step)*step);
+  }
+  function start(event) {
+    const input=event.currentTarget;
+    if (!event.isPrimary || event.button!==0 || drag.current || input.matches(":disabled")) return;
+    const {left,width}=input.getBoundingClientRect();
+    const travel=width-thumbSize, origin=left+thumbSize/2;
+    if (travel<=0) return;
+    event.preventDefault();
+    input.focus({preventScroll:true});
+    input.setPointerCapture(event.pointerId);
+    // Grabbing the thumb off-center should not change the level until it moves.
+    const offset=event.clientX-(origin+fill*travel);
+    drag.current={id:event.pointerId,travel,origin:origin+(Math.abs(offset)<=thumbSize/2?offset:0)};
+    setPreview(at(event.clientX));
+  }
+  function move(event) {
+    if (drag.current?.id===event.pointerId) setPreview(at(event.clientX));
+  }
+  function finish(event) {
+    if (drag.current?.id!==event.pointerId) return;
+    const next=event.type==="pointerup" && !event.currentTarget.matches(":disabled")?at(event.clientX):value;
+    drag.current=null;
+    setPreview(null);
+    if (next!==value) change(next);
+  }
+  return <div className="vt-level"><span>{seconds?<Clock3 size={14}/>:<Volume2 size={14}/>}{label}<output aria-hidden="true">{text}</output></span>
+    <input data-lane={lane} disabled={disabled || max<=min} aria-label={label} aria-valuetext={text} type="range" min={min} max={max} step={step} value={current}
+      style={{"--gain":`${fill*100}%`,"--thumb":`${thumbSize}px`}}
+      onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+      onChange={event=>{if (!drag.current && event.target.valueAsNumber!==value) change(event.target.valueAsNumber);}}/></div>;
+}
+export function Level(props) {
+  return <AudioSlider {...props}/>;
 }
 export function VoiceFades({value,change,zh,locked=false}) {
   const t=(cn,en)=>zh?cn:en;
@@ -34,9 +74,9 @@ export function VoiceFades({value,change,zh,locked=false}) {
 export function OffsetEditor({voice,patch,zh}) {
   const limit=Math.max(0,round(voice.duration-(voice.voiceDuration||voice.duration)));
   return <div className="an-mix-options">
-    <Level label={zh?"本镜人声音量":"Shot gain"} min={.01} value={voice.voiceGain ?? 1} change={voiceGain=>patch({voiceGain})}/>
-    {limit>0 && <label>{zh?"本镜配音起点":"Voice start"} · {voice.voiceOffset || 0}s
-      <input type="range" min={0} max={limit} step={.01} value={voice.voiceOffset || 0} onChange={e=>patch({voiceOffset:Number(e.target.value)})}/></label>}
+    <Level label={zh?"本镜人声音量":"Shot gain"} min={.01} disabled={voice.locked} value={voice.voiceGain ?? 1} change={voiceGain=>patch({voiceGain})}/>
+    {limit>0 && <AudioSlider seconds label={zh?"本镜配音起点":"Voice start"} max={limit} disabled={voice.locked}
+      value={voice.voiceOffset || 0} change={voiceOffset=>patch({voiceOffset})}/>}
   </div>;
 }
 export function BedEditor({value,change,duration,sourceDuration,zh}) {
@@ -115,7 +155,7 @@ export function EffectsEditor({scene,source,zh,patch,playhead,upload,fxVolume,se
       return <details key={i} className="vt-effect-item">
         <summary className="vt-fold"><span>{i+1}. {name}</span><small>{cue.start} – {round(cue.start+cue.duration)}s</small><ChevronDown size={15}/></summary>
         {src && <StudioAudio zh={zh} src={src} duration={sound?.duration} peaks={sound?.peaks} label={name}/>}
-        <label>{t("镜头内位置","Position")} · {cue.start}s<input type="range" min={0} max={Math.max(0,round(scene.duration-cue.duration))} step={.01} value={cue.start} onChange={e=>put(i,{start:Number(e.target.value)})}/></label>
+        <AudioSlider seconds label={t("镜头内位置","Position")} max={Math.max(0,round(scene.duration-cue.duration))} value={cue.start} change={start=>put(i,{start})}/>
         <Level label={t("音量","Gain")} min={.01} value={cue.gain} change={gain=>put(i,{gain})}/>
         {src && <div className="an-mix-grid">
           <Seconds label={t("裁剪起点","Trim in")} value={cue.offset} max={sound?.duration || 1800} change={offset=>put(i,{offset})}/>

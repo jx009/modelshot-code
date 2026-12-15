@@ -5,7 +5,7 @@ export function recordingType(audio = false) {
   return ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
 }
 
-export async function recordStage({ stage, type, duration, signal, play, audio, complete }) {
+export async function recordStage({ stage, type, duration, signal, play, audio, audioReady, complete }) {
   const stream = await navigator.mediaDevices.getDisplayMedia({ preferCurrentTab: true, selfBrowserSurface: "include", surfaceSwitching: "exclude", video: { frameRate: 30 }, audio: false });
   const release = () => { for (const track of stream.getTracks()) track.stop(); };
   signal.addEventListener("abort", release, { once: true });
@@ -15,6 +15,7 @@ export async function recordStage({ stage, type, duration, signal, play, audio, 
     const [track] = stream.getVideoTracks();
     if (track.getSettings().displaySurface !== "browser" || !track.cropTo) throw new Error("NOT_CURRENT_TAB");
     await track.cropTo(await window.CropTarget.fromElement(stage));
+    if (audioReady) await audioReady;
     signal.throwIfAborted();
     if (document.hidden || !stage.isConnected || track.readyState !== "live") throw new Error("CAPTURE_INTERRUPTED");
     if (type === "image/gif") {

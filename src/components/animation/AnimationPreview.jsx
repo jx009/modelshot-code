@@ -5,12 +5,12 @@ import {TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {shotCaptions} from "@/lib/video/animation-director";
 import { Choice } from "./DirectorControls";
 
-import { useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from "react";
 import { downloadBlob, recordStage, recordingType } from "@/lib/video/export";
 import { Flyout } from "./AnimationWorkspace";
 import AnimationTimeline from "./AnimationTimeline";
 import { soundtrack } from "@/lib/video/animation-media";
-import { Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine } from "lucide-react";
+import { Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine, LoaderCircle } from "lucide-react";
 
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 // 沙箱 iframe 没有同源身份，只能用 "*" 作为目标源；消息里只有播放指令，不含任何用户数据。
@@ -78,22 +78,86 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
   const [state, setState] = useState({ ready: false, controllable: false, total: 0, time: 0, playing: false });
   const total = state.total > 0 ? state.total : duration;
   const time = Math.min(state.time, total);
-  const audio = useRef(null);
+  const audio = useRef(null), startup=useRef(null);
+  const [preparing,setPreparing]=useState(false);
   const type = state.ready && recordingType(Boolean(tracks?.length));
-  const enableAudio = (silent = muted) => {
-    if (!tracks?.length || (demo && silent && !audio.current)) return;
-    const failed = () => { setAudioError(true); capture.current?.abort(); };
-    try {
-      setAudioError(false);
-      audio.current ??= soundtrack(tracks, failed);
-      post(frame,{type:"audio-clock",enabled:true});
-      audio.current.mute(silent);
-      audio.current.listen(monitor.mutes,monitor.solo);
-      void audio.current.unlock().catch(failed);
-    } catch { failed(); }
-  };
+  const cancelStartup=useCallback(()=>{
+    if (!startup.current) return;
+    startup.current.controller.abort();
+    startup.current=null;
+    setPreparing(false);
+  },[]);
+  function audioFailed() {
+    setAudioError(true);
+    capture.current?.abort();
+    post(frame,{type:"pause"});
+    audio.current?.close();
+    audio.current=null;
+  }
+  function configureAudio(silent) {
+    const bus=audio.current ??= soundtrack(tracks,audioFailed);
+    post(frame,{type:"audio-clock",enabled:true});
+    bus.mute(silent);
+    bus.listen(monitor.mutes,monitor.solo);
+    return bus;
+  }
+  async function startPlayback(start) {
+    if (capture.current || document.hidden || obscured) return;
+    cancelStartup();
+    requested.current=null;scrubbing.current=false;onFrame?.(null);
+    setAudioError(false);
+    if (tracks?.length && !muted) {
+      const controller=new AbortController();
+      startup.current={controller,start};
+      setPreparing(true);
+      // An external "play shot" can replace a film that's already running.
+      // Hold both clocks on the new frame until its opening mix is playable.
+      audio.current?.sync(0,false);
+      if (state.playing || time!==start) {
+        post(frame,{type:"seek",time:start});
+        setState(current=>({...current,time:start,playing:false}));
+      }
+      try {
+        await configureAudio(false).prepare(start,speed,{signal:controller.signal,end:playingWindow.current?.end});
+      } catch {
+        if (!controller.signal.aborted) audioFailed();
+        return;
+      } finally {
+        if (startup.current?.controller===controller) {
+          startup.current=null;
+          setPreparing(false);
+        }
+      }
+      if (controller.signal.aborted || document.hidden) return;
+    }
+    post(frame,{type:"play",time:start});
+  }
+  function toggleMute() {
+    setMuted(!muted);
+    setAudioError(false);
+    if (!muted) {
+      audio.current?.mute(true);
+      if (startup.current) {
+        const {start}=startup.current;
+        cancelStartup();
+        post(frame,{type:"play",time:start});
+      }
+    } else if (state.playing) {
+      try {
+        const bus=configureAudio(false);
+        void bus.unlock().catch(()=>{if (audio.current===bus) audioFailed();});
+      } catch {audioFailed();}
+    }
+  }
   useEffect(()=>{audio.current?.listen(monitor.mutes,monitor.solo);},[monitor]);
-  useEffect(() => () => { audio.current?.close(); audio.current = null; }, [tracks]);
+  useEffect(() => () => {
+    cancelStartup();
+    capture.current?.abort();
+    if (audio.current) {
+      post(frame,{type:"pause"});
+      audio.current.close();audio.current=null;
+    }
+  }, [tracks,cancelStartup]);
   // Opening a tool never interrupts the film. Actually starting a sample does:
   // the film and audition must not talk over one another. Ignore modal players.
   const auditions=useRef(null);
@@ -103,11 +167,11 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
     if (!tools || player.current.closest('dialog')) return;
     auditions.current=tools;
     const listen=event=>{
-      if (event.target.matches('audio') && !capture.current) post(frame,{type:"pause"});
+      if (event.target.matches('audio') && !capture.current) {cancelStartup();post(frame,{type:"pause"});}
     };
     tools.addEventListener('play',listen,true);
     return ()=>{tools.removeEventListener('play',listen,true);auditions.current=null;};
-  },[]);
+  },[cancelStartup]);
   const started=useEffectEvent(()=>{
     for (const node of auditions.current?.querySelectorAll('audio') || []) node.pause();
     onStart?.();
@@ -115,8 +179,9 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
   useEffect(()=>{if (state.playing) started();},[state.playing]);
   const syncClock=useEffectEvent((at,playing,ended=false)=>{
     if (!Number.isFinite(at) || at<0 || at>total+.1) return;
+    if (startup.current || (capture.current && !captureClock.current)) return;
     if (captureClock.current && (playing || ended)) captureClock.current.time=at;
-    const play=playing && !document.hidden && !obscured && at<total && at<(playingWindow.current?.end ?? total);
+    const play=playing && (!muted || capture.current) && !document.hidden && !obscured && at<total && at<(playingWindow.current?.end ?? total);
     audio.current?.sync(at,play,capture.current ? 1 : speed);
   });
   const active=frameScene(scenes,time,total);
@@ -130,13 +195,14 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
   });
 
   useEffect(() => {
-    const cancel = () => { if (document.hidden) { capture.current?.abort(); post(frame, { type: "pause" }); } };
+    const cancel = () => { if (document.hidden) { cancelStartup(); capture.current?.abort(); post(frame, { type: "pause" }); } };
     document.addEventListener("visibilitychange", cancel);
     return () => { document.removeEventListener("visibilitychange", cancel); capture.current?.abort(); };
-  }, []);
+  }, [cancelStartup]);
 
   async function record(format) {
     if (capture.current) { capture.current.abort(); return; }
+    cancelStartup();
     requested.current=null;scrubbing.current=false;onFrame?.(null);
     const controller = new AbortController();
     capture.current = controller;playingWindow.current=null;
@@ -147,14 +213,20 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
       const silentGif=format==="image/gif";
       // A previous preview's played ranges must not certify a new recording.
       audio.current?.close();audio.current=null;
-      if (!silentGif) enableAudio();
+      // Keep getDisplayMedia in the user gesture. Prepare the mix alongside
+      // the tab picker, then gate the recorder rather than the permission UI.
+      setAudioError(false);
+      const audioReady=!silentGif && tracks?.length
+        ? configureAudio(muted).prepare(0,1,{signal:controller.signal,recording:true}).catch(()=>{
+          if (!controller.signal.aborted) audioFailed();
+        }) : null;
       controller.signal.throwIfAborted();
-      const blob = await recordStage({audio:audio.current?.stream,stage:canvas.current,type:format,duration:total,signal:controller.signal,
+      const blob = await recordStage({audio:audio.current?.stream,audioReady,stage:canvas.current,type:format,duration:total,signal:controller.signal,
         play:()=>{captureClock.current={time:0};post(frame,{type:"play",time:0});},
         complete:()=>captureClock.current?.time>=total-.15 && (silentGif || !tracks?.length || audio.current?.recorded())});
       downloadBlob(blob, `${exportName}.${format.split("/")[1].split(";")[0]}`);
     } catch { if (!controller.signal.aborted) setCaptureError(true); }
-    finally { captureClock.current=null;audio.current?.sync(0, false); post(frame, { type: "pause" }); post(frame, { type: "speed", value: speed }); capture.current = null; setRecording(false); }
+    finally { controller.abort();captureClock.current=null;audio.current?.sync(0, false); post(frame, { type: "pause" }); post(frame, { type: "speed", value: speed }); capture.current = null; setRecording(false); }
   }
 
   // Only restart on a natural end. Scrubbing to the last frame should hold it.
@@ -218,7 +290,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
       else if (data.type === "time") {
         // During a drag the UI already tracks the pointer. Queued replies to
         // old seeks must neither rewind it nor restart a loop or its audio.
-        if (scrubbing.current || (data.request || requested.current) && data.request!==requested.current?.id) return;
+        if (startup.current || scrubbing.current || (data.request || requested.current) && data.request!==requested.current?.id) return;
         const time = Number.isFinite(data.time) ? Math.max(0, data.time) : 0;
         const playing = Boolean(data.playing);
         if (data.request) receiveFrame(data);
@@ -238,6 +310,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
     let hidden = !node.clientWidth;
     const observer = new ResizeObserver(([{ contentRect: rect }]) => {
       if (!rect.width || !rect.height) {
+        cancelStartup();
         post(frame, { type: "pause" });
         capture.current?.abort();
         hidden = true;
@@ -251,17 +324,15 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [width, height]);
+  }, [width, height,cancelStartup]);
 
   const startRequested=useEffectEvent(request=>{
-    requested.current=null;scrubbing.current=false;onFrame?.(null);
-    enableAudio();
     if (Number.isFinite(request.time)) {
       setIntervalLoop(null);
       const start=retainPlayhead(scenes,request.time,total);
       playingWindow.current=playableWindow(scenes,start);
-      post(frame,{type:"play",time:start});
-    } else post(frame,{type:"play",time:playFrom(time)});
+      void startPlayback(start);
+    } else void startPlayback(playFrom(time));
   });
   const played=useRef(null);
   useEffect(()=>{
@@ -270,14 +341,15 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
     }
   },[playRequest,obscured,state.controllable,onPlayed]);
   function position(message,reference,focus=false) {
+    cancelStartup();
     const request=reference && onFrame && state.controllable && !capture.current ? ++sequence.current : null;
     requested.current=request ? {id:request,focus} : null;
     post(frame,request?{...message,request}:message);
   }
   const toggle = () => {
     scrubbing.current=false;
-    if (state.playing) position({type:"pause"},true);
-    else {onFrame?.(null);enableAudio(); position({type:"play",time:playFrom(time)},false);}
+    if (state.playing || startup.current) position({type:"pause"},true);
+    else void startPlayback(playFrom(time));
   };
   const seek = (value,reference=false,drag=false) => {
     if (drag && !scrubbing.current) audio.current?.sync(time,false);
@@ -290,8 +362,8 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
   };
 
   useEffect(() => {
-    if (obscured) {scrubbing.current=false;requested.current=null;capture.current?.abort();post(frame, { type: "pause" });}
-  }, [obscured]);
+    if (obscured) {cancelStartup();scrubbing.current=false;requested.current=null;capture.current?.abort();post(frame, { type: "pause" });}
+  }, [obscured,cancelStartup]);
   useEffect(() => {
     onRecording?.(recording);
     return () => { if (recording) onRecording?.(false); };
@@ -318,7 +390,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
       else await player.current.requestFullscreen();
     } catch { setExpanded(!full); }
   }
-  useImperativeHandle(ref, () => ({ seek, pendingFrame:()=>!!(requested.current || scrubbing.current), reference:()=>position({type:"pause"},true), pause:()=>post(frame,{type:"pause"}),time:()=>time, record(gif=false) {
+  useImperativeHandle(ref, () => ({ seek, pendingFrame:()=>!!(requested.current || scrubbing.current), reference:()=>position({type:"pause"},true), pause:()=>{cancelStartup();post(frame,{type:"pause"});},time:()=>time, record(gif=false) {
     if (type && exportName && state.controllable && !recording && !obscured && (!gif || total<=15)) void record(gif?"image/gif":type);
   } }));
   const partial=playableWindow(scenes,time);
@@ -330,22 +402,24 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
   const artwork = <iframe ref={frame} title={watch ? t("视频作品", "Shared film") : t("动画预览", "Animation preview")} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview} width={width} height={height} style={{ width, height, maxWidth: "none", maxHeight:"none", display:"block", pointerEvents: "none", border: 0, position: "absolute", top: 0, left: 0, transform: `scale(${scale})`, transformOrigin: "top left" }} />;
   // The public viewer uses the same sandbox, audio clock, seek and fullscreen
   // behavior, without loading a project into the timeline or editor controls.
+  const playLabel = preparing ? t("正在准备声音，点击取消","Preparing audio. Click to cancel.") : state.playing ? t("暂停", "Pause") : time >= total ? t("重播", "Replay") : t("播放", "Play");
+  const playIcon = size => preparing ? <LoaderCircle className="animate-spin" size={size}/> : state.playing ? <Pause size={size} fill="currentColor"/> : <Play size={size} fill="currentColor"/>;
+  const soundIssue=t("声音未能启动，请重新播放，或静音预览。","Audio could not start. Try playing again or mute the preview.");
   if (watch) {
-    const playLabel = state.playing ? t("暂停", "Pause") : time >= total ? t("重播", "Replay") : t("播放", "Play");
     return <div ref={player} className="film-watch" data-expanded={expanded}>
       <div ref={stage} className="film-screen">
         <div style={{ width: width * scale, height: height * scale }}>{artwork}</div>
         {disabled ? <span role="status">{state.ready ? t("播放器未就绪，请刷新重试", "Player unavailable. Refresh to retry.") : t("正在准备画面…", "Preparing film…")}</span>
-          : <button type="button" aria-label={playLabel} onClick={toggle}>{!state.playing && <span>{time >= total ? <RotateCcw size={26}/> : <Play size={26} fill="currentColor"/>}</span>}</button>}
+          : <button type="button" aria-label={playLabel} onClick={toggle}>{!state.playing && <span>{!preparing && time >= total ? <RotateCcw size={26}/> : playIcon(26)}</span>}</button>}
       </div>
       <div className="film-controls">
-        <button type="button" disabled={disabled} onClick={toggle} aria-label={playLabel}>{state.playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button>
+        <button type="button" disabled={disabled} onClick={toggle} aria-label={playLabel} title={playLabel}>{playIcon(17)}</button>
         <time>{clock(time)} / {clock(total)}</time>
         <input aria-label={t("播放进度", "Seek")} type="range" min="0" max={total} step="0.01" value={time} disabled={disabled} onChange={event => seek(Number(event.target.value))}/>
-        {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启声音", "Unmute") : t("静音", "Mute")} disabled={disabled} onClick={() => { enableAudio(!muted); setMuted(!muted); }}>{muted ? <VolumeX size={17}/> : <Volume2 size={17}/>}</button>}
+        {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启声音", "Unmute") : t("静音", "Mute")} disabled={disabled} onClick={toggleMute}>{muted ? <VolumeX size={17}/> : <Volume2 size={17}/>}</button>}
         <button type="button" aria-label={full || expanded ? t("退出全屏", "Exit fullscreen") : t("全屏", "Fullscreen")} onClick={toggleFull}>{full || expanded ? <Minimize size={17}/> : <Maximize size={17}/>}</button>
       </div>
-      {audioError && <p role="alert">{t("声音未能播放，请暂停后重试。", "Audio unavailable. Pause and try again.")}</p>}
+      {audioError && <p role="alert">{soundIssue}</p>}
     </div>;
   }
   return <div ref={player} className="an-player" data-expanded={expanded}>
@@ -354,6 +428,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
         {(onMix || onVectorPick) && !full && !expanded && !recording && !obscured && <button type="button" className="an-pick-layer" disabled={disabled}
           aria-label={onVectorPick?t("点选矢量图形，回车选择画布中央的图形","Pick a vector shape. Enter picks the center."):t("点选文字、图片或字幕，回车编辑当前镜头","Pick text, artwork or captions. Enter edits this shot")}
           onClick={e=>{
+            cancelStartup();
             if (!e.detail) {if (onVectorPick) post(frame,{type:"pick",x:width/2,y:height/2});else if (active) onMix(active.index,"label");return;}
             const rect=e.currentTarget.getBoundingClientRect();
             post(frame,{type:"pick",x:(e.clientX-rect.left)*width/rect.width,y:(e.clientY-rect.top)*height/rect.height});
@@ -366,7 +441,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
     {partial && <p role="status" className="text-xs text-secondary-text">{t(`已完成片段 ${partial.start.toFixed(1)}–${partial.end.toFixed(1)} 秒 · 未完成处自动暂停`,`Saved range ${partial.start.toFixed(1)}–${partial.end.toFixed(1)}s · pauses at unfinished shots`)}</p>}
     <div className="an-transport" role="group" aria-label={t("播放与剪辑","Playback and editing")}>
       <button type="button" onClick={() => seek(0,true)} disabled={disabled} aria-label={t("回到开头", "Back to start")}><RotateCcw size={15}/></button>
-      <button type="button" className="an-play" onClick={toggle} disabled={disabled} aria-label={state.playing ? t("暂停", "Pause") : t("播放", "Play")}>{state.playing ? <Pause size={15} fill="currentColor"/> : <Play size={15} fill="currentColor"/>}</button>
+      <button type="button" className="an-play" onClick={toggle} disabled={disabled} aria-label={playLabel} title={playLabel}>{playIcon(15)}</button>
       {scenes.length>1 && !demo && <>
         <button type="button" disabled={disabled || !scenes[(active?.index || 1)-2]?.ready} aria-label={t("上一镜","Previous shot")} onClick={()=>jumpShot(-1)}><SkipBack size={15}/></button>
         <button type="button" disabled={disabled || !scenes[active?.index]?.ready} aria-label={t("下一镜","Next shot")} onClick={()=>jumpShot(1)}><SkipForward size={15}/></button>
@@ -391,10 +466,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
         <button data-dismiss type="button" disabled={recording} aria-pressed={loop} onClick={()=>{setIntervalLoop(null);setLoop(true);}}>{t("循环全片","Loop film")}</button>
         {active?.ready && !demo && <button data-dismiss type="button" disabled={disabled} aria-pressed={!!range} onClick={()=>{setLoop(false);setIntervalLoop(active.index);}}>{t(`循环第 ${active.index} 镜`,`Loop shot ${active.index}`)}</button>}
       </Flyout>
-      {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启预览声音", "Unmute preview") : t("预览静音", "Mute preview")} title={t("仅影响试听，不影响导出", "Preview only, exports keep the mix")} disabled={disabled} onClick={() => {
-        enableAudio(!muted); setMuted(!muted);
-        // Monitoring changes must not resume playback or discard a paused reference.
-      }}>{muted ? <VolumeX size={16}/> : <Volume2 size={16}/>}{muted && <span className="an-wide">{t("开启声音", "Sound on")}</span>}</button>}
+      {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启预览声音", "Unmute preview") : t("预览静音", "Mute preview")} title={t("仅影响试听，不影响导出", "Preview only, exports keep the mix")} disabled={disabled} onClick={toggleMute}>{muted ? <VolumeX size={16}/> : <Volume2 size={16}/>}{muted && <span className="an-wide">{t("开启声音", "Sound on")}</span>}</button>}
       <Choice zh={zh} value={speed} aria-label={t("播放速度", "Playback speed")} disabled={recording} onChange={event => { const value = Number(event.target.value); setSpeed(value); post(frame, { type: "speed", value }); }}>{[0.5, 1, 1.5, 2].map(n => <option key={n} value={n}>{n}×</option>)}</Choice>
       {!demo && !recording && <Flyout up label={magnification===1?t("适应","Fit"):`${Math.round(magnification*100)}%`} icon={<Scan size={15}/>}>
         <div className="an-shot-tools">
@@ -421,7 +493,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
         e.preventDefault();setTrackHeight(Math.max(84,Math.min(window.innerHeight*.48,timelineBox.current.offsetHeight+(e.key==="ArrowUp"?24:-24))));
       }}/>}
     <div ref={timelineBox} hidden={!timelineSize} className="an-timeline-wrap" data-size={trackHeight>300?2:1} style={trackHeight?{height:trackHeight,maxHeight:"min(48dvh,var(--vs-track-limit,48dvh))"}:undefined}><AnimationTimeline {...{ monitor,setMonitor,locks,scenes, total, time, active, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, onSelectScene, svg }} onLane={full || expanded || recording ? null : onLane} editTimeline={full || expanded || recording ? null : editTimeline} disabled={disabled} onMix={full || expanded || recording ? null : onMix} /></div>
-    {audioError && <p role="alert" className="text-xs text-secondary-text">{t("无法播放工程声音，请检查浏览器声音权限后重新播放。", "Project audio unavailable. Check browser audio permissions and play again.")}</p>}
+    {audioError && <p role="alert" className="text-xs text-secondary-text">{soundIssue}</p>}
     {captureError && <p role="alert" className="text-xs text-secondary-text">{t("录制不完整，未保存。请共享当前标签页、保持画面可见并核对声音，或用云端导出。", "Incomplete capture was discarded. Share this tab, keep it visible and check audio, or export on the server.")}</p>}
     {state.overlap?.length>0 && !demo && <div role="status" className="flex flex-wrap gap-2 text-xs text-secondary-text">
       <span>{t(`第 ${state.overlap.join("、")} 镜字幕可能遮挡画面文字，请复核。`,`Captions may cover text in shots ${state.overlap.join(", ")}.`)}</span>

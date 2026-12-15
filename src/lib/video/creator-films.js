@@ -1,8 +1,11 @@
+import {creatorEpisodes} from './creator-episodes.js';
+
 // Local, editable stories. The symbols in creator-symbols.js come from the
 // installed Lucide 1.43.0 release, not from a third-party example video.
 export const creatorTopics = [
   ['science','知识讲解','Explainers'],['tech','科技博主','Tech reviews'],
   ['marker','马克笔白板','Marker boards'],['comic','漫画分镜','Comics'],['stick','火柴人','Stick figures'],
+  ['ai','AI 创作','AI creation'],['camera','拍摄剪辑','Filmmaking'],['travel','旅行 Vlog','Travel vlogs'],
 ];
 const formats = {
   science:['explain','orbit','curious','Ask a question, trace the physical path with fine lines, then hold on the visible result.'],
@@ -10,6 +13,9 @@ const formats = {
   marker:['class','ink','teacher','Draw a marker diagram on ruled paper one stroke at a time. Highlight one decision in colour and underline the takeaway.'],
   comic:['story','comic','warm','Ink a sequence of cropped panels with heavy gutters, speed lines and a short speech bubble. Finish on a reaction close-up.'],
   stick:['story','chalk','warm','Use round stick figures with jointed limbs, a single coloured prop and a grounded silhouette. Pose, anticipate, then follow through.'],
+  ai:['data','signal','auto','Demonstrate a creative workflow with layered interface fragments. Highlight the change in one colour and keep the result in view.'],
+  camera:['class','mono','teacher','Use a camera viewfinder with warm guide marks. Move from the raw take to a precise adjustment and a clean final composition.'],
+  travel:['story','print','warm','Make a travel journal from cut paper, ink stamps and route lines. Link a wide landscape to one small detail with a match cut.'],
 };
 const stories = [
   ['sky-light','science','sun','9:16',21,['#122749','#fff7de','#ffb343'],
@@ -81,7 +87,7 @@ const stories = [
     '离终点还差几步','One step at a time','目标太远了|只看下一级|回头看看','Too far away|One more step|Look back',
     '抬头看，终点好像很远。|他低下头，只盯住下一级台阶。|再回头时，起点已经在脚下。',
     'The finish looks impossibly far away.|He looks down at just the next step.|The starting line is far below him now.',
-    '暗场剪影、逐级攀登与旗帜','A silhouette climbing towards a flag'],
+    '山脚仰望旗帜、登山鞋踩上石阶、山顶回望来路','A distant flag, a boot landing on stone and the view back down the valley'],
   ['stick-team','stick','puzzle','9:16',18,['#e8f1ff','#1a3154','#146cc1'],
     '一个人搬不动','Better together','推不动|换个方向|一起抬','Stuck|Change the angle|Lift together',
     '他用力推，箱子纹丝不动。|朋友来了，两人各站一边。|一二三，一起抬，箱子终于动了。',
@@ -89,11 +95,12 @@ const stories = [
     '双人火柴人协作与重物抬升','Two stick figures lift a box together'],
 ];
 
-export const creatorFilms=stories.map(([id,topic,symbol,ratio,duration,palette,title,titleEn,beats,beatsEn,lines,linesEn,motif,motifEn])=>{
+function recipe([id,topic,symbol,ratio,duration,palette,title,titleEn,beats,beatsEn,lines,linesEn,motif,motifEn]) {
   const [genre,style,tone,motion]=formats[topic];
   return {id,topic,symbol,kind:'html',genre,style,tone,motion,ratio,duration,palette,title,titleEn,motif,motifEn,
     beats:beats.split('|'),beatsEn:beatsEn.split('|'),narration:lines.split('|'),narrationEn:linesEn.split('|'),
     adaptation:{repo:'lucide-icons/lucide',author:'Lucide Icons and Contributors',name:symbol,license:'ISC / MIT',
       source:`https://github.com/lucide-icons/lucide/blob/ba95e4c988b1e1b39cf5544e73b25a74b76816ee/icons/${symbol}.svg`,
       licensePath:'/video/open-films/lucide.txt',attribution:`Lucide 1.43.0 · ${symbol} · Animation and script by 来塔绘梦`}};
-});
+}
+export const creatorFilms=[...stories.map(recipe),...creatorEpisodes.map(row=>({...recipe(row),episode:true}))];

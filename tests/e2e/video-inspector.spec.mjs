@@ -1,4 +1,45 @@
 import { expect, test } from "@playwright/test";
+import { publicFilmCatalog } from "../../src/lib/domain/studio/film-catalog.js";
+
+test("film discovery appends stable batches and filters creator topics", async ({ page, isMobile }) => {
+  const items = await publicFilmCatalog(null, []);
+  await page.route("**/api/animation/templates", route => route.fulfill({ json: { items } }));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await page.goto("/zh");
+  await page.getByRole("tab", { name: "视频", exact: true }).click();
+  const gallery = page.locator("#film-inspiration");
+  const grid = gallery.locator(".film-grid");
+  const cards = grid.locator(":scope > button");
+  const more = gallery.locator(".film-more");
+  const firstBatch = () => cards.evaluateAll(nodes => nodes.slice(0, 24)
+    .map(node => [node.getAttribute("aria-label"), node.offsetLeft, node.offsetTop, node.offsetHeight]));
+  await expect(cards).toHaveCount(24);
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await expect.poll(() => grid.evaluate(el => el.style.gridAutoRows)).not.toBe("");
+  const original = await firstBatch();
+  await more.click();
+  await expect(cards).toHaveCount(48);
+  expect(await firstBatch()).toEqual(original);
+  await more.press("Enter");
+  await expect(cards).toHaveCount(72);
+  await expect(cards.nth(48)).toBeFocused();
+  await expect(more).toHaveText("再看 21 套");
+  await more.click();
+  await expect(cards).toHaveCount(93);
+  await expect(more).toHaveCount(0);
+  expect(await firstBatch()).toEqual(original);
+  expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const search = gallery.getByRole("searchbox", { name: "搜索视频" });
+  await search.fill("quiet lake");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("给 AI 说清楚一张图");
+  await search.clear();
+  await gallery.getByRole("button", { name: "自媒体", exact: true }).click();
+  await gallery.getByRole("button", { name: "旅行 Vlog", exact: true }).click();
+  await expect(cards).toHaveCount(5);
+  await expect(grid).toContainText("靠窗座位的一天");
+});
 
 test("video launcher anchors compact panels and keeps a two-minute SVG draft", async ({ page, isMobile }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });

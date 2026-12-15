@@ -2,9 +2,14 @@ import {baseEdition,filmTemplates,posterUrl} from "../../video/film-templates.js
 
 // Interleave code editions instead of appending the entire collection after
 // the first gallery page. Only defaults: operational rows retain their order.
-const front=['teach-back','chip-lanes','stick-summit','sky-light','song','daynight',
-  'cold-brew','wifi-room','soda','reel','priority-map','orbit','sunset','rings','waves','liquid','heartbeat','tempo','compare',
-  'rain','lens','garden','aurora','route','inbox','citrus','voyage','glitch','petal','dial','whale'];
+const front=['prompt-stack','opening-hook','rail-window','rain-loop','song','daynight',
+  'cat-call','pixel-macro','stick-balance','soda','match-cut','orbit',
+  'teach-back','voice-cue','mountain-time','cold-brew','chip-lanes','waves',
+  'reel','stick-summit','rings','window-light','priority-map','sky-light',
+  'story-panels','food-diary','stick-detour','refresh-rate','post-check','bent-straw',
+  'sound-bridge','box-comic','walk-map','palette-lock','sunset','wifi-room',
+  'day-turn','stick-hurdle','noise-mix','time-box','last-percent','local-fix','beat-edit','stamp-book',
+  'liquid','heartbeat','tempo','compare','rain','lens','garden','aurora','route','inbox','citrus','voyage','glitch','petal','dial','whale'];
 const ranks=new Map([...new Set([...front,...filmTemplates.map(t=>t.id)])].map((id,i)=>[id,i+1]));
 function placement(item,i) {
   const position=ranks.get(item.id) ?? i+1;

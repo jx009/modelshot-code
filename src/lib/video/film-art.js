@@ -74,31 +74,32 @@ function motif(id, chapter, zh,chart,variant) {
   switch(id) {
     case "pulse": {
       const {values,unit,source}=chart;
-      const {high,low,spread,peak,ties}=chartSummary(values);
+      const {high,low,spread,ties}=chartSummary(values);
       const x=i=>i*51-280,y=value=>138-300*value/(high || 1);
       const scale=many(6,i=>line(`M-307 ${138-i*60}H307`,snow,1,'opacity=".26"'));
+      const sourceText=`${unit}  /  ${source}`;
+      const credit=label(0,236,escape(sourceText),snow,Math.max(11,Math.min(23,Math.floor(630/sourceText.length))));
+      if(chapter===1) {
+        const curve=values.map((v,i)=>`${i?'L':'M'}${x(i)} ${y(v)}`).join('');
+        const maxima=values.map((v,i)=>v===high?circle(x(i),y(v),13,red,'class="step"'):'').join('');
+        return scale+line(curve,sea,6,reveal)+maxima+`<g class="detail">${label(0,-208,`${ties>1?(zh?'并列最高':'TIED HIGH'):(zh?'峰值':'PEAK')}  ${high}`,red,34)}</g>`+credit;
+      }
+      if(chapter===2) {
+        const ends=[low,high].map((v,i)=>line(`M-281 ${i? -94:94}H148`,i?red:sea,6,reveal)+
+          label(-127,i?-126:69,String(v),snow,36)).join('');
+        return ends+line('M159 -94H207V94H159',sand,7,reveal)+
+          `<g class="detail">${label(0,188,`${zh?'极差':'RANGE'}  ${spread}`,sand,38)}</g>`+credit;
+      }
       const bars=values.map((v,i)=>{
-        const hue=chapter===0?sea:v===high?red:chapter===2 && v===low?sand:'#51a5ab';
         const height=138-y(v);
-        return `<g transform="translate(${x(i)} 138)"><rect class="column" x="-15" y="${-height}" width="30" height="${height}" rx="3" fill="${hue}"/></g>`+
+        return `<g transform="translate(${x(i)} 138)"><rect class="column" x="-15" y="${-height}" width="30" height="${height}" rx="3" fill="${sea}"/></g>`+
           label(x(i),171,String(i+1),snow,18);
       }).join('');
-      const number=chapter===2?`${zh?'极差':'RANGE'}  ${spread}`:chapter===1?`${ties>1?(zh?'并列最高':'TIED HIGH'):(zh?'峰值':'PEAK')}  ${high}`:`${zh?'最高值':'MAX'}  ${high}`;
-      const sourceText=`${unit}  /  ${source}`;
-      const top=chapter===1 && ties===1?Math.min(211,Math.max(-211,x(peak))):0;
-      const highlight=chapter===2?line(`M-319 ${y(high)}H320M-319 ${y(low)}H320M316 ${y(high)}V${y(low)}`,sand,3,reveal):'';
       const empty=high===0?many(12,i=>circle(x(i),138,5,sea)):'';
-      return scale+bars+empty+highlight+`<g class="detail">${label(top,-207,number,chapter===1?red:sand,25)}</g>`+
-        label(0,225,escape(sourceText),snow,Math.max(11,Math.min(23,Math.floor(630/sourceText.length))));
+      return scale+bars+empty+credit;
     }
-    case "reef":return many(5,i=>`<g transform="translate(${i*119-240} ${Math.cos(i)*45})"><g class="float">${many(9,j=>line(`M0 145Q${(j-4)*24} 0 ${(j-4)*19} ${-53-Math.cos(j)*40}`,i%2?red:sea,10,reveal))}${circle(0,0,22,sand)}</g></g>`);
-    case "exposure":return `${circle(0,0,221,"#111620")}${circle(0,0,136,"#ffedbd",'class="aperture"')}<g class="spin">${many(10,i=>`<path d="M0 -220Q135 -220 178 -100L42 ${-35-chapter*33}L-80 -73Z" transform="rotate(${36*i})" fill="#23282f" stroke="${snow}" stroke-width="2"/>`)}</g>${circle(0,0,245,'none',`stroke="${sand}" stroke-width="3"`)}`;
     case "loom":return `<g class="spin">${many(21,i=>`<ellipse rx="62" ry="152" cy="-111" fill="none" stroke="${i%3?snow:red}" stroke-width="3" transform="rotate(${360/21*i})" ${reveal}/>`)} </g>`;
-    case "coffee":return many(4,i=>`<ellipse rx="${142+i*45}" ry="${24+i*15}" cy="155" stroke="${sand}" stroke-width="3" fill="none" ${reveal}/>`)+many(3,i=>line(`M${i*96-94} 66q-75 -65 0 -120t0 -135`,snow,7,'class="float"'));
-    case "lunar":return `<defs>${glow}</defs>${circle(0,0,380,"url(#glow)")}${circle(0,0,188,"#ffebb9")}<g class="moon">${circle(2,0,192,"#131933")}</g>`;
     case "garden":return `<g class="spin">${circle(0,0,123,"#235e56")}${many(14,i=>`<g transform="rotate(${i*360/14})"><g class="step"><path d="M0 -115Q-92 -198 8 -236Q55 -181 0 -115Z" fill="${i%2?sea:sand}"/>${line('M0 -115L2 -215','#215451',3)}</g></g>`)}</g>`;
-    case "launch":return many(8,i=>line(`M-320 ${i*57-200}H320M${i*86-305} -215V204`,snow,1,'opacity=".25"'))+line('M-210 187Q-210 -196 291 -172',snow,6,reveal)+many(3,i=>line(`M${i*22-234} 192v102`,sand,7,'class="float"'));
-    case "market":return many(7,i=>`<g transform="translate(${(i-3)*96} ${-84+42*Math.sin(i)}) scale(${.48+i*.07})"><g class="step">${line('M0 -205V129',sand,4)}<ellipse rx="57" ry="78" fill="#bd3d2a" stroke="${sand}" stroke-width="4"/>${many(5,j=>line(`M-46 ${j*22-44}h92`,sand,2))}</g></g>`);
     default:throw new Error("Unknown motion study");
   }
 }
@@ -115,6 +116,9 @@ function shot(item, chapter, width, height, seconds, title, zh,chart,variant) {
     tracks.push({target:`.${target}`,start:start*seconds,duration:length*seconds,from,to,ease,
       ...(spread && matches>1 ? {stagger:seconds*spread/(matches-1)} : {})});
   }
+  motion("blast",{y:54},{y:-129},.06,.87,"in");
+  motion("revolve",{rotate:-51},{rotate:216},0,1,"linear");
+  motion("door",{x:0},{x:-109},.14,.63,"inOut");
   motion("cupLeft",{x:0},{x:-83},.08,.57,"inOut");
   motion("cupRight",{x:0},{x:83},.08,.57,"inOut");
   motion("mesh",{x:0,rotate:0},{x:32,rotate:50},.08,.65,"inOut");
@@ -145,7 +149,7 @@ function shot(item, chapter, width, height, seconds, title, zh,chart,variant) {
   motion("impact",{opacity:0,scale:.6},{opacity:1,scale:1},.7,.2,"out",.06);
   motion("detail",{opacity:0,y:32},{opacity:1,y:0},.42,.3,"out",.17);
   motion("aperture",{scale:chapter===0?.2:.45},{scale:chapter===0?.45:1},.05,.77);
-  motion("moon",{x:-329+chapter*220},{x:-109+chapter*220},0,1,"linear");
+  motion("moon",{x:68},{x:-68},0,1,"linear");
   const panel = chapter===1, reverse = chapter===2 && !tall;
   const style = ["history","story"].includes(item.genre)?'Georgia,"Noto Serif CJK SC",serif':'system-ui,sans-serif';
   const centered=["product","brand"].includes(item.genre);
@@ -202,7 +206,7 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   const base={title,style:templateDirection(item),prompt:brief?`${title} · ${subject} · ${brief}`:variant?`${title} · ${subject}`:recipeText({...item,[zh?"title":"titleEn"]:title},zh),width,height,duration:seconds};
   if(item.kind==="svg")return {...base,svg:loopArtwork(item.id,width,height,seconds,variant,title),cues:score?music(item,seconds,0):[]};
   const duration=seconds/options.shots.length;
-  const scenes=options.shots.map((s,i)=>({title:s.title.trim(),narration:s.narration.trim(),description:`${s.title.trim()} · ${subject}`,duration,...(item.builtin || !item.art?{}:{film:item.id}),transition:i===1?"slide":"fade"}));
+  const scenes=options.shots.map((s,i)=>({title:s.title.trim(),narration:s.narration.trim(),description:`${s.title.trim()} · ${subject}`,duration,...(item.builtin || !item.art?{}:{film:item.id}),transition:item.id==="stick-summit"?"cut":i===1?"slide":"fade"}));
   const parts=scenes.map(({title},i)=>{
     const part=item.adaptation?openScene(item,i,width,height,duration,title,zh,scenes,variant).part:
       shot(item,i,width,height,duration,title,zh,chart,variant);

@@ -1,3 +1,4 @@
+import {box,dot,group,layer,move,repeat,shape} from './open-art.js';
 import {simplify} from "./film-variables.js";
 // Art direction is part of the versioned recipe, not a gallery-only poster.
 // Every actor below still uses the same declarative keyframes as the editor.
@@ -6,6 +7,68 @@ export function chapterArt(id,n,zh,{many,line,circle,label,reveal,snow,sand,sea,
   const ink="#142136";
   const waves=(y,count)=>many(count,i=>line(`M-360 ${y+i*17}q45 -24 90 0t90 0t90 0t90 0t90 0t90 0t90 0t90 0`,sea,3,reveal));
   switch(id) {
+    case "reef": {
+      const polyp=shape('M-52 126Q-11 66 -46 -20H46Q11 66 52 126Z','#cb6752')+
+        many(9,j=>line(`M${j*10-40} -18Q${j*19-66} -88 ${(j-4)*34} ${-137+j%3*26}`,j%2?red:sand,10,reveal))+
+        dot(0,-22,20,snow);
+      if(!n)return waves(137,6)+repeat(6,j=>move(104*j-260,j%2*57,group(`scale(${.7+j%3*.25})`,layer('drift',polyp))))+
+        repeat(3,j=>move(170*j-225,-182,layer('float',shape('M-48 0Q0 -43 48 0Q0 43 -48 0L-71 21V-21Z',sea))));
+      if(n===1)return circle(0,0,232,ink,`stroke="${sea}" stroke-width="10"`)+line('M165 165L269 269',sand,32)+
+        group('scale(1.41)',polyp)+layer('seed',circle(-18,-196,12,red));
+      return repeat(19,j=>move((j%5-2)*121+(j>14?59:0),Math.floor(j/5)*111-166,layer('step',
+        shape('M-62 -24L0 -63L62 -24V23L0 65L-62 23Z',j%2?'#1c6776':'#234b5a',`stroke="${sea}" stroke-width="4"`)+
+        dot(0,0,31,sand)+circle(0,0,15,ink))));
+    }
+    case "exposure":
+      if(n===0)return circle(0,0,221,'#111620')+circle(0,0,136,'#ffedbd','class="aperture"')+
+        layer('spin',repeat(10,j=>group(`rotate(${36*j})`,shape('M0 -220Q135 -220 178 -100L42 -35L-80 -73Z','#23282f',`stroke="${snow}" stroke-width="2"`))))+
+        circle(0,0,245,'none',`stroke="${sand}" stroke-width="3"`);
+      if(n===1)return repeat(2,j=>move((j?1:-1)*174,0,circle(0,0,154,ink,`stroke="${snow}" stroke-width="6"`)+
+        dot(0,0,j?125:48,sand,j?'class="aperture"':'')))+line('M-116 194H116l-23 -21m23 21l-23 21',snow,6,reveal);
+      return repeat(2,j=>move(j?170:-170,0,layer('step',box(-158,-207,316,414,j?'#ffdfa1':'#364962',9)+
+        dot(0,-59,94,j?'#de7950':'#445378')+shape('M-128 179Q-107 43 0 43T128 179Z',ink)+
+        shape('M-95 -42Q-131 -163 11 -168Q104 -161 99 -51L18 -98L-12 -56L-38 -87Z',ink)+dot(31,-61,8,ink))));
+    case "coffee":
+      if(!n)return repeat(6,j=>move(j%3*171-171,j<3?-84:99,group(`rotate(${j*41-54})`,layer('step',
+        shape('M-49 -72C85 -153 109 111 0 110Q-118 76 -49 -72Z','#572b23',`stroke="${sand}" stroke-width="6"`)+
+        line('M13 -68Q-38 -26 -6 12T-2 76',red,8,reveal)))));
+      if(n===1)return circle(0,0,224,snow)+circle(0,0,195,'#6c3626')+
+        layer('spin',line('M-168 0A168 168 0 1 1 0 168Q-149 112 -89 -31T82 -12Q82 94 -18 66',sand,14,reveal))+
+        layer('float',many(3,j=>line(`M${j*95-102} 34q-58 -38 0 -83t0 -95`,snow,7)));
+      return line('M-300 179H300',snow,6)+line('M140 -39C307 -120 273 134 125 88',sand,22)+
+        shape('M-163 -83H163Q153 178 0 177Q-153 178 -163 -83Z',sand)+
+        layer('float',line('M-75 -38q-37 -76 0 -116M30 -81q53 -63 0 -99',snow,8))+
+        layer('step',shape('M0 26Q-48 -19 -52 35Q-48 63 0 96Q48 63 52 35Q48 -19 0 26Z','#863c37'));
+    case "lunar":
+      if(!n)return '<defs><clipPath id="limb">'+dot(0,0,185,snow)+'</clipPath></defs>'+dot(0,0,185,'#ffebb9')+
+        '<g clip-path="url(#limb)">'+layer('moon',dot(-125,0,184,ink))+'</g>'+
+        repeat(4,j=>line(`M344 ${j*62-88}H207l19 -14m-19 14l19 14`,sand,5,reveal));
+      if(n===1)return circle(0,0,211,'none',`stroke="${sea}" stroke-width="3" stroke-dasharray="12 9"`)+dot(0,0,86,'#3c82a6')+
+        shape('M-80 -23L-23 -69L22 -38L-21 8L-15 73Z','#87c6a2')+layer('revolve',dot(0,-211,45,sand));
+      return repeat(5,j=>move((j-2)*142,[61,-66,-108,-66,61][j],layer('step',circle(0,0,63,ink,`stroke="${snow}" stroke-width="3"`)+
+        (j===2?dot(0,0,63,snow):j%2?group(`scale(${j===3?-1:1} 1)`,shape('M0 -63A63 63 0 0 1 0 63Z',snow)):''))))+
+        line('M-277 177Q0 268 277 177l-39 -11m39 11l-30 30',sand,6,reveal);
+    case "launch": {
+      const ship=shape('M-44 81V-30Q-41 -91 0 -137Q41 -91 44 -30V81L81 127L35 109H-35L-81 127Z',snow)+
+        dot(0,-31,29,ink)+dot(0,-31,19,sea)+line('M-14 110L0 179L14 110',sand,14);
+      if(!n)return line('M-253 217H256M-148 211V-141H-93M-148 -48H-56',sea,8,reveal)+
+        layer('blast',ship)+repeat(8,j=>circle(j*71-240,217,31+j%3*14,snow,'class="step"'));
+      if(n===1)return line('M-281 257Q-275 -264 298 -189',sea,6,reveal)+move(37,-102,group('rotate(60) scale(.74)',layer('drift',ship)));
+      return dot(0,0,154,'#297e95')+shape('M-84 -113L15 -64L-49 43L-12 132L-83 110L-139 -49Z','#8cc797')+
+        circle(0,0,229,'none',`stroke="${snow}" stroke-width="3" ${reveal}`)+
+        layer('revolve',move(0,-229,group('rotate(90) scale(.38)',ship)));
+    }
+    case "market":
+      if(!n)return dot(177,-124,92,sand)+shape('M-334 -31L-74 -230L195 -31Z',ink)+box(-283,-31,419,257,'#803f31')+
+        box(-172,25,197,200,sand)+layer('door',box(-172,25,197,200,ink))+
+        line('M-370 226H355',snow,6,reveal);
+      if(n===1)return repeat(7,j=>move((j-3)*96,-84+42*Math.sin(j),group(`scale(${.48+j*.07})`,layer('step',
+        line('M0 -205V129',sand,4)+`<ellipse rx="57" ry="78" fill="#bd3d2a" stroke="${sand}" stroke-width="4"/>`+
+        many(5,k=>line(`M-46 ${k*22-44}h92`,sand,2))))));
+      return box(-267,-123,534,343,ink)+repeat(9,j=>box(j*66-297,-207,66,135,j%2?snow:red,22))+
+        dot(0,12,65,sand)+shape('M-66 12Q-63 -89 65 -13L54 21L22 -2L-30 8Z','#542a21')+dot(12,28,13,ink)+
+        repeat(3,j=>line(`M92 ${j*22-7}l79 ${(j-1)*37}`,sand,6,reveal))+
+        repeat(13,j=>circle(j*42-251,116,25,j%3?red:sand,'class="step"'))+box(-294,131,588,107,'#845532');
     case "song": {
       const year=variant?.year || '1050';
       const date=label(0,13,escape(year),snow,fit(year,96,38));
@@ -17,9 +80,13 @@ export function chapterArt(id,n,zh,{many,line,circle,label,reveal,snow,sand,sea,
       const names=variant?.names || (zh?['辽','北宋','西夏']:['Liao','Song','Xia']);
       const event=variant?.event || (zh?'同一时期':'ONE PERIOD');
       const colors=[sand,red,sea];
+      if(n===1) return layer('detail',label(0,-192,escape(event),snow,fit(event,626,39)))+
+        repeat(3,j=>move((j-1)*222,26,layer('step',
+          box(-97,-129,194,258,ink,11,`stroke="${colors[j]}" stroke-width="6"`)+
+          repeat(2,k=>line(`M-61 ${k?84:-84}h122`,colors[j],4,reveal))+
+          label(0,14,escape(names[j]),colors[j],fit(names[j],168,46)))));
       const bands=many(3,i=>`<g class="branch">${ribbon((i-1)*100,300-i*22,colors[i])}</g><g class="step">${label(-69,100*(i-1)-22,escape(names[i]),colors[i],fit(names[i],350,29))}</g>`);
-      const guide=n===2?`<g class="cursor">${line('M69 -152V151',snow,3)}${label(69,-184,escape(year),snow,fit(year,380,43))}</g>${many(3,i=>circle(69,100*(i-1),13,snow,'class="impact"'))}`:
-        `<g class="detail">${label(0,-208,escape(event),snow,fit(event,640,37))}</g>`;
+      const guide=`<g class="cursor">${line('M69 -152V151',snow,3)}${label(69,-184,escape(year),snow,fit(year,380,43))}</g>${many(3,i=>circle(69,100*(i-1),13,snow,'class="impact"'))}`;
       return bands+guide+label(0,212,zh?'并存关系示意 · 非等比年表':'SCHEMATIC · NOT TO SCALE',snow,21);
     }
     case "waves": {
@@ -95,13 +162,26 @@ export function chapterArt(id,n,zh,{many,line,circle,label,reveal,snow,sand,sea,
       return null;
     case "route": {
       const map=many(15,i=>line(`M-400 ${i*22-232}q159 120 255 9t290 15 286 -39`,sand,1,'opacity=".4"'));
+      if(n===1)return shape('M-374 54Q-141 -141 112 40T379 18V223H-374Z','#a86034')+
+        shape('M-284 139Q0 44 284 139Q0 253 -284 139Z',sea)+
+        line('M-157 104Q-92 2 -156 -123',ink,19)+repeat(6,j=>move(-154,-112,group(`rotate(${j*60})`,layer('branch',shape('M0 0Q48 -78 144 0Q61 -21 0 0Z','#7fca91')))))+
+        circle(164,-99,89,sand,'class="step"');
       const path=['M-312 132Q-178 -66 -82 0','M-82 0Q15 -12 92 -51T301 -135','M-82 0Q86 195 300 -135M-235 45Q-55 -177 92 -51'];
       return map+path.slice(0,n+1).map((d,i)=>line(d,i===2?sea:sand,7,reveal)).join('')+many([2,4,6][n],i=>circle([-312,-82,92,301,103,-235][i],[132,0,-51,-135,48,45][i],13,snow,'class="step"'))+label(-275,193,zh?"长安":"Chang’an",snow,28);
     }
     case "focus":
+      if(!n)return shape('M-323 45Q-276 -279 256 -135Q72 154 -323 45Z','#398b73')+
+        line('M-318 43Q-75 -115 256 -135',sea,7,reveal)+
+        layer('step',circle(77,-9,96,'#9fe5e8aa',`stroke="${snow}" stroke-width="4"`)+circle(40,-46,17,snow));
       if (n===2) return many(6,i=>`<ellipse class="ping" rx="${54+i*52}" ry="${11+i*16}" cy="46" fill="none" stroke="${sea}" stroke-width="4"/>`);
       return `<g class="${n?"seed":"step"}"><path d="M0 -265C-13 -209 -136 -64 0 -56C136 -64 13 -209 0 -265Z" fill="#b2faf888" stroke="#ddffff" stroke-width="4"/>${line('M-29 -142Q-40 -112 -20 -95',snow,6)}</g>${line('M-309 121H309',sea,3,reveal)}`;
     case "signal":
+      if(!n)return group('rotate(-24)',box(-63,-167,126,121,snow,11)+box(-266,-149,196,91,sea)+box(70,-149,196,91,sea)+
+        repeat(3,j=>line(`M${-93-j*56} ${-37+j*50}q${93+j*56} ${101+j*39} ${186+j*112} 0`,sand,7,reveal)));
+      if(n===1)return line('M-262 -134L260 134',sand,7,reveal)+circle(-258,-134,57,sea)+
+        box(208,64,104,181,snow,14)+box(219,77,82,136,ink)+
+        layer('step',circle(119,-118,105,ink,`stroke="${snow}" stroke-width="8"`)+line('M119 -199V-118L175 -67',snow,9));
+
       return many(n+1,i=>`<g transform="rotate(${i*120})">${circle(0,-140,140,"#6ddafa18",`stroke="${[sand,sea,red][i]}" stroke-width="5" ${reveal}`)}${circle(0,-140,14,snow,'class="step"')}</g>`)+(n===2?circle(0,0,10,snow,'class="impact"'):'')+label(0,239,zh?"测距示意 · 非实际比例":"SCHEMATIC · NOT TO SCALE",snow,21);
     default:return null;
   }

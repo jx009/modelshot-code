@@ -19,7 +19,7 @@ const loops=openFilms.filter(f=>f.kind==='svg');
 
 describe('Open film adaptations',()=>{
   it('mixes both formats into the first page and never revives a managed draft',async()=>{
-    expect(html).toHaveLength(27);
+    expect(html).toHaveLength(57);
     expect(loops).toHaveLength(12);
     expect(new Set(openFilms.map(item=>item.adaptation.repo)).size).toBe(7);
     const rows=await publicFilmCatalog(null,[]);
@@ -29,9 +29,21 @@ describe('Open film adaptations',()=>{
     const hidden=await publicFilmCatalog(null,openFilms.map(defaultListing));
     expect(hidden.some(row=>openFilmById.has(row.id))).toBe(false);
   });
-  it('offers three scripts per creator topic with pinned, locally bundled symbols',()=>{
-    for (const [topic] of creatorTopics) expect(creatorFilms.filter(item=>item.topic===topic)).toHaveLength(3);
+  it('surfaces every creator topic in the first gallery batch',async()=>{
+    const items=await publicFilmCatalog(null,[]);
+    const first=items.slice(0,24).map(row=>filmRecipe(row.id,row.version));
+    expect(new Set(first.map(item=>item.topic).filter(Boolean))).toEqual(new Set(creatorTopics.map(([key])=>key)));
+  });
+  it('offers distinct bilingual scripts with pinned, locally bundled symbols',()=>{
+    expect(creatorFilms).toHaveLength(45);
+    for (const [topic] of creatorTopics) expect(creatorFilms.filter(item=>item.topic===topic).length).toBeGreaterThanOrEqual(5);
+    expect(new Set(creatorFilms.map(item=>item.symbol)).size).toBe(creatorFilms.length);
     for (const item of creatorFilms) {
+      expect(item.id).toMatch(/^[a-z-]{1,40}$/);
+      for(const rows of [item.beats,item.beatsEn,item.narration,item.narrationEn]) {
+        expect(rows).toHaveLength(3);
+        expect(rows.every(value=>value.trim())).toBe(true);
+      }
       expect(item.adaptation.source).toContain(`/icons/${item.symbol}.svg`);
       expect(baseCover(item,true)).toContain(creatorSymbols[item.symbol]);
       const edit=remixDefaults(item,false);

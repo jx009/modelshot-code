@@ -189,9 +189,15 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
     await studio.locator(".an-toolbar").getByRole("button",{name:"模板库",exact:true}).click();
     const templates=page.locator(".film-shelf");
     await templates.getByRole("button",{name:"自媒体",exact:true}).click();
-    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(15);
+    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(45);
+    await templates.getByRole("button",{name:"AI 创作",exact:true}).click();
+    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(5);
+    await templates.getByRole("searchbox").fill("安静的湖面");
+    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(1);
+    await expect(templates.locator(".film-shelf-grid")).toContainText("给 AI 说清楚一张图");
+    await templates.getByRole("searchbox").clear();
     await templates.getByRole("button",{name:"火柴人",exact:true}).click();
-    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(3);
+    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(6);
     await capture("creator-templates",templates);
     await templates.getByRole("searchbox").fill("Better together");
     await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(1);

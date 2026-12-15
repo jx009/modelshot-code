@@ -1,4 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
+import {parseFragment} from 'parse5';
 import {publicFilmCatalog} from '../../src/lib/domain/studio/film-catalog.js';
 import {baseEdition,filmRecipe,filmTemplates} from '../../src/lib/video/film-templates.js';
 import {baseCover,compileFilm} from '../../src/lib/video/film-art.js';
@@ -7,14 +8,58 @@ import {DOUBAO_TTS,doubaoPreset,isDoubaoChannel,selectedSpeech} from '../../src/
 import {defaultSpeakers,speechFingerprint,speechPublished,studioVoiceRevision} from '../../src/lib/domain/studio/speech-proof.js';
 import {chooseSpeech,speechReady} from '../../src/lib/video/speech-selection.js';
 import {synthesizeSpeech} from '../../src/lib/domain/studio/voice.js';
+import {checkScene} from '../../src/lib/domain/studio/animation-checks.js';
+import {sceneMotionIssue} from '../../src/lib/video/shot-composition.js';
 
 vi.mock('../../src/lib/prisma.js',()=>({prisma:{}}));
 const catalog=rows=>publicFilmCatalog({filmListing:{findMany:async()=>rows}});
+
+// Compare the actual drawing, not HTML strings. Moving the same illustration
+// under another heading, toggling its colours or retiming it is not a new shot.
+function drawing(part) {
+  const shapes=new Set();
+  const visit=node=>{
+    const attrs=Object.fromEntries((node.attrs || []).map(({name,value})=>[name,value]));
+    if(['defs','pattern','text','clipPath','mask'].includes(node.tagName) || attrs.class==='title') return;
+    const geometry={
+      path:['d'],rect:['width','height','rx'],circle:['r'],ellipse:['rx','ry'],
+      polygon:['points'],polyline:['points'],line:['x1','y1','x2','y2'],
+    }[node.tagName];
+    if(geometry) shapes.add([node.tagName,...geometry.map(key=>attrs[key])].join(':'));
+    node.childNodes?.forEach(visit);
+  };
+  visit(parseFragment(part.html));
+  return shapes;
+}
+function overlap(a,b) {
+  const common=[...a].filter(key=>b.has(key)).length;
+  return common/(a.size+b.size-common || 1);
+}
+it('flags a repeated drawing even with a new palette, title, position and one minor detail',()=>{
+  const scene=(label,x,color,leg)=>drawing({html:`<svg><text x="${x}">${label}</text>
+    <g transform="translate(${x} 0)" fill="${color}">
+      ${Array.from({length:20},(_,j)=>`<rect width="${20+j}" height="9"/>`).join('')}
+      <path d="M0 0L${leg} 30"/>
+    </g></svg>`});
+  expect(overlap(scene('Start',0,'red',7),scene('End',188,'gold',9))).toBeGreaterThan(.88);
+});
+it('stages a wide approach, a timed foot contact and a route reveal in the summit film',()=>{
+  const item=filmTemplates.find(f=>f.id==='stick-summit');
+  const {parts,scenes}=compileFilm(baseEdition(item),true);
+  const [wide,close,reverse]=parts.map(p=>p.tracks.map(t=>t.target));
+  expect(wide).toContain('.lookup');
+  expect(close).toEqual(expect.arrayContaining(['.foot','.contact','.heel']));
+  expect(reverse).toEqual(expect.arrayContaining(['.trail','.pennant']));
+  expect(scenes[1].transition).toBe('cut');
+  const landing=parts[1].tracks.filter(t=>t.target==='.foot').at(-1);
+  const impact=parts[1].tracks.find(t=>t.target==='.contact');
+  expect(Math.abs(landing.start+landing.duration-impact.start)).toBeLessThan(scenes[1].duration*.03);
+});
 describe('public editions are distinct from operations-managed listings',()=>{
-  it('offers 63 projects and six entry points without records',async()=>{
+  it('offers 93 projects and six entry points without records',async()=>{
     const items=await catalog([]);
-    expect(items).toHaveLength(63);
-    expect(filmTemplates.filter(item=>item.kind==='html')).toHaveLength(45);
+    expect(items).toHaveLength(93);
+    expect(filmTemplates.filter(item=>item.kind==='html')).toHaveLength(75);
     expect(filmTemplates.filter(item=>item.kind==='svg')).toHaveLength(18);
     expect(new Set(items.filter(row=>row.starter).map(row=>filmRecipe(row.id,row.version).genre)).size).toBe(6);
     expect(items.filter(r=>r.starter)).toHaveLength(6);
@@ -39,9 +84,21 @@ describe('public editions are distinct from operations-managed listings',()=>{
       else {
         expect(film.scenes.every(row=>!row.film)).toBe(true);
         files.set(MANIFEST,JSON.stringify(film.plan));
+        if(zh) {
+          const shots=film.parts.map(drawing);
+          shots.forEach((a,i)=>{
+            expect(a.size).toBeGreaterThan(0);
+            for(let j=0;j<i;j++) expect(overlap(a,shots[j]),`${item.id} shots ${j+1} and ${i+1}`).toBeLessThan(.88);
+          });
+        }
         film.parts.forEach((part,i)=>{
           expect(part.html).not.toContain('data-film=');
           expect(part.tracks.length).toBeGreaterThan(0);
+          if(zh) {
+            const seconds=film.scenes[i].duration;
+            const targets=checkScene(part,seconds,true,true);
+            expect(sceneMotionIssue(part,seconds,targets)).toBeNull();
+          }
           files.set(scenePath(i+1),JSON.stringify(part));
         });
       }

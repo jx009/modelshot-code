@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { requireUser } from "@/lib/require-user";
+import { requireVideoEntry } from "@/lib/creation/video-access";
 import { AppError, errorResponse, readJson } from "@/lib/http";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
 import { languageCall } from "@/lib/domain/studio/language";
@@ -14,6 +15,7 @@ const INSTRUCTIONS = {
 export async function POST(request) {
   try {
     const user = await requireUser(), data = await readJson(request, inputSchema);
+    if (data.purpose === "video") await requireVideoEntry();
     await rateLimit("studio-optimize", user.id, 30, 3600);
     const config = await studioConfig();
     const result = await languageCall(user.id, "studio-optimize", data, request.headers.get("idempotency-key"), config, async () => {

@@ -33,6 +33,37 @@ it.each(["user", "agent", "admin"])("closed switches deny %s while open switches
   }
 });
 
+it.each(["user", "agent"])("hides every video kind from %s even when all module flags are enabled", async role => {
+  ports.config.mockResolvedValue({ value: JSON.stringify({ ...flags(true), videoAdminOnly: true }) });
+  ports.user.mockResolvedValue({ role, status: "active" });
+  const resolved = await getCreationEnv("u");
+  expect(allowedCreationKinds(resolved)).toEqual(["slides"]);
+  expect(() => assertCreationAccess(resolved, { kind: "storyboard" })).toThrow("CREATION_NOT_ENABLED");
+  for (const kind of ["video", "motion", "animation"]) {
+    await expect(requireCreationUser({ kind })).rejects.toThrow("CREATION_NOT_ENABLED");
+    await expect(requireCreationUser({ kind, runs: true })).rejects.toThrow("CREATION_NOT_ENABLED");
+  }
+  expect(() => assertCreationAccess(resolved, { kind: "image", runs: true })).not.toThrow();
+  const playback = await getCreationEnv("u", { publishedPlayback: true });
+  expect(() => assertCreationAccess(playback, { kind: "animation" })).not.toThrow();
+  ports.config.mockResolvedValue({ value: JSON.stringify({ ...flags(true), videoAdminOnly: false, motion: false }) });
+  await expect(requireCreationUser({ kind: "animation" })).resolves.toBeDefined();
+  await expect(requireCreationUser({ kind: "motion" })).rejects.toThrow("CREATION_NOT_ENABLED");
+});
+
+it.each(["admin", "root"])("permits %s in the video-only rollout without changing non-video permissions", role => {
+  const config = { ...flags(false), videoAdminOnly: true };
+  const resolved = effectiveCreationEnv(config, { role, status: "active" }, {});
+  for (const kind of ["video", "motion", "animation"]) {
+    expect(() => assertCreationAccess(resolved, { kind, runs: true })).not.toThrow();
+  }
+  if (role === "admin") {
+    expect(() => assertCreationAccess(resolved, { kind: "slides" })).toThrow("CREATION_NOT_ENABLED");
+    expect(() => assertCreationAccess(resolved, { kind: "image", runs: true })).toThrow("CREATION_NOT_ENABLED");
+  }
+  expect(() => effectiveCreationEnv(config, { role, status: "banned" })).toThrow("FORBIDDEN");
+});
+
 it("root bypasses module access switches but does not enable other infrastructure flags", () => {
   const resolved = effectiveCreationEnv(flags(false), { role: "root", status: "active" }, { CREATION_NATIVE_OFFICE_ENABLED: "false", CREATION_AGENT_ENABLED: "false" });
   for (const { env: name } of CREATION_ACCESS_FLAGS) expect(resolved[name]).toBe("true");
@@ -71,7 +102,7 @@ it("keeps workspace, individual modules and task admission independent", () => {
   let resolved = effectiveCreationEnv({ ...flags(true), runs: false, motion: false }, user, {});
   expect(() => assertCreationAccess(resolved, { kind: "slides" })).not.toThrow();
   expect(() => assertCreationAccess(resolved, { kind: "slides", runs: true })).toThrow();
-  expect(allowedCreationKinds(resolved)).toEqual(["slides", "video"]);
+  expect(allowedCreationKinds(resolved)).toEqual(["slides", "video", "animation"]);
   resolved = effectiveCreationEnv({ ...flags(true), workspace: false }, user, {});
   expect(allowedCreationKinds(resolved)).toEqual([]);
   expect(() => assertCreationAccess(resolved, { kind: "image", runs: true })).not.toThrow();

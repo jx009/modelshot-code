@@ -6,6 +6,7 @@ import CreditIcon from "@/components/ui/CreditIcon";
 import { SHOW_LANGUAGE_SWITCHER } from "@/lib/ui-features";
 import { useRecharge } from "@/components/billing/RechargeProvider";
 import { useLocale } from "next-intl";
+import { useVideoVisible } from "@/components/video/VideoAccess";
 import { useSession } from "next-auth/react";
 import { usePathname } from "@/i18n/navigation";
 import Link from "@/components/ui/NavigationLink";
@@ -46,10 +47,11 @@ function CreativeShellContent({ children }) {
   const navPath = path.startsWith("/animation") ? "/video" : path.startsWith("/explore/") ? "/" : path;
   const hasWorkspaceHeader = path === "/video" || animation;
   const compactWorkspace = path === "/creation" || hasWorkspaceHeader;
+  const videoVisible = useVideoVisible();
   const links = [
     ["/", House, "首页", "Home"],
     ["/studio-v2", ImagePlus, "图像", "Image"],
-    ["/video", Clapperboard, "视频", "Video"],
+    ...(videoVisible ? [["/video", Clapperboard, "视频", "Video"]] : []),
     ["/creation", Presentation, "PPT", "Slides"],
     ["/commerce", ShoppingBag, "电商", "Commerce"],
     ["/projects", Images, "作品", "Works"],

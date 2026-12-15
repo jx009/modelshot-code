@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { VideoDraftProvider } from "../../src/components/video/VideoDrafts.jsx";
+import { VideoAccessProvider } from "../../src/components/video/VideoAccess.jsx";
 import DiscoverHome from "../../src/components/discover/DiscoverHome.jsx";
 import CreativePages, { CreativePageContent } from "../../src/components/discover/CreativePages.jsx";
 import { PageVisibilityContext, useLocalNavigation } from "../../src/components/ui/LocalNavigation.jsx";
@@ -111,10 +112,19 @@ test.each(["PPT"])("opens the %s form synchronously and preserves its draft whil
 });
 
 
+test("the video restriction overrides stale capabilities and hides the scene shortcut", async () => {
+  mocks.api.mockImplementation(async url => url === "/api/creation/video-access" ? { visible: false } : { video: true, animation: true });
+  render(<VideoAccessProvider path="/"><DiscoverHome /></VideoAccessProvider>);
+  await act(async () => {});
+  expect(screen.queryByRole("tab", { name: "视频" })).toBeNull();
+  expect(screen.queryByText("视频创作")).toBeNull();
+  expect(screen.getByRole("tab", { name: "图片" })).toBeTruthy();
+});
+
 test("keeps HTML and SVG briefs when the video model shortcut is hidden and never sends a prompt in the URL", async () => {
   mocks.read.mockImplementation(() => new Promise(() => {}));
-  mocks.api.mockResolvedValue({ animation: true, video: true, launcherVisibility: { video: false, motion: false } });
-  render(<VideoDraftProvider userId="user-a"><DiscoverHome /></VideoDraftProvider>);
+  mocks.api.mockResolvedValue({ visible: true, items: [], animation: true, video: true, launcherVisibility: { video: false, motion: false } });
+  render(<VideoAccessProvider path="/"><VideoDraftProvider userId="user-a"><DiscoverHome /></VideoDraftProvider></VideoAccessProvider>);
   const tab = await screen.findByRole("tab", { name: "视频" });
   await waitFor(() => expect(tab.disabled).toBe(false));
   fireEvent.click(tab);
@@ -168,5 +178,5 @@ test("keeps HTML and SVG briefs when the video model shortcut is hidden and neve
   expect(screen.getByLabelText("声音设计").textContent).toBe("仅画面");
   fireEvent.click(screen.getByRole("button", { name: "进入工作台" }));
   expect(mocks.push).toHaveBeenCalledWith("/video?mode=svg");
-  expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["/api/creation/capabilities"]);
+  expect(mocks.api.mock.calls.map(([path]) => path).sort()).toEqual(["/api/animation/templates", "/api/creation/capabilities", "/api/creation/video-access"]);
 });

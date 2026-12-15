@@ -34,7 +34,7 @@ async function openFilm(link, signal) {
   return { film: { ...screen, tracks: mix } };
 }
 
-export default function SharedFilm({ locale }) {
+export default function SharedFilm({ locale, canCreate = true }) {
   const zh = locale === "zh", t = (cn, en) => zh ? cn : en;
   const router = useRouter(), auth = useAuth(), { data: session, status } = useSession();
   const player = useRef(null), movie = useRef(null);
@@ -97,12 +97,12 @@ export default function SharedFilm({ locale }) {
           {error !== "invalid" && <button type="button" onClick={() => setRevision(n => n + 1)}><RefreshCw size={15}/>{t("重新加载", "Reload")}</button>}</>
           : <><LoaderCircle size={25} className="animate-spin"/><p>{t("正在加载视频…", "Loading film…")}</p></>}
       </section>}
-      <section className={styles.invite}>
+      {canCreate && <section className={styles.invite}>
         <div><h2><Sparkles size={18}/>{t("下一条，讲你的故事", "Tell your own story")}</h2>
           <p>{t("写下一个想法，让 AI 帮你做分镜、配旁白，生成视频。", "Start with an idea. Let AI create the scenes, voiceover and film.")}</p>
         </div>
         <button type="button" onClick={create} disabled={status === "loading"}>{t("我也来做一个", "Make my own")}<ArrowUpRight size={17}/></button>
-      </section>
+      </section>}
       {film?.notices && <details className={styles.credits}><summary>{t("素材署名与许可", "Credits and licenses")}</summary><pre>{film.notices}</pre></details>}
     </div>
   </main>;

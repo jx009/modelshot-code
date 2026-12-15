@@ -11,6 +11,7 @@ import { LOCAL_NAVIGATION_EVENT, LocalNavigationContext, PageVisibilityContext, 
 import NavigationContent from "@/components/ui/NavigationContent";
 import CreativeShell from "./CreativeShell";
 import { VideoDraftProvider } from "@/components/video/VideoDrafts";
+import { VideoAccessProvider, VideoRoute, isVideoPath } from "@/components/video/VideoAccess";
 import DiscoverHome from "./DiscoverHome";
 import InspirationDetailImage from "./InspirationDetailImage";
 import { HomeGuestPromptContext } from "./home-guest-prompt";
@@ -130,17 +131,18 @@ function RetainedPages({ children }) {
         </PageVisibilityContext.Provider>
       </Activity>;
     })}
-    {!standalone && active}
+    {!standalone && (isVideoPath(path) ? <VideoRoute>{supported ? active : children}</VideoRoute> : active)}
     {detail ? <PageError key={path} href={`/${locale}${path}`} zh={locale === "zh"}>
       <Suspense fallback={<article className="ig-detail"><h1>{locale === "zh" ? detail.title : detail.titleEn || detail.title}</h1><div className="ig-full-image"><InspirationDetailImage item={detail} /></div></article>}>
         <InspirationDetail item={detail} />
       </Suspense>
-    </PageError> : !supported && children}
+    </PageError> : !supported && !isVideoPath(path) && children}
   </CreativeShell></Activity>{standalone && active}</>;
 }
 
 export function CreativePageContent({ children }) {
   const { data: session } = useSession(), locale = useLocale();
+  const { path } = useLocalNavigation();
   const userId = session?.user?.id || null;
   const [draft, setDraft] = useState(() => ({ userId, guestPrompt: "", loginPrompt: "" }));
   // Adjust before mounting the new account tree, so only a guest-to-account
@@ -151,7 +153,9 @@ export function CreativePageContent({ children }) {
   return <HomeGuestPromptContext.Provider value={handoff}>
     <VideoDraftProvider userId={userId}>
       <NavigationContent section="creative">
-        <RetainedPages key={`${locale}:${userId || "guest"}`}>{children}</RetainedPages>
+        <VideoAccessProvider path={path}>
+          <RetainedPages key={`${locale}:${userId || "guest"}`}>{children}</RetainedPages>
+        </VideoAccessProvider>
       </NavigationContent>
     </VideoDraftProvider>
   </HomeGuestPromptContext.Provider>;

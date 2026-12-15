@@ -10,6 +10,7 @@ import { writeGalleryCache } from "../../src/lib/inspiration/client-cache.js";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), user: "user-a", pathname: null }));
 vi.mock("next-intl", () => ({ useLocale: () => "zh" }));
+vi.mock("@/lib/client-api", () => ({ api: async () => ({ visible: true }) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: mocks.user ? { user: { id: mocks.user } } : null }) }));
 vi.mock("next/link", () => ({ useLinkStatus: () => ({ pending: false }) }));
 vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => null }));

@@ -12,6 +12,7 @@ vi.mock("../../src/lib/site-config", () => ({
 }));
 vi.mock("../../src/lib/domain/identity/admin-operation", () => ({ auditedOperation: ports.audit }));
 import { GET, PATCH } from "../../src/app/api/admin/creation-access/route.js";
+import { GET as readVideoEntry } from "../../src/app/api/creation/video-access/route.js";
 import { GET as getLauncher, PATCH as patchLauncher } from "../../src/app/api/admin/creation-launcher-visibility/route.js";
 import { CREATION_ACCESS_FLAGS } from "../../src/lib/creation/access-flags.js";
 import { CREATION_LAUNCHER_ITEMS, DEFAULT_CREATION_LAUNCHER_VISIBILITY } from "../../src/lib/creation/launcher-visibility.js";
@@ -35,6 +36,25 @@ it("lets administrators inspect the seven switches but only root may save", asyn
   expect(ports.write).not.toHaveBeenCalled();
   ports.role = "user";
   expect((await GET(new Request("https://example.test/api/admin/creation-access"))).status).toBe(403);
+});
+
+it("saves the video override separately from its underlying module flags and preserves it on legacy writes", async () => {
+  const restricted = { ...config, videoAdminOnly: true };
+  expect((await PATCH(request({ config: restricted, reason: "视频灰度测试" }))).status).toBe(200);
+  expect(JSON.parse(ports.write.mock.calls[0][1])).toEqual(restricted);
+  ports.raw = JSON.stringify(restricted);
+  await PATCH(request({ config, reason: "修改其他设置" }));
+  expect(JSON.parse(ports.write.mock.calls[1][1])).toEqual(restricted);
+  expect((await PATCH(request({ config: { ...config, videoAdminOnly: "false" }, reason: "无效的设置" }))).status).toBe(400);
+});
+
+it.each(["guest", "user", "agent", "admin", "root"])("resolves the public entry for %s without sharing cached authorization", async role => {
+  ports.role = role;
+  expect(await (await readVideoEntry()).json()).toEqual({ visible: true });
+  ports.raw = JSON.stringify({ ...config, videoAdminOnly: true });
+  const reply = await readVideoEntry();
+  expect(reply.headers.get("cache-control")).toContain("no-store");
+  expect(await reply.json()).toEqual({ visible: ["admin", "root"].includes(role) });
 });
 
 it("persists all creation access switches atomically through a root-scoped audit", async () => {

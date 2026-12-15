@@ -2131,7 +2131,7 @@ export async function sharedAnimation(runId, token, options) {
   const run = await prisma.animationRun.findFirst({ where: { id: runId, status: "completed" }, select: { userId: true, tokenUsage: true,
     session: { select: { kind: true, promptDuration: true, promptRatio: true } } } });
   if (!validFilmShare(run?.tokenUsage, token)) throw new AppError("ANIMATION_RUN_NOT_FOUND", 404);
-  assertCreationAccess(await getCreationEnv(run.userId), { kind: "animation" });
+  assertCreationAccess(await getCreationEnv(run.userId, { publishedPlayback: true }), { kind: "animation" });
   const session = { ...run.session,promptRatio:run.tokenUsage.ratio || run.session.promptRatio, promptDuration: run.tokenUsage.duration || run.session.promptDuration };
   const files=await projectFiles(runId);
   assertDelivery(run.tokenUsage,files);

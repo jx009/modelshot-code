@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/require-user";
+import { requireVideoEntry } from "@/lib/creation/video-access";
 import { errorResponse } from "@/lib/http";
 import { objectStorage } from "@/lib/infra/storage/s3";
 import { byteRange } from "@/lib/domain/assets/range";
@@ -8,6 +9,7 @@ import { activeTrack } from "@/lib/domain/studio/music-library";
 export async function GET(request, context) {
   try {
     await requireUser();
+    await requireVideoEntry();
     const { id } = await context.params;
     const { asset } = await activeTrack(id);
     const headers = { "Content-Type": asset.contentType, "Content-Length": String(asset.bytes), "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600", "ETag": `"${asset.checksum}"`, "X-Content-Type-Options": "nosniff" };

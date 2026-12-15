@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/require-user";
+import { videoEntryVisible } from "@/lib/creation/video-access";
 import { AppError, errorResponse, readJson } from "@/lib/http";
 import { documentSchema } from "@/lib/studio/tools";
 import { saveDocument } from "@/lib/domain/studio/documents";
@@ -15,10 +16,12 @@ export async function GET(request) {
     }
     const limit = paged ? 24 : 100;
     const kinds = [...new Set((query.get("kind") || "").split(",").filter(kind => ["commerce", "canvas", "motion", "video"].includes(kind)))];
+    const restrict = (!kinds.length || kinds.some(kind => ["video", "motion"].includes(kind))) && !await videoEntryVisible();
     const rows = await prisma.studioDocument.findMany({
       where: { userId: user.id, deletedAt: query.get("kind") === "trash" ? { not: null } : null, ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
         // kind 支持逗号分隔多个类型，例如视频工作台同时列出单镜头与分镜成片。
         ...(kinds.length ? { kind: kinds.length === 1 ? kinds[0] : { in: kinds } } : {}),
+        ...(restrict ? { AND: [{ kind: { notIn: ["video", "motion"] } }] } : {}),
         ...(cursor ? { OR: [{ updatedAt: { lt: new Date(cursor.date) } }, { updatedAt: new Date(cursor.date), id: { lt: cursor.id } }] } : {}),
       }, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: limit + 1,
       select: { id: true, name: true, version: true, nameSource: true, updatedAt: true, kind: true, coverAssetId: true, itemCount: true },

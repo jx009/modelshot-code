@@ -21,7 +21,11 @@ export async function GET(request) {
       getCreationEnv(user.id),
     ]);
     const creationEnabled = env.CREATION_RUNS_ENABLED === "true" && env.CREATION_WORKSPACE_ENABLED === "true" && caps.planningAvailable;
-    return finish(Response.json({ ...caps, tools: caps.tools.filter(tool => !tool.workspaceOnly).map(tool => tool.id === "video" && (env.CREATION_VIDEO_ENABLED !== "true" || env.CREATION_RUNS_ENABLED !== "true" || env.CREATION_WORKSPACE_ENABLED !== "true") ? { ...tool, available: false, reason: "CREATION_NOT_ENABLED" } : tool), creationTypes: {
+    const hidden = env.CREATION_VIDEO_POLICY === "hidden";
+    const videoEnabled = env.CREATION_VIDEO_POLICY === "admin" || (env.CREATION_VIDEO_ENABLED === "true" && env.CREATION_RUNS_ENABLED === "true" && env.CREATION_WORKSPACE_ENABLED === "true");
+    const tools = caps.tools.filter(tool => !tool.workspaceOnly && !(hidden && ["video", "motion-plan", "motion-render", "tts"].includes(tool.id)))
+      .map(tool => tool.id === "video" && !videoEnabled ? { ...tool, available: false, reason: "CREATION_NOT_ENABLED" } : tool);
+    return finish(Response.json({ ...caps, ...(hidden ? { videoProvider: null, videoDefaults: null, videoModels: [], animationModels: [], voiceModels: [] } : {}), tools, creationTypes: {
       poster: Boolean(creationEnabled && env.CREATION_POSTER_ENABLED === "true"),
       slides: Boolean(creationEnabled && env.CREATION_SLIDES_ENABLED === "true"),
     }, ...(!imageOnly ? { creationRunsAvailable: env.CREATION_RUNS_ENABLED === "true" } : {}) }));

@@ -40,8 +40,15 @@ export async function GET() {
     const posterImage = imageReady ? await posterImageQuote().catch(() => null) : null;
     const imageModels = imageReady ? await posterImageModels().catch(() => []) : [];
     // No editor code, credentials or document contents are returned here.
-    const launcherVisibility = await getCreationLauncherVisibility();
-    return Response.json({ ...available, launcherVisibility, animation: baseEnabled && env.CREATION_ANIMATION_ENABLED === "true", video: env.CREATION_WORKSPACE_ENABLED === "true" && env.CREATION_VIDEO_ENABLED === "true", motion: env.CREATION_WORKSPACE_ENABLED === "true" && env.CREATION_MOTION_ENABLED === "true",
+    const visibility = await getCreationLauncherVisibility();
+    const videoAdmin = env.CREATION_VIDEO_POLICY === "admin";
+    const launcherVisibility = env.CREATION_VIDEO_POLICY === "hidden" ? { ...visibility, video: false, motion: false }
+      : videoAdmin ? { ...visibility, video: true, motion: true } : visibility;
+    const workspace = env.CREATION_WORKSPACE_ENABLED === "true";
+    return Response.json({ ...available, launcherVisibility,
+      animation: videoAdmin || (baseEnabled && env.CREATION_ANIMATION_ENABLED === "true"),
+      video: videoAdmin || (workspace && env.CREATION_VIDEO_ENABLED === "true"),
+      motion: videoAdmin || (workspace && env.CREATION_MOTION_ENABLED === "true"),
       languageUnitCost: configured ? config.plannerCreditCost ?? 1 : null,
       maxPages: 100, maxReferenceAssets: 8,
       posterImage, imageModels,

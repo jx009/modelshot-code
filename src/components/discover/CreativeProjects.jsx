@@ -11,7 +11,8 @@ import { invalidateProjectLists, peekProjectList, readProjectList } from "@/lib/
 import Modal from "@/components/ui/Modal";
 import { useDebouncedValue } from "@/components/ui/useDebouncedValue";
 import { usePageVisible } from "@/components/ui/LocalNavigation";
-import { projectHref, projectIdentity, isCreationProject, isAnimationProject } from "@/lib/creation/project-links";
+import { projectHref, projectIdentity, isCreationProject, isAnimationProject, isVideoProject } from "@/lib/creation/project-links";
+import { useVideoRestricted, useVideoVisible } from "@/components/video/VideoAccess";
 import GuestGate from "@/components/ui/GuestGate";
 import { useAuth } from "@/components/auth/AuthProvider";
 import "./projects.css";
@@ -28,7 +29,11 @@ export default function CreativeProjects() {
 function ProjectLibrary({ userId, status }) {
   const auth = useAuth(), visible = usePageVisible();
   const locale = useLocale(), zh = locale === "zh";
-  const [rows, setRows] = useState(null), [search, setSearch] = useState(""), [filter, setFilter] = useState("all");
+  const videoVisible = useVideoVisible();
+  const videoRestricted = useVideoRestricted();
+  const [rows, setRows] = useState(null), [search, setSearch] = useState(""), [selection, setFilter] = useState("all");
+  const filter = !videoVisible && videoFilters.some(([id]) => id === selection) ? "all" : selection;
+  const visibleRows = !videoVisible && rows ? rows.filter(row => !isVideoProject(row)) : rows;
   const [cursor, setCursor] = useState(null), [loading, setLoading] = useState(false), [error, setError] = useState("");
   const [menu, setMenu] = useState(null), [editing, setEditing] = useState(null), [name, setName] = useState("");
   const [removing, setRemoving] = useState(null), [saving, setSaving] = useState(false);
@@ -76,7 +81,7 @@ function ProjectLibrary({ userId, status }) {
       void load();
     });
     return () => abort.abort();
-  }, [query, status, userId, saving, refresh, visible]);
+  }, [query, status, userId, saving, refresh, visible, videoRestricted]);
   useEffect(() => {
     if (!menu || !visible) return;
     const close = event => {
@@ -141,7 +146,7 @@ function ProjectLibrary({ userId, status }) {
   return <><section className="mp-library">
     <header className="mp-heading"><h1>{zh ? "我的项目" : "My projects"}</h1><label className="mp-search"><Search size={18} /><input type="search" aria-label={zh ? "搜索项目" : "Search projects"} placeholder={zh ? "搜索项目" : "Search projects"} value={search} onChange={event => setSearch(event.target.value)} />{search && <button aria-label={zh ? "清空搜索" : "Clear search"} onClick={() => setSearch("")}><X size={15} /></button>}</label></header>
     <div className="mp-filters" role="group" aria-label={zh ? "项目类型" : "Project type"}>
-      {filters.map(([id, cn, en]) => <button key={id} aria-pressed={id === "films" ? videos : filter === id} onClick={() => setFilter(id)}>{zh ? cn : en}</button>)}
+      {filters.filter(([id]) => videoVisible || id !== "films").map(([id, cn, en]) => <button key={id} aria-pressed={id === "films" ? videos : filter === id} onClick={() => setFilter(id)}>{zh ? cn : en}</button>)}
     </div>
     {videos && <div className="mp-filters mp-video-filters" role="group" aria-label={zh ? "视频类型" : "Video type"}>
       {videoFilters.map(([id, cn, en]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{zh ? cn : en}</button>)}
@@ -149,10 +154,10 @@ function ProjectLibrary({ userId, status }) {
     </div>}
     {error && <p role="alert" className="mp-error">{error}</p>}
     {saving && <p role="status">{zh ? "正在同步项目修改…" : "Syncing project changes…"}</p>}
-    {status === "unauthenticated" ? <GuestGate images={["petal-editorial.17c20ad4930e", "glass-orbit.fcb7cbd2851f", "tea-ceremony.e2220360fc96"]} title={zh ? "你的作品都在这里" : "All your work, in one place"} description={zh ? "登录后查看和继续你的项目，图片、视频和 PPT 会自动保存。" : "Sign in to continue your projects. Images, videos and slides are saved automatically."} action={zh ? "登录" : "Sign in"} onAction={() => auth.open()} /> : <>
+    {status === "unauthenticated" ? <GuestGate images={["petal-editorial.17c20ad4930e", "glass-orbit.fcb7cbd2851f", "tea-ceremony.e2220360fc96"]} title={zh ? "你的作品都在这里" : "All your work, in one place"} description={zh ? "登录后自动保存项目，随时回来继续创作。" : "Sign in to save projects and pick up where you left off."} action={zh ? "登录" : "Sign in"} onAction={() => auth.open()} /> : <>
       <div className="mp-grid" aria-busy={loading}>
         <Link href={createHref} className="mp-new"><span><Plus size={28} /></span><strong>{videos ? zh ? "新建视频" : "New video" : zh ? "新建项目" : "New project"}</strong></Link>
-        {rows === null ? Array.from({ length: 5 }, (_, i) => <div className="mp-skeleton" key={i} />) : rows.map(row => <article className="mp-card" key={projectIdentity(row)}>
+        {visibleRows === null ? Array.from({ length: 5 }, (_, i) => <div className="mp-skeleton" key={i} />) : visibleRows.map(row => <article className="mp-card" key={projectIdentity(row)}>
           <Link className="mp-cover" href={projectHref(row)} aria-label={row.name} aria-disabled={filter === "trash"} onClick={event => { if (filter === "trash") event.preventDefault(); }}>
             <ProjectCover row={row} zh={zh} sizes="(max-width:600px) 90vw, 320px"/>
           </Link>
@@ -168,7 +173,7 @@ function ProjectLibrary({ userId, status }) {
           </div>
         </article>)}
       </div>
-      {rows?.length === 0 && <p className="mp-empty">{search ? zh ? "未找到相关项目" : "No matching projects" : zh ? "从新建项目开始，创作过程会自动保存" : "Start a project. Your work saves automatically."}</p>}
+      {visibleRows?.length === 0 && <p className="mp-empty">{search ? zh ? "未找到相关项目" : "No matching projects" : zh ? "从新建项目开始，创作过程会自动保存" : "Start a project. Your work saves automatically."}</p>}
       {cursor && <button className="mp-more" disabled={loading} onClick={more}>{loading && <LoaderCircle className="ms-spin" size={15} />}{zh ? "加载更多" : "Load more"}</button>}
     </>}
     {removing && <Modal label={zh ? "删除项目" : "Delete project"} onClose={() => { if (!saving) setRemoving(null); }}><h2>{zh ? "删除项目？" : "Delete project?"}</h2><p>{removing.name}</p><p>{zh ? "项目移入“已删除”，可恢复；其他项目不受影响。" : "The project moves to Deleted and can be restored. Other projects stay unchanged."}</p><div className="dialog-actions"><button className="button" disabled={saving} onClick={() => setRemoving(null)}>{zh ? "取消" : "Cancel"}</button><button className="button primary" disabled={saving} onClick={remove}>{zh ? "删除" : "Delete"}</button></div></Modal>}

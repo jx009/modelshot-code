@@ -30,6 +30,7 @@ import AnimationLauncher from "@/components/video/AnimationLauncher";
 import { isAnimationMode, videoModes as availableVideoModes } from "@/lib/video/entry-modes";
 import { filmRecipe } from "@/lib/video/film-templates";
 import { useVideoMode } from "@/components/video/VideoDrafts";
+import { useVideoRestricted, useVideoVisible } from "@/components/video/VideoAccess";
 import dynamic from "next/dynamic";
 import "./home-composer.css";
 import "./home.css";
@@ -89,8 +90,10 @@ export default function DiscoverHome() {
   const [creationCaps, setCreationCaps] = useState(null);
   const [models, setModels] = useState([]), [provider, setProvider] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const launcherVisibility = creationCaps?.launcherVisibility;
-  const videoModes = availableVideoModes(status === "unauthenticated" ? { animation: true } : creationCaps);
-  const kindVisible = kind => kind === "video" ? !creationCaps || videoModes.length > 0 : launcherVisibility?.[kind] !== false;
+  const videoVisible = useVideoVisible();
+  const videoRestricted = useVideoRestricted();
+  const videoModes = videoVisible ? availableVideoModes(status === "unauthenticated" ? { animation: true } : creationCaps) : [];
+  const kindVisible = kind => kind === "video" ? videoVisible && (!creationCaps || videoModes.length > 0) : launcherVisibility?.[kind] !== false;
   const creationType = !kindVisible(creationTypeState)
     ? HOME_KINDS.map(([kind]) => kind).find(kindVisible) || "image"
     : creationTypeState;
@@ -119,7 +122,7 @@ export default function DiscoverHome() {
       if (!abort.signal.aborted) setCreationCaps({});
     });
     return () => abort.abort();
-  }, [session?.user?.id, visible]);
+  }, [session?.user?.id, visible, videoRestricted]);
   useEffect(() => {
     if (session?.user?.id && provider) rememberProvider(session.user.id, provider);
   }, [provider, session?.user?.id]);
@@ -256,7 +259,7 @@ export default function DiscoverHome() {
     composer.current?.querySelector("textarea.lh-prompt")?.focus();
   };
   const openScene = scene => {
-    if (scene.kind === "video") { router.push("/video"); return; }
+    if (scene.kind === "video") { if (videoVisible) router.push("/video"); return; }
     if (scene.kind === "image") { chooseKind("image"); applyIdea(scene.prompt); return; }
     chooseKind(scene.kind);
   };
@@ -266,7 +269,7 @@ export default function DiscoverHome() {
     <HeroWall video={videoHome} films={films ? films.filter(f=>f.wall) : []} zh={zh} paused={!!films?.some?.(f=>f.id===filmDetail)} />
     <div className="lh-veil" aria-hidden="true" />
     <div className="lh-hero-inner">
-      <p className="lh-eyebrow"><Sparkles size={13} />{zh ? "图像 · 视频 · 演示文稿 · 电商套图" : "Images · Video · Slides · Commerce"}</p>
+      <p className="lh-eyebrow"><Sparkles size={13} />{zh ? (videoVisible ? "图像 · 视频 · 演示文稿 · 电商套图" : "图像 · 演示文稿 · 电商套图") : (videoVisible ? "Images · Video · Slides · Commerce" : "Images · Slides · Commerce")}</p>
       <h1 className="lh-title">
         <span>{zh ? "让想象，" : "Imagine it."}</span>
         <em>{zh ? "成为作品" : "See it made."}</em>
@@ -324,13 +327,13 @@ export default function DiscoverHome() {
   </section>}
   {videoHome && refreshFailed && !!films?.length && <p className="lh-error" role="status">{zh?"作品库刷新失败，保留当前选择和修改。":"Could not refresh the library. Your selection and edits are kept."}<button type="button" onClick={()=>reloadFilms(n=>n+1)}>{zh?"重试":"Retry"}</button></p>}
   {videoHome && filmDetail && Array.isArray(films) && !films.some(f=>f.id===filmDetail) && <p className="lh-error" role="alert">{zh?"选中的作品已撤下或版本变更，请重新选片。":"This film was withdrawn or changed. Choose a replacement."}<button type="button" onClick={()=>setFilmDetail(null)}>{zh?"知道了":"Dismiss"}</button></p>}
-  {!!films?.length && <FilmGallery films={films} hidden={!videoHome} key={session?.user?.id || "guest"} zh={zh} modes={videoModes} account={session?.user?.id} onDetail={setFilmDetail} selected={filmDetail} visible={visible} />}
+  {videoVisible && !!films?.length && <FilmGallery films={films} hidden={!videoHome} key={session?.user?.id || "guest"} zh={zh} modes={videoModes} account={session?.user?.id} onDetail={setFilmDetail} selected={filmDetail} visible={visible} />}
   {!videoHome && <section className="lh-scenes" aria-labelledby="lh-scenes-title">
     <header>
       <div><p className="lh-kicker">{zh ? "快速上手" : "Start here"}</p><h2 id="lh-scenes-title">{zh ? "从这些场景开始" : "Pick a starting point"}</h2></div>
       <Link href="/#inspiration" className="lh-more">{zh ? "浏览全部作品" : "Browse all works"}<ArrowUpRight size={14} /></Link>
     </header>
-    <div className="lh-scene-row">{HOME_SCENES.map((scene, index) => <button type="button" key={scene.id} className="lh-scene" onClick={() => openScene(scene)} style={{ "--i": index }}>
+    <div className="lh-scene-row">{HOME_SCENES.filter(scene => scene.kind !== "video" || videoVisible).map((scene, index) => <button type="button" key={scene.id} className="lh-scene" onClick={() => openScene(scene)} style={{ "--i": index }}>
       <span className="lh-scene-art">
         <Image src={sceneImage(scene.image)} width={640} height={640} unoptimized alt={zh ? scene.label : scene.labelEn} sizes="(max-width: 700px) 72vw, 320px" />
         <span className="lh-scene-go">{zh ? "做同款" : "Remix"}<ArrowUpRight size={13} /></span>

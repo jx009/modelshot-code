@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, Crop, Download, Eraser, Expand, FolderOpen, Layers3, MessageCircle, MoreHorizontal, Move, ScanText, Scissors, SlidersHorizontal, Sparkles, Type, Video, WandSparkles, ZoomIn } from "lucide-react";
 import { imageCreditCost } from "@/lib/studio/image-pricing";
 import { getTool } from "@/lib/studio/tool-catalog";
+import { useVideoVisible } from "@/components/video/VideoAccess";
 import { downloadUrl } from "@/lib/studio/image-url";
 import "./image-tool-toolbar.css";
 
@@ -22,6 +23,7 @@ const GROUPS = [
 ];
 
 export default function ImageToolToolbar({ selected, size, viewport, capabilities, zh, onChoose, onChat, onSave }) {
+  const videoVisible = useVideoVisible();
   const [open, setOpen] = useState(null);
   const [height, setHeight] = useState(56);
   const root = useRef(null), menu = useRef(null), trigger = useRef(null), timer = useRef(null);
@@ -84,6 +86,7 @@ export default function ImageToolToolbar({ selected, size, viewport, capabilitie
   return <>
     <div ref={root} className="ms-image-tool-toolbar" role="group" aria-label={t("图片工具", "Image tools")} style={{ top: viewport ? Math.max(54, Math.min(viewport.top - height - 14 >= 54 ? viewport.top - height - 14 : viewport.top + viewport.height + 48, viewport.viewportHeight - height - 90)) : 54 }}>
       <div className="ms-context-scroll">{GROUPS.map(group => {
+        if (group.id === "video" && !videoVisible) return null;
         if (!group.items) return action(group.id);
         const Icon = group.icon, active = open?.id === group.id;
         return <button key={group.id} aria-haspopup="menu" aria-expanded={active} aria-controls={active ? menuId : undefined}

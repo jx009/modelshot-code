@@ -18,8 +18,10 @@ export async function PATCH(request) {
     const input = await readJson(request, z.object({ config: creationAccessSchema, reason: z.string().trim().min(3).max(500) }).strict());
     const result = await auditedOperation(auth.user.id, request.headers.get("idempotency-key"), "UPDATE_CREATION_ACCESS", input, async tx => {
       const before = await getCreationAccessConfig(tx);
-      await setSiteConfig("creation_access", JSON.stringify(input.config), tx);
-      return { audit: { before, after: input.config } };
+      // A settings tab opened before this switch existed must not unset it.
+      const after = { ...before, ...input.config };
+      await setSiteConfig("creation_access", JSON.stringify(after), tx);
+      return { audit: { before, after } };
     }, prisma, "root");
     invalidateSiteConfig();
     return Response.json(result);

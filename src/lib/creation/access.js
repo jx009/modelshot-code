@@ -4,7 +4,13 @@ import { getSiteConfig } from "../site-config.js";
 import { AppError } from "../http.js";
 import { CREATION_ACCESS_FLAGS, CREATION_CONTENT_KINDS, RETIRED_CREATION_KINDS } from "./access-flags.js";
 
-export const creationAccessSchema = z.object(Object.fromEntries(CREATION_ACCESS_FLAGS.map(({ key }) => [key, z.boolean()]))).strict();
+// This is a restriction across three modules, not another positive permission.
+// Missing in older installations means the previous rules still apply.
+export const creationAccessSchema = z.object({
+  ...Object.fromEntries(CREATION_ACCESS_FLAGS.map(({ key }) => [key, z.boolean()])),
+  videoAdminOnly: z.boolean().optional(),
+}).strict();
+const videoKinds = new Set(["video", "motion", "animation"]);
 
 export async function getCreationAccessConfig(db = prisma, env = process.env) {
   const raw = await getSiteConfig("creation_access", db);
@@ -23,19 +29,32 @@ export async function getCreationAccessConfig(db = prisma, env = process.env) {
 
 export function effectiveCreationEnv(config, user, env = process.env) {
   if (!user || user.status !== "active") throw new AppError("FORBIDDEN", 403);
-  return { ...env, ...Object.fromEntries(CREATION_ACCESS_FLAGS.map(({ key, env: name }) => [name, user.role === "root" || config[key] ? "true" : "false"])) };
+  const policy = !config.videoAdminOnly ? "default" : ["admin", "root"].includes(user.role) ? "admin" : "hidden";
+  const flags = CREATION_ACCESS_FLAGS.map(({ key, env: name }) => {
+    const enabled = videoKinds.has(key) && policy !== "default" ? policy === "admin" : user.role === "root" || config[key];
+    return [name, enabled ? "true" : "false"];
+  });
+  return { ...env, ...Object.fromEntries(flags), CREATION_VIDEO_POLICY: policy };
 }
 
-export async function getCreationEnv(userId, { db = prisma, env = process.env } = {}) {
+export async function getCreationEnv(userId, { db = prisma, env = process.env, publishedPlayback = false } = {}) {
   const [config, user] = await Promise.all([
     getCreationAccessConfig(db, env),
     db.user.findUnique({ where: { id: userId }, select: { role: true, status: true } }),
   ]);
-  return effectiveCreationEnv(config, user, env);
+  // A validated, read-only share is not an editor entry point. Preserve the
+  // owner's original module checks without revoking already issued links.
+  const resolved = effectiveCreationEnv(config, user, env);
+  return publishedPlayback && resolved.CREATION_VIDEO_POLICY === "hidden"
+    ? effectiveCreationEnv({ ...config, videoAdminOnly: false }, user, env) : resolved;
 }
 
 export function assertCreationAccess(env, { kind, workspace = kind !== "image", runs = false } = {}) {
+  // Persisted storyboard runs use a different kind from their editor.
+  if (kind === "storyboard") kind = "motion";
   if (RETIRED_CREATION_KINDS.includes(kind)) throw new AppError("CREATION_NOT_ENABLED", 403);
+  // Scope the administrator exception to video; never elevate slides or image runs.
+  if (videoKinds.has(kind) && env.CREATION_VIDEO_POLICY === "admin") return;
   const flag = CREATION_ACCESS_FLAGS.find(item => item.key === kind);
   if ((workspace && env.CREATION_WORKSPACE_ENABLED !== "true")
     || (runs && env.CREATION_RUNS_ENABLED !== "true")

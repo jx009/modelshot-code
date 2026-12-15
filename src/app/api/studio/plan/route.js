@@ -2,6 +2,7 @@ import { languageCall } from "@/lib/domain/studio/language";
 import { z } from "zod";
 import sharp from "sharp";
 import { requireUser } from "@/lib/require-user";
+import { videoEntryVisible } from "@/lib/creation/video-access";
 import { AppError, errorResponse, readJson } from "@/lib/http";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
 import { readOwnedImage } from "@/lib/domain/assets/service";
@@ -21,7 +22,9 @@ export async function POST(request) {
     await rateLimit("studio-plan", user.id, 10, 3600);
     const config = await studioConfig(undefined, data.provider);
     const caps = await capabilities(undefined, config);
-    const allowed = caps.tools.filter(t => t.available && !["crop", "inpaint", "erase", "move"].includes(t.id)).map(t => t.id);
+    const videoVisible = await videoEntryVisible();
+    const allowed = caps.tools.filter(t => t.available && !["crop", "inpaint", "erase", "move"].includes(t.id)
+      && (videoVisible || !["video", "motion-plan", "motion-render", "tts"].includes(t.id))).map(t => t.id);
     const image = data.assetId ? await sharp(await readOwnedImage(user.id, data.assetId)).resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true }).png().toBuffer() : null;
     const references = [];
     for (const id of data.referenceAssetIds) references.push(await sharp(await readOwnedImage(user.id, id)).resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true }).png().toBuffer());

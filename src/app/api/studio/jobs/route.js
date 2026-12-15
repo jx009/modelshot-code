@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/require-user";
+import { requireVideoEntry } from "@/lib/creation/video-access";
 import { AppError, errorResponse, readJson } from "@/lib/http";
 import { jobSchema } from "@/lib/studio/tools";
 import { submitStudioJob, presentJob } from "@/lib/domain/studio/jobs";
@@ -12,7 +13,9 @@ export async function POST(request) {
   try {
     const user = await requireUser();
     await rateLimit("studio-jobs", user.id, 1200, 600);
-    return Response.json(await submitStudioJob(user.id, await readJson(request, jobSchema, 262144), request.headers.get("Idempotency-Key")), { status: 202 });
+    const data = await readJson(request, jobSchema, 262144);
+    if (data.tool === "tts") await requireVideoEntry();
+    return Response.json(await submitStudioJob(user.id, data, request.headers.get("Idempotency-Key")), { status: 202 });
   } catch (error) { return errorResponse(error); }
 }
 export async function GET(request) {
@@ -22,6 +25,7 @@ export async function GET(request) {
     let sourceConfig;
     const where = { userId: user.id, AND: [{ snapshot: { path: ["kind"], equals: "studio" } }, ...(documentId ? [jobDocumentFilter(documentId)] : [])] };
     if (query.has("videoProvider")) {
+      await requireVideoEntry();
       const provider = query.get("videoProvider");
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(provider)) throw new AppError("INVALID_PROVIDER");
       sourceConfig = await studioConfig(prisma, provider, "video");

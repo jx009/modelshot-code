@@ -22,7 +22,7 @@ async function finishedVideo(id, userId, db) {
   });
   const tool = job?.snapshot?.tool;
   if (!["video", "motion-render"].includes(tool) || job.resultData?.assets?.[0]?.id !== id) throw unavailable();
-  assertCreationAccess(await getCreationEnv(asset.userId, { db }), { kind: tool === "video" ? "video" : "motion" });
+  assertCreationAccess(await getCreationEnv(asset.userId, { db, publishedPlayback: !userId }), { kind: tool === "video" ? "video" : "motion" });
   return asset;
 }
 

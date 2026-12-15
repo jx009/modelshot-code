@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/require-user";
+import { requireVideoEntry } from "@/lib/creation/video-access";
 import { errorResponse } from "@/lib/http";
 import { listActiveTracks, presentTrack } from "@/lib/domain/studio/music-library";
 
@@ -6,6 +7,7 @@ import { listActiveTracks, presentTrack } from "@/lib/domain/studio/music-librar
 export async function GET(request) {
   try {
     await requireUser();
+    await requireVideoEntry();
     const tracks = await listActiveTracks(undefined,request && new URL(request.url).searchParams.get("type")==="effect"?"effect":"music");
     return Response.json({ tracks: tracks.map(track => presentTrack(track)) }, { headers: { "Cache-Control": "private, max-age=60" } });
   } catch (error) { return errorResponse(error); }

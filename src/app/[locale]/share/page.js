@@ -1,4 +1,6 @@
 import SharedFilm from "./SharedFilm";
+import { connection } from "next/server";
+import { videoEntryVisible } from "@/lib/creation/video-access";
 
 export async function generateMetadata({ params }) {
   const { locale } = await params;
@@ -10,6 +12,7 @@ export async function generateMetadata({ params }) {
 
 // Outside the creative workspace: no project load, access gate or prompt data.
 export default async function SharePage({ params }) {
+  await connection();
   const { locale } = await params;
-  return <SharedFilm locale={locale} />;
+  return <SharedFilm locale={locale} canCreate={await videoEntryVisible().catch(() => false)} />;
 }

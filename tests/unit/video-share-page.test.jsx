@@ -36,6 +36,12 @@ it("loads the mix for guests before asking them to sign in, with no share token 
   expect(mocks.push).not.toHaveBeenCalled();
 });
 
+it("preserves public playback without a creation entry during an admin-only rollout", async () => {
+  render(<SharedFilm locale="zh" canCreate={false}/>);
+  await screen.findByTestId("shared-animation");
+  expect(screen.queryByRole("button", { name: "我也来做一个" })).toBeNull();
+});
+
 it("opens the video workspace directly for a signed-in visitor", async () => {
   mocks.signedIn = true;
   render(<SharedFilm locale="en"/>);

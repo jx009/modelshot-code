@@ -775,7 +775,7 @@ model AnimationSession {
   kind String
   name String
   promptRatio String @default("16:9")
-  promptDuration Int @default(60)
+  promptDuration Float @default(60)
   currentVersion Int @default(0)
   messages Json @default("[]")
   createdAt DateTime @default(now())

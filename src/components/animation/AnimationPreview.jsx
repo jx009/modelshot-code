@@ -12,7 +12,7 @@ import AnimationTimeline from "./AnimationTimeline";
 import { soundtrack } from "@/lib/video/animation-media";
 import { Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine, LoaderCircle } from "lucide-react";
 
-const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+const clock = seconds => frameClock(seconds).slice(1);
 // 沙箱 iframe 没有同源身份，只能用 "*" 作为目标源；消息里只有播放指令，不含任何用户数据。
 const post = (frame, message) => frame.current?.contentWindow?.postMessage(message, "*");
 

@@ -51,7 +51,7 @@ describe('Open film adaptations',()=>{
       for (const ratio of ['16:9','9:16','1:1','4:3']) {
         const film=compileFilm(item,false,{...edit,ratio});
         expect(film.parts[0].html).toContain('A &amp; &lt;B&gt;');
-        for (const part of film.parts) checkScene(part,item.duration/3,true);
+        film.parts.forEach((part,i)=>checkScene(part,film.scenes[i].duration,true));
       }
     }
   });
@@ -78,10 +78,10 @@ describe('Open film adaptations',()=>{
       expect(film.parts[0].html).toContain(poster);
       expect(new Set(film.parts.map(p=>p.html)).size).toBe(3);
       film.parts.forEach((p,i)=>{
-        expect(narrationFits(draft.shots[i].narration,item.duration/3)).toBe(true);
+        expect(narrationFits(draft.shots[i].narration,film.scenes[i].duration)).toBe(true);
         expect(JSON.parse(preview.sources[`scenes/${i+1}.json`])).toEqual(p);
         expect(p.html).not.toMatch(/<script|<animate|<image|data-film=|NaN|Infinity/i);
-        checkScene(p,item.duration/3,true);
+        checkScene(p,film.scenes[i].duration,true);
       });
       expect(recipeDraft(item,zh,true).direction).not.toContain(item.title);
     }
@@ -107,10 +107,10 @@ describe('Open film adaptations',()=>{
     const item=openFilmById.get(id),draft=remixDefaults(item,true);
     for(const values of [[0,0,0],[100,0,37]]) {
       const variant={type:id,values,source:'A & B <C>'};
-      const {parts}=compileFilm(item,true,{...draft,variant});
-      for(const part of parts) {
+      const {parts,scenes}=compileFilm(item,true,{...draft,variant});
+      for(const [i,part] of parts.entries()) {
         expect(part.html).toContain('A &amp; B &lt;C&gt;');
-        checkScene(part,item.duration/3,true);
+        checkScene(part,scenes[i].duration,true);
       }
       expect(remixProblem(item,{...draft,variant:{...variant,values:[99,101,0]}})).toBe('variant');
     }

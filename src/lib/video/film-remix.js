@@ -1,6 +1,7 @@
 import {validVariables} from "./film-variables.js";
 import {spokenBeat} from './film-copy.js';
-import {MAX_FILM_SECONDS} from './shot-plan.js';
+import {validFilmSeconds,MAX_FILM_SECONDS,millis} from './shot-plan.js';
+import {readingTime} from "./film-pacing.js";
 
 // All editable values are plain data. Neither this object nor public catalog
 // rows are allowed to choose an asset path, markup, provider price or consent.
@@ -10,8 +11,13 @@ export function remixDefaults(item,zh) {
   const svg=item.kind==='svg';
   const script=zh?item.narration:item.narrationEn;
   return {title:zh?item.title:item.titleEn,ratio:item.ratio,duration:item.duration,score:true,
-    ...(svg?{}:{captions:'outline',shots:titles.map((title,i)=>({title,narration:script?.[i] || spokenBeat(item.id,i,zh) || title}))}),
+    ...(svg?{}:{autoDuration:true,captions:'outline',shots:titles.map((title,i)=>({title,narration:script?.[i] || spokenBeat(item.id,i,zh) || title}))}),
     ...(item.id==='pulse'?{chart:{values:[...chartExample],unit:zh?'千瓦时':'kWh',source:zh?'示例数据':'Illustrative data'}}:{})};
+}
+export function remixSeconds(item,zh,shots) {
+  const weight=rows=>rows.reduce((sum,s)=>sum+Math.max(.8,readingTime(s.narration || s.title)),0);
+  const original=weight(remixDefaults(item,zh).shots);
+  return Math.min(MAX_FILM_SECONDS,Math.max(6,millis(item.duration+weight(shots)-original)));
 }
 export function chartSummary(values) {
   const high=Math.max(...values),low=Math.min(...values);
@@ -24,7 +30,7 @@ export function validChart(chart) {
 export function remixProblem(item,options) {
   if (!options || !options.title?.trim() || options.title.length>60) return 'title';
   if (!['16:9','9:16','4:3','1:1'].includes(options.ratio)) return 'ratio';
-  if (!Number.isInteger(options.duration) || options.duration<(item.kind==='svg'?2:6) || options.duration>MAX_FILM_SECONDS) return 'duration';
+  if (!validFilmSeconds(options.duration) || item.kind==="svg" && !Number.isInteger(options.duration) || options.duration<(item.kind==='svg'?2:6) || options.duration>MAX_FILM_SECONDS) return 'duration';
   if (options.variant!==undefined && !validVariables(item.id,options.variant)) return 'variant';
   if (typeof options.score!=='boolean') return 'score';
   if (item.kind==='svg') {

@@ -46,12 +46,14 @@ async function encode(page, seek, project, directory, signal) {
     ffmpeg.once("close", resolve);
   });
   try {
-    for (let i = 0; i < project.duration * fps; i++) {
+    // Use the same nearest-frame count as verifyOutput. Audio retains the exact film duration.
+    const frameCount = Math.round(project.duration * fps);
+    for (let i = 0; i < frameCount; i++) {
       signal.throwIfAborted();
       await seek(i / fps);
       const frame = await page.screenshot({ type: "jpeg", quality: 95 });
       await new Promise((resolve, reject) => ffmpeg.stdin.write(frame, error => error ? reject(error) : resolve()));
-      if (activeJob) activeJob.progress=Math.floor(95*(i+1)/(project.duration*fps));
+      if (activeJob) activeJob.progress=Math.floor(95*(i+1)/frameCount);
     }
     ffmpeg.stdin.end();
     if (await closed !== 0) throw new Error("Encoding failed");
@@ -75,7 +77,7 @@ async function encode(page, seek, project, directory, signal) {
 async function render(project, frames, res, signal) {
   const { width, height, duration, times, preview } = project;
   if (!Array.isArray(project.audio) || !Array.isArray(project.tracks) || project.audio.length>project.tracks.length || project.tracks.some((track,i)=>{ const n=track.input ?? i;return !Number.isInteger(n) || n<0 || n>=project.audio.length; }) || typeof preview !== "string" || !preview.length || (frames && project.audio.length)) throw new Error("Invalid payload");
-  if (![width, height, duration].every(Number.isInteger) || width < 1 || height < 1 || Math.max(width, height) > 1280 || duration < 1 || duration > 120 || project.tracks.length > 64) throw new Error("Invalid project");
+  if (![width, height].every(Number.isInteger) || !Number.isFinite(duration) || width < 1 || height < 1 || Math.max(width, height) > 1280 || duration < 1 || duration > 120 || project.tracks.length > 64) throw new Error("Invalid project");
   if (frames && (!Array.isArray(times) || times.length > 12 || !times.every(t => Number.isFinite(t) && t >= 0 && t <= duration))) throw new Error("Invalid frame list");
   const browser = await chromium.launch({ chromiumSandbox: true, timeout: 10000, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
   const abort = () => { void browser.close().catch(() => {}); };

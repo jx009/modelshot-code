@@ -5,7 +5,7 @@ import {AudioLines,Check,ChevronDown,Clock3,Monitor,VolumeX} from 'lucide-react'
 import useAnchoredPanel from '@/components/ui/useAnchoredPanel';
 import {RatioGrid} from '@/components/ui/ImageSizePicker';
 import {ANIMATION_RATIOS} from '@/lib/video/entry-modes';
-import {MAX_FILM_SECONDS} from '@/lib/video/shot-plan';
+import {validFilmSeconds,MAX_FILM_SECONDS} from '@/lib/video/shot-plan';
 import {canvasSize} from '@/lib/domain/studio/animation-templates';
 import './frame-parameters.css';
 
@@ -45,7 +45,7 @@ function Seconds({seconds,automatic,svg,edit,close,zh}) {
   const [typed,setTyped]=useState(false);
   const dragging=useRef(false);
   const max=MAX_FILM_SECONDS, n=Number(value);
-  const valid=Number.isInteger(n) && n>=1 && n<=max;
+  const valid=validFilmSeconds(n) && (!svg || Number.isInteger(n));
   const shown=valid?n:seconds;
   const auto=automatic && !typed && value===String(seconds);
   function apply(duration) {
@@ -65,7 +65,7 @@ function Seconds({seconds,automatic,svg,edit,close,zh}) {
   return <div className="vx-duration">
     <div className="vx-duration-head">
       <strong>{zh?'视频时长':'Duration'}</strong>
-      <label><input type="number" aria-label={zh?'时长（秒）':'Duration in seconds'} inputMode="numeric" min={1} max={max} step={1} value={value}
+      <label><input type="number" aria-label={zh?'时长（秒）':'Duration in seconds'} inputMode={svg?"numeric":"decimal"} min={1} max={max} step={svg?1:.001} value={value}
         aria-invalid={!valid} onChange={event=>{setTyped(true);setValue(event.target.value);}} onKeyDown={event=>{
           if(event.key==='Enter' && !event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();done();}
         }}/>{zh?'秒':'s'}</label>
@@ -82,7 +82,7 @@ function Seconds({seconds,automatic,svg,edit,close,zh}) {
     <div className="vx-duration-scale">
       {[1,30,60,90,max].map(mark=><button type="button" key={mark} data-selected={!auto && valid && n===mark} onClick={()=>apply(mark)}>{mark}s</button>)}
     </div>
-    {!valid && <p role="alert">{zh?`请输入 1 至 ${max} 之间的整数。`:`Enter a whole number from 1 to ${max}.`}</p>}
+    {!valid && <p role="alert">{svg ? (zh?"请输入 1 到 120 之间的整数。":"Enter a whole number from 1 to 120.") : (zh?"时长范围为 1 到 120 秒，最多三位小数。":"Use 1–120 seconds with up to three decimals.")}</p>}
     <footer>
       {svg ? <div className="vx-short-presets">
         {[3,6,8,12,15].map(mark=><button type="button" key={mark} aria-pressed={valid && n===mark} onClick={()=>apply(mark)}>{mark}s</button>)}

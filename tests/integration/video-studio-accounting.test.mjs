@@ -9,6 +9,7 @@ import {enqueueExport,cancelExport,exportHistory,queueHeartbeat} from '../../src
 import {filmDraft} from '../../src/lib/domain/studio/animation-drafts.js';
 import {MANIFEST,scenePath} from '../../src/lib/domain/studio/animation-project.js';
 import {filmTemplates} from '../../src/lib/video/film-templates.js';
+import {filmSpec,editorPlan} from '../../src/lib/video/film-spec.js';
 import {compileFilm} from '../../src/lib/video/film-art.js';
 
 // The domain module normally uses the application singleton. Bind it to the
@@ -52,7 +53,7 @@ async function film(userId) {
   plan.scenes.forEach((s,i)=>{s.shotId=`s${i}`;});
   const session=await test.fixture.db.animationSession.create({data:{userId,kind:'html',name:'CI film',promptRatio:recipe.ratio,
     promptDuration:duration,currentVersion:1,runs:{create:{userId,version:1,status:'completed',completedAt:new Date(),
-      tokenUsage:{duration,ratio:recipe.ratio},files:{create:[{path:MANIFEST,content:JSON.stringify(plan),mimeType:'application/json'},
+      tokenUsage:{duration,ratio:recipe.ratio},files:{create:[{path:MANIFEST,content:JSON.stringify(filmSpec(plan)),mimeType:'application/json'},
         ...parts.map((part,i)=>({path:scenePath(i+1),content:JSON.stringify(part),mimeType:'application/json'}))]}}}},include:{runs:true}});
   return {plan,cursor:address(session.runs[0])};
 }
@@ -116,7 +117,7 @@ it('V06/V11/V12: racing redemptions settle once; reuse links the original debit 
   expect(await db.assetReference.count({where:{assetId:id,entityId:candidate.id}})).toBe(1);
   expect(await db.animationCharge.count({where:{runId:candidate.id}})).toBe(0);
   const take=await db.animationFile.findFirstOrThrow({where:{runId:candidate.id,path:MANIFEST}});
-  expect(JSON.parse(take.content).scenes[0]).toMatchObject({voiceId:id,voiceTiming:{kind:'sentence'},voiceReview:{reason:'audition'}});
+  expect(editorPlan(JSON.parse(take.content)).scenes[0]).toMatchObject({voiceId:id,voiceTiming:{kind:'sentence'},voiceReview:{reason:'audition'}});
   await expect(controlAnimation(userId,{...address(candidate),apply:true},'candidate')).rejects.toMatchObject({code:'ANIMATION_LISTEN_REQUIRED'});
   await controlAnimation(userId,{...address(candidate),confirmed:true,shotId:'s0'},'heard');
   await controlAnimation(userId,{...address(await find()),apply:true},'candidate');
@@ -164,7 +165,7 @@ it('V10/V12: the same version has only one active export; no foreign cancellatio
     const expected=createHash('sha256').update(JSON.stringify(['video-mp4',userId,key])).digest('hex').slice(0,32);
     expect((await enqueueExport(userId,cursor,expected===a.id?key:second)).status).toBe('cancelled');
     const next=await db.animationRun.create({data:{sessionId:cursor.sessionId,userId,version:2,status:'completed',tokenUsage:{},
-      files:{create:{path:MANIFEST,mimeType:'application/json',content:JSON.stringify({...plan,speechAsset:'unreviewed',speechReview:true,speechDuration:2})}}}});
+      files:{create:{path:MANIFEST,mimeType:'application/json',content:JSON.stringify(filmSpec({...plan,speechAsset:'unreviewed',speechReview:true,speechDuration:2}))}}}});
     await db.animationSession.update({where:{id:cursor.sessionId},data:{currentVersion:2}});
     await expect(enqueueExport(userId,address(next),randomUUID())).rejects.toMatchObject({code:'ANIMATION_LISTEN_REQUIRED'});
     expect(await exportHistory(userId,cursor.sessionId)).toMatchObject([{id:a.id,status:'cancelled',version:1}]);

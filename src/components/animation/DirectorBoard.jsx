@@ -5,13 +5,18 @@ import Sketch from "./ShotSketch";
 import TakePlayer from "./TakePlayer";
 import ShotFields, { ShotToolbar } from "./ShotFields";
 import { planProblem } from "@/lib/video/shot-plan";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { downloadBlob } from "@/lib/video/export";
+import { editorPlan, filmSpec, SPEC_FILE } from "@/lib/video/film-spec";
 import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText, MessageSquareText, LockKeyhole } from "lucide-react";
 import { directBrief, narrationFits } from "@/lib/video/animation-director";
 import { Poster } from "./AnimationTimeline";
 
 const pad = n => String(n).padStart(2, "0");
-const clock = n => `${pad(Math.floor(n / 60))}:${pad(Math.floor(n % 60))}${Number.isInteger(n) ? "" : `.${Math.round(n * 10) % 10}`}`;
+const clock = seconds => {
+  const n=Math.round(seconds*10);
+  return pad(Math.floor(n/600))+":"+pad(Math.floor(n/10)%60)+(n%10?"."+n%10:"");
+};
 
 export function productionPhase(run, scenes, session, zh) {
   const t = (a, b) => zh ? a : b;
@@ -57,10 +62,13 @@ function ShotNotes({scene,references,zh}) {
   const t=(cn,en)=>zh?cn:en;
   const refs=sourceNumbers(scene.sources,references.length);
   const timing=scene.voiceDuration && actionClock(scene);
-  if (!scene.intent && !scene.handoff && !refs.length && !timing) return null;
+  if (!scene.intent && !scene.handoff && !refs.length && !timing && !scene.animation && !scene.acceptance?.length) return null;
   return <details className="an-shot-guidance">
     <summary>{t("导演说明与节奏","Direction & timing")}</summary>
     {scene.intent && <p>{scene.intent}</p>}
+    {scene.layout && scene.layout!==scene.composition && <p>{scene.layout}</p>}
+    {scene.animation && scene.animation!==scene.description && <p>{scene.animation}</p>}
+    {scene.acceptance?.map((check,i)=><p key={i}>{t("验收","Check")} · {check}</p>)}
     {scene.handoff && <p>{t("衔接：","Handoff: ")}{scene.handoff}</p>}
     {timing && <p>{t("建议动作点（镜内秒）","Suggested action beats (local seconds)")} · {[...timing.beats,timing.settle].join(' / ')}</p>}
     {refs.map(i=><a key={i} href={references[i-1].url} rel="noreferrer" target="_blank">{t("待核资料","Reference")} {i} · {references[i-1].title} ↗</a>)}
@@ -72,8 +80,22 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   const t = (a, b) => zh ? a : b;
   const history = directBrief(session.messages[0]?.text).history;
   const references=run.usage.sources || [];
+  const sourceSpec=file?.sources?.[SPEC_FILE];
+  const stored=useMemo(()=>sourceSpec?editorPlan(JSON.parse(sourceSpec)):null,[sourceSpec]);
+  const brief=stored?.scenes.length?stored:plan;
+  const originals=new Map(brief?.scenes.map(s=>[s.shotId,s]));
+  const direction=brief?.visualDirection;
+  function withNotes(row) {
+    const prior=originals.get(row.shotId);
+    if (!prior || prior.description!==row.description || prior.title!==row.title || prior.composition!==row.composition) return row;
+    return {...prior,...row};
+  }
+  function downloadSpec() {
+    const spec=filmSpec({...brief,scenes:scenes.map(withNotes)},{portable:true});
+    downloadBlob(new Blob([JSON.stringify(spec,null,2)],{type:"application/json;charset=utf-8"}),SPEC_FILE);
+  }
   const style = file?.style || plan?.style || "";
-  const colors = style.match(/#[a-f0-9]{6}\b/gi);
+  const colors = direction?.colors ? [direction.colors.background,direction.colors.text,direction.colors.accent] : style.match(/#[a-f0-9]{6}\b/gi);
   const palette = colors?.length >= 3 ? colors : history ? ["#ecdfc6", "#233b39", "#bd4931"] : ["#20263a", "#d1daef", "#ff864c"];
   const ready = scenes.filter(scene => scene.ready && !run.usage.pendingVisuals?.includes(scene.index)).length;
   const voices = scenes.filter(scene => scene.voiceId).length;
@@ -86,8 +108,20 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   return <div className="an-board">
     <header><div className="an-kicker"><Clapperboard size={15}/>{t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{session.duration}s</span></div>
       <h2>{file?.title || plan?.title || session.name}</h2>
-      {plan?.premise && <p className="an-premise">{plan.premise}</p>}
-      {style && <details className="an-board-style"><summary>{t("美术方向", "Art direction")}{plan?.audience && ` · ${plan.audience}`}</summary>{style}</details>}
+      {brief?.premise && <p className="an-premise">{brief.premise}</p>}
+      {direction && scenes.length>0 && <details className="an-board-style">
+        <summary>{t("全片规格","Film spec")} · {direction.styleName || brief.genre} · {Number(start.at(-1).toFixed(3))}s</summary>
+        {brief.purpose && <p>{brief.purpose}</p>}
+        {direction.layout && <p>{direction.layout}</p>}
+        {direction.motion && <p>{direction.motion}</p>}
+        {brief.arrangement && brief.originalMusic && <p>{t("全片配乐","Film score")} · {brief.arrangement.bpm} BPM</p>}
+        {!!brief.acceptanceChecklist?.length && <div className="my-2">
+          <strong>{t("验收清单","Acceptance checklist")}</strong>
+          <ul className="list-disc pl-4">{brief.acceptanceChecklist.map((item,i)=><li key={i}>{item}</li>)}</ul>
+        </div>}
+        <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={downloadSpec}>{t("下载","Download")} spec.json</button>
+      </details>}
+      {style && <details className="an-board-style"><summary>{t("美术方向", "Art direction")}{brief?.audience && ` · ${brief.audience}`}</summary>{style}</details>}
       {scenes.length > 0 && <div className="an-milestones">
         {run.usage.sources?.length > 0 && <span>{run.usage.sources.length} {t("条来源", "sources")}</span>}
         <span>{t("脚本", "Script")} · {count} {t("字", "chars")}</span>
@@ -149,7 +183,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
           {fillable && <button type="button" className="an-fill-shot" disabled={fill.disabled} onClick={()=>startFill([fillable])}>
             <Sparkles size={14}/>{t(`只生成第 ${scene.index} 镜画面`,`Generate shot ${scene.index} only`)}
           </button>}
-          {(!edits || edits.finished) && <ShotNotes {...{scene,references,zh}}/>}
+          <ShotNotes scene={withNotes(scene)} {...{references,zh}}/>
           {source && run.usage.pendingVisuals?.includes(scene.index) && <small>{t("待重绘 · 当前为旧画面","Pending redraw · previous artwork")}</small>}
           {running && (i===next || i===recording) && <strong className="text-xs text-primary">{i===recording?t("正在配音","Recording"):t("正在制作画面","Drawing")}</strong>}
           {revise && scene.shotId && !scene.locked && <button type="button" className="text-xs text-primary" onClick={()=>revise(scene)}>{t("修订本镜","Revise shot")}</button>}

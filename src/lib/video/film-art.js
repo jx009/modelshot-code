@@ -1,3 +1,8 @@
+import {directSpec,filmSpec,SPEC_FILE} from "./film-spec.js";
+import {lessonScene,syncLessonLabels} from "./lesson-scenes.js";
+import {chapterTimes} from "./film-pacing.js";
+import {templateArrangement,filmMusic,chapterMusic} from "./film-score.js";
+import {timedGuide} from "./film-guide.js";
 import {openFilmById} from "./open-films.js";
 import {openLoop} from "./open-loops.js";
 import {openScene} from "./open-scenes.js";
@@ -130,9 +135,11 @@ function shot(item, chapter, width, height, seconds, title, zh,chart,variant) {
   motion("look",{x:-4},{x:6},.28,.32,"inOut");
   motion("reply",{x:184,opacity:.1},{x:0,opacity:1},.1,.55,"out");
   motion("column",{scale:0},{scale:1},.03,.45,"out",.38);
-  motion("plate",{scale:1.08,x:0},{scale:1.23,x:chapter%2?-24:20},0,1,"linear");
+  // Adjacent edits share a continuous camera path over the same plate.
+  const platePose=n=>({scale:1.08+n*.05,x:n*8});
+  motion("plate",platePose(chapter),platePose(chapter+1),0,1,"linear");
   motion("copy",{opacity:.12,y:36},{opacity:1,y:0},0,.27,"out");
-  motion("mark",{opacity:.36,scale:.83},{opacity:1,scale:1},0,.43,"out");
+  motion("mark",{opacity:chapter?.86:.36,scale:chapter?.97:.83},{opacity:1,scale:1},0,.43,"out");
   if(tool) motion("badge",{y:45,rotate:-16,opacity:0},{y:-12,rotate:7,opacity:1},.12,.7);
   motion("burst",{y:0},{y:-107},.08,.59,"out",.18);
   motion("fizz",{y:0,opacity:.45},{y:-190,opacity:1},.15,.58,"out",.24);
@@ -205,26 +212,52 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   const subject=variant?variableDescription(variant,zh):chart?(zh?`十二组数据柱形图，单位：${chart.unit}，来源：${chart.source}`:`Twelve bars in ${chart.unit}. Source: ${chart.source}`):(zh?item.motif:item.motifEn);
   const base={title,style:templateDirection(item),prompt:brief?`${title} · ${subject} · ${brief}`:variant?`${title} · ${subject}`:recipeText({...item,[zh?"title":"titleEn"]:title},zh),width,height,duration:seconds};
   if(item.kind==="svg")return {...base,svg:loopArtwork(item.id,width,height,seconds,variant,title),cues:score?music(item,seconds,0):[]};
-  const duration=seconds/options.shots.length;
-  const scenes=options.shots.map((s,i)=>({title:s.title.trim(),narration:s.narration.trim(),description:`${s.title.trim()} · ${subject}`,duration,...(item.builtin || !item.art?{}:{film:item.id}),transition:item.id==="stick-summit"?"cut":i===1?"slide":"fade"}));
-  const parts=scenes.map(({title},i)=>{
-    const part=item.adaptation?openScene(item,i,width,height,duration,title,zh,scenes,variant).part:
+  const windows=chapterTimes(options.shots,seconds);
+  const settings=templateArrangement(item,windows.length);
+  const guide=item.id==="dynasty-river"?{ink:"#f9edd3",accent:"#f4be6e",paper:"#101b22"}:null;
+  const chapters=zh?["序","秦","汉","隋","宋","元明清","合卷"]:["Prologue","Qin","Han","Sui","Song","Yuan–Qing","Coda"];
+  const rows=options.shots.map((s,i)=>({
+    title:s.title.trim(),narration:s.narration.trim(),description:s.title.trim()+" · "+subject,
+    duration:windows[i].duration,phraseCaptions:true,...(item.builtin || !item.art?{}:{film:item.id}),
+    ...(guide?{waypoints:[{label:chapters[i],phrase:""}]}:{}),
+    transition:!i || item.lesson || item.topic==="comic" || item.id==="match-cut"?"cut":"fade"
+  }));
+  const motion=item.motion || base.style.split("Motion: ")[1] || subject;
+  const layout=item.id==="tcp-handshake"?(zh?"两端设备保持可见，消息沿中线传递":"Keep both endpoints visible around the message path"):
+    item.id==="dynasty-river"?(zh?"山河长卷横向延展，时间线分合":"Branch and join the timeline across a continuous scroll"):subject;
+  const plan=directSpec({
+    title,style:base.style,scenes:rows,arrangement:settings,...(item.lesson?{lesson:item.id}:{}),...(guide?{guide}:{}),
+    bed:{...defaultBed},captions,originalMusic:score,effects:score,
+    ...(chart?{chart}:{}),...(variant?{variant}:{}),directionTone:item.tone
+  },{
+    summary:subject,purpose:brief,visualDirection:{styleName:item.style,layout,motion,background:subject},
+    scenes:rows.map(row=>({layout,animation:row.title+" · "+motion,
+      imagePlan:{subject:row.title},acceptance:[zh?`「${row.title}」与插画、字幕同时可读`:`Keep “${row.title}” clear of artwork and subtitles`]}))
+  },{ratio:options.ratio,genre:item.genre,styleId:item.style,language:zh?"zh-CN":"en"});
+  const {scenes}=plan;
+  const musicBed=score?filmMusic(scenes,settings):[];
+  const parts=scenes.map(({title,duration},i)=>{
+    const part=item.lesson?lessonScene(item,i,width,height,windows[i],seconds,title,zh).part:
+      item.adaptation?openScene(item,i,width,height,duration,title,zh,scenes,variant).part:
       shot(item,i,width,height,duration,title,zh,chart,variant);
-    return {...part,score:score?music(item,duration,i):[]};
+    if (item.lesson) syncLessonLabels(item.id,i,scenes[i],part);
+    const notes=chapterMusic(musicBed,windows[i].start,duration);
+    if (score && (i===0 || item.genre==="product")) notes.push(...cleanScore([{sound:"air",start:0,duration:.55,gain:.18}],duration));
+    return {...part,score:notes};
   });
-  const plan={title,style:base.style,scenes,bed:{...defaultBed},captions,originalMusic:score,effects:score,
-    ...(chart?{chart}:{}),...(variant?{variant}:{}),directionTone:item.tone};
-  return {...base,plan,scenes,parts,cues:parts.flatMap((part,i)=>part.score.map(c=>({...c,start:c.start+i*duration})))};
+  return {...base,plan,scenes,parts,windows,cues:parts.flatMap((part,i)=>part.score.map(c=>({...c,start:c.start+windows[i].start})))};
 }
 
 export function filmPreview(item,zh,pictures={},options) {
-  const {width,height,duration,svg,scenes,parts,cues,plan}=compileFilm(item,zh,options);
-  const shots=scenes?.map((scene,i)=>({...scene,...parts[i],index:i+1,start:i*scene.duration,ready:true}));
+  const {width,height,duration,svg,scenes,parts,windows,cues,plan}=compileFilm(item,zh,options);
+  const shots=scenes?.map((scene,i)=>({...scene,...parts[i],index:i+1,start:windows[i].start,ready:true}));
+  const guide=timedGuide(shots,plan?.guide);
+  if (guide) for (const scene of shots) Object.assign(scene,{guide,guideStart:scene.start});
   const captions=plan?.captions || "off";
   const content=svg || sceneDocument(shots,width,height,duration,captions,pictures);
   const tracks=mixPlan(plan || {},shots || [],cues,duration);
   return {width,height,duration,zh,svg:!!svg,demo:true,scenes:shots || [],pictures,captions,
-    sources:parts && Object.fromEntries(parts.map((p,i)=>[`scenes/${i+1}.json`,JSON.stringify(p)])),
+    sources:parts && {[SPEC_FILE]:JSON.stringify(filmSpec(plan)),...Object.fromEntries(parts.map((p,i)=>[`scenes/${i+1}.json`,JSON.stringify(p)]))},
     preview:previewDocument(item.kind,content,false,"",duration),tracks};
 }
 
@@ -237,9 +270,13 @@ function vectorPaper(item) {
 export function baseCover(item,zh) {
   const [width,height]=item.ratio==='4:5'?[768,960]:canvasSize(item.ratio);
   if(item.kind==='svg') return loopArtwork(item.id,width,height,item.duration,undefined,zh?item.title:item.titleEn).replace(/<animate(?:Transform|Motion)?\b[^>]*\/>/g,'');
+  if(item.lesson) {
+    const {shots}=remixDefaults(item,zh);
+    return lessonScene(item,0,width,height,chapterTimes(shots,item.duration)[0],item.duration,shots[0].title,zh).svg;
+  }
   if(item.adaptation) {
     const {shots}=remixDefaults(item,zh);
-    return openScene(item,0,width,height,item.duration/shots.length,shots[0].title,zh,shots).svg;
+    return openScene(item,0,width,height,chapterTimes(shots,item.duration)[0].duration,shots[0].title,zh,shots).svg;
   }
   const tall=height>=width;
   const scale=Math.min(width*(tall?.88:.53)/800,height*.7/620);

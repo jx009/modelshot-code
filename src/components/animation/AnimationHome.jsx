@@ -69,7 +69,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
   const demoMusic = kind === "svg" ? autoSound : sound.music === "original";
   const automatic = kind === "html" && !manualDuration;
-  const seconds = automatic ? intent.seconds : filmSeconds(requestedDuration);
+  const seconds = automatic ? intent.seconds : kind==="svg" ? Math.round(filmSeconds(requestedDuration)) : filmSeconds(requestedDuration);
   const [autoApprove, setAutoApprove] = useState(false);
   const selected = models?.find(item => item.id === provider) || models?.[0];
   const styles = selected?.styles ?? animationStyles;
@@ -133,13 +133,16 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         const count=kind==="svg"?1:plannedShots(prompt,seconds);
         const clips=kind==="html" && generatedSpeech(sound)?count:0;
         const libraryVoice=sound.voice.mode==="library";
-        const costs=animationEstimate({animationPricing:selected.pricing,animationMaxOutputTokens:selected.maxOutputTokens},count,libraryVoice?0:clips,!!selected.reviewFrames).map(v=>v+(libraryVoice?clips*sound.voice.cost:0));
+        const recheck=kind==="html" && selected.reviewFrames>=6;
+        const costs=animationEstimate({animationPricing:selected.pricing,animationMaxOutputTokens:selected.maxOutputTokens},count,libraryVoice?0:clips,recheck?2:!!selected.reviewFrames).map(v=>v+(libraryVoice?clips*sound.voice.cost:0));
         const price=t(`预计制作 ${count} 镜，后续约 ${costs.join("–")} 积分，按实际用量结算，并非上限。`,`Estimated ${count} shots, ${costs.join("–")} credits for production. Billed by actual usage; not a cap.`);
-        const details=[`${ratio} · ${seconds}s`,
+        const flexible=automatic && intent.requested==null && sound.voice.mode!=="upload";
+        const details=[flexible?`${ratio} · ${t("按内容规划时长，配音后按实录调整，最长 120 秒。","Timing follows the story and recorded voice, up to 120s.")}`:`${ratio} · ${seconds}s`,
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
           autoApprove && t("不再等待审稿，自动继续计费。","Continue billing without a script review."),
+          recheck && t("估价包含关键帧检查和修复后的一次复查，按实际调用计费。","Frame review and one follow-up after repairs are included in the estimate. Only actual calls are billed."),
           research && t("将创作需求交给搜索服务核实。","The search service will receive the brief."),
           background && t("关页后仍会继续制作和计费。","Production and billing continue after leaving.")];
         if (!await ask(<BillingReview zh={zh} model={selected} price={price} notes={details}/>,t("本次制作授权","Production permissions"),t("开始制作","Start"))) {submitting.current=false;setBusy(false);return;}

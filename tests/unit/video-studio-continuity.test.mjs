@@ -1,0 +1,169 @@
+import {describe,it,expect} from "vitest";
+import {arrangement,filmMusic,chapterMusic} from "../../src/lib/video/film-score.js";
+import {renderScore,scoreWindows} from "../../src/lib/video/animation-score.js";
+import {requestedSeconds,naturalTake,placeRecording,paceReusedTakes,chapterTimes} from "../../src/lib/video/film-pacing.js";
+import {millis,planSeconds,validFilmSeconds} from "../../src/lib/video/shot-plan.js";
+import {shotCaptions,phraseChunks,applySound} from "../../src/lib/video/animation-director.js";
+import {chapterGuide,bindGuide,timedGuide} from "../../src/lib/video/film-guide.js";
+import {splitFinished,mergeFinished} from "../../src/lib/video/film-splice.js";
+import {remixDefaults,remixProblem,remixSeconds} from "../../src/lib/video/film-remix.js";
+import {lessonFilms} from "../../src/lib/video/lesson-films.js";
+import {compileFilm} from "../../src/lib/video/film-art.js";
+import {sceneDocument} from "../../src/lib/domain/studio/animation-templates.js";
+import {checkScene} from "../../src/lib/domain/studio/animation-checks.js";
+import {castLibrary,reuseDrawings} from "../../src/lib/domain/studio/animation-cast.js";
+import {applyToolCalls,validatedPlan,MANIFEST,scenePath,timeline,checkProject,projectScore,readPlan,
+  timedTemplateFiles,reviewSamples,rescoreArrangement} from "../../src/lib/domain/studio/animation-project.js";
+
+const shot=(duration,title="Chapter")=>({duration,title,description:"Visual action",narration:"旁白。"});
+const snapshot=(plan,parts)=>new Map([[MANIFEST,JSON.stringify(plan)],...parts.map((p,i)=>[scenePath(i+1),JSON.stringify(p)])]);
+const movement={target:".focus",start:0,duration:.4,from:{x:0},to:{x:10}};
+const part={html:'<svg><circle class="focus" r="12"/></svg>',css:"",tracks:[movement]};
+const session={kind:"html",promptDuration:6.375,promptRatio:"16:9"};
+
+describe("Automatic pacing",()=>{
+  it.each([["一分半",90],["一分二十秒",80],["三十秒",30],["1 分 26.6 秒",86.6],
+    ["at 2 seconds, then 3 seconds later",null],["第十秒停顿 2 秒",null],["第3秒放大，总长 23.125 秒",23.125]])(
+    "distinguishes cues from length in %s",(text,total)=>expect(requestedSeconds(text)).toBe(total));
+
+  it("honors explicit durations and approves a different natural total only in automatic mode",()=>{
+    const args={scenes:[shot(2.25),shot(4.125)]};
+    expect(validatedPlan(args,60,{flexible:true})).toMatchObject({autoDuration:true});
+    expect(()=>validatedPlan(args,60)).toThrow();
+    expect(planSeconds(validatedPlan(args,6.375).scenes)).toBe(6.375);
+    expect(()=>validatedPlan({scenes:[shot(120.001)]},60,{flexible:true})).toThrow();
+    expect(validFilmSeconds(6.3756)).toBe(false);
+    expect(naturalTake(shot(3),4.51,12,false)).toEqual({tempo:1,extend:1.67});
+    expect(naturalTake(shot(4),2.043,12,true)).toEqual({tempo:1,extend:-1.397});
+    expect(naturalTake(shot(1),1.001,120,true)).toBeNull();
+  });
+
+  it("reserves unfinished lines near the ceiling without moving silence or purchased takes",()=>{
+    const scenes=[shot(8),{...shot(20),voiceId:"old"},shot(90),{...shot(2),narration:""}];
+    const fit=placeRecording({scenes},scenes[0],10.361,120);
+    expect(fit.delta).toBe(0);
+    scenes[0].duration+=fit.extend;
+    expect(planSeconds(scenes)).toBe(120);
+    expect(scenes.map(s=>millis(s.duration))).toEqual([10.521,20,87.479,2]);
+    const before=JSON.stringify(scenes);
+    expect(placeRecording({scenes},scenes[0],119,120)).toBeNull();
+    expect(JSON.stringify(scenes)).toBe(before);
+  });
+
+  it("keeps audition playback speed and the chosen caption track",()=>{
+    const s={...shot(8),voiceId:"saved",voiceTempo:1.05,voiceDuration:5};
+    expect(paceReusedTakes({scenes:[s]})).toBe(5.56);
+    expect(s).toMatchObject({voiceTempo:1.05,voiceDuration:5});
+    const subtitles=[{start:.2,end:1,text:"corrected"}];
+    expect(shotCaptions({...s,phraseCaptions:true,subtitles},720)).toBe(subtitles);
+    const line={...s,narration:"开场。再说一句。",phraseCaptions:true,voiceTiming:{marks:[[3,.3],[8,1]]}};
+    expect(shotCaptions(line,720).map(c=>c.end)).toEqual([1.5,5]);
+    expect(phraseChunks("这里记录的时间是86.6秒，结束。",425).some(c=>c.text.includes("86.6"))).toBe(true);
+  });
+});
+
+describe("Continuity across cuts",()=>{
+  it("renders both halves of a sustained chord with the same envelope and phase",()=>{
+    const scenes=[shot(.643),shot(1.937)];
+    const music=filmMusic(scenes,arrangement({mood:"history",bpm:82},"history",2));
+    const a=chapterMusic(music,0,.643),b=chapterMusic(music,.643,1.937);
+    expect(b[0]).toMatchObject({original:a[0].original,skip:.643,seed:a[0].seed});
+    const joined=[...a,...b.map(n=>({...n,start:n.start+.643}))];
+    expect(Buffer.compare(Buffer.from(renderScore(joined,2.58)),Buffer.from(renderScore(music,2.58)))).toBe(0);
+  });
+
+  it.each([1,1.25,86.6,120])("keeps %ss scores within playback limits",duration=>{
+    for (const bpm of [60,132]) {
+      const scenes=[shot(duration)];
+      const music=filmMusic(scenes,arrangement({bpm,mood:"pulse"},"product",1));
+      expect(music.reduce((n,c)=>n+c.duration,0)).toBeLessThanOrEqual(duration*4+.02);
+      expect(music.every(n=>n.start+n.duration<=duration+.001)).toBe(true);
+    }
+  });
+
+  it("decodes uninterrupted notes only once even at the maximum cut density",()=>{
+    const scenes=Array.from({length:240},()=>shot(.5));
+    const music=filmMusic(scenes,arrangement({bpm:60,mood:"pulse"},"product",240));
+    const pieces=scenes.flatMap((s,i)=>chapterMusic(music,i/2,s.duration).map(c=>({...c,start:i/2+c.start})));
+    const windows=scoreWindows(pieces);
+    expect(windows).toHaveLength(music.length);
+    expect(windows.reduce((sum,c)=>sum+c.duration+c.skip,0)).toBeLessThan(960);
+  });
+
+  it("keeps the guide through a split, join, resize and windowed preview",()=>{
+    const scene={...shot(8),shotId:"a",narration:"private script",waypoints:[{label:"一",ratio:0},{label:"二",ratio:.5}]};
+    const [left,right]=splitFinished(scene,part,4,"b",1280);
+    expect(left.scene.waypoints).toEqual([{label:"一",ratio:0}]);
+    expect(right.scene.waypoints).toEqual([{label:"二",ratio:0}]);
+    const merged=mergeFinished(left,right,1280);
+    const guide={ink:"#ffffff",paper:"#101923",accent:"#facf73"};
+    const markers=timedGuide([{...merged.scene,start:2,duration:10}],guide);
+    expect(markers.points).toEqual([{label:"一",time:2},{label:"二",time:7}]);
+    const local={...part,...scene,ready:true,start:0,index:1,guideStart:2,guide:markers};
+    const html=sceneDocument([local],1280,720,8,"off");
+    expect(html).toContain('"offset":2');
+    expect(html).not.toContain("private script");
+    expect(sceneDocument([local],1280,720,8,"top")).not.toContain('"offset":2');
+  });
+
+  it("binds milestones to real phrases and excludes unknown chapters",()=>{
+    const scenes=[{...shot(5),start:0,narration:"先讲甲。然后讲乙。",subtitles:[{start:0,end:2,text:"先讲甲。"},{start:2,end:5,text:"然后讲乙。"}]}];
+    const plan={scenes,guide:chapterGuide({points:[{chapter:1,label:"甲"},{chapter:1,label:"乙",phrase:"然后"},{chapter:3,label:"无效"}]},scenes)};
+    bindGuide(plan);
+    expect(timedGuide(scenes,plan.guide).points).toEqual([{label:"甲",time:0},{label:"乙",time:2}]);
+  });
+
+  it("materializes drawings and an opt-in stage, leaving every saved scene standalone",()=>{
+    const source='<svg viewBox="0 0 100 100"><defs><symbol id="cast-stage" viewBox="0 0 100 100"><rect width="100" height="100"/></symbol><symbol id="cast-bird" viewBox="0 0 60 25"><path d="M0 0L20 10L60 0"/></symbol></defs><use href="#cast-stage"/></svg>';
+    const files=snapshot({scenes:[shot(2)]},[{...part,html:source}]);
+    const html=reuseDrawings(files,'<svg viewBox="0 0 100 100"><use class="focus" href="#cast-bird" width="60" height="25"/></svg>',true);
+    expect(html).toContain('id="cast-bird"');
+    expect(html).toContain('href="#cast-stage"');
+    expect(()=>checkScene({...part,html},2)).not.toThrow();
+    expect(()=>reuseDrawings(files,'<svg><use href="#cast-missing"/></svg>')).toThrow();
+    const invalid=source.replace('<path d=', '<path id="nested" d=');
+    expect(castLibrary(snapshot({scenes:[shot(2)]},[{html:invalid}])).has("cast-bird")).toBe(false);
+  });
+
+  it("respects a silent mix and preserves a manual score when reordering",()=>{
+    const scenes=[shot(2),shot(4.375)];
+    const plan=applySound({scenes,arrangement:arrangement(null,"story",2)},{voice:{mode:"off"},music:"off",effects:true});
+    const result=applyToolCalls({...session,autoSound:true},{tool_calls:[{id:"one",function:{name:"write_scene",
+      arguments:JSON.stringify({index:1,...part,score:[{sound:"bell",start:0,duration:1}]})}}]},snapshot(plan,[]));
+    expect(result.problem).toBeUndefined();
+    expect(JSON.parse(result.changes.get(scenePath(1))).score).toEqual([]);
+    const saved=snapshot(plan,[{...part,score:[]},part]);
+    rescoreArrangement(saved,{...plan,originalMusic:true,manualScore:true});
+    expect(projectScore(saved,6.375)).toEqual([]);
+  });
+
+  it("samples before and after a cut and targets the repaired shot",()=>{
+    const files=snapshot({scenes:[shot(2),{...shot(4.375),transition:"fade"}]},[part,part]);
+    const samples=reviewSamples(session,files,4);
+    expect(samples.some(s=>s.time<2 && s.time>1.9)).toBe(true);
+    expect(samples.some(s=>s.time>2 && s.time<2.5)).toBe(true);
+    expect(reviewSamples(session,files,2,null,[2]).map(s=>s.index)).toEqual([2,1]);
+  });
+});
+
+describe("Narrated templates",()=>{
+  it.each(lessonFilms)("keeps the $id timeline editable in every supported ratio",item=>{
+    for (const zh of [true,false]) for (const ratio of ["16:9","9:16","1:1","4:3"]) {
+      const options={...remixDefaults(item,zh),ratio};
+      expect(remixProblem(item,options)).toBeNull();
+      expect(remixSeconds(item,zh,options.shots)).toBe(item.duration);
+      const windows=chapterTimes(options.shots,options.duration);
+      expect(new Set(windows.map(w=>w.duration)).size).toBeGreaterThan(1);
+      const film=compileFilm(item,zh,options);
+      expect(film.scenes.every(s=>s.transition==="cut")).toBe(true);
+      const files=snapshot(film.plan,film.parts),plan=readPlan(files);
+      Object.assign(plan.scenes[0],{voiceId:"take",voiceDuration:8.247});
+      const duration=paceReusedTakes(plan);
+      const next=new Map([...files,...timedTemplateFiles(files,plan)]);
+      expect(timeline(next)[1].start).toBe(8.257);
+      expect(()=>checkProject({...session,promptRatio:ratio,promptDuration:duration},next)).not.toThrow();
+      expect(planSeconds(readPlan(files).scenes)).toBe(item.duration);
+      expect(projectScore(next,duration).every(n=>n.start+n.duration<=duration+.001)).toBe(true);
+    }
+  });
+});

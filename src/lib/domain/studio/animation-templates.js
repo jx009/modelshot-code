@@ -135,6 +135,61 @@ const SVG_RUNTIME = `(function () {
 // 分镜只使用统一的采样时钟。旧版自由 HTML 仍可使用内嵌 GSAP。
 const SCENE_RUNTIME = `
 const imageLoads = [];
+// The guide lives outside the dissolving scene hosts and uses absolute
+// speech cues, so a seek has the same result as uninterrupted playback.
+function makeGuide(guide) {
+  const {points,ink,accent,paper,offset}=guide;
+  const bar=document.createElement('div');
+  bar.style.cssText='position:absolute;left:0;right:0;top:0;height:12%;pointer-events:none;z-index:300';
+  bar.style.background='linear-gradient('+paper+' 0%,'+paper+'ed 64%,'+paper+'00 100%)';
+  const line=document.createElement('div');
+  line.style.cssText='position:absolute;left:7%;right:7%;height:2px;top:65%';
+  line.style.backgroundColor=ink+'48';
+  const fill=document.createElement('div');
+  fill.style.cssText='height:100%;transform-origin:0 50%';
+  fill.style.backgroundColor=accent;
+  line.append(fill);
+  bar.append(line);
+  const maxWidth=innerWidth*Math.min(.13,.85/points.length);
+  const size=Math.min(innerHeight*.036,innerWidth*.036, ...points.map(p=>maxWidth/Math.max(1,Array.from(p.label).reduce((s,c)=>s+(c.charCodeAt(0)>255?1:.61),0))));
+  const labels=points.map(({label},i)=>{
+    const node=document.createElement('div');
+    node.style.cssText='position:absolute;transform:translateX(-50%);white-space:nowrap;top:22%;font-weight:650';
+    node.style.left=7+86*i/(points.length-1)+'%';
+    node.style.fontSize=size+'px';
+    node.textContent=label;
+    const dot=document.createElement('i');
+    dot.style.cssText='position:absolute;border-radius:50%;width:9px;height:9px;top:65%;transform:translate(-50%,-40%)';
+    dot.style.left=node.style.left;
+    bar.append(node,dot);
+    return {node,dot};
+  });
+  document.body.append(bar);
+  return t=>{
+    const now=t+offset;
+    const active=points.findLastIndex(point=>now>=point.time);
+    const from=points[active]?.time || 0,to=points[active+1]?.time;
+    const u=active<0 || !to?0:Math.min(1,(now-from)/Math.max(.001,to-from));
+    fill.style.transform='scaleX('+Math.max(0,(active+u)/(points.length-1))+')';
+    labels.forEach(({node,dot},i)=>{
+      node.style.color=dot.style.backgroundColor=i<=active?accent:ink;
+      node.style.opacity=dot.style.opacity=i===active?'1':i<active?'.86':'.54';
+      dot.style.boxShadow=i===active?'0 0 0 5px '+accent+'38':'none';
+    });
+  };
+}
+const updateGuide=data[0]?.guide?makeGuide(data[0].guide):null;
+// Cache per frame only. A move can change any ancestor's opacity.
+function textVisibility(stage) {
+  const visibility=new Map([[stage,true]]);
+  return function visible(node) {
+    if (!node || visibility.has(node)) return visibility.get(node);
+    const css=getComputedStyle(node);
+    const shown=css.display!=='none' && css.visibility==='visible' && Number(css.opacity)>0 && visible(node.parentElement);
+    visibility.set(node,shown);
+    return shown;
+  };
+}
 const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,layers,overlays,chunks,layout,captionStyle,transition,vector}) => {
   const host = document.createElement('section');
   document.body.append(host);
@@ -268,7 +323,9 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
       if (!node.hidden && inside(node.getBoundingClientRect())) return {lane:'layer',layerId:item.id};
     }
     if (overlay && inside(overlay.getBoundingClientRect())) return {lane:'image',layer:'overlay'};
+    const visible=textVisibility(stage);
     for (const [slot,node] of texts.entries()) {
+      if (!visible(node.parentElement)) continue;
       const range=document.createRange();range.selectNodeContents(node);
       if ([...range.getClientRects()].some(inside)) return {lane:'label',slot};
     }
@@ -283,6 +340,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
 let time = 0, origin = 0, playing = false, raf = 0, speed = 1;
 function draw(t) {
   time = Math.max(0, Math.min(total,t));
+  if (updateGuide) updateGuide(time);
   shots.forEach(({host,artwork,animations,start,duration,caption,chunks,transition,animatedVector,objects}, i) => {
     const next = shots[i+1];
     const active = time >= start && (!next || time < next.start);
@@ -354,9 +412,14 @@ shots.forEach(({stage,start,duration,caption,chunks}, i) => {
     const rect=stage.getBoundingClientRect();
     const bounds={left:Math.max(0,rect.left),right:Math.min(innerWidth,rect.right),top:Math.max(0,rect.top),bottom:Math.min(innerHeight,rect.bottom)};
     const nodes = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
+    // A shared stage also contains labels for future chapters. Do not
+    // count hidden ancestors against this frame's label or collision budget.
+    const visible=textVisibility(stage);
     let count = 0;
-    while (nodes.nextNode() && count++ < 150) {
-      if (!nodes.currentNode.textContent.trim() || nodes.currentNode.parentElement.closest('defs,desc,title,style,script')) continue;
+    while (count < 150 && nodes.nextNode()) {
+      const parent=nodes.currentNode.parentElement;
+      if (!nodes.currentNode.textContent.trim() || parent.closest('defs,desc,title,style,script') || !visible(parent)) continue;
+      count++;
       const range = document.createRange();
       range.selectNodeContents(nodes.currentNode);
       const box = range.getBoundingClientRect();
@@ -410,7 +473,7 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
   // 发布文档只保留播放所需数据，作品之外的脚本说明与素材 ID 不进入源码。
   const images = {}, keys = new Map();
   let licensed = false;
-  const playback = scenes.flatMap(scene=>playbackPieces(scene,width)).map(({ index,from,rate,layers:stack,html, css, tracks, start, duration, transition, narration, ready, imageId, imageLayout, film, subtitles, captionStyle,voiceReview,voiceTiming,voiceDuration, voiceOffset, voiceId, camera, vector }) => {
+  const playback = scenes.flatMap(scene=>playbackPieces(scene,width)).map(({ index,from,rate,layers:stack,html, css, tracks, start, duration, transition, narration, ready, imageId, imageLayout, film, subtitles, phraseCaptions, phraseTiming, captionStyle,voiceReview,voiceTiming,voiceDuration, voiceOffset, voiceId, camera, vector }) => {
     const layers = {};
     for (const slot of ["art","icon"]) {
       const source = film && pictures[`film:${film}:${slot}`];
@@ -434,8 +497,12 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
       const picture=keys.get(asset);images[picture]=pictures[asset];
       return {...item,picture};
     });
-    return { index,from,rate,overlays,html, css, tracks, start, duration, transition, ready, layers, vector, imageLayout, layout:cameraLayout(camera,film,canvasSize),imageId: key, captionStyle, chunks: captions === "off" ? [] : shotCaptions({duration,narration,subtitles,captionStyle,voiceReview,voiceTiming,voiceDuration,voiceOffset,voiceId},width) };
+    return { index,from,rate,overlays,html, css, tracks, start, duration, transition, ready, layers, vector, imageLayout, layout:cameraLayout(camera,film,canvasSize),imageId: key, captionStyle, chunks: captions === "off" ? [] : shotCaptions({duration,narration,subtitles,phraseCaptions,phraseTiming,captionStyle,voiceReview,voiceTiming,voiceDuration,voiceOffset,voiceId},width) };
   });
+  if (playback.length && scenes[0].guide && captions!=="top") {
+    const {ink,paper,accent,points}=scenes[0].guide;
+    playback[0].guide={ink,paper,accent,points,offset:scenes[0].guideStart-scenes[0].start || 0};
+  }
   const json = JSON.stringify(playback).replaceAll("<", "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8">${licensed ? `<!-- Microsoft Fluent Emoji. ${FLUENT_NOTICE} -->` : ""}<style>body{margin:0;font-family:system-ui;overflow:hidden;background:white}section{position:absolute;inset:0;width:${width}px;height:${height}px;overflow:hidden}</style></head><body><script>(()=>{const data=${json},total=${seconds},captions=${JSON.stringify(captions).replaceAll("<", "\\u003c")},pictures=${JSON.stringify(images).replaceAll("<", "\\u003c")};${SCENE_RUNTIME}${layoutEditor?LAYOUT_RUNTIME:""}})()</script></body></html>`;
 }

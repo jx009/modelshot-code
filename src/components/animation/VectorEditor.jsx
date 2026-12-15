@@ -108,7 +108,7 @@ export default function VectorEditor({file,session,run,zh,close,save,busy}) {
   }
   function resize(seconds) {
     if (!Number.isFinite(seconds)) return;
-    const next=filmSeconds(seconds);
+    const next=Math.round(filmSeconds(seconds));
     if (next===duration) return;
     checkpoint();
     edit(Object.fromEntries(Object.entries(changes).map(([i,c])=>[i,{...c,

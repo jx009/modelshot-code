@@ -3,6 +3,7 @@ import {speechSlices} from "./clip-sources.js";
 // Version-local clips. The API never accepts a serialized piece, media path or
 // clock from the browser. Only an existing shot ID and a cut position are inputs.
 import {shotCaptions} from './animation-director.js';
+import {guideWindow} from './film-guide.js';
 
 const round=n=>Number(n.toFixed(6));
 const overlap=(start,length,from,to)=>{
@@ -62,7 +63,7 @@ function sliceAudio(rows,from,to,voice=false) {
     return [result];
   });
 }
-function sliceNotes(notes,from,to) {
+export function sliceNotes(notes,from,to) {
   return (notes || []).flatMap((note,i)=>{
     const clip=overlap(note.start,note.duration,from,to);
     if (!clip) return [];
@@ -108,6 +109,7 @@ export function splitFinished(scene,part,at,newId,width) {
       narration:texts[i],title:i?`${scene.title.slice(0,75)} · 2`:scene.title,transition:i?'cut':scene.transition || 'cut',
       layers:windowLayers(scene.layers,from,to),subtitles:subrange(subtitles,from,to),fx:sliceAudio(scene.fx || [],from,to),
       autoCuts:scene.autoCuts ?? !Array.isArray(scene.subtitles)};
+    if (scene.waypoints) shot.waypoints=guideWindow(scene,from,to);
     return {scene:withTakes(shot,sliceAudio(takes,from,to,true)),part:{pieces,score:sliceNotes(part.score,from,to)}};
   });
 }
@@ -118,8 +120,13 @@ export function mergeFinished(first,second,width) {
   const captions=join(shotCaptions(a,width),shotCaptions(b,width).map(c=>({...c,end:round(c.end+a.duration)})));
   const scene={...a,...left.panels[0],sources:[],handoff:b.handoff,intent:undefined,layers:combineLayers(a,b),panels:[...left.panels,...right.panels],duration:round(a.duration+b.duration),
     title:`${a.title} · ${b.title}`.slice(0,80),description:[a.description,b.description].join('\n').slice(0,500),
-    narration:[a.narration,b.narration].filter(Boolean).join(' '),subtitles:captions,fx:join(a.fx || [],b.fx || []),
+    narration:[a.narration,b.narration].filter(Boolean).join(a.phraseTiming==="characters" && /\p{Script=Han}/u.test(a.narration || "")?"":" "),subtitles:captions,fx:join(a.fx || [],b.fx || []),
     autoCuts:(a.autoCuts ?? !Array.isArray(a.subtitles)) && (b.autoCuts ?? !Array.isArray(b.subtitles))};
+  if (a.acceptance || b.acceptance) scene.acceptance=[...new Set([...(a.acceptance || []),...(b.acceptance || [])])];
+  if (a.animation || b.animation) scene.animation=[a.animation,b.animation].filter(Boolean).join("\n").slice(0,500);
+  if (a.waypoints || b.waypoints) scene.waypoints=[
+    ...guideWindow(a,0,a.duration,0,scene.duration),...guideWindow(b,0,b.duration,a.duration,scene.duration)
+  ];
   const score=join(first.part.score||[],second.part.score||[]);
   return {scene:withTakes(scene,join(takeList(a),takeList(b))),part:{pieces:[...left.pieces,...right.pieces],score}};
 }

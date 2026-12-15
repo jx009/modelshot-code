@@ -3,7 +3,7 @@ import {baseEdition,filmTemplates,posterUrl} from "../../video/film-templates.js
 // Interleave code editions instead of appending the entire collection after
 // the first gallery page. Only defaults: operational rows retain their order.
 const front=['prompt-stack','opening-hook','rail-window','rain-loop','song','daynight',
-  'cat-call','pixel-macro','stick-balance','soda','match-cut','orbit',
+  'dynasty-river','tcp-handshake','cat-call','pixel-macro','stick-balance','soda','match-cut','orbit',
   'teach-back','voice-cue','mountain-time','cold-brew','chip-lanes','waves',
   'reel','stick-summit','rings','window-light','priority-map','sky-light',
   'story-panels','food-diary','stick-detour','refresh-rate','post-check','bent-straw',

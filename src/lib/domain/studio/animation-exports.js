@@ -1,3 +1,4 @@
+import {SPEC_FILE,OLD_TIMELINE,editorPlan} from "../../video/film-spec.js";
 import {createHash} from "node:crypto";
 import {prisma} from "../../prisma.js";
 import {AppError} from "../../http.js";
@@ -33,9 +34,9 @@ export async function enqueueExport(userId,{sessionId,runId,steps},key) {
       return publicExport(prior);
     }
     const run=await tx.animationRun.findFirst({where:{id:runId,sessionId,userId,status:"completed",eventSequence:steps},select:{id:true,tokenUsage:true,
-      files:{where:{path:"timeline.json"},orderBy:[{createdAt:"desc"},{id:"desc"}],take:1,select:{content:true}}}});
+      files:{where:{path:{in:[SPEC_FILE,OLD_TIMELINE]}},orderBy:[{path:"asc"},{createdAt:"desc"},{id:"desc"}],take:1,select:{content:true}}}});
     if (!run) throw new AppError("ANIMATION_RUN_NOT_FOUND",404);
-    const plan=run.files?.[0]?.content && JSON.parse(run.files[0].content);
+    const plan=run.files?.[0]?.content && editorPlan(JSON.parse(run.files[0].content));
     if (speechWarnings(plan,run.tokenUsage).length) throw new AppError("ANIMATION_LISTEN_REQUIRED",422);
     if (narrationMissing(plan,run.tokenUsage)) throw new AppError("ANIMATION_VOICE_MISSING",422);
     const where={stage:"export",progress:{not:null},status:pending};

@@ -1,3 +1,4 @@
+import {editorPlan} from "../../video/film-spec.js";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../prisma.js";
 import { AppError } from "../../http.js";
@@ -16,8 +17,8 @@ export async function projectCovers(userId, ids, db = prisma) {
       WHERE f."runId"=r.id AND f.path=CASE WHEN s.kind='svg' THEN 'animation.svg' ELSE 'scenes/1.json' END
       ORDER BY f."createdAt" DESC, f.id DESC LIMIT 1) opening ON true
     LEFT JOIN LATERAL (SELECT CASE WHEN octet_length(f.content)<=1048576 THEN f.content END AS content FROM "AnimationFile" f
-      WHERE s.kind='html' AND f."runId"=r.id AND f.path='timeline.json'
-      ORDER BY f."createdAt" DESC, f.id DESC LIMIT 1) plan ON true
+      WHERE s.kind='html' AND f."runId"=r.id AND f.path IN ('spec.json','timeline.json')
+      ORDER BY (f.path='spec.json') DESC, f."createdAt" DESC, f.id DESC LIMIT 1) plan ON true
     WHERE s."userId"=${userId} AND s.id IN (${Prisma.join(ids)}) AND s.kind IN ('html','svg')`;
   const covers = [];
   for (const row of rows) {
@@ -30,7 +31,7 @@ export async function projectCovers(userId, ids, db = prisma) {
         if (content === starterFile(kind, promptRatio, duration)) continue;
         checkSvg(content, false);
       } else {
-        const scene = JSON.parse(row.manifest)?.scenes?.[0];
+        const scene = editorPlan(JSON.parse(row.manifest))?.scenes?.[0];
         if (!scene || !Number.isFinite(scene.duration) || scene.duration <= 0) continue;
         duration = scene.duration;
         const part = JSON.parse(row.source);

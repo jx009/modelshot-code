@@ -1,4 +1,5 @@
 "use client";
+import {planSeconds} from "@/lib/video/shot-plan";
 import {alignEffect} from "@/lib/video/motion-edit";
 import {audioNameHeader} from "@/lib/video/audio-profile";
 import {referencedIds} from "@/lib/video/clip-sources";
@@ -70,7 +71,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   const setSpeechFade=change("speechFade");
   const setMusicDuration=change("musicDuration"),setMusicAsset=change("musicAsset"),setSpeechAsset=change("speechAsset");
   const setEffects=change("effects"),setOriginalMusic=change("originalMusic"),setMusic=change("music"),setVolume=change("volume");
-  const duration=Math.round(file.scenes.reduce((sum,s)=>sum+s.duration,0));
+  const duration=planSeconds(file.scenes);
   const [measured,measure]=useState({});
   const [after,setAfter]=useState(null);
   const [fxLibrary,setFxLibrary]=useState([]);

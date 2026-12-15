@@ -56,10 +56,10 @@ it('stages a wide approach, a timed foot contact and a route reveal in the summi
   expect(Math.abs(landing.start+landing.duration-impact.start)).toBeLessThan(scenes[1].duration*.03);
 });
 describe('public editions are distinct from operations-managed listings',()=>{
-  it('offers 93 projects and six entry points without records',async()=>{
+  it('offers 95 projects and six entry points without records',async()=>{
     const items=await catalog([]);
-    expect(items).toHaveLength(93);
-    expect(filmTemplates.filter(item=>item.kind==='html')).toHaveLength(75);
+    expect(items).toHaveLength(95);
+    expect(filmTemplates.filter(item=>item.kind==='html')).toHaveLength(77);
     expect(filmTemplates.filter(item=>item.kind==='svg')).toHaveLength(18);
     expect(new Set(items.filter(row=>row.starter).map(row=>filmRecipe(row.id,row.version).genre)).size).toBe(6);
     expect(items.filter(r=>r.starter)).toHaveLength(6);

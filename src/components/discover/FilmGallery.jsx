@@ -128,7 +128,10 @@ function FilmDetail({item, zh, busy, error, close, copy, style, saved, favorite,
           if (window.matchMedia("(max-width:780px)").matches) sidebar.current.closest(".film-dialog").scrollTop=0;
         }}/>:<>
           <h3>{item.kind === "svg" ? t("循环设计","Loop design") : t("分镜节奏","Shot sequence")}</h3>
-          <ol>{beats.map((line,i)=><li key={i}>{item.kind === "html" ? <button className="film-jump" onClick={()=>player.current?.seek(i*applied.duration/beats.length)}><time>{(i*applied.duration/beats.length).toFixed(1)}s</time>{line}</button>:line}</li>)}</ol>
+          <ol>{beats.map((line,i)=>{
+            const start=result?.scenes[i]?.start;
+            return <li key={i}>{item.kind==="html" ? <button className="film-jump" disabled={start==null} onClick={()=>player.current?.seek(start)}><time>{start==null?"…":start.toFixed(1)+"s"}</time>{line}</button>:line}</li>;
+          })}</ol>
           {applied.shots && <details><summary>{t("可编辑旁白稿 · 未录制","Editable narration · not yet voiced")}</summary>
             {applied.shots.map((s,i)=><p key={i}>{s.narration}</p>)}
           </details>}

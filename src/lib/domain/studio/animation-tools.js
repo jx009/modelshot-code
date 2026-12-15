@@ -1,7 +1,7 @@
 import {compositions} from "../../video/shot-composition.js";
 import { instruments } from "../../video/animation-score.js";
 
-// 只注册运行时实际支持的工具。新 HTML 工程用独立分镜，旧版仍可读写 index.html。
+// 新 HTML 工程先规划 spec，再编排连续动作或修改单镜。旧版保留 index.html。
 const string = { type: "string" }, number = { type: "number" };
 const array = items => ({ type: "array", items });
 const object = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
@@ -47,34 +47,60 @@ const track = object({ target: string, start: number, duration: number, from: fr
   ease: { type: "string", enum: ["linear", "inOut", "out", "in"] },
   stagger: { type: "number", minimum: 0, description: "Delay per matched element in DOM order, in seconds. End all elements inside the scene." },
 }, ["target", "start", "duration", "from", "to"]);
-const script = tool("confirm_script", "Propose scenes for approval, at least 0.5 seconds each. Include style, titles, visual action, and duration in seconds. Durations must sum to the requested total. Add concise narration for captions and voiceover, plus a transition to each scene. Wait for approval.", {
-  title: string, style: string,
+const script = tool("confirm_script", "Propose spec.json for approval, at least 0.5 seconds per scene. Include style, titles, visual action, and duration in seconds. Use fractional seconds. Only fixed-length briefs must total the specified duration. Add concise narration for captions and voiceover, plus a transition to each scene. Wait for approval.", {
+  title: string, style: string,summary:string,purpose:string,language:string,genre:string,
+  visualDirection:object({
+    styleName:string,theme:string,colors:object({background:string,text:string,subText:string,accent:string,accent2:string}),
+    font:string,background:string,typography:string,layout:string,motion:string
+  }),
+  acceptanceChecklist:{type:"array",maxItems:8,items:string},notes:{type:"array",maxItems:6,items:string},
+  guide:object({
+    ink:string,accent:string,paper:string,
+    points:{type:"array",minItems:2,maxItems:12,items:object({
+      chapter:{type:"integer",minimum:1},label:string,phrase:string
+    })}
+  }),
+  audioPlan:object({
+    mood:{type:"string",enum:["history","clear","gentle","pulse"]},
+    bpm:{type:"integer",minimum:60,maximum:132},
+    motif:{type:"array",minItems:4,maxItems:8,items:{type:"integer",minimum:0,maximum:4},description:"Recurring pentatonic scale degrees."},
+    climax:{type:"integer",minimum:1,description:"Chapter containing the narrative climax, counted from 1."}
+  }),
   premise: { type:"string", description:"In the audience's language, the central question and takeaway. Max 160 characters." },
   audience: { type:"string", description:"Intended viewer in the user's language. Max 60 characters." },
   delivery: { type:"string", description:"One consistent vocal performance direction, without spoken text, max 140 characters." },
-  voice: { type:"string", description:"Best matching native voice ID from the supplied roster; empty if unavailable." }, scenes: array(object({ title: string, description: string, duration: number, narration: string,
+  voice: { type:"string", description:"Best matching native voice ID from the supplied roster; empty if unavailable." }, scenes: array(object({ title:string,visualSummary:string,durationSec:number,scriptText:string,
+    layout:string,animation:string,imagePlan:object({subject:string,note:string}),
+    acceptance:{type:"array",maxItems:4,items:string},
     intent:{type:"string",description:"What new idea this shot demonstrates, in the audience language. Not dialogue or code. Up to 120 characters."},
     handoff:{type:"string",description:"Last pose and visual element carried into the next shot, in the audience language, up to 100 characters."},
     sources:{type:"array",items:{type:"integer",minimum:1,maximum:6},maxItems:6,description:"Optional one-based citations into the supplied research source list. Omit when not supported."},
     composition:{type:"string",enum:compositions.map(([id])=>id),description:"Pick a shot composition appropriate to the explanation and vary it across the film."},
-    transition: { type: "string", enum: ["cut", "fade", "slide"] } }, ["title", "description", "duration"])),
-}, ["title", "style", "scenes"]);
+    transition: { type: "string", enum: ["cut", "fade", "slide"] } }, ["title","visualSummary","durationSec","scriptText","layout","animation","acceptance"])),
+}, ["title","style","summary","purpose","language","visualDirection","scenes","acceptanceChecklist"]);
 const score = { type: "array", maxItems: 64,
   description: "Original audio cues timed to the shot in local seconds. MIDI note 60=C4, endNote for glides. Use [] for intentional silence.",
   items: object({ sound: { type: "string", enum: instruments }, start: number, duration: number,
     note: { type: "number", minimum: 28, maximum: 96 }, endNote: number, gain: { type: "number", minimum: .01, maximum: 1 },
   }, ["sound", "start", "duration"]),
 };
+const film = tool("write_film", "Animate the approved spec on one shared stage. First call supplies the whole SVG and CSS and optional initial poses. Subsequent calls supply chapters only. Target unique #ids. Only send changed destination properties. The editor carries the remaining properties across all cuts. Chapter times are local seconds. Use phrase instead of start for a spoken cue (one-based, duration defaults to the phrase length).", {
+  html:string,css:string,initial:array(object({target:string,values:frame})),
+  chapters:array(object({index:{type:"integer",minimum:1},
+    moves:array(object({target:string,start:number,duration:number,phrase:{type:"integer",minimum:1},
+      to:frame,ease:track.properties.ease},["target","to"])),effects:score
+  },["index","moves"]))
+},["chapters"]);
 const sceneTools = audio => [
   tool("read_scene", "Read one scene by its 1-based number.", { index: { type: "integer" } }),
   tool("write_scene", "Create or replace one scene by 1-based index. HTML fragment, local CSS and motion tracks and optional audio score. Use a simple #id or .class per target. Times relative to scene in seconds. x/y in px, rotate in degrees. No scripts, outside URLs, feTurbulence, feDisplacementMap or CSS animations. Avoid overlapping keyframes on the same property.", { index: { type: "integer" }, html: string, css: string, tracks: array(track), ...audio }),
 ];
 const legacy = [tool("read_file", "Read index.html."), tool("write_file", "Replace the entire index.html.", { path: string, content: string }), edit, duration];
-export function animationTools(kind, mode, autoSound = false) {
+export function animationTools(kind, mode, autoSound = false, sharedStage = false) {
   const audio = autoSound ? { score } : {};
   const soundTools = autoSound ? [tool("write_score", "Replace only the score for one finished shot (1-based, SVG is 1). Leave artwork intact.", { index: { type: "integer" }, score })] : [];
   if (kind === "svg") return [...shared, ...soundTools, tool("read_svg", "Read animation.svg."), tool("write_svg", "Save one standalone SMIL SVG and its separate soundtrack when enabled.", { content: string, ...audio }), edit, duration];
   if (mode === "legacy") return [...shared, ...legacy];
   if (mode === "plan") return [script, question, report];
-  return [...shared, ...soundTools, ...sceneTools(audio), script];
+  return [...shared, ...soundTools, ...(sharedStage?[film]:[]), ...sceneTools(audio), script];
 }

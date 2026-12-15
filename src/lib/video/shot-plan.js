@@ -2,7 +2,9 @@
 // impose a second cap tied to how many calls the director has made.
 export const MIN_SHOT_SECONDS=.5;
 export const MAX_FILM_SECONDS=120;
-export const filmSeconds = value => Math.max(1, Math.min(MAX_FILM_SECONDS, Math.round(Number(value) || 1)));
+export const millis = value => Math.round(value*1000)/1000;
+export const filmSeconds = value => Math.max(1, Math.min(MAX_FILM_SECONDS, millis(Number(value) || 1)));
+export const validFilmSeconds = value => Number.isFinite(value) && value>=1 && value<=MAX_FILM_SECONDS && value===millis(value);
 export const TIMELINE_SLOTS=MAX_FILM_SECONDS/MIN_SHOT_SECONDS;
 
 // Script and finished timeline use the same edit vocabulary. Only editable
@@ -13,11 +15,11 @@ export function editableShots(scenes) {
     narration:narration || "",transition:transition || "cut",
   }));
 }
-export const planSeconds = rows => Math.round(rows.reduce((n,s)=>n+s.duration,0)*1000)/1000;
+export const planSeconds = rows => millis(rows.reduce((n,s)=>n+s.duration,0));
 export function planProblem(rows,finished=false) {
   if (!rows?.length || rows.some(row=>!row.title?.trim() || (!finished && !row.description?.trim()) || !Number.isFinite(row.duration) || row.duration<MIN_SHOT_SECONDS)) return "fields";
   const total = planSeconds(rows);
-  if (!Number.isInteger(total) || total<1 || total>MAX_FILM_SECONDS) return "duration";
+  if (!validFilmSeconds(total)) return "duration";
   if (new Set(rows.map(s=>s.shotId)).size!==rows.length) return "identity";
   return "";
 }
@@ -38,7 +40,7 @@ export function cutScript(row,id) {
     {...row,shotId:id,intent:undefined,sources:[],title:`${row.title.slice(0,76)} · 2`,duration:row.duration-duration,narration:chars.slice(split).join("").trimStart(),transition:"cut"}];
 }
 export function joinScript(a,b) {
-  const narration=[a.narration,b.narration].filter(Boolean).join(" ");
+  const narration=[a.narration,b.narration].filter(Boolean).join(/\p{Script=Han}/u.test(a.narration || "")?"":" ");
   const description=[a.description,b.description].filter(Boolean).join("\n");
   if (narration.length>400 || description.length>500) return null;
   return {...a,narration,description,intent:[a.intent,b.intent].filter(Boolean).join(" · ").slice(0,120),handoff:b.handoff,sources:[],duration:Math.round((a.duration+b.duration)*1000)/1000};
@@ -61,7 +63,7 @@ export function arrangementRows(scenes) {
 
 export function arrangementConflict(original,rows,wholeVoice) {
   const length=planSeconds(rows);
-  if (!rows.length || !Number.isInteger(length) || length<1 || length>MAX_FILM_SECONDS ||
+  if (!rows.length || !validFilmSeconds(length) ||
       new Set(rows.map(r=>r.shotId)).size!==rows.length) return "ANIMATION_EDIT_CONFLICT";
   const changed=original.length!==rows.length || original.some((s,i)=>s.shotId!==rows[i].shotId || s.duration!==rows[i].duration);
   if (changed && wholeVoice) return "ANIMATION_WHOLE_TRACK";

@@ -1,4 +1,5 @@
 // Public, authored template recipes. Paths and motion primitives are never taken from the prompt.
+import {lessonFilms} from "./lesson-films.js";
 import {openFilms} from "./open-films.js";
 import {animationStyles} from "./animation-styles.js";
 
@@ -39,7 +40,7 @@ export const filmTemplates = list.map(([id, genre, style, ratio, duration, art, 
   id, genre, style, ratio, duration, art, icon, title, titleEn, motif, motifEn, version: (art ? 3 : 2) + Number(["song","waves","rain","fraction","pulse","orbit"].includes(id)),
   kind: art ? "html" : "svg", beats: copy.split("|"), beatsEn: copyEn.split("|"),
   tone: ({ history:"documentary", explain:"curious", class:"teacher", story:"warm", product:"energy" })[genre] || "auto",
-})).concat(openFilms);
+})).concat(openFilms,lessonFilms);
 export function recipeText(item, zh) {
   if(item.adaptation && item.kind==='svg') return zh?`《${item.title}》：${item.motif}。无缝循环。`:`${item.titleEn}: ${item.motifEn}. Seamless loop.`;
   const beats = zh ? item.beats : item.beatsEn;
@@ -85,7 +86,7 @@ export function templateDirection(item) {
 export function recipeDraft(item, zh, styleOnly = false) {
   const appearance = { style:"", direction: templateDirection(item) };
   return styleOnly ? appearance : { ...appearance, prompt:recipeText(item,zh), ratio:item.ratio, duration:item.duration,
-    manualDuration:true, template:item.id, upload:null, autoSound:true, audio:{ tone:item.tone, music:"original", effects:true, captions:"outline", voice:{mode:"auto"} } };
+    manualDuration:item.kind==="svg", template:item.id, upload:null, autoSound:true, audio:{ tone:item.tone, music:"original", effects:true, captions:"outline", voice:{mode:"auto"} } };
 }
 export function filmImage(id, layer, thumb = false) {
   const film = filmTemplates.find(f => f.id === id);

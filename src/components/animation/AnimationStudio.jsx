@@ -49,6 +49,7 @@ import VoiceCenter from "./VoiceCenter";
 import VersionViewer from "./VersionViewer";
 import AnimationPreview from "./AnimationPreview";
 import DirectionPicker from "./DirectionPicker";
+import ShotSketch from "./ShotSketch";
 import DirectorBoard, { groupProduction, productionPhase, ProductionLog } from "./DirectorBoard";
 import DirectorSound from "./DirectorSound";
 import DirectorMessage, { ScriptOutline } from "./DirectorMessage";
@@ -67,7 +68,7 @@ const TOOL_LABELS = {
   search_icon: ["查找图标", "Find icons"],
   search_photos: ["搜索图片", "Search photos"],
   review_frames: ["关键帧自查", "Visual review"],
-  confirm_script: ["脚本待确认", "Script review"], read_scene: ["读取分镜", "Read scene"], write_scene: ["制作分镜", "Compose scene"],
+  confirm_script: ["规划全片脚本", "Plan film"], write_film: ["编排连续画面", "Animate shared stage"], read_scene: ["读取分镜", "Read scene"], write_scene: ["制作分镜", "Compose scene"],
   edit_file: ["局部编辑", "Edit"], contract_check: ["结构检查", "Check structure"],
   write_file: ["写入文件", "Wrote file"], write_svg: ["写入 SVG", "Wrote SVG"], read_file: ["读取文件", "Read file"], read_svg: ["读取 SVG", "Read SVG"],
   set_duration: ["调整时长", "Set duration"], ask_user_question: ["提问", "Question"], complete: ["完成", "Done"], report_error: ["报告错误", "Reported an error"],
@@ -80,6 +81,32 @@ const snapshotUrl = sessionId => `/api/animation/agent?sessionId=${encodeURIComp
 const MentionThumbnail=memo(function MentionThumbnail({src}) {
   return src?<span aria-hidden style={{backgroundImage:`url("${src}")`}}/>:null;
 });
+
+function OpeningStyles({question,history,zh,value,choose,disabled}) {
+  const {visualDirection:art,scenes}=question.plan;
+  if (!art?.colors || !scenes.length) return null;
+  const {background:paper,text:ink,accent}=art.colors;
+  const choices=[{id:"",paper,ink,accent,label:zh?"脚本原案":"Script"}];
+  const styles=question.styles || [];
+  const preferred=history?["scroll","archive","atlas"]:["ink","orbit","editorial"];
+  for (const option of [...preferred.map(id=>styles.find(item=>item.id===id)),...styles]) {
+    if (!option || choices.some(item=>item.id===option.id || item.paper===option.paper && item.accent===option.accent)) continue;
+    choices.push({...option,label:zh?option.zh:option.en});
+    if (choices.length===3) break;
+  }
+  if (choices.length<2) return null;
+  return <fieldset className="my-3 min-w-0" disabled={disabled}>
+    <legend className="mb-2 text-xs text-secondary-text">{zh?"第一镜构图预览":"Opening shot sketches"}</legend>
+    <div className="grid grid-cols-3 gap-2">
+      {choices.map(item=><button key={item.id} type="button" aria-pressed={value===item.id}
+        className="min-w-0 overflow-hidden rounded-lg border border-divider text-xs aria-pressed:border-primary aria-pressed:text-primary"
+        onClick={()=>choose(item.id)}>
+        <ShotSketch scene={scenes[0]} index={0} history={history} palette={[item.paper,item.ink,item.accent]}/>
+        <span className="block truncate px-1 py-1.5">{item.label}</span>
+      </button>)}
+    </div>
+  </fieldset>;
+}
 
 function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoard,host,summaryRef,sessionId,run,question, channel, send, sending, zh, narration, intent, revision }) {
   const [processing,setProcessing] = useState(false);
@@ -111,7 +138,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
   const tracksFull=!speechTracksFit(sound,clips);
   const incomplete = generatedSpeech(sound) && (!clips || (intent.lesson && clips !== narration.length));
   const estimate = model && animationEstimate({ animationPricing:model.pricing, animationMaxOutputTokens:model.maxOutputTokens }, narration.length,
-    library ? 0 : clips, model.reviewFrames > 0).map(cost => cost + (library ? amount : 0));
+    library ? 0 : clips, model.reviewFrames>=6 && question.plan.arrangement?2:model.reviewFrames>0).map(cost => cost + (library ? amount : 0));
   const range = estimate && [...new Set(estimate)].join("–");
   const label = zh ? "确认脚本，开始制作" : "Approve script and produce";
   const text = direction.trim() ? `${label} · ${direction.trim()}` : chosen ? `${label} · ${zh ? chosen.zh : chosen.en}` : label;
@@ -119,6 +146,8 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     {reuseDialog}
     {host && createPortal(<>
       <div hidden={panel!=="style"}>
+    <OpeningStyles question={question} history={intent.history} zh={zh} value={direction.trim()?null:style}
+      choose={id=>{setStyle(id);setDirection("");}} disabled={sending}/>
     <DirectionPicker approval expanded zh={zh} styles={question.styles || []} value={style} onChange={setStyle} direction={direction} setDirection={setDirection} disabled={sending} history={intent.history}/>
       </div>
       <div hidden={!["voice","effects","music","captions"].includes(panel)} className="vs-fields">
@@ -134,6 +163,8 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
       <button type="button" onClick={openBoard}>{zh?"查看分镜":"View shots"}</button>
     </header>
     <strong>{rows.length} {zh?"镜":"shots"} · {planSeconds(rows)}s · {model?.label || (zh?"请选导演":"Choose a director")}</strong>
+    {question.plan.autoDuration && generatedSpeech(sound) && clips>0 && <p>{zh?"配音后按实录调整每镜时长。手动修改分镜时长可固定节奏。":"Recorded speech sets the final cuts. Edit shot lengths to keep your own timing."}</p>}
+    {question.plan.arrangement && model?.reviewFrames>=6 && <p>{zh?"估价包含关键帧检查和修复后的一次复查，按实际调用计费。":"The estimate includes frame review and one follow-up if repairs are made. Only actual calls are billed."}</p>}
     <div className="vs-script-controls">
       {[["voice",zh?"音色":"Voice",spokenBy || (zh?"选择音色":"Choose voice")], ["music",zh?"配乐":"Music",soundtrack],
         ["captions",zh?"字幕":"Captions",sound.captions==="off"?(zh?"关闭":"Off"):(zh?"开启":"On")],

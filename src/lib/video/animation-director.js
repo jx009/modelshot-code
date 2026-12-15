@@ -1,4 +1,5 @@
-import {MIN_SHOT_SECONDS, filmSeconds} from "./shot-plan.js";
+import {MIN_SHOT_SECONDS, filmSeconds,planSeconds} from "./shot-plan.js";
+import {requestedSeconds,readingTime,narrationWeight} from "./film-pacing.js";
 import {sentenceChunks,wordAligned} from "./speech-timing.js";
 import {defaultBed,recordingWindow} from "./audio-plan.js";
 // Shared defaults for the launcher, the studio and the server-side director.
@@ -10,9 +11,8 @@ export function directBrief(text = "") {
   const noVoice = silent || /(?:不要|不需要|不加|不含|无需|无)(?:任何)?(?:配音|旁白|解说|人声)|(?:只要|只有|仅|纯)(?:背景)?(?:音乐|配乐)|仅(?:保留)?背景音乐|no (?:voice|narration)|music only/i.test(text);
   const noText = /(?:不要|不需要|不加|无需|无)(?:任何)?(?:文字|文本)|no text/i.test(text);
   const noCaptions = noText || /(?:不要|不需要|不加|无需|无)字幕|no (?:subtitles|captions)/i.test(text);
-  const match = text.match(/(\d+(?:\.\d+)?)\s*(分钟|秒|seconds?\b|s\b|min(?:utes?)?\b)/i);
-  const seconds = match ? Math.round(Number(match[1]) * (/分钟|min/i.test(match[2]) ? 60 : 1)) : /两分钟|二分钟/.test(text) ? 120 : /一分钟/.test(text) ? 60 : lesson ? 60 : 12;
-  return { lesson, history, spoken, noVoice, silent, noCaptions, noText, seconds: filmSeconds(seconds) };
+  const requested=requestedSeconds(text);
+  return { lesson, history, spoken, noVoice, silent, noCaptions, noText, requested, seconds: filmSeconds(requested ?? (lesson ? 60 : 12)) };
 }
 
 export function captionMode(plan) {
@@ -60,7 +60,7 @@ export function soundFlags(sound) {
 export function applySound(plan, sound, voices = []) {
   const bed=["library","upload"].includes(sound.music) && sound.region?{...defaultBed,region:sound.region,offset:sound.region.from}:
     plan.bed?.region?{...defaultBed}:plan.bed || {...defaultBed};
-  const result = { ...plan,bed,captions: sound.captions, music: sound.music === "library" ? sound.trackId : null,
+  const result = { ...plan,bed,voiceover:sound.voice.mode!=="off",voiceName:["library","native"].includes(sound.voice.mode)?sound.voice.id:"",captions: sound.captions, music: sound.music === "library" ? sound.trackId : null,
     musicAsset: sound.music === "upload" ? sound.trackId : null,
     speechAsset: sound.voice.mode === "upload" ? sound.voice.id : null,
     originalMusic: sound.music === "original", effects: sound.effects };
@@ -70,7 +70,7 @@ export function applySound(plan, sound, voices = []) {
   delete result.speechReview;
   if (result.speechAsset && sound.voice.seconds) {
     result.speechReview=true;
-    const duration=Math.round(plan.scenes.reduce((total,s)=>total+s.duration,0));
+    const duration=planSeconds(plan.scenes);
     const fit=recordingWindow(sound.voice.seconds,duration,sound.voice.fit);
     if (fit && !fit.extend) Object.assign(result,{speechSourceOffset:fit.offset,speechTempo:fit.tempo,speechDuration:fit.duration});
   }
@@ -82,28 +82,74 @@ export function applySound(plan, sound, voices = []) {
 
 // A conservative reading budget, shared by planning, script edits and approval.
 export function narrationFits(text, seconds) {
-  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
-  const words = text.replace(cjk," ");
-  const glyphs = text.match(cjk)?.length || 0;
-  const weight = glyphs + (words.match(/[\p{L}\p{N}]+/gu)?.length || 0) * 1.7;
-  return weight <= Math.max(5, seconds * 4.2);
+  return narrationWeight(text) <= Math.max(5, seconds * 4.2);
 }
 
 // Use exactly the same cue boundaries for seeking, playback, MP4 and SRT.
-export function captionChunks(narration, width) {
+export function captionChunks(narration, width, keepWords=false) {
   const words = Array.from((narration || "").replace(/\s+/g, " ").trim());
   const chunks = [], limit = Math.max(10, Math.floor(width * .8 / 34));
   for (let i = 0; i < words.length;) {
     let end = Math.min(i + limit, words.length);
     if (end < words.length) {
       for (let j = end; j > i + limit * .48; j--) {
+        if (keepWords && /[.,:]/.test(words[j-1]) && /\d/.test(words[j-2]) && /\d/.test(words[j])) continue;
         if (/[。，、？！；：,.!?;: ]/.test(words[j-1])) { end = j; break; }
+      }
+      if (keepWords) {
+        const token=c=>/[a-zA-Z0-9]/.test(c || "");
+        const inside=j=>token(words[j-1]) && token(words[j]) ||
+          /\d[.,:]\d/.test(words.slice(j-2,j+1).join("")) || /\d[.,:]\d/.test(words.slice(j-1,j+2).join(""));
+        let boundary=end;
+        while (boundary>i && inside(boundary)) boundary--;
+        if (boundary>i) end=boundary;
       }
     }
     chunks.push({ until:end / words.length, text:words.slice(i, end).join("").trim() });
     i = end;
   }
   return chunks;
+}
+
+// Prefer complete spoken phrases within a measured sentence. Preserve
+// punctuation and never split a decimal or a year at an internal separator.
+export function phraseChunks(copy,width) {
+  const text=Array.from((copy || "").replace(/\s+/g," ").trim());
+  const lines=[];
+  let from=0;
+  for (let i=0;i<text.length;i++) {
+    const last=i===text.length-1;
+    const stop=/[，。？！；：!?;:]/.test(text[i]) || /[.,]/.test(text[i]) && text[i+1]===" ";
+    if (!last && (!stop || i-from<3 || text.length-i<4)) continue;
+    const phrase=text.slice(from,i+1).join("");
+    const cap=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase)?680:1224;
+    lines.push(...captionChunks(phrase,Math.min(width,cap),true));
+    from=i+1;
+  }
+  if (lines.length>48) return captionChunks(copy,width,true);
+  const weights=lines.map(line=>Math.max(.25,readingTime(line.text)));
+  const sum=weights.reduce((a,b)=>a+b,0);
+  let elapsed=0;
+  return lines.map(({text},i)=>({text,until:(elapsed+=weights[i])/sum}));
+}
+
+// Without timestamps use the recorded length, excluding separators from the
+// character budget. Round each phrase to milliseconds and settle any rounding
+// difference on the final phrase. Preserve manual and measured timing first.
+function characterCues(copy,width,offset,duration) {
+  if (!/\p{Script=Han}/u.test(copy || "")) return null;
+  const lines=copy.split(/[，。；、！？]/u).flatMap(s=>captionChunks(s,width,true)).map(c=>c.text).filter(Boolean);
+  const weights=lines.map(s=>Array.from(s).length);
+  const count=weights.reduce((a,b)=>a+b,0);
+  const total=Math.round(duration*1000);
+  if (!count || lines.length>48 || total<count) return null;
+  let at=Math.round(offset*1000);
+  const last=at+total;
+  return lines.map((text,i)=>{
+    const start=at;
+    at=i===lines.length-1?last:Math.min(last-(lines.length-1-i),at+Math.round(total*weights[i]/count));
+    return {text,start:start/1000,end:at/1000};
+  });
 }
 
 // A manual track is shot-relative. A reorder moves it without modifying cues;
@@ -114,7 +160,13 @@ export function shotCaptions(scene,width) {
   let start=offset;
   const duration=Math.min(scene.duration-offset,scene.voiceDuration || scene.duration);
   const size=scene.captionStyle?.size || 32;
-  const chunks=sentenceChunks(scene,width*32/size,captionChunks) || captionChunks(scene.narration,width*32/size);
+  const split=scene.phraseCaptions?phraseChunks:captionChunks;
+  const measured=sentenceChunks(scene,width*32/size,split);
+  if (!measured && scene.phraseTiming==="characters" && !(scene.voiceReview?.status==="matched" && scene.voiceReview.boundaries?.length)) {
+    const cues=characterCues(scene.narration,width*32/size,offset,duration);
+    if (cues) return cues;
+  }
+  const chunks=measured || split(scene.narration,width*32/size);
   return wordAligned(chunks,scene.voiceReview).map(({until,text})=>{
     const end=Math.round((offset+duration*until)*1000)/1000;
     const cue={start,end,text}; start=end; return cue;

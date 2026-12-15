@@ -15,7 +15,7 @@ export function ShotToolbar({history, travel, zh, disabled,finished}) {
     <button type="button" disabled={disabled || !history.past.length} onClick={()=>travel(true)}><Undo2 size={14}/>{t("撤销","Undo")}</button>
     <button type="button" disabled={disabled || !history.future.length} onClick={()=>travel(false)}><Redo2 size={14}/>{t("重做","Redo")}</button>
     <span>{rows.length} {t("镜","shots")} · {planSeconds(rows)}s</span>
-    {problem && <strong role="alert">{problem==="duration" ? t("总时长需为 1–120 整秒","Use 1–120 whole seconds in total") : t("请补齐标题、画面描述和时长（至少 0.5 秒）","Provide titles, visuals and at least 0.5s per shot")}</strong>}
+    {problem && <strong role="alert">{problem==="duration" ? t("总时长需在 1–120 秒之间","Use 1–120 seconds in total") : t("请补齐标题、画面描述和时长（至少 0.5 秒）","Provide titles, visuals and at least 0.5s per shot")}</strong>}
   </div>;
 }
 

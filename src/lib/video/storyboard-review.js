@@ -1,4 +1,5 @@
 import {compositionFor} from './shot-composition.js';
+import {shotCaptions} from './animation-director.js';
 
 // Do not bake a history lesson, fixed dates, named entities or a shot count
 // into the generator. These checks concern the structure of the proposed film.
@@ -61,7 +62,8 @@ export function actionClock(scene) {
   const end=Math.min(duration,voiceOffset+(voiceDuration || duration));
   const round=t=>Number(t.toFixed(3));
   const settle=round(Math.min(duration*.94,end));
-  const cues=voiceTiming?.marks?.map(([,u])=>round(voiceOffset+u*voiceDuration)) || [];
+  const cues=scene.phraseCaptions?shotCaptions(scene,1280).map(c=>c.end):
+    voiceTiming?.marks?.map(([,u])=>round(voiceOffset+u*voiceDuration)) || [];
   const beats=cues.filter(t=>t>voiceOffset && t<settle-.12).slice(0,6);
   if (!beats.length && settle-voiceOffset>=2) beats.push(round(voiceOffset+(settle-voiceOffset)*.47));
   return {start:round(voiceOffset),beats,settle};

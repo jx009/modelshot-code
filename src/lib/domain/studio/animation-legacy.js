@@ -1,5 +1,6 @@
 import {parse,serialize} from 'parse5';
 import {checkLegacyHtml,checkScene} from './animation-checks.js';
+import {orientationFor} from '../../video/film-spec.js';
 import {defaultBed} from '../../video/audio-plan.js';
 import {MANIFEST,scenePath} from './animation-project.js';
 import {AppError} from '../../http.js';
@@ -116,7 +117,7 @@ function movements(script,{selectors,baseline}) {
   if (!tracks.length) throw unsupported();
   return tracks;
 }
-export function upgradeLegacy(content,title,duration,shotId) {
+export function upgradeLegacy(content,title,duration,shotId,ratio) {
   try {
     checkLegacyHtml(content);
     const root=parse(content);
@@ -139,7 +140,7 @@ export function upgradeLegacy(content,title,duration,shotId) {
     const css=styles.join('\n').replace(/(^|\})\s*(?:html\s*,\s*)?body\s*\{/gi,'$1.legacyRoot{');
     const part={html:`<div class="legacyRoot">${serialize(body)}</div>`,css:`.legacyRoot{position:absolute;inset:0}\n${css}`,tracks:movements(scripts.join('\n'),artwork(body,css))};
     checkScene(part,duration);
-    const plan={title,bed:{...defaultBed},captions:'off',effects:false,originalMusic:false,
+    const plan={title,orientation:orientationFor(ratio),bed:{...defaultBed},captions:'off',effects:false,originalMusic:false,
       scenes:[{shotId,title,description:title,transition:'cut',duration}]};
     return new Map([[MANIFEST,JSON.stringify(plan)],[scenePath(1),JSON.stringify(part)]]);
   } catch {throw unsupported();}

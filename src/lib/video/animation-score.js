@@ -71,12 +71,38 @@ function voice(samples, cue, seed) {
   }
 }
 
+// Adjacent pieces of the same generated note share an oscillator. Rejoin
+// only exact sample neighbours. Cuts, gain edits and reordered windows stay
+// independent, and a long pad is decoded once even with many short shots.
+export function scoreWindows(cues) {
+  const rows=[],last=new Map();
+  const sample=seconds=>Math.round(seconds*rate);
+  for (const [i,cue] of cues.entries()) {
+    if (!cue.seed || !cue.original) {
+      rows.push({...cue,seed:cue.seed || i+1});
+      continue;
+    }
+    const prior=last.get(cue.seed);
+    if (prior && prior.original===cue.original && prior.sound===cue.sound && prior.gain===cue.gain &&
+        prior.note===cue.note && prior.endNote===cue.endNote &&
+        sample(prior.start)+sample(prior.duration)===sample(cue.start) &&
+        sample(prior.skip || 0)+sample(prior.duration)===sample(cue.skip)) {
+      prior.duration=(sample(prior.duration)+sample(cue.duration))/rate;
+    } else {
+      const row={...cue};
+      rows.push(row);
+      last.set(cue.seed,row);
+    }
+  }
+  return rows;
+}
+
 export function renderScore(cues, duration) {
   if (!cues?.length) return null;
   if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || cues.length > MAX_SCORE_CUES) throw new Error("Invalid score duration or size");
   const samples = new Float32Array(Math.round(duration * rate));
   let work = 0,decode=0;
-  for (const [i, cue] of cues.entries()) {
+  for (const [i, cue] of scoreWindows(cues).entries()) {
     decode+=cue.duration+(cue.skip || 0);
     if (!Number.isFinite(decode) || decode>960) throw new Error("Invalid score windows");
     work += cue.duration;

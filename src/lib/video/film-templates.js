@@ -1,4 +1,8 @@
 // Public, authored template recipes. Paths and motion primitives are never taken from the prompt.
+import {directBrief} from "./animation-director.js";
+import {templateOutline} from "./template-story.js";
+import {templateStructure} from "./template-structure.js";
+import {metricIds,variableDefaults,variableDescription} from "./film-variables.js";
 import {lessonFilms} from "./lesson-films.js";
 import {openFilms} from "./open-films.js";
 import {animationStyles} from "./animation-styles.js";
@@ -14,7 +18,7 @@ const list = [
   ["waves", "explain", "signal", "9:16", 18, "soft-sound.11d715efd90b", "headphone", "降噪的秘密", "The quiet inside", "噪声也是波|遇上反相声波|叠加后更安静", "Noise is a wave|Invert its phase|A quieter sum", "耳机拆解、反相信号叠合、回到产品特写", "Explode the earcups, compare opposite phases and return to a product close-up"],
   ["citrus", "product", "studio", "9:16", 12, "citrus-burst.ac2987b684fe", "", "一口夏天", "A sip of summer", "切开阳光|气泡上升|鲜橙正当时", "Slice up the sun|Sparkle rising|Fresh citrus", "果肉剖面旋转、气泡升腾、水滴定格", "Spin citrus, lift bubbles, freeze a splash"],
   ["rain", "story", "comic", "9:16", 15, "rainy-comic.646316969015", "", "放学后的雨", "After the bell", "铃响，雨落|屋檐下等一等|一起回家吧", "The bell. Then rain.|Under the eaves|Walk home together", "斜格切入、雨线、气泡对白", "Diagonal panels, rain streaks and speech balloons"],
-  ["pulse", "data", "news", "4:3", 15, "architecture-night.a7aad7385356", "light_bulb", "城市用电曲线", "City after dark", "一天的用电量|晚高峰出现|错峰用电", "A day of power|The evening peak|Shift demand", "分时用电柱形图、高峰区着色，标注示例数据", "Chart hourly loads, shade the peak and label illustrative data"],
+  ["pulse", "data", "news", "4:3", 15, "architecture-night.a7aad7385356", "light_bulb", "城市用电曲线", "City after dark", "十二组用电量|找到峰值|最高和最低差多少", "Twelve readings|Find the peak|Measure the gap", "同一组示例数据，从柱形图到峰值和极差", "Follow one example from bars to the peak and spread"],
   ["orbit", "motion", "orbit", "1:1", 8, null, null, "行星环游", "Orbital ballet", "沿星环飞行", "Round the rings", "倾斜轨道、卫星掩星和连续公转", "Tilted rings, occlusion and smooth revolution"],
   ["reef", "explain", "paper", "9:16", 21, "paper-coral-reef.3c23030138cd", "microscope", "珊瑚是动物吗？", "Is coral an animal?", "海底的花园|珊瑚虫是动物|小小个体组成群落", "A garden below|Polyps are animals|A living colony", "多层剪纸海底、放大镜揭示触手", "Layer paper reefs, magnify a polyp's tentacles"],
   ["exposure", "class", "mono", "16:9", 18, "noir-portrait.e8e926ff7fe9", "camera", "镜头里的光", "Inside a lens", "光圈控制进光|开口越大|相同时间进光越多", "The aperture|A wider opening|More light in equal time", "快门叶片围合，光斑和人像交叠", "Close iris blades and dissolve into a portrait"],
@@ -92,12 +96,24 @@ export function recipeDraft(item, zh, styleOnly = false) {
 // IDs never reach the new director. Keep the source text editable until consent.
 export function redraftFilm(item,zh,options) {
   const name=options.title.trim();
-  const lines=options.shots.map(s=>s.narration.trim() || s.title.trim());
+  // A title such as “Two minutes to start” is source material, not a timing
+  // request. Keep ambiguous titles outside the director's control parser.
+  const hint=directBrief(name);
+  const separate=hint.requested!=null || hint.requestedShots || hint.noVoice || hint.noCaptions || hint.noText;
+  const title=separate?(zh?"以参考资料首行为片名。":"Use the first line as the title."):
+    (zh?`制作《${name}》。`:`Create “${name}”.`);
+  const lines=options.shots.map(s=>s.narration.trim() || (zh?"无旁白画面 · ":"Silent visual · ")+s.title.trim());
+  if (separate) lines.unshift(name);
+  const story=templateOutline(item,options.shots,zh,options)?.story;
+  if (story) lines.push((zh?"编排参考 · ":"Story reference · ")+story.question+" "+story.takeaway);
   const chart=options.chart;
   if (chart) lines.push(chart.values.join(", ")+" "+chart.unit+" · "+chart.source);
+  const variant=options.variant || (metricIds.includes(item.id)?variableDefaults(item.id,zh):null);
+  if (variant) lines.push((zh?"画面资料 · ":"Visual reference · ")+variableDescription(variant,zh));
+  const {direction}=templateStructure(item,zh);
   return {...recipeDraft(item,zh,true),ratio:options.ratio,manualDuration:false,duration:options.duration,
-    prompt:zh?`制作《${name}》。根据参考文稿重新编排，保留关键信息，用一个贯穿的例子把内容讲清楚。按内容和配音决定分镜与时长。`:
-      `Create “${name}”. Reorganize the supplied text around a recurring example. Preserve key facts and let the story and delivery determine shots and length.`,
+    prompt:zh?`${title}根据文稿重新编排，保留关键信息。${direction}按内容和配音决定分镜与时长。`:
+      `${title} Reorganize the supplied text and preserve key facts. ${direction} Let the story and delivery determine shots and length.`,
     material:{name:name+".txt",text:lines.join("\n")},template:null,filmRemix:null};
 }
 

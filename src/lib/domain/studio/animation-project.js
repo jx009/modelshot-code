@@ -12,6 +12,7 @@ import {isEffect} from "../../video/audio-plan.js";
 import {compileStage} from "./animation-stage.js";
 import {reuseDrawings} from "./animation-cast.js";
 import {chapterGuide,bindGuide,timedGuide} from "../../video/film-guide.js";
+import {syncTemplateAction} from "../../video/template-motion.js";
 import {syncLessonLabels} from "../../video/lesson-scenes.js";
 import { cleanScore } from "../../video/animation-score.js";
 import { checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
@@ -70,9 +71,10 @@ export function timedTemplateFiles(files,plan) {
   plan.scenes.forEach((scene,i)=>{
     const key=scenePath(i+1),source=files.get(key);
     const updated=retimePart(source,before[i].duration,scene.duration);
-    if (plan.lesson) {
+    if ((plan.lesson || plan.templateStory) && !scene.manualMotion && !scene.locked && !scene.captionsLocked) {
       const part=JSON.parse(updated);
-      syncLessonLabels(plan.lesson,i,scene,part);
+      if (plan.lesson && part.tracks) syncLessonLabels(plan.lesson,i,scene,part);
+      else if (plan.templateStory) syncTemplateAction(plan.templateStory,scene,part);
       next.set(key,JSON.stringify(part));
     } else next.set(key,updated);
   });

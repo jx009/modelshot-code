@@ -1,5 +1,6 @@
 import {directSpec,filmSpec,SPEC_FILE} from "./film-spec.js";
-import {lessonOutline} from "./lesson-films.js";
+import {templateOutline,templateLayout} from "./template-story.js";
+import {syncTemplateAction} from "./template-motion.js";
 import {lessonScene,syncLessonLabels} from "./lesson-scenes.js";
 import {chapterTimes} from "./film-pacing.js";
 import {templateArrangement,filmMusic,chapterMusic} from "./film-score.js";
@@ -91,6 +92,8 @@ function motif(id, chapter, zh,chart,variant) {
         return scale+line(curve,sea,6,reveal)+maxima+`<g class="detail">${label(0,-208,`${ties>1?(zh?'并列最高':'TIED HIGH'):(zh?'峰值':'PEAK')}  ${high}`,red,34)}</g>`+credit;
       }
       if(chapter===2) {
+        if (spread===0) return line("M-281 0H281",sea,7,reveal)+label(0,-39,String(high),snow,36)+
+          `<g class="detail">${label(0,113,zh?"极差  0":"RANGE  0",sand,38)}</g>`+credit;
         const ends=[low,high].map((v,i)=>line(`M-281 ${i? -94:94}H148`,i?red:sea,6,reveal)+
           label(-127,i?-126:69,String(v),snow,36)).join('');
         return ends+line('M159 -94H207V94H159',sand,7,reveal)+
@@ -226,16 +229,30 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   const motion=item.motion || base.style.split("Motion: ")[1] || subject;
   const layout=item.id==="tcp-handshake"?(zh?"两端设备保持可见，消息沿中线传递":"Keep both endpoints visible around the message path"):
     item.id==="dynasty-river"?(zh?"山河长卷横向延展，时间线分合":"Branch and join the timeline across a continuous scroll"):subject;
-  const outline=item.lesson && lessonOutline(item.id,rows,zh);
+  const outline=templateOutline(item,rows,zh,options);
+  const story=outline?.story;
+  if (story) rows.forEach((row,i)=>{
+    const beat=story.beats[i],next=story.beats[i+1];
+    row.description=beat.proof;
+    row.intent=beat.point.slice(0,120);
+    if (next) row.handoff=next.proof.length<=100?next.proof:rows[i+1].title+" · "+outline.phrases[i+1];
+  });
   const plan=directSpec({
-    ...(outline?{story:outline.story}:{}),
+    ...(story?{story,templateStory:item.id}:{}),
     title,style:base.style,scenes:rows,arrangement:settings,...(item.lesson?{lesson:item.id}:{}),...(guide?{guide}:{}),
     bed:{...defaultBed},captions,originalMusic:score,effects:score,
     ...(chart?{chart}:{}),...(variant?{variant}:{}),directionTone:item.tone
   },{
-    summary:subject,purpose:brief,visualDirection:{styleName:item.style,layout,motion,background:subject},
-    scenes:rows.map((row,i)=>({layout,...(outline?{beat:i+1,focusPhrase:outline.phrases[i]}:{}),animation:row.title+" · "+motion,
-      imagePlan:{subject:row.title},acceptance:[zh?`「${row.title}」与插画、字幕同时可读`:`Keep “${row.title}” clear of artwork and subtitles`]}))
+    summary:story?story.question+" "+story.takeaway:subject,purpose:story?.takeaway || brief,
+    visualDirection:{styleName:item.style,layout,motion,background:subject},
+    scenes:rows.map((row,i)=>{
+      const readability=zh?`「${row.title}」与插画、字幕同时可读`:`Keep “${row.title}” clear of artwork and subtitles`;
+      const focusPhrase=outline?.phrases[i];
+      return {layout:templateLayout(item,i,height>=width,zh,layout),
+        ...(story?{beat:i+1,focusPhrase}:{}),
+        animation:story?(zh?`说到「${focusPhrase}」时，${row.description}`:`On “${focusPhrase}” — ${row.description}`):row.title+" · "+motion,
+        imagePlan:{subject:row.title},acceptance:story?[row.description,readability]:[readability]};
+    })
   },{ratio:options.ratio,genre:item.genre,styleId:item.style,language:zh?"zh-CN":"en"});
   const {scenes}=plan;
   const musicBed=score?filmMusic(scenes,settings):[];
@@ -244,6 +261,7 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
       item.adaptation?openScene(item,i,width,height,duration,title,zh,scenes,variant).part:
       shot(item,i,width,height,duration,title,zh,chart,variant);
     if (item.lesson) syncLessonLabels(item.id,i,scenes[i],part);
+    else if (story) syncTemplateAction(item.id,scenes[i],part);
     const notes=chapterMusic(musicBed,windows[i].start,duration);
     if (score && (i===0 || item.genre==="product")) notes.push(...cleanScore([{sound:"air",start:0,duration:.55,gain:.18}],duration));
     return {...part,score:notes};
@@ -259,7 +277,7 @@ export function filmPreview(item,zh,pictures={},options) {
   const captions=plan?.captions || "off";
   const content=svg || sceneDocument(shots,width,height,duration,captions,pictures);
   const tracks=mixPlan(plan || {},shots || [],cues,duration);
-  return {width,height,duration,zh,svg:!!svg,demo:true,scenes:shots || [],pictures,captions,
+  return {width,height,duration,zh,svg:!!svg,demo:true,scenes:shots || [],pictures,captions,story:plan?.story,
     sources:parts && {[SPEC_FILE]:JSON.stringify(filmSpec(plan)),...Object.fromEntries(parts.map((p,i)=>[`scenes/${i+1}.json`,JSON.stringify(p)]))},
     preview:previewDocument(item.kind,content,false,"",duration),tracks};
 }

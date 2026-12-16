@@ -45,16 +45,22 @@ export function assignBeats(scenes,story,partial=false) {
 
 // Only a literal phrase can locate a demonstration against a recorded track.
 // Caption splitting removes punctuation and may cut across the phrase.
-export function focusWindow(scene,cues) {
+export function focusWindow(scene,cues,interpolate=false) {
   const needle=norm(scene.focusPhrase);
   if (!needle || !cues?.length) return null;
   const words=cues.map(c=>norm(c.text)),start=words.join("").indexOf(needle);
   if (start<0) return null;
-  let offset=0,first=-1;
+  let offset=0,first=-1,from=0;
   for (const [i,word] of words.entries()) {
+    const cue=cues[i];
+    const time=at=>cue.start+(cue.end-cue.start)*(at-offset)/word.length;
+    if (first<0 && offset+word.length>start) {
+      first=i;
+      from=interpolate?time(start):cue.start;
+    }
+    const end=start+needle.length;
+    if (offset+word.length>=end) return {phrase:first+1,start:from,end:interpolate?time(end):cue.end};
     offset+=word.length;
-    if (first<0 && offset>start) first=i;
-    if (offset>=start+needle.length) return {phrase:first+1,start:cues[first].start,end:cues[i].end};
   }
   return null;
 }

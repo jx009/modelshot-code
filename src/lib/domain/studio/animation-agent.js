@@ -1168,7 +1168,12 @@ export async function saveAnimationMix(userId, data) {
       edited.panels=edited.panels.map(panel=>({...panel,captionStyle:edited.captionStyle}));
     }
     if (scene.autoCuts && !isDeepStrictEqual(scene.subtitles,edited.subtitles)) edited.autoCuts=false;
-    if ((scene.narration || "")!==edited.narration || labels?.length) delete edited.sources;
+    if ((scene.narration || "")!==edited.narration || labels?.length) {
+      delete edited.sources;
+      delete edited.beat;
+      delete edited.focusPhrase;
+    }
+    if (motions?.length) edited.manualMotion=true;
     if ((scene.narration || "")!==edited.narration && scene.waypoints?.some(p=>p.phrase)) delete edited.waypoints;
     if (scene.locked && (!isDeepStrictEqual(scene.layers || [],edited.layers || []) || labels?.length || motions?.length || !isDeepStrictEqual(scene.imageLayout,edited.imageLayout))) throw new AppError("ANIMATION_EDIT_CONFLICT",422);
     if (labels?.length) {
@@ -1663,6 +1668,11 @@ async function beginRevoice(userId,session,run,data) {
     const next=index>=0 && correctedScript({...plan.scenes[index],shotId:correction.shotId},correction);
     if (!next) throw new AppError("ANIMATION_EDIT_CONFLICT",422);
     delete next.sources;
+    if (next.narration!==plan.scenes[index].narration) {
+      delete next.beat;
+      delete next.focusPhrase;
+      if (next.waypoints?.some(p=>p.phrase)) delete next.waypoints;
+    }
     plan.scenes[index]=next;
   }
   let count=0;

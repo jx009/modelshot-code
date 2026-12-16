@@ -49,6 +49,10 @@
 .film-configure[aria-expanded=true], .film-recipe-actions button:last-child { color:var(--primary); background:var(--primary-muted); }
 .film-detail .film-jump { display:flex; align-items:baseline; text-align:left; gap:6px; padding:4px 0; }
 .film-jump time { flex-shrink:0; margin:0; color:var(--primary); }
+.film-story { margin:12px 0; overflow-wrap:anywhere; }
+.film-story summary { cursor:pointer; font-weight:600; }
+.film-story > div { border-inline-start:2px solid var(--primary); padding-inline-start:12px; margin-block:12px; }
+.film-story > div p { margin:0; }
 .film-remix, .film-chart-fields, .film-voice-sample { display:grid; min-width:0; gap:10px; }
 .film-remix { margin:14px 0; }
 .film-remix :is(label,details,summary) { min-width:0; overflow-wrap:anywhere; }

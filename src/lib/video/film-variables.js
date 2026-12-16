@@ -1,7 +1,6 @@
 import {openFilmById} from './open-films.js';
-
-export const metricIds=['rings','gauge','ranked'];
-const metricDefaults={rings:[86,68,54],gauge:[24,56,83],ranked:[65,92,74]};
+import {metricIds,metricDefaults,metricNarration} from "./film-metrics.js";
+export {metricIds};
 // Parameter sets are specific to the authored motif. They never carry URLs,
 // paths, raw markup, a renderer script or any payment authority.
 export function variableDefaults(id,zh) {
@@ -78,6 +77,10 @@ export function changeVariables(draft,v,zh) {
     title=v.product;
     copy=[[v.product,zh?`${v.product}，如何减少噪声？`:`How does ${v.product} reduce noise?`],
       [zh?'反相信号':'Opposite phase',zh?'先拾取噪声，再发出反相声波。':'Measure the noise and generate an opposite wave.'],[v.benefit,v.benefit]];
+  }
+  if (metricIds.includes(v.type)) {
+    title=draft.title;
+    copy=metricNarration(v,zh).map((line,i)=>[draft.shots[i].title,line]);
   }
   if (!copy) return next;
   next.title=custom('project')?draft.title:title;

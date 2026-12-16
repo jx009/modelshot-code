@@ -10,6 +10,7 @@ import { api, requestKey } from "@/lib/client-api";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import FilmRemix,{filmOptions} from "./FilmRemix";
 import {remixDefaults,remixProblem} from "@/lib/video/film-remix";
+import {templateFocus} from "@/lib/video/template-motion";
 import {filmPreview} from "@/lib/video/film-art";
 import {filmGenres,filmRecipe,filmTemplates,recipeDraft,redraftFilm,recipeText,templateDirection} from "@/lib/video/film-templates";
 import {creatorTopics} from "@/lib/video/creator-films";
@@ -113,6 +114,7 @@ function FilmDetail({item, zh, busy, error, close, copy, redraft, style, saved, 
   },[ready,original,item,zh,applied]);
   const pauseSample=()=>sidebar.current?.querySelectorAll("audio").forEach(node=>node.pause());
   const beats=applied.shots?.map(s=>s.title) || t(item.beats,item.beatsEn);
+  const story=result?.story;
   const canCopy=ready && !modified && !remixProblem(item,draft) && !busy && enabled;
   return <Modal label={title} className="film-dialog" onClose={close}>
     <button className="film-close" aria-label={t("关闭","Close")} disabled={busy} onClick={close}><X size={18}/></button>
@@ -132,6 +134,23 @@ function FilmDetail({item, zh, busy, error, close, copy, redraft, style, saved, 
             const start=result?.scenes[i]?.start;
             return <li key={i}>{item.kind==="html" ? <button className="film-jump" disabled={start==null} onClick={()=>player.current?.seek(start)}><time>{start==null?"…":start.toFixed(1)+"s"}</time>{line}</button>:line}</li>;
           })}</ol>
+          {story && <details className="film-story">
+            <summary>{t("内容编排","Story plan")} · {story.question}</summary>
+            <p>{story.thread}</p>
+            {result.scenes.map(scene=>{
+              const proof=story.beats[scene.beat-1]?.proof;
+              const at=scene.start+(templateFocus(scene)?.start || 0);
+              return <div key={scene.index}>
+                <button type="button" className="film-jump" onClick={()=>player.current?.seek(at)}>
+                  <time>{at.toFixed(1)}s</time>
+                  <span>{t("说到","On")} “{scene.focusPhrase}”</span>
+                </button>
+                <p>{proof}</p>
+              </div>;
+            })}
+            <p><strong>{t("结尾","Payoff")}</strong> · {story.takeaway}</p>
+          </details>}
+          {result && applied.shots && !story && <p>{t("文稿已修改，原提纲已解除关联。复制会沿用手绘画面，换题可按新稿重新分镜。","The draft has changed and its original outline is detached. Remix keeps the artwork. Replan to match a new topic.")}</p>}
           {applied.shots && <details><summary>{t("可编辑旁白稿 · 未录制","Editable narration · not yet voiced")}</summary>
             {applied.shots.map((s,i)=><p key={i}>{s.narration}</p>)}
           </details>}
@@ -139,7 +158,7 @@ function FilmDetail({item, zh, busy, error, close, copy, redraft, style, saved, 
         {item.kind==="html" && <>
           <button type="button" className="film-configure" disabled={busy || !enabled || !!remixProblem(item,draft)}
             onClick={()=>{pauseSample();redraft(filmOptions(draft));}}>{t("按文稿重新分镜","Replan from script")}</button>
-          <p>{t("把文稿、风格和画幅带到创作页，重新决定镜数和时长。确认生成后按用量计费。复制同款会保留原分镜。","Bring the script, style and frame to the editor for new shots and timing. Billing starts after confirmation. Remix keeps the original shots.")}</p>
+          <p>{t("带入文稿、画面资料、编排思路和风格，按内容重新决定镜数和时长。确认生成后按用量计费。","Bring the script, visual references, story approach and style into a new plan. Shot count and timing follow the content. Billing starts after confirmation.")}</p>
         </>}
         <h3>{t("原样片公开提示词","Original public prompt")}</h3><p>{recipeText(item,zh)}</p>
         <p>{t("复制当前预览的画面与声音方案，不含人声，不消耗积分。","Copies the preview and sound settings without recorded speech or charges.")}</p>

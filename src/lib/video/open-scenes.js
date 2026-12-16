@@ -1,6 +1,7 @@
 // Adaptations of HTML scenes pinned in open-films.js. All rendering uses
 // the editor's local shapes and numeric tracks, never upstream page scripts.
 import {box,dot,fitted,geometry,gradient,group,layer,line,move,paint,repeat,shape,type} from './open-art.js';
+import {rankMetrics} from './film-metrics.js';
 import {variableDefaults} from './film-variables.js';
 import {creatorScene} from './creator-scenes.js';
 import {summitMotion} from './summit-scenes.js';
@@ -178,13 +179,15 @@ function compare({i,frame}) {
   return frame(white,scale(.687,move(-500,-222,graph+layer('pop',cursor))));
 }
 function ranked({i,frame,values}) {
-  const ranking=values.map((v,j)=>({v,j}));
-  if (i>0) ranking.sort((a,b)=>b.v-a.v);
+  const ranking=i?rankMetrics(values):values.map((v,j)=>({v,j}));
   if(!i)return frame(white,ranking.map(({v,j})=>move((j-1)*215,0,layer('card',box(-94,-165,188,330,'#193953',22)+
     dot(0,-64,57,colors[j])+type(0,-46,'ABC'[j],55,ink)+type(0,82,`${v}%`,56,white)))).join(''));
-  if(i===2)return frame(white,ranking.map(({v,j},k)=>move([0,-220,220][k],211,layer('card',
-    box(-101,-381+k*102,202,381-k*102,colors[j],11)+type(0,-416+k*102,`${v}%`,56,white)+
-    type(0,-78,'ABC'[j],83,ink)))).join(''));
+  if(i===2)return frame(white,ranking.map(({v,j},k)=>{
+    const place=ranking.findIndex(row=>row.v===v);
+    return move([0,-220,220][k],211,layer('card',
+      box(-101,-381+place*102,202,381-place*102,colors[j],11)+type(0,-416+place*102,`${v}%`,56,white)+
+      type(0,-78,'ABC'[j],83,ink)));
+  }).join(''));
   return frame(white,ranking.map(({v,j},k)=>move(0,(k-1)*159,
     gradient(`row${j}`,[['#60a5fa','#7dd3fc'],['#f472b6','#c084fc'],['#34d399','#22d3ee']][j],'horizontal','gradientUnits="userSpaceOnUse" x1="-218" x2="182" y1="0" y2="0"')+
     type(-304,15,'ABC'[j],44,colors[j])+box(-245,-29,454,58,'#ffffff',29,'opacity=".11"')+

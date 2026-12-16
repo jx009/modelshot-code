@@ -1,3 +1,4 @@
+import {metricDefaults,metricNarration} from './film-metrics.js';
 import {creatorFilms} from './creator-films.js';
 // Pinned upstream designs, not executable imports. See public/video/open-films/*.txt.
 // Paths are defined here, never by a listing, uploaded file or remix request.
@@ -59,8 +60,7 @@ const stories = [
   ['rings','chart','activity-rings','data','signal','1:1',15,'我的运动周报','Activity recap',
     '今天动起来|找到节奏|记录每一步','Get moving|Find a rhythm|Every step counts',
     '三环依次绘制，分层查看目标进度','Three staggered progress rings with sequential focus',
-    'Draw rounded gradient arcs with a short stagger. Isolate one layer at a time and finish on a complete summary.',
-    '三个圆环，记下今天的运动。|每一圈，都有自己的节奏。|回看今天，记住每一步。','Three rings track the day.|Each one has its own pace.|Look back at every step.'],
+    'Draw rounded gradient arcs with a short stagger. Isolate one layer at a time and finish on a complete summary.'],
   ['compare','chart','dual-area','class','news','16:9',18,'看懂双折线','Reading two lines',
     '先看走势|再找交点|最后看差距','Trace the trend|Find the crossing|Compare the gap',
     '双线面积图、交点光标与区间示意','Two area traces, a crossing marker and a gap guide',
@@ -74,13 +74,11 @@ const stories = [
   ['gauge','chart','radial-gauge','data','ocean','4:3',15,'项目里程碑','Project checkpoints',
     '从计划开始|推进到中段|回看进度','Planning|In motion|Progress review',
     '仪表盘描边、端点与阶段百分比','Radial dial, moving endpoint and stage percentages',
-    'Start arcs at twelve o’clock. Sweep a luminous gauge past graduated ticks and settle on a centred readout.',
-    '先设定一个目标。|每个阶段，记录一次进度。|回头看看，离目标还有多远。','Start with a target.|Log progress at each stage.|See how far there is to go.'],
+    'Start arcs at twelve o’clock. Sweep a luminous gauge past graduated ticks and settle on a centred readout.'],
   ['ranked','chart','ranked-bars','data','news','16:9',15,'人气榜揭晓','The leaderboard',
     '本周人气榜|从高到低排列|看看前三名','This week’s chart|Rank by score|The top three',
     '横条按得分重排，逐行突出名次','Sorted horizontal bars with stepwise highlights',
-    'Sort horizontal bars by magnitude. Stagger their growth from a common baseline, then accent the leading row.',
-    '这一周，大家喜欢哪一项？|把得分从高到低排列。|前三名，一眼就看清。','What stood out this week?|Order the scores from high to low.|Here are the top three.'],
+    'Sort horizontal bars by magnitude. Stagger their growth from a common baseline, then accent the leading row.'],
 ];
 const loops = [
   ['sunset','space','05-synthwave-sunset','kinetic','16:9',9,'霓虹落日','Neon sunset','条纹落日与前进的透视网格','A banded sunset over a moving perspective grid','#ff2bd6','Advance a perspective grid to a striped horizon with a slow vertical drift.'],
@@ -108,7 +106,9 @@ export const openFilms = [
   ...creatorFilms,
   ...stories.map(([id,key,name,genre,style,ratio,duration,title,titleEn,cn,en,motif,motifEn,motion,script,scriptEn])=>({
     id,kind:'html',genre,style,ratio,duration,title,titleEn,beats:cn.split('|'),beatsEn:en.split('|'),motif,motifEn,motion,
-    palette:palettes[id] || ['#0a1029','#fffaf0','#50e5ff'],narration:script.split('|'),narrationEn:scriptEn.split('|'),adaptation:credit(key,name),
+    palette:palettes[id] || ['#0a1029','#fffaf0','#50e5ff'],adaptation:credit(key,name),
+    narration:script?.split('|') || metricNarration({type:id,values:metricDefaults[id]},true),
+    narrationEn:scriptEn?.split('|') || metricNarration({type:id,values:metricDefaults[id]},false),
   })),
   ...loops.map(([id,key,name,style,ratio,duration,title,titleEn,motif,motifEn,color,motion])=>({
     id,kind:'svg',genre:'motion',style,ratio,duration,title,titleEn,beats:[motif],beatsEn:[motifEn],motif,motifEn,motion,color,palette:[...palettes[id],color],adaptation:credit(key,name),

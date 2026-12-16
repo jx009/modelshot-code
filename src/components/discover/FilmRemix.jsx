@@ -97,7 +97,7 @@ export default function FilmRemix({item,zh,draft,update,busy,account,player,logi
     </div>
     {draft.shots && <label className="film-score"><input type="checkbox" checked={!!draft.autoDuration} onChange={e=>patch({autoDuration:e.target.checked})}/>{t("按文稿估时，首次整片配音后按录音调整","Estimate from the script and match the first full recording")}</label>}
     {item.lesson && <small>{t("画面中的年代和报文取自原例。更换讲解主题时可选「只用风格」，重新生成画面。","Dates and messages are part of the illustration. For a new topic, choose Style only to generate fresh artwork.")}</small>}
-    <FilmVariables {...{item,zh,draft,update}}/>
+    <FilmVariables {...{item,zh,draft}} update={patch}/>
     {draft.chart && <ChartFields key={reset} {...{draft,patch,zh}}/>}
     {draft.shots?.map((shot,i)=><details key={i} className="film-beat">
       <summary>{String(i+1).padStart(2,'0')} · {shot.title || t('未命名','Untitled')} · {(timing[i].duration).toFixed(1)}s</summary>

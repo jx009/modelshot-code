@@ -57,7 +57,27 @@ export function directSpec(plan,input,{ratio,genre,styleId,voiceover=false,langu
   };
 }
 
+// An authored outline describes one particular order of drawings. Discard it
+// after a rewrite, reorder, split or merge. Timing and mix edits stay linked.
+// Generated films can map multiple shots to a beat and are independent of this.
+function currentTemplate(plan) {
+  if (!(plan.templateStory || plan.lesson) || !plan.story) return plan;
+  const {story,scenes}=plan;
+  if (scenes.length===story.beats.length && scenes.every((s,i)=>s.beat===i+1 &&
+      s.focusPhrase && s.narration?.includes(s.focusPhrase))) return plan;
+  const updated={...plan,premise:plan.title,purpose:"",scenes:scenes.map(s=>{
+    const row={...s};
+    for (const key of ["beat","focusPhrase","intent","handoff"]) delete row[key];
+    if (row.animation) row.animation=row.description;
+    return row;
+  })};
+  delete updated.templateStory;
+  delete updated.story;
+  return updated;
+}
+
 export function filmSpec(plan,{portable=false}={}) {
+  plan=currentTemplate(plan);
   const {draft,title,style,premise,audience,purpose,language,orientation,genre,styleId,visualDirection,
     acceptanceChecklist,notes,voiceover,voiceName,scenes,arrangement,story,...production}=plan;
   const {bpm,mood,motif,climax}=arrangement || {};

@@ -18,7 +18,7 @@ const narration={
     ["放学铃响，雨也来了。","The bell rang. So did the rain."],["我躲进屋檐，等雨停。","I waited under the eaves."],["一把伞靠过来。一起走吧！","An umbrella appeared. Walk with me?"],
   ],
   pulse:[
-    ["这组示例里，何时用电最多？","When does this example peak?"],["看，傍晚的柱子最高。","The evening bar rises highest."],["错开高峰，能分散用电需求。","Shifting demand can ease the peak."],
+    ["这十二组用电量，最高和最低差多少？","How far apart are these twelve readings?"],["第十组最高，用了 302 千瓦时。","Group ten peaks at 302 kilowatt-hours."],["减去最低的 65，相差 237 千瓦时。","Subtract the low of 65. The gap is 237 kilowatt-hours."],
   ],
   reef:[
     ["海底的这片花园，种的不是花。","This underwater garden grows no flowers."],["仔细看，珊瑚虫会伸出触手捕食。","Look closely. A polyp reaches out to catch food."],["许多小小的珊瑚虫，共同组成群体。","Many tiny polyps live together as a colony."],

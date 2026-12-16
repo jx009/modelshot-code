@@ -88,6 +88,19 @@ export function recipeDraft(item, zh, styleOnly = false) {
   return styleOnly ? appearance : { ...appearance, prompt:recipeText(item,zh), ratio:item.ratio, duration:item.duration,
     manualDuration:item.kind==="svg", template:item.id, upload:null, autoSound:true, audio:{ tone:item.tone, music:"original", effects:true, captions:"outline", voice:{mode:"auto"} } };
 }
+// Re-directing is a local draft transfer. The old cut list and illustration
+// IDs never reach the new director. Keep the source text editable until consent.
+export function redraftFilm(item,zh,options) {
+  const name=options.title.trim();
+  const lines=options.shots.map(s=>s.narration.trim() || s.title.trim());
+  const chart=options.chart;
+  if (chart) lines.push(chart.values.join(", ")+" "+chart.unit+" · "+chart.source);
+  return {...recipeDraft(item,zh,true),ratio:options.ratio,manualDuration:false,duration:options.duration,
+    prompt:zh?`制作《${name}》。根据参考文稿重新编排，保留关键信息，用一个贯穿的例子把内容讲清楚。按内容和配音决定分镜与时长。`:
+      `Create “${name}”. Reorganize the supplied text around a recurring example. Preserve key facts and let the story and delivery determine shots and length.`,
+    material:{name:name+".txt",text:lines.join("\n")},template:null,filmRemix:null};
+}
+
 export function filmImage(id, layer, thumb = false) {
   const film = filmTemplates.find(f => f.id === id);
   if (layer === "art" && film?.art) return thumb ? `/inspiration/thumbs/${film.art}-480.webp` : `/inspiration/generated/${film.art}.webp`;

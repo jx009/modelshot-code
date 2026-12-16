@@ -1,3 +1,4 @@
+import {MAX_FILM_SECONDS} from "../../video/film-capacity.mjs";
 import {sticker} from "../../video/stickers.js";
 import {playbackTracks,offlineGain} from "../../video/audio-plan.js";
 import {playbackPieces} from "../../video/film-splice.js";
@@ -588,7 +589,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 addEventListener('message',e=>{
   const data=e.data;
   if(e.source!==f.contentWindow || data?.source!=='animation-preview')return;
-  if(data.type==='ready' && data.controllable && Number.isFinite(data.duration) && data.duration>0 && data.duration<=120){
+  if(data.type==='ready' && data.controllable && Number.isFinite(data.duration) && data.duration>0 && data.duration<=${MAX_FILM_SECONDS}){
     clearTimeout(timeout);const initial=!total;total=data.duration;slider.max=String(total);slider.disabled=toggle.disabled=replay.disabled=false;
     if(initial){update(0,false);if(!tracks.length && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches)play(0)}
   }

@@ -1,9 +1,8 @@
 import {MAX_FILM_SECONDS,MIN_SHOT_SECONDS,millis,planSeconds} from "./shot-plan.js";
 
-// A duration in the brief takes priority over automatic pacing. Do not read
-// "第 3 秒" or "at 5 seconds" (a cue) as the length of the whole film.
-export function requestedSeconds(text) {
-  const input=text.normalize("NFKC").replace(/[零〇一二两三四五六七八九十百]+(?=\s*[分秒])/g,word=>{
+// Normalize counts only next to units. Keep the original source copy intact.
+export function briefNumbers(text) {
+  return text.normalize("NFKC").replace(/[零〇一二两三四五六七八九十百]+(?=\s*(?:[分秒]|个?\s*分?镜))/g,word=>{
     const digits="零一二三四五六七八九";
     const n=word.replaceAll("两","二").replaceAll("〇","零").replace(/[零一二三四五六七八九]/g,d=>digits.indexOf(d));
     const parts=n.match(/^(?:(\d?)百)?0*(?:(\d?)十)?(\d*)$/);
@@ -11,10 +10,15 @@ export function requestedSeconds(text) {
     const unit=d=>d===undefined?0:Number(d || 1);
     return String(unit(parts[1])*100+unit(parts[2])*10+Number(parts[3]));
   });
+}
+
+// Ignore shot-local cues and durations explicitly rejected by the brief.
+export function requestedSeconds(text) {
+  const input=briefNumbers(text);
   const times=/(\d+(?:\.\d+)?)\s*(?:分(?:钟)?|min(?:utes?)?)\s*(?:(\d+(?:\.\d+)?)\s*(?:秒|seconds?\b|s\b)|半)|半分钟|(\d+(?:\.\d+)?)\s*(分钟|秒钟?|seconds?\b|s\b|min(?:utes?)?\b)/gi;
   for (const m of input.matchAll(times)) {
     const before=input.slice(0,m.index),after=input.slice(m.index+m[0].length);
-    if (/(?:第|前|每隔|每|等待|停顿|停留|倒计时|\b(?:at|after|every|wait|pause)(?: for)?)\s*$/i.test(before) ||
+    if (/(?:第|前|每隔|每|等待|停顿|停留|倒计时|(?:不限|不限制|无需限制|不要限制|不固定|不要固定)(?:在|为|于)?|\b(?:at|after|every|wait|pause)(?: for)?)\s*$/i.test(before) ||
         /^\s*(?:后|时切|处|later\b|into\b)/i.test(after)) continue;
     if (m[1]) return Number(m[1])*60+Number(m[2] ?? 30);
     if (m[3]) return Number(m[3]) * (/分钟|min/i.test(m[4]) ? 60 : 1);

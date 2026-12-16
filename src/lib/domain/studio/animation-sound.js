@@ -21,7 +21,6 @@ import { currentProofs, speechPublished, visibleVoices,proofUrl } from "./speech
 import {synthesizeSpeech} from "./voice.js";
 import { validateNarration } from "./animation-voice.js";
 import { ANIMATION_MEDIA_BYTES } from "./animation-templates.js";
-import { plannedScoreBytes } from "../../video/animation-score.js";
 
 // Library speech always requires an explicit choice and a current, fixed per-shot quote.
 // It is never used to silently recover from a failed same-model request.
@@ -111,7 +110,8 @@ export async function validateSound(userId, sound, duration,scenes) {
   if (generatedSpeech(sound) && (!process.env.STUDIO_TOOLS_URL || !process.env.STUDIO_TOOLS_KEY)) throw new AppError("MOTION_RENDER_UNAVAILABLE", 503);
   if (!["library","off","upload"].includes(voice.mode)) throw new AppError("VOICE_UNSUPPORTED", 422);
   if (voice.mode === "library") await preflightSpeech(userId,voice,scenes || []);
-  let bytes=plannedScoreBytes(sound,duration);
+  // Music and synthesized effects are transmitted as note events.
+  let bytes=0;
   if (music === "library") {
     const track=bundledMusic(trackId) || await activeTrack(trackId);
     if (track.category==="effect" || !validLoop(sound.region,track.duration)) throw new AppError("ANIMATION_MUSIC_RANGE",422);

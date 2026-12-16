@@ -2,7 +2,7 @@ import {describe,it,expect} from "vitest";
 import {arrangement,filmMusic,chapterMusic} from "../../src/lib/video/film-score.js";
 import {renderScore,scoreWindows} from "../../src/lib/video/animation-score.js";
 import {requestedSeconds,naturalTake,placeRecording,paceReusedTakes,chapterTimes} from "../../src/lib/video/film-pacing.js";
-import {millis,planSeconds,validFilmSeconds} from "../../src/lib/video/shot-plan.js";
+import {millis,planSeconds,validFilmSeconds,MAX_FILM_SECONDS} from "../../src/lib/video/shot-plan.js";
 import {shotCaptions,phraseChunks,applySound} from "../../src/lib/video/animation-director.js";
 import {chapterGuide,bindGuide,timedGuide} from "../../src/lib/video/film-guide.js";
 import {splitFinished,mergeFinished} from "../../src/lib/video/film-splice.js";
@@ -31,22 +31,22 @@ describe("Automatic pacing",()=>{
     expect(validatedPlan(args,60,{flexible:true})).toMatchObject({autoDuration:true});
     expect(()=>validatedPlan(args,60)).toThrow();
     expect(planSeconds(validatedPlan(args,6.375).scenes)).toBe(6.375);
-    expect(()=>validatedPlan({scenes:[shot(120.001)]},60,{flexible:true})).toThrow();
+    expect(()=>validatedPlan({scenes:[shot(MAX_FILM_SECONDS+.001)]},60,{flexible:true})).toThrow();
     expect(validFilmSeconds(6.3756)).toBe(false);
     expect(naturalTake(shot(3),4.51,12,false)).toEqual({tempo:1,extend:1.67});
     expect(naturalTake(shot(4),2.043,12,true)).toEqual({tempo:1,extend:-1.397});
-    expect(naturalTake(shot(1),1.001,120,true)).toBeNull();
+    expect(naturalTake(shot(1),1.001,120,true,120)).toBeNull();
   });
 
   it("reserves unfinished lines near the ceiling without moving silence or purchased takes",()=>{
     const scenes=[shot(8),{...shot(20),voiceId:"old"},shot(90),{...shot(2),narration:""}];
-    const fit=placeRecording({scenes},scenes[0],10.361,120);
+    const fit=placeRecording({scenes},scenes[0],10.361,120,120);
     expect(fit.delta).toBe(0);
     scenes[0].duration+=fit.extend;
     expect(planSeconds(scenes)).toBe(120);
     expect(scenes.map(s=>millis(s.duration))).toEqual([10.521,20,87.479,2]);
     const before=JSON.stringify(scenes);
-    expect(placeRecording({scenes},scenes[0],119,120)).toBeNull();
+    expect(placeRecording({scenes},scenes[0],119,120,120)).toBeNull();
     expect(JSON.stringify(scenes)).toBe(before);
   });
 

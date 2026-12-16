@@ -40,7 +40,11 @@ export function applyRevision(plan,impact,edit) {
   if (impact.retakes?.length) return;
   const scene=plan.scenes[impact.target.index-1];
   Object.assign(scene,{title:impact.title,description:edit.description,transition:impact.transition});
-  if (impact.visual || impact.speech) delete scene.sources;
+  if (impact.visual || impact.speech) {
+    delete scene.sources;
+    delete scene.beat;
+    delete scene.focusPhrase;
+  }
   if (impact.visual) for (const key of ['handoff','layout','animation','imagePlan','acceptance']) delete scene[key];
   if (impact.speech || impact.visual) delete scene.waypoints;
   if (impact.composition==='auto') delete scene.composition;

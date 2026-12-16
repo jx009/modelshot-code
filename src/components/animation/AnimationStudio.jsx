@@ -68,7 +68,7 @@ const TOOL_LABELS = {
   search_icon: ["查找图标", "Find icons"],
   search_photos: ["搜索图片", "Search photos"],
   review_frames: ["关键帧自查", "Visual review"],
-  confirm_script: ["规划全片脚本", "Plan film"], write_film: ["编排连续画面", "Animate shared stage"], read_scene: ["读取分镜", "Read scene"], write_scene: ["制作分镜", "Compose scene"],
+  write_story: ["策划内容与案例", "Plan story and examples"], confirm_script: ["规划全片脚本", "Plan film"], write_film: ["编排连续画面", "Animate shared stage"], read_scene: ["读取分镜", "Read scene"], write_scene: ["制作分镜", "Compose scene"],
   edit_file: ["局部编辑", "Edit"], contract_check: ["结构检查", "Check structure"],
   write_file: ["写入文件", "Wrote file"], write_svg: ["写入 SVG", "Wrote SVG"], read_file: ["读取文件", "Read file"], read_svg: ["读取 SVG", "Read SVG"],
   set_duration: ["调整时长", "Set duration"], ask_user_question: ["提问", "Question"], complete: ["完成", "Done"], report_error: ["报告错误", "Reported an error"],

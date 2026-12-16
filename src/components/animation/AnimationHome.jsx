@@ -13,7 +13,7 @@ import AnimationPreview from "./AnimationPreview";
 import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
-import { directBrief, generatedSpeech, soundDefaults, plannedShots } from "@/lib/video/animation-director";
+import { directBrief, generatedSpeech, soundDefaults, plannedShots, narrationCapacity } from "@/lib/video/animation-director";
 import { animationEstimate,animationStyles, styleBrief } from "@/lib/video/animation-styles";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
@@ -23,7 +23,7 @@ import VideoModes from "@/components/video/VideoModes";
 import {useVideoDrafts,useVideoMode} from "@/components/video/VideoDrafts";
 import { canvasSize } from "@/lib/domain/studio/animation-templates";
 import FrameParameters, { SoundParameter } from "../video/FrameParameters";
-import { filmSeconds } from "@/lib/video/shot-plan";
+import { MAX_FILM_SECONDS, MAX_SVG_SECONDS, filmSeconds } from "@/lib/video/shot-plan";
 import {Inspector,ToolRail} from "./Inspector";
 import StudioInspiration from "./StudioInspiration";
 import { animationExample } from "@/lib/video/animation-examples";
@@ -36,7 +36,7 @@ const StudioTemplates=dynamic(()=>import("@/components/discover/FilmGallery").th
 const field = "w-full rounded-[10px] border border-divider bg-bg-page px-3 py-2 text-sm text-primary-text focus:outline-none focus:border-primary/50";
 
 const Study = memo(function Study({ kind, ratio, seconds, zh, subject, palette, autoSound,obscured }) {
-  const demo = animationStudy(kind,ratio,seconds,zh,subject,palette);
+  const demo = animationStudy(kind,ratio,Math.min(seconds,MAX_SVG_SECONDS),zh,subject,palette);
   return <AnimationPreview {...demo} obscured={obscured} tracks={autoSound ? demo.tracks : undefined}/>;
 });
 
@@ -69,7 +69,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
   const demoMusic = kind === "svg" ? autoSound : sound.music === "original";
   const automatic = kind === "html" && !manualDuration;
-  const seconds = automatic ? intent.seconds : kind==="svg" ? Math.round(filmSeconds(requestedDuration)) : filmSeconds(requestedDuration);
+  const seconds = automatic ? intent.seconds : kind==="svg" ? Math.min(MAX_SVG_SECONDS,Math.round(filmSeconds(requestedDuration))) : filmSeconds(requestedDuration);
+  const [storyChoice,setStoryChoice]=useState(null);
+  const storyPass=kind==="html" && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds>=30));
   const [autoApprove, setAutoApprove] = useState(false);
   const selected = models?.find(item => item.id === provider) || models?.[0];
   const styles = selected?.styles ?? animationStyles;
@@ -121,6 +123,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     event.preventDefault();
     if (guest) { auth.open(); return; }
     if (submitting.current || busy || uploading || processing || !selected || !prompt.trim()) return;
+    if (automatic && intent.requested>MAX_FILM_SECONDS) {
+      return setError(t(`需求中的时长超过当前渲染容量（${MAX_FILM_SECONDS} 秒）。请分段制作或手动选择时长。`,`Requested duration exceeds the current ${MAX_FILM_SECONDS}s rendering capacity. Split the film or choose a duration.`));
+    }
     if (material && !material.text.trim()) return setError(t("资料内容为空，请补充或移除。","Add content to your notes or remove the empty file."));
     if (reference && !selected.vision) return setError(t("当前导演模型不支持参考图，请更换模型或移除参考图。","Choose a visual director or remove the reference."));
     if (voiceUnavailable) {setPanel("voice");return;}
@@ -129,15 +134,19 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     try {
       if (kind === "svg" && upload && (upload.size > 100000 || !/\.svg$/i.test(upload.name))) throw new Error("ANIMATION_INVALID_SVG");
       const svg = kind === "svg" && upload ? await upload.text() : undefined;
-      if (autoApprove || background || research || reference || material) {
-        const count=kind==="svg"?1:plannedShots(prompt,seconds);
+      const count=kind==="svg"?1:plannedShots(prompt,seconds);
+      const longScript=kind==="html" && count*350>selected.maxOutputTokens;
+      if (storyPass || longScript || autoApprove || background || research || reference || material) {
         const clips=kind==="html" && generatedSpeech(sound)?count:0;
         const libraryVoice=sound.voice.mode==="library";
         const recheck=kind==="html" && selected.reviewFrames>=6;
-        const costs=animationEstimate({animationPricing:selected.pricing,animationMaxOutputTokens:selected.maxOutputTokens},count,libraryVoice?0:clips,recheck?2:!!selected.reviewFrames).map(v=>v+(libraryVoice?clips*sound.voice.cost:0));
-        const price=t(`预计制作 ${count} 镜，后续约 ${costs.join("–")} 积分，按实际用量结算，并非上限。`,`Estimated ${count} shots, ${costs.join("–")} credits for production. Billed by actual usage; not a cap.`);
+        const costs=animationEstimate({animationPricing:selected.pricing,animationMaxOutputTokens:selected.maxOutputTokens},count,libraryVoice?0:clips,recheck?2:!!selected.reviewFrames,storyPass).map(v=>v+(libraryVoice?clips*sound.voice.cost:0));
+        const price=t(`暂按 ${count} 镜估算，约 ${costs.join("–")} 积分。分镜可调整，按实际用量结算。`,`Estimate based on ${count} shots, ${costs.join("–")} credits. Final shot count and usage may vary.`);
         const flexible=automatic && intent.requested==null && sound.voice.mode!=="upload";
-        const details=[flexible?`${ratio} · ${t("按内容规划时长，配音后按实录调整，最长 120 秒。","Timing follows the story and recorded voice, up to 120s.")}`:`${ratio} · ${seconds}s`,
+        const details=[flexible?`${ratio} · ${t(`按内容和录音确定时长，当前渲染容量为 ${MAX_FILM_SECONDS} 秒。`,`Timing follows the story and voice. Render capacity is ${MAX_FILM_SECONDS}s.`)}`:`${ratio} · ${seconds}s`,
+          storyPass && t("先策划内容，再写分镜。估价包含一次额外的策划调用，长稿可分批编写，按实际用量计费。","Plan the story before writing shots. Includes one extra planning call. Long scripts may use multiple calls, billed by usage."),
+          !storyPass && longScript && t("长稿可能分批编写，每次调用按用量计费。","Long scripts may take several metered calls."),
+          clips>narrationCapacity(sound) && t(`当前混音可容纳 ${narrationCapacity(sound)} 段独立配音。可在一镜中连续演示多个动作，或上传整段旁白。`,`This mix can hold ${narrationCapacity(sound)} voice clips. Group actions within shots or use a single uploaded narration.`),
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
@@ -147,7 +156,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           background && t("关页后仍会继续制作和计费。","Production and billing continue after leaving.")];
         if (!await ask(<BillingReview zh={zh} model={selected} price={price} notes={details}/>,t("本次制作授权","Production permissions"),t("开始制作","Start"))) {submitting.current=false;setBusy(false);return;}
       }
-      const body = { kind, ratio,design,recommended:kind==="html" && preferredSound.voice.mode==="auto" && sound.voice.mode==="library",material:material?{...material,consent:true}:undefined,reference:reference?{id:reference.id,role:referenceRole,consent:true}:undefined, flexible:automatic, direction: direction.trim() || undefined, sound: kind === "html" ? sound : undefined, autoSound: autoSound && !intent.silent, duration: seconds, prompt: prompt.trim(), model: selected.id, terms: selected.terms, research: Boolean(kind === "html" && selected.webSearch && research), style: kind === "html" ? style : undefined, autoApprove: kind === "html" && autoApprove, background, svg, pauseAt: pauseAt ? Number(pauseAt) : undefined };
+      const body = { kind, ratio,design,storyPass,recommended:kind==="html" && preferredSound.voice.mode==="auto" && sound.voice.mode==="library",material:material?{...material,consent:true}:undefined,reference:reference?{id:reference.id,role:referenceRole,consent:true}:undefined, flexible:automatic, direction: direction.trim() || undefined, sound: kind === "html" ? sound : undefined, autoSound: autoSound && !intent.silent, duration: seconds, prompt: prompt.trim(), model: selected.id, terms: selected.terms, research: Boolean(kind === "html" && selected.webSearch && research), style: kind === "html" ? style : undefined, autoApprove: kind === "html" && autoApprove, background, svg, pauseAt: pauseAt ? Number(pauseAt) : undefined };
       const digest = JSON.stringify(body);
       if (request.current?.digest !== digest) request.current = { digest, key: requestKey() };
       const { sessionId } = await api("/api/animation/agent?action=create", { method: "POST", key: request.current.key, body });
@@ -238,6 +247,10 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
             <button type="button" disabled={busy} aria-pressed={!autoApprove} onClick={()=>setAutoApprove(false)}>{t("先审脚本", "Review script")}</button>
             <button type="button" disabled={busy} aria-pressed={autoApprove} onClick={()=>setAutoApprove(true)}>{t("全自动 · 持续计费", "Auto · keep billing")}</button>
           </div>
+          <label className="vs-setting-check">
+            <input type="checkbox" checked={storyPass} disabled={busy} onChange={e=>setStoryChoice(e.target.checked)}/>
+            <span>{t("先策划内容","Plan the story first")}<small>{t("先确定问题、贯穿案例和结论，再安排每一镜展示什么。增加一次按用量计费的策划。","Develop the question, example and payoff before assigning shots. Adds one metered planning call.")}</small></span>
+          </label>
           {selected?.webSearch && <label className="vs-setting-check">
             <input type="checkbox" disabled={busy} checked={research} onChange={event=>setResearch(event.target.checked)}/>
             <span>{t("联网核实资料", "Research online")}<small>{t("将创作需求交给搜索服务，按 token 计费。", "Shares your brief with the search service. Billed per token.")}</small></span>

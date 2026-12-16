@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {mixPlan,mixProblem,mixGain,offlineGain,publicTrack,defaultBed,speechFit} from "../../src/lib/video/audio-plan.js";
 import {accents,musicBeds} from "../../src/lib/video/audio-library.js";
 import {editIntent} from "../../src/lib/video/edit-intent.js";
-import {arrangementConflict,rollingCut,moveSelection,retimePart} from "../../src/lib/video/shot-plan.js";
+import {MAX_FILM_SECONDS,arrangementConflict,rollingCut,moveSelection,retimePart} from "../../src/lib/video/shot-plan.js";
 import {editLabels,sceneLabels} from "../../src/lib/domain/studio/animation-labels.js";
 import {audioFilter,verifyOutput} from "../../src/workers/animation-audio.mjs";
 import {shotCaptions} from "../../src/lib/video/animation-director.js";
@@ -89,7 +89,7 @@ describe("V06 / V07 / V10: one mix across destinations",()=>{
   it("keeps the measured take for a timing decision rather than truncating or billing a repeat",()=>{
     expect(speechFit({duration:6},7.2,60)).toEqual({conflict:true,tempo:1.2,extend:2});
     expect(speechFit({duration:6},7.2,60,true)).toEqual({tempo:1,extend:2});
-    expect(speechFit({duration:6},8,120,true)).toEqual({conflict:true,tempo:null,extend:null});
+    expect(speechFit({duration:6},8,MAX_FILM_SECONDS,true)).toEqual({conflict:true,tempo:null,extend:null});
     const scene={duration:6,voiceId:"take",voiceOffset:.25,voiceDuration:4.5,narration:"A line"};
     expect(shotCaptions(scene,1280)).toEqual([{start:.25,end:4.75,text:"A line"}]);
   });

@@ -8,7 +8,7 @@ import {changeChart,chartSummary,validChart,remixDefaults,remixProblem,remixSeco
 import {chapterTimes} from "@/lib/video/film-pacing";
 import {narrationFits} from '@/lib/video/animation-director';
 import {rateLabel} from '@/lib/video/speech-selection';
-import {MAX_FILM_SECONDS} from '@/lib/video/shot-plan';
+import {MAX_FILM_SECONDS,MAX_SVG_SECONDS} from '@/lib/video/shot-plan';
 
 function VoiceSample({zh,account,voice,select,login,player,canLogin}) {
   const t=(cn,en)=>zh?cn:en;
@@ -84,7 +84,7 @@ export default function FilmRemix({item,zh,draft,update,busy,account,player,logi
   const problem=remixProblem(item,draft);
   const timing=draft.shots?chapterTimes(draft.shots,draft.duration || item.duration):[];
   const [reset,bump]=useState(0);
-  const messages={variant:t('请补齐画面参数后再预览。','Complete the artwork settings before previewing.'),title:t('请填写项目名称。','Add a project name.'),duration:item.kind==="svg"?t("请选择范围内的整数秒。","Enter whole seconds within range."):t("请输入 6 到 120 秒，最多三位小数。","Enter 6–120 seconds with up to three decimals."),
+  const messages={variant:t('请补齐画面参数后再预览。','Complete the artwork settings before previewing.'),title:t('请填写项目名称。','Add a project name.'),duration:item.kind==="svg"?t("请选择范围内的整数秒。","Enter whole seconds within range."):t(`请输入 6 到 ${MAX_FILM_SECONDS} 秒，最多三位小数。`,`Enter 6–${MAX_FILM_SECONDS} seconds with up to three decimals.`),
     chart:t('请填写 12 个 0–1000000 的数值（最多三位小数）、来源与单位。','Enter 12 values (0–1,000,000; up to three decimals), a source and a unit.'),shots:t('请补齐镜头标题。','Complete the shot titles.')};
   function editShot(i,field,value) {
     patch({shots:draft.shots.map((s,index)=>index===i?{...s,[field]:value}:s),manual:[...new Set([...(draft.manual || []),`${field}-${i}`])]});
@@ -93,7 +93,7 @@ export default function FilmRemix({item,zh,draft,update,busy,account,player,logi
     <label>{t('项目名称','Project name')}<input maxLength={60} value={draft.title} onChange={e=>patch({title:e.target.value,manual:[...new Set([...(draft.manual || []),'project'])]})}/></label>
     <div className="film-pair">
       <label>{t('画幅','Frame')}<Choice zh={zh} value={draft.ratio} aria-label={t('画幅','Frame')} onChange={e=>patch({ratio:e.target.value})}>{['16:9','9:16','1:1','4:3'].map(r=><option key={r}>{r}</option>)}</Choice></label>
-      <label>{item.kind==='svg'?t('循环 · 2','Loop · 2'):t('总长 · 6','Duration · 6')}–{MAX_FILM_SECONDS}{t(' 秒',' s')}<input type="number" min={item.kind==='svg'?2:6} max={MAX_FILM_SECONDS} step={item.kind==="svg"?1:.001} value={draft.duration || ''} onChange={e=>patch({duration:Number(e.target.value),autoDuration:draft.shots?false:undefined})}/></label>
+      <label>{item.kind==='svg'?t('循环 · 2','Loop · 2'):t('总长 · 6','Duration · 6')}–{item.kind==="svg"?MAX_SVG_SECONDS:MAX_FILM_SECONDS}{t(' 秒',' s')}<input type="number" min={item.kind==='svg'?2:6} max={item.kind==="svg"?MAX_SVG_SECONDS:MAX_FILM_SECONDS} step={item.kind==="svg"?1:.001} value={draft.duration || ''} onChange={e=>patch({duration:Number(e.target.value),autoDuration:draft.shots?false:undefined})}/></label>
     </div>
     {draft.shots && <label className="film-score"><input type="checkbox" checked={!!draft.autoDuration} onChange={e=>patch({autoDuration:e.target.checked})}/>{t("按文稿估时，首次整片配音后按录音调整","Estimate from the script and match the first full recording")}</label>}
     {item.lesson && <small>{t("画面中的年代和报文取自原例。更换讲解主题时可选「只用风格」，重新生成画面。","Dates and messages are part of the illustration. For a new topic, choose Style only to generate fresh artwork.")}</small>}

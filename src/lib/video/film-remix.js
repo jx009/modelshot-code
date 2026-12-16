@@ -1,6 +1,6 @@
 import {validVariables} from "./film-variables.js";
 import {spokenBeat} from './film-copy.js';
-import {validFilmSeconds,MAX_FILM_SECONDS,millis} from './shot-plan.js';
+import {validFilmSeconds,MAX_SVG_SECONDS,MAX_FILM_SECONDS,millis} from './shot-plan.js';
 import {readingTime} from "./film-pacing.js";
 
 // All editable values are plain data. Neither this object nor public catalog
@@ -30,7 +30,7 @@ export function validChart(chart) {
 export function remixProblem(item,options) {
   if (!options || !options.title?.trim() || options.title.length>60) return 'title';
   if (!['16:9','9:16','4:3','1:1'].includes(options.ratio)) return 'ratio';
-  if (!validFilmSeconds(options.duration) || item.kind==="svg" && !Number.isInteger(options.duration) || options.duration<(item.kind==='svg'?2:6) || options.duration>MAX_FILM_SECONDS) return 'duration';
+  if (!validFilmSeconds(options.duration) || item.kind==="svg" && (!Number.isInteger(options.duration) || options.duration>MAX_SVG_SECONDS) || options.duration<(item.kind==='svg'?2:6) || options.duration>MAX_FILM_SECONDS) return 'duration';
   if (options.variant!==undefined && !validVariables(item.id,options.variant)) return 'variant';
   if (typeof options.score!=='boolean') return 'score';
   if (item.kind==='svg') {

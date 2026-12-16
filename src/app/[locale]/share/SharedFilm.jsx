@@ -19,7 +19,7 @@ async function openFilm(link, signal) {
   if (!mp4 && !/^[a-zA-Z0-9_-]{1,64}\.[a-f0-9]{64}$/.test(link)) return { error: "invalid" };
   const response = await fetch(mp4 ? `/api/video/share/${mp4[1]}` : "/api/animation/share", {
     method: "POST", signal, cache: "no-store", credentials: "same-origin",
-    headers: mp4 ? { "Content-Type": "application/json" } : { Accept: "application/json" },
+    headers: mp4 ? { "Content-Type": "application/json" } : { Accept: "application/json", "X-Film-Score": "1" },
     body: mp4 ? JSON.stringify({ token: mp4[2] }) : new URLSearchParams({ link }),
   });
   if (!response.ok) return { error: response.status === 404 ? "unavailable" : response.status === 429 ? "busy" : "network" };
@@ -28,6 +28,7 @@ async function openFilm(link, signal) {
   const { audio, tracks, ...screen } = film;
   const sources = [];
   const mix = tracks.map(({ input, type, length, ...track }) => {
+    if (Array.isArray(audio[input]?.cues)) return {...track,duration:length,cues:audio[input].cues};
     sources[input] ??= `data:${type};base64,${audio[input]}`;
     return { ...track, duration: length, src: sources[input] };
   });

@@ -44,6 +44,41 @@ const handshake=[
     "把三条消息连起来看，第二条既是确认，也是请求。两边都确认了对方的起点，这就是三次握手。",
     "Read all three messages together. The second one is both an acknowledgment and a request. Each side has confirmed the other’s starting number. That is the three-way handshake."],
 ];
+// Each row links an editorial claim to a drawing that exists in lesson-scenes.
+// A rewrite can change the subject entirely. Do not attach the original
+// lesson's interpretation to user-written copy.
+const riverProofs=[
+  ["question","几个王朝","several dynasties","一条线在画卷中央分出三支。","Three paths diverge in the middle of the scroll."],
+  ["context","秦统一六国","Qin unified","前 221 年的标记出现时，分支收拢。","The ribbons converge under the 221 BCE marker."],
+  ["turn","魏、蜀、吴","Wei, Shu and Wu","魏、蜀、吴并列时，时间线分开。","The lines part beneath Wei, Shu and Wu."],
+  ["contrast","隋灭陈","Sui conquered Chen","589 年下方，分开的线重新靠拢。","The paths converge again below 589."],
+  ["evidence","同时存在","at the same time","停在 1050 年，辽、北宋和西夏的名字在三条线上同时可见。","Hold 1050 while Liao, Northern Song and Western Xia share the frame on separate lines."],
+  ["contrast","明朝建立","Ming was founded","四个年份沿横轴依次出现，和上一镜同年并列的排法形成对照。","Four successive dates appear left to right, unlike the three names under a single year."],
+  ["resolution","横着看","look across","沿着金线回看分支，同时保留更替与并存的标记。","Follow the gold line across the branches under the succession and overlap label."]
+];
+const handshakeProofs=[
+  ["question","两边发出的消息","both directions","浏览器和服务器各占一列，先看要确认的两端。","The browser and server stand at the heads of separate columns."],
+  ["example","一百","one hundred","第一条箭头带着 100 从浏览器走到服务器。","A rightward SYN arrow carries 100 to the server."],
+  ["mechanism","五百","five hundred","同一条回程箭头上同时出现 ACK 101 和 SYN 500。","ACK 101 and SYN 500 share a single return arrow."],
+  ["prediction","还不知道","one question remains","停在第二条箭头，问号出现，500 还没有对应的确认。","Freeze on two arrows with a question mark and no acknowledgment for 500."],
+  ["evidence","五百零一","five hundred and one","第三条箭头带回 ACK 501，补上缺失的确认。","The third arrow supplies the missing ACK 501."],
+  ["resolution","既是确认","both an acknowledgment","三条箭头同时亮起，中央一条承载两个信息。","All three arrows stay visible, with two fields on the middle one."]
+];
+export function lessonOutline(id,rows,zh) {
+  const river=id==="dynasty-river";
+  if (!river && id!=="tcp-handshake") return null;
+  const original=river?history:handshake,proofs=river?riverProofs:handshakeProofs;
+  if (rows.length!==original.length || rows.some((s,i)=>s.title!==original[i][zh?0:1] || s.narration!==original[i][zh?2:3])) return null;
+  const question=river?(zh?"为什么同一年能有几个王朝？":"How can several dynasties share a year?"):
+    (zh?"服务器已经回信，为什么还要再发一次确认？":"The server has replied. Why send one more message?");
+  const thread=river?(zh?"用一〇五〇年这一条切线，读出北宋、辽和西夏的并存。":"Read across the year 1050 to see three states at once."):
+    (zh?"跟着服务器选的起始序号五百，看谁能确认它送达了。":"Track the server’s initial number 500 and who can confirm its arrival.");
+  const takeaway=river?(zh?"沿时间看更替，在同一年看并存。":"Follow time for succession and compare a single year for overlap."):
+    (zh?"第二条消息同时确认对方、发出自己的序号，第三条才让服务器收到确认。":"The second message acknowledges one starting number and sends another. The third acknowledges the server’s number.");
+  const beats=proofs.map((row,i)=>({role:row[0],point:rows[i].title,proof:row[zh?3:4]}));
+  return {story:{question,thread,takeaway,beats},phrases:proofs.map(row=>row[zh?1:2])};
+}
+
 function lesson(id,genre,style,rows,titles,motifs,motion,palette) {
   // One catalog clock for both translations. Each language has its own cuts.
   const estimates=[2,3].map(col=>rows.reduce((sum,row)=>sum+readingTime(row[col])+.2,0));

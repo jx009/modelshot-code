@@ -1,6 +1,6 @@
 // Exercise the orchestration boundary entirely in memory. No DB, network or paid calls.
 import { beforeEach, expect, it, vi } from "vitest";
-import { animationCatalog, auditionVoice, controlAnimation, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
+import { animationCatalog, auditionVoice, controlAnimation, postAnimationMessage, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
 import { advanceAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { assertCreationAccess } from "../../src/lib/creation/access.js";
 import { publicUsage } from "../../src/lib/domain/studio/animation-project.js";
@@ -125,6 +125,51 @@ it("pauses on missing usage without publishing or charging the response", async 
   expect(reserve).not.toHaveBeenCalled();
   expect(db.animationSession.update).not.toHaveBeenCalled();
   expect(db.animationCharge.create).not.toHaveBeenCalled();
+});
+
+it("settles an opted-in story draft once and pauses before drawing or buying speech",async()=>{
+  db.animationFile.createMany=vi.fn();
+  run.tokenUsage={...run.tokenUsage,storyPass:true,pauseAt:2};
+  const args={question:"Where is the shadow?",thread:"A tree",takeaway:"The shadow moves as the sun changes position.",
+    beats:[{role:"mechanism",point:"The shadow moves",proof:"Hold the tree still as the shadow shortens."}]};
+  const call={id:"outline",type:"function",function:{name:"write_story",arguments:JSON.stringify(args)}};
+  provider.mockResolvedValueOnce({...response,choices:[{finish_reason:"tool_calls",message:{tool_calls:[call]}}]});
+  await stepAnimationSession("owner",cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(provider.mock.calls[0][0].tools.map(t=>t.function.name)).toContain("write_story");
+  expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+  expect(speech).not.toHaveBeenCalled();
+  const saved=db.animationFile.createMany.mock.calls[0][0].data;
+  expect(saved).toHaveLength(1);
+  expect(JSON.parse(saved[0].content)).toMatchObject({status:"draft",story:args,scenes:[]});
+  expect(db.animationRun.update.mock.calls[0][0].data).toMatchObject({status:"paused",tokenUsage:{credits:2,written:false}});
+});
+
+it.each([true,false])("reopens the outline on rewrite only for draft=%s",async draft=>{
+  const plan={draft,story:{question:"Why?",thread:"Object",takeaway:"Answer",beats:[]},scenes:[]};
+  run.status="waiting_input";
+  run.tokenUsage.storyPass=true;
+  run.transcript.push({role:"assistant",tool_calls:[{id:"board",function:{name:"confirm_script",arguments:"{}"}}]});
+  db.animationSession.findFirst=async()=>({...session,messages:[...session.messages,{kind:"script",plan}]});
+  db.animationFile.findMany=async()=>[{path:"spec.json",content:JSON.stringify(plan)}];
+  db.animationFile.createMany=vi.fn();
+  await postAnimationMessage("owner",{...cursor,text:"Change the example",approve:false});
+  expect(db.animationFile.createMany).toHaveBeenCalledTimes(draft?1:0);
+  if (draft) {
+    const saved=JSON.parse(db.animationFile.createMany.mock.calls[0][0].data[0].content);
+    expect(saved.status).toBe("draft");
+    expect(saved.story).toBeUndefined();
+  }
+  expect(provider).not.toHaveBeenCalled();
+  expect(speech).not.toHaveBeenCalled();
+});
+
+it("keeps the direct planning path for projects without a story pass",async()=>{
+  await stepAnimationSession("owner",cursor);
+  const names=provider.mock.calls[0][0].tools.map(t=>t.function.name);
+  expect(names).toContain("confirm_script");
+  expect(names).not.toContain("write_story");
+  expect(provider).toHaveBeenCalledTimes(1);
 });
 
 it("settles an in-flight tool response once and respects a concurrent pause", async () => {

@@ -17,7 +17,7 @@ import { ownedAsset } from "../assets/service.js";
 import { activeTrack } from "./music-library.js";
 import {frameScene,frameWindow,sourcePosition} from "../../video/frame-reference.js";
 import { ANIMATION_MEDIA_BYTES, canvasSize, previewDocument, sceneDocument, standaloneDocument } from "./animation-templates.js";
-import { renderScore } from "../../video/animation-score.js";
+import { playbackScore,renderScore } from "../../video/animation-score.js";
 import { projectScore, checkProject, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
 
 let gsapSource;
@@ -31,7 +31,7 @@ export function animationEngine() {
 export const rendererEnabled = () => Boolean(process.env.ANIMATION_RENDER_URL && process.env.ANIMATION_RENDER_KEY?.length >= 32);
 
 // Only validated declarative scenes / SMIL are eligible for offline rendering. Never accept HTML from the request.
-async function renderInputs(userId, session, files, times,signal) {
+async function renderInputs(userId, session, files, times,signal,compact=true) {
   const mode = projectMode(session, files);
   if (!["scenes", "svg"].includes(mode)) throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503);
   try { checkProject(session, files); } catch { throw new AppError("ANIMATION_INVALID_FILE", 422); }
@@ -81,7 +81,10 @@ async function renderInputs(userId, session, files, times,signal) {
     const input=audio.length;
     let type="audio/wav";
     if (spec.cues) {
-      audio.push(encode(Buffer.from(renderScore(spec.cues,spec.duration).buffer)));
+      // Keep generated music off the transport/media budget. The player
+      // and isolated worker synthesize the exact same 24 kHz master.
+      audio.push(compact ? playbackScore(spec.cues,spec.duration) :
+        Buffer.from(renderScore(spec.cues,spec.duration).buffer).toString("base64"));
     } else if (spec.builtin) {
       type="audio/mpeg";
       audio.push(encode(await readFile(join(process.cwd(),"public",spec.builtin.src))));
@@ -98,8 +101,8 @@ async function renderInputs(userId, session, files, times,signal) {
   return { notices,preview: previewDocument(session.kind, content, false, "", duration), width, height, duration, times, audio, tracks };
 }
 
-export async function sharedDocument(userId, session, files, { playback = false, signal } = {}) {
-  const { preview, width, height, duration, tracks, audio, notices } = await renderInputs(userId, session, files, null, signal);
+export async function sharedDocument(userId, session, files, { playback = false, compact = playback, signal } = {}) {
+  const { preview, width, height, duration, tracks, audio, notices } = await renderInputs(userId, session, files, null, signal,playback && compact);
   // Only the compiled sandbox document and the public mix. Reused audio is sent once.
   if (playback) return { kind: session.kind, preview, width, height, duration, tracks, audio, notices };
   return standaloneDocument(preview, width, height, tracks.map(({ type, length,input, ...track }) => ({

@@ -4,7 +4,7 @@ import {sourceNumbers} from "@/lib/video/storyboard-review";
 import {compositions} from "@/lib/video/shot-composition";
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Redo2, Scissors, Trash2, Undo2 } from "lucide-react";
 import { requestKey } from "@/lib/client-api";
-import { TIMELINE_SLOTS, cutScript, joinScript, moveShot, planProblem, planSeconds } from "@/lib/video/shot-plan";
+import { MAX_FILM_SECONDS,TIMELINE_SLOTS, cutScript, joinScript, moveShot, planProblem, planSeconds } from "@/lib/video/shot-plan";
 import { narrationFits } from "@/lib/video/animation-director";
 import { Choice } from "./DirectorControls";
 
@@ -15,7 +15,7 @@ export function ShotToolbar({history, travel, zh, disabled,finished}) {
     <button type="button" disabled={disabled || !history.past.length} onClick={()=>travel(true)}><Undo2 size={14}/>{t("撤销","Undo")}</button>
     <button type="button" disabled={disabled || !history.future.length} onClick={()=>travel(false)}><Redo2 size={14}/>{t("重做","Redo")}</button>
     <span>{rows.length} {t("镜","shots")} · {planSeconds(rows)}s</span>
-    {problem && <strong role="alert">{problem==="duration" ? t("总时长需在 1–120 秒之间","Use 1–120 seconds in total") : t("请补齐标题、画面描述和时长（至少 0.5 秒）","Provide titles, visuals and at least 0.5s per shot")}</strong>}
+    {problem && <strong role="alert">{problem==="duration" ? t(`总时长需在 1–${MAX_FILM_SECONDS} 秒之间`,`Use 1–${MAX_FILM_SECONDS} seconds in total`) : t("请补齐标题、画面描述和时长（至少 0.5 秒）","Provide titles, visuals and at least 0.5s per shot")}</strong>}
   </div>;
 }
 
@@ -59,7 +59,7 @@ export default function ShotFields({rows,i,update,zh,finished=false,disabled=fal
       </>:<small>{t("没有可引用的联网资料，请核对专名、数字和出处。","No web sources available. Check names, numbers and attribution.")}</small>}
     </details>}
     {!finished && <label>{t("画面与运镜","Visual direction")}<textarea rows={3} maxLength={500} value={row.description} onChange={e=>patch({description:e.target.value})}/></label>}
-    <div className="an-shot-tools"><label>{t("时长（秒）","Seconds")}<input type="number" min={.5} max={120} step="any" value={row.duration || ""} onChange={e=>patch({duration:Number(e.target.value)})}/></label>
+    <div className="an-shot-tools"><label>{t("时长（秒）","Seconds")}<input type="number" min={.5} max={MAX_FILM_SECONDS} step="any" value={row.duration || ""} onChange={e=>patch({duration:Number(e.target.value)})}/></label>
       <Choice zh={zh} aria-label={t("转场","Transition")} value={row.transition} onChange={e=>patch({transition:e.target.value})}>
         <option value="cut">{t("切入","Cut")}</option><option value="fade">{t("淡入","Fade")}</option><option value="slide">{t("滑入","Slide")}</option>
       </Choice>

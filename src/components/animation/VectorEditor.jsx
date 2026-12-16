@@ -7,7 +7,7 @@ import { Choice,useDecision } from "./DirectorControls";
 import { ANIMATION_RATIOS,canvasSize,previewDocument } from "@/lib/domain/studio/animation-templates";
 import {fitVectorLoop,vectorTimingIssue,vectorScore,staggerVector} from "@/lib/video/vector-timing";
 import {mixPlan} from "@/lib/video/audio-plan";
-import {filmSeconds, MAX_FILM_SECONDS} from "@/lib/video/shot-plan";
+import {filmSeconds, MAX_SVG_SECONDS} from "@/lib/video/shot-plan";
 import AnimationPreview from "./AnimationPreview";
 
 const motion="animate,animateTransform,animateMotion,set";
@@ -108,7 +108,7 @@ export default function VectorEditor({file,session,run,zh,close,save,busy}) {
   }
   function resize(seconds) {
     if (!Number.isFinite(seconds)) return;
-    const next=Math.round(filmSeconds(seconds));
+    const next=Math.min(MAX_SVG_SECONDS,Math.round(filmSeconds(seconds)));
     if (next===duration) return;
     checkpoint();
     edit(Object.fromEntries(Object.entries(changes).map(([i,c])=>[i,{...c,
@@ -154,7 +154,7 @@ export default function VectorEditor({file,session,run,zh,close,save,busy}) {
   return <Modal label={title} className="an-version-dialog an-vector-edit" onClose={leave}>
     {decision}
     <header><b>{title}</b><Choice zh={zh} aria-label={t("画幅","Frame")} value={ratio} onChange={e=>{checkpoint();setRatio(e.target.value);}}>{ANIMATION_RATIOS.map(r=><option key={r}>{r}</option>)}</Choice>
-      <label>{t("总长","Duration")} <input type="number" min={1} max={MAX_FILM_SECONDS} value={duration} onChange={e=>resize(Number(e.target.value))}/>s</label>
+      <label>{t("总长","Duration")} <input type="number" min={1} max={MAX_SVG_SECONDS} value={duration} onChange={e=>resize(Number(e.target.value))}/>s</label>
       <label>{t("替换 SVG","Replace SVG")} <input type="file" disabled={busy} accept="image/svg+xml,.svg" onChange={e=>upload(e.target.files?.[0])}/></label>
       <button type="button" className="ml-auto" disabled={busy} onClick={leave} aria-label={t("关闭","Close")}><X size={16}/></button>
     </header>
@@ -182,8 +182,8 @@ export default function VectorEditor({file,session,run,zh,close,save,busy}) {
       {!entry && !!result?.entries.length && <p>{t("本组没有动效，可添加或切回全部动效。","No motion on this selection. Add one or switch to all motion.")}</p>}
       {!result?.entries.length && <p>{t("选中图形添加动效，静态 SVG 不能直接作为成片保存。","Add motion to a shape before saving a static SVG.")}</p>}
       {entry && <><Choice zh={zh} aria-label={t("动画元素","Animated element")} value={slot} onChange={e=>select(Number(e.target.value))}>{scoped.map(i=><option key={i} value={i}>{i+1} · {result.entries[i].name} / {result.entries[i].attribute}</option>)}</Choice>
-        {entry.begin!==null && <label>{t("入场时间","Start")} <input type="number" step={.1} min={-MAX_FILM_SECONDS} max={MAX_FILM_SECONDS} value={Number(entry.begin.toFixed(4))} onChange={e=>patch({begin:Number(e.target.value)})}/>s</label>}
-        {entry.dur!==null && <label>{t("运动时长","Length")} <input type="number" min={.01} step={.1} max={MAX_FILM_SECONDS} value={Number(entry.dur.toFixed(4))} onChange={e=>patch({dur:Math.max(.01,Number(e.target.value))})}/>s</label>}
+        {entry.begin!==null && <label>{t("入场时间","Start")} <input type="number" step={.1} min={-MAX_SVG_SECONDS} max={MAX_SVG_SECONDS} value={Number(entry.begin.toFixed(4))} onChange={e=>patch({begin:Number(e.target.value)})}/>s</label>}
+        {entry.dur!==null && <label>{t("运动时长","Length")} <input type="number" min={.01} step={.1} max={MAX_SVG_SECONDS} value={Number(entry.dur.toFixed(4))} onChange={e=>patch({dur:Math.max(.01,Number(e.target.value))})}/>s</label>}
         <label><input type="checkbox" checked={entry.loop} onChange={e=>patch({loop:e.target.checked})}/> {t("循环","Loop")}</label>
         {entry.path && <label><input type="checkbox" checked={!!changes[slot]?.trace} onChange={e=>patch({trace:e.target.checked})}/>{t("路径描边","Trace path")}</label>}
       </>}

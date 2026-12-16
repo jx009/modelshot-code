@@ -1,5 +1,6 @@
 "use client";
 
+import {storyReview} from "@/lib/video/film-story.js";
 import {storyboardReview,actionClock,sourceNumbers} from "@/lib/video/storyboard-review";
 import Sketch from "./ShotSketch";
 import TakePlayer from "./TakePlayer";
@@ -45,11 +46,18 @@ function CopyLine({ scene, i, editCopy, t }) {
   </label>;
 }
 
-function ReviewSummary({scenes,zh,references}) {
+function ReviewSummary({scenes,zh,references,story}) {
   const t=(cn,en)=>zh?cn:en;
   const {layouts,issues}=storyboardReview(scenes);
   const cited=scenes.filter(s=>sourceNumbers(s.sources,references.length).length).length;
-  const labels={citations:t("朗读稿含链接、引用或格式符号","Remove links and markup from speech"),framing:t("构图较单一，可增加特写或对照","Consider varying framing"),
+  issues.push(...storyReview(scenes,story,!!references.length));
+  const labels={
+    opening:t("开头偏泛，试着直接展示问题发生的瞬间","Open on the problem itself"),
+    closing:t("结尾可回到开场的例子，展示发生了什么变化","Return to the opening example and show what changed"),
+    reprise:t("几处说法相同，检查是否有意重复","Check whether the repeated line is deliberate"),
+    uncued:t("关键动作缺少对应的旁白短语，请核对声画时点","Check which words should trigger the visual change"),
+    claims:t("这些具体数字或论断没有关联资料，建议先核实","Verify these claims or numbers against a source"),
+    citations:t("朗读稿含链接、引用或格式符号","Remove links and markup from speech"),framing:t("构图较单一，可增加特写或对照","Consider varying framing"),
     art:t("画面说明重复","Repeated visual direction"),copy:t("朗读稿重复","Repeated narration"),labels:t("多镜直接朗读了标题","Several lines only repeat titles")};
   return <div className="an-board-review">
     <span>{t(`${layouts} 种已识别构图 · ${cited}/${scenes.length} 镜附核查资料`,`${layouts} identified compositions · ${cited}/${scenes.length} shots with references`)}</span>
@@ -58,13 +66,15 @@ function ReviewSummary({scenes,zh,references}) {
   </div>;
 }
 
-function ShotNotes({scene,references,zh}) {
+function ShotNotes({scene,references,zh,story}) {
   const t=(cn,en)=>zh?cn:en;
   const refs=sourceNumbers(scene.sources,references.length);
   const timing=scene.voiceDuration && actionClock(scene);
-  if (!scene.intent && !scene.handoff && !refs.length && !timing && !scene.animation && !scene.acceptance?.length) return null;
+  if (!scene.intent && !scene.handoff && !scene.beat && !scene.focusPhrase && !refs.length && !timing && !scene.animation && !scene.acceptance?.length) return null;
   return <details className="an-shot-guidance">
     <summary>{t("导演说明与节奏","Direction & timing")}</summary>
+    {story?.beats[scene.beat-1] && <p>{t("画面要说明","Show")} · {story.beats[scene.beat-1].proof}</p>}
+    {scene.focusPhrase && <p>{t("关键短语","Cue")} · {scene.focusPhrase}</p>}
     {scene.intent && <p>{scene.intent}</p>}
     {scene.layout && scene.layout!==scene.composition && <p>{scene.layout}</p>}
     {scene.animation && scene.animation!==scene.description && <p>{scene.animation}</p>}
@@ -82,13 +92,14 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   const references=run.usage.sources || [];
   const sourceSpec=file?.sources?.[SPEC_FILE];
   const stored=useMemo(()=>sourceSpec?editorPlan(JSON.parse(sourceSpec)):null,[sourceSpec]);
-  const brief=stored?.scenes.length?stored:plan;
+  const brief=stored?.story || stored?.scenes.length ? stored : plan;
   const originals=new Map(brief?.scenes.map(s=>[s.shotId,s]));
   const direction=brief?.visualDirection;
   function withNotes(row) {
     const prior=originals.get(row.shotId);
     if (!prior || prior.description!==row.description || prior.title!==row.title || prior.composition!==row.composition) return row;
-    return {...prior,...row};
+    const same=(prior.narration || "")===(row.narration || "") && (prior.intent || "")===(row.intent || "");
+    return {...prior,...row,...(same?{}:{beat:undefined,focusPhrase:undefined})};
   }
   function downloadSpec() {
     const spec=filmSpec({...brief,scenes:scenes.map(withNotes)},{portable:true});
@@ -109,6 +120,15 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
     <header><div className="an-kicker"><Clapperboard size={15}/>{t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{session.duration}s</span></div>
       <h2>{file?.title || plan?.title || session.name}</h2>
       {brief?.premise && <p className="an-premise">{brief.premise}</p>}
+      {brief?.story && <details className="an-board-style" open={!ready}>
+        <summary>{t("内容编排","Story")} · {brief.story.question}</summary>
+        {brief.partial && <p role="status">{t(`已保存 ${brief.scenes.length} 镜草稿`,`${brief.scenes.length} draft shots saved`)}</p>}
+        <p>{t("贯穿案例","Throughline")} · {brief.story.thread}</p>
+        <ol className="my-2 list-decimal space-y-1 pl-5">
+          {brief.story.beats.map(({point,proof,line},i)=><li key={i}>{point}{line && <p>{line}</p>}<p>{proof}</p></li>)}
+        </ol>
+        <p>{t("回到开头","Payoff")} · {brief.story.takeaway}</p>
+      </details>}
       {direction && scenes.length>0 && <details className="an-board-style">
         <summary>{t("全片规格","Film spec")} · {direction.styleName || brief.genre} · {Number(start.at(-1).toFixed(3))}s</summary>
         {brief.purpose && <p>{brief.purpose}</p>}
@@ -135,7 +155,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}><Clapperboard size={14}/>{t("分镜卡", "Shots")}</button>
         <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}><FileText size={14}/>{t("逐字稿", "Transcript")}</button>
       </div>}
-      {edits && !edits.finished && <ReviewSummary {...{zh,scenes,references}}/>}
+      {edits && !edits.finished && <ReviewSummary zh={zh} scenes={scenes.map(withNotes)} references={references} story={brief?.story}/>}
       {edits && <div className="an-shot-editor-bar">
         <ShotToolbar {...edits} zh={zh}/>
         {!edits.finished && edits.reviewPrice && <button type="button" className="an-primary-action" disabled={edits.disabled} onClick={edits.reviewPrice}>{t("核对声音和费用 →","Review audio & pricing →")}</button>}
@@ -183,7 +203,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
           {fillable && <button type="button" className="an-fill-shot" disabled={fill.disabled} onClick={()=>startFill([fillable])}>
             <Sparkles size={14}/>{t(`只生成第 ${scene.index} 镜画面`,`Generate shot ${scene.index} only`)}
           </button>}
-          <ShotNotes scene={withNotes(scene)} {...{references,zh}}/>
+          <ShotNotes story={brief?.story} scene={withNotes(scene)} {...{references,zh}}/>
           {source && run.usage.pendingVisuals?.includes(scene.index) && <small>{t("待重绘 · 当前为旧画面","Pending redraw · previous artwork")}</small>}
           {running && (i===next || i===recording) && <strong className="text-xs text-primary">{i===recording?t("正在配音","Recording"):t("正在制作画面","Drawing")}</strong>}
           {revise && scene.shotId && !scene.locked && <button type="button" className="text-xs text-primary" onClick={()=>revise(scene)}>{t("修订本镜","Revise shot")}</button>}

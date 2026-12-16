@@ -11,7 +11,7 @@ import { invalidateProjectLists } from "@/lib/studio/project-list";
 import FilmRemix,{filmOptions} from "./FilmRemix";
 import {remixDefaults,remixProblem} from "@/lib/video/film-remix";
 import {filmPreview} from "@/lib/video/film-art";
-import {filmGenres,filmRecipe,filmTemplates,recipeDraft,recipeText,templateDirection} from "@/lib/video/film-templates";
+import {filmGenres,filmRecipe,filmTemplates,recipeDraft,redraftFilm,recipeText,templateDirection} from "@/lib/video/film-templates";
 import {creatorTopics} from "@/lib/video/creator-films";
 import { animationMessage } from "@/components/animation/messages";
 import { Choice } from "@/components/animation/DirectorControls";
@@ -95,7 +95,7 @@ function useShelf(key) {
   }];
 }
 
-function FilmDetail({item, zh, busy, error, close, copy, style, saved, favorite, enabled,account,pending,login,inStudio}) {
+function FilmDetail({item, zh, busy, error, close, copy, redraft, style, saved, favorite, enabled,account,pending,login,inStudio}) {
   const t = (cn,en) => zh ? cn : en;
   const [retry,setRetry] = useState(0);
   const title = t(item.title,item.titleEn);
@@ -135,6 +135,11 @@ function FilmDetail({item, zh, busy, error, close, copy, style, saved, favorite,
           {applied.shots && <details><summary>{t("可编辑旁白稿 · 未录制","Editable narration · not yet voiced")}</summary>
             {applied.shots.map((s,i)=><p key={i}>{s.narration}</p>)}
           </details>}
+        </>}
+        {item.kind==="html" && <>
+          <button type="button" className="film-configure" disabled={busy || !enabled || !!remixProblem(item,draft)}
+            onClick={()=>{pauseSample();redraft(filmOptions(draft));}}>{t("按文稿重新分镜","Replan from script")}</button>
+          <p>{t("把文稿、风格和画幅带到创作页，重新决定镜数和时长。确认生成后按用量计费。复制同款会保留原分镜。","Bring the script, style and frame to the editor for new shots and timing. Billing starts after confirmation. Remix keeps the original shots.")}</p>
         </>}
         <h3>{t("原样片公开提示词","Original public prompt")}</h3><p>{recipeText(item,zh)}</p>
         <p>{t("复制当前预览的画面与声音方案，不含人声，不消耗积分。","Copies the preview and sound settings without recorded speech or charges.")}</p>
@@ -220,7 +225,7 @@ export default function FilmGallery({films,zh,account,modes,onDetail,selected,vi
   </>;
 }
 
-function useRemix({item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy,origin="home"}) {
+function useRemix({item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy,close,origin="home"}) {
   const {handoff}=useVideoMode();
   const operation=useRef(null),lock=useRef(false);
   const resume=item && drafts.draft(item.kind).filmRemix;
@@ -244,7 +249,21 @@ function useRemix({item,account,zh,drafts,auth,router,onDetail,remember,setMode,
     } catch (failure) { setError(animationMessage(failure.code||failure.message,zh)); }
     finally {lock.current=false;setBusy(false);}
   }
-  return {pending,login,copy};
+  function redraft(options) {
+    const next=redraftFilm(item,zh,options);
+    if (next.material.text.length>12000) return setError(zh?"请将文稿缩短到 12000 字符内。":"Shorten your script to 12,000 characters.");
+    const old=drafts.draft("html");
+    if ((old.prompt || old.material || old.direction || old.style) && !window.confirm(zh?
+      "将替换创作页现有的文稿、参考资料、画幅、时长和风格。继续吗？":
+      "Replace the current video brief, source notes, frame, duration and style?")) return;
+    drafts.edit("html",next);
+    remember(item.id);
+    setMode("html");
+    onDetail(null);
+    close?.();
+    if (origin==="home") router.push("/video?mode=html");
+  }
+  return {pending,login,copy,redraft};
 }
 
 // The shelf loads only when opened. No project data is sent to the public
@@ -267,7 +286,7 @@ export function StudioTemplates({account,zh,kind,close,applyStyle,guest=false,in
     return ()=>controller.abort();
   },[attempt]);
   const item=films && films.find(f=>f.id===selected);
-  const remix=useRemix({origin:"studio",item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy});
+  const remix=useRemix({origin:"studio",close,item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy});
   const title=t("模板与风格","Templates & styles");
   if (item) return <FilmDetail {...{item,zh,busy,error,account}} {...remix} inStudio enabled={(guest || !!account) && modes.includes(item.kind)} saved={saved.includes(item.id)}
     favorite={()=>favorite(item.id,saved.includes(item.id))} close={()=>{if(!busy)onDetail(null);}}

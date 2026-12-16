@@ -1,3 +1,4 @@
+import {focusWindow} from './film-story.js';
 import {compositionFor} from './shot-composition.js';
 import {shotCaptions} from './animation-director.js';
 
@@ -57,16 +58,18 @@ export function approvedSources(scene,original,available) {
 // A shot's local motion clock follows measured speech, not a single global
 // cadence. Use the real per-sentence ratios if available. The last action
 // settles before the cut, leaving room for a readable closing pose.
-export function actionClock(scene) {
+export function actionClock(scene,width=1280) {
   const {duration,voiceDuration,voiceTiming,voiceOffset=0}=scene;
   const end=Math.min(duration,voiceOffset+(voiceDuration || duration));
   const round=t=>Number(t.toFixed(3));
   const settle=round(Math.min(duration*.94,end));
-  const cues=scene.phraseCaptions?shotCaptions(scene,1280).map(c=>c.end):
+  const phrases=scene.phraseCaptions?shotCaptions(scene,width):null;
+  const focus=focusWindow(scene,phrases);
+  const cues=phrases?phrases.map(c=>c.end):
     voiceTiming?.marks?.map(([,u])=>round(voiceOffset+u*voiceDuration)) || [];
   const beats=cues.filter(t=>t>voiceOffset && t<settle-.12).slice(0,6);
   if (!beats.length && settle-voiceOffset>=2) beats.push(round(voiceOffset+(settle-voiceOffset)*.47));
-  return {start:round(voiceOffset),beats,settle};
+  return {start:round(voiceOffset),beats,settle,...(focus?{focus}:{})};
 }
 
 // Progress, not a second paid invocation, is the recovery criterion. Count

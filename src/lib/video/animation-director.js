@@ -1,5 +1,5 @@
 import {MIN_SHOT_SECONDS, filmSeconds,planSeconds} from "./shot-plan.js";
-import {requestedSeconds,readingTime,narrationWeight} from "./film-pacing.js";
+import {briefNumbers,requestedSeconds,readingTime,narrationWeight} from "./film-pacing.js";
 import {sentenceChunks,wordAligned} from "./speech-timing.js";
 import {defaultBed,recordingWindow} from "./audio-plan.js";
 // Shared defaults for the launcher, the studio and the server-side director.
@@ -12,17 +12,26 @@ export function directBrief(text = "") {
   const noText = /(?:不要|不需要|不加|无需|无)(?:任何)?(?:文字|文本)|no text/i.test(text);
   const noCaptions = noText || /(?:不要|不需要|不加|无需|无)字幕|no (?:subtitles|captions)/i.test(text);
   const requested=requestedSeconds(text);
-  return { lesson, history, spoken, noVoice, silent, noCaptions, noText, requested, seconds: filmSeconds(requested ?? (lesson ? 60 : 12)) };
+  const requestedShots=explicitShots(text);
+  return { lesson, history, spoken, noVoice, silent, noCaptions, noText, requested,...(requestedShots?{requestedShots}:{}), seconds: filmSeconds(requested ?? (lesson ? 60 : 12)) };
 }
 
 export function captionMode(plan) {
   return plan?.captions ?? (plan?.scenes?.some(scene => scene.narration) ? "outline" : "off");
 }
 
-// An estimate for the quote and the brief, never a production cutoff.
+function explicitShots(text) {
+  if (/一镜到底|single[- ]take|one[- ]shot film/i.test(text)) return 1;
+  const input=briefNumbers(String(text));
+  for (const match of input.matchAll(/(\d+)\s*(?:个\s*)?(?:分镜|镜头|镜(?!头)|shots?\b|scenes?\b)/gi)) {
+    if (/(?:第|每|每隔|不要|不限|不限制|不要限制|不要固定|不固定|(?:shot|scene)\s*#?)(?:在|为|于)?\s*$/i.test(input.slice(0,match.index))) continue;
+    if (Number(match[1])) return Number(match[1]);
+  }
+}
+
+// Pricing estimate only. The scriptwriter never gets this fallback count.
 export function plannedShots(text,seconds) {
-  const count=String(text).match(/(\d+)\s*(?:个\s*)?(?:分镜|镜头|镜(?!头)|shots?\b|scenes?\b)/i);
-  const target=Number(count?.[1]) || Math.round(seconds/7);
+  const target=explicitShots(text) || Math.round(seconds/7);
   return Math.max(1,Math.min(Math.floor(seconds/MIN_SHOT_SECONDS),target));
 }
 
@@ -51,8 +60,11 @@ export const generatedScore = sound => sound?.music === "original" || Boolean(so
 // Independent audio inputs are a renderer constraint, not a limit on visuals.
 // Reserve music and effects before any per-shot recording is purchased.
 export const MAX_MIX_TRACKS=64;
+export function narrationCapacity(sound) {
+  return MAX_MIX_TRACKS-Number(!!sound?.music && sound.music!=="off")-Number(!!sound?.effects);
+}
 export function speechTracksFit(sound,clips) {
-  return !generatedSpeech(sound) || clips+Number(!!sound.music && sound.music!=="off")+Number(!!sound.effects)<=MAX_MIX_TRACKS;
+  return !generatedSpeech(sound) || clips<=narrationCapacity(sound);
 }
 export function soundFlags(sound) {
   return { sound, autoSound: generatedScore(sound), nativeVoice: generatedSpeech(sound) };

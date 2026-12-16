@@ -1,3 +1,4 @@
+import {MAX_FILM_SECONDS} from "./film-capacity.mjs";
 import {validLoop} from "./music-region.js";
 import {speechSlices} from "./clip-sources.js";
 import {bundledMusic,bundledEffect} from "./audio-library.js";
@@ -150,9 +151,9 @@ export function speechFit(shot,seconds,total,flexible=false) {
   const extension=Math.max(0,Math.ceil(needed));
   const tempo=Math.ceil(seconds/shot.duration*1000)/1000;
   if (needed<=0) return {tempo:1,extend:0};
-  if (flexible && total+extension<=120) return {tempo:1,extend:extension};
+  if (flexible && total+extension<=MAX_FILM_SECONDS) return {tempo:1,extend:extension};
   if (tempo<=1.08) return {tempo,extend:0};
-  return {conflict:true,tempo:tempo<=1.25?tempo:null,extend:total+extension<=120?extension:null};
+  return {conflict:true,tempo:tempo<=1.25?tempo:null,extend:total+extension<=MAX_FILM_SECONDS?extension:null};
 }
 
 // Keep editable cells separate. For playback a cut through the same recording

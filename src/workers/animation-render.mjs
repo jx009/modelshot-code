@@ -2,6 +2,8 @@
 import { createServer } from "node:http";
 import { spawn,execFile } from "node:child_process";
 import { promisify } from "node:util";
+import {FILM_FPS,MAX_FILM_SECONDS} from "../lib/video/film-capacity.mjs";
+import {renderScore} from "../lib/video/animation-score.js";
 import {mixGraph,verifyNarration,verifyOutput} from "./animation-audio.mjs";
 import { createReadStream } from "node:fs";
 import {mkdtemp,rm,stat,writeFile,readFile} from "node:fs/promises";
@@ -15,11 +17,22 @@ if (process.env.ANIMATION_RENDER_ISOLATED !== "true" || !key || key.length < 32)
 let busy = false, activeJob=null;
 
 async function encode(page, seek, project, directory, signal) {
-  const fps = 24, args = ["-nostdin", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-vcodec", "mjpeg", "-i", "pipe:0"];
+  const fps = FILM_FPS, args = ["-nostdin", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-vcodec", "mjpeg", "-i", "pipe:0"];
   const graph=mixGraph(project.tracks,project.duration);
   const dry=join(directory,"voice.s16le");
-  for (const [i,bytes] of project.audio.entries()) {
-    await writeFile(join(directory,`${i}.audio`),Buffer.from(bytes,"base64"));
+  let synthesized=0;
+  for (const [i,source] of project.audio.entries()) {
+    signal.throwIfAborted();
+    const path=join(directory,`${i}.audio`);
+    if (typeof source==="string") {
+      await writeFile(path,Buffer.from(source,"base64"));
+      continue;
+    }
+    const stem=project.tracks.find((t,j)=>(t.input ?? j)===i);
+    if (++synthesized>2 || !["score","effects"].includes(stem?.kind) ||
+        !Array.isArray(source?.cues) || !source.cues.length || source.duration!==stem.length ||
+        source.duration>project.duration+.001) throw new Error("Invalid generated track");
+    await writeFile(path,renderScore(source.cues,source.duration));
   }
   for (const [i, track] of project.tracks.entries()) {
     const path = join(directory, `${track.input ?? i}.audio`);
@@ -65,7 +78,7 @@ async function encode(page, seek, project, directory, signal) {
       if (activeJob) activeJob.progress=96;
       const {stdout:audio}=await promisify(execFile)("ffmpeg",["-nostdin","-threads","1","-v","error","-xerror","-protocol_whitelist","file",
         "-i",output,"-map","0:a:0","-vn","-t",String(project.duration),"-ac","1","-ar","8000","-f","s16le","pipe:1"],{
-        encoding:"buffer",signal,timeout:18000,maxBuffer:2000000,windowsHide:true,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot},
+        encoding:"buffer",signal,timeout:18000,maxBuffer:Math.ceil(project.duration+1)*16000,windowsHide:true,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot},
       });
       const samples=buf=>new Int16Array(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.length));
       verifyNarration(samples(await readFile(dry)),samples(audio),project.tracks);
@@ -77,7 +90,7 @@ async function encode(page, seek, project, directory, signal) {
 async function render(project, frames, res, signal) {
   const { width, height, duration, times, preview } = project;
   if (!Array.isArray(project.audio) || !Array.isArray(project.tracks) || project.audio.length>project.tracks.length || project.tracks.some((track,i)=>{ const n=track.input ?? i;return !Number.isInteger(n) || n<0 || n>=project.audio.length; }) || typeof preview !== "string" || !preview.length || (frames && project.audio.length)) throw new Error("Invalid payload");
-  if (![width, height].every(Number.isInteger) || !Number.isFinite(duration) || width < 1 || height < 1 || Math.max(width, height) > 1280 || duration < 1 || duration > 120 || project.tracks.length > 64) throw new Error("Invalid project");
+  if (![width, height].every(Number.isInteger) || !Number.isFinite(duration) || width < 1 || height < 1 || Math.max(width, height) > 1280 || duration < 1 || duration > MAX_FILM_SECONDS || project.tracks.length > 64) throw new Error("Invalid project");
   if (frames && (!Array.isArray(times) || times.length > 12 || !times.every(t => Number.isFinite(t) && t >= 0 && t <= duration))) throw new Error("Invalid frame list");
   const browser = await chromium.launch({ chromiumSandbox: true, timeout: 10000, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
   const abort = () => { void browser.close().catch(() => {}); };

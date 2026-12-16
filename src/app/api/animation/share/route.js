@@ -20,7 +20,7 @@ export async function POST(request) {
     if (!/^[a-zA-Z0-9_-]{1,64}[.][a-f0-9]{64}$/.test(link || "")) return new Response(null, { status: 404, headers });
     const [run, token] = link.split(".");
     await rateLimit("animation-share", run, 30, 600);
-    const result = await sharedAnimation(run, token, { playback, signal: request.signal });
+    const result = await sharedAnimation(run, token, { playback, compact: request.headers.get("x-film-score")==="1", signal: request.signal });
     if (playback) return Response.json(result, { headers });
     return new Response(result, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; frame-src 'self' about:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",

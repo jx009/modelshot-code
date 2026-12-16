@@ -1,7 +1,7 @@
 "use client";
 import {frameClock,frameScene} from "@/lib/video/frame-reference";
 import {playableWindow,retainPlayhead} from "@/lib/video/preview-window";
-import {TIMELINE_SLOTS} from "@/lib/video/shot-plan";
+import {MAX_FILM_SECONDS,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {shotCaptions} from "@/lib/video/animation-director";
 import { Choice } from "./DirectorControls";
 
@@ -286,7 +286,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
         autoplay = false;
         post(frame, { type: "play", time: 0 });
       }
-      if (data.type === "ready") setState(current => ({ ...current, ready:true,overlap:Array.isArray(data.overlap)?data.overlap.filter(n=>Number.isInteger(n) && n>=1 && n<=TIMELINE_SLOTS).slice(0,TIMELINE_SLOTS):[], overflow: Array.isArray(data.overflow) ? data.overflow.filter(n => Number.isInteger(n) && n >= 1 && n <= TIMELINE_SLOTS).slice(0, TIMELINE_SLOTS) : [], controllable: Boolean(data.controllable), total: Number.isFinite(data.duration) && data.duration > 0 && data.duration <= 120 ? data.duration : 0 }));
+      if (data.type === "ready") setState(current => ({ ...current, ready:true,overlap:Array.isArray(data.overlap)?data.overlap.filter(n=>Number.isInteger(n) && n>=1 && n<=TIMELINE_SLOTS).slice(0,TIMELINE_SLOTS):[], overflow: Array.isArray(data.overflow) ? data.overflow.filter(n => Number.isInteger(n) && n >= 1 && n <= TIMELINE_SLOTS).slice(0, TIMELINE_SLOTS) : [], controllable: Boolean(data.controllable), total: Number.isFinite(data.duration) && data.duration > 0 && data.duration <= MAX_FILM_SECONDS ? data.duration : 0 }));
       else if (data.type === "time") {
         // During a drag the UI already tracks the pointer. Queued replies to
         // old seeks must neither rewind it nor restart a loop or its audio.

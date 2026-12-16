@@ -1,11 +1,11 @@
 // The timeline's time resolution already bounds valid storyboard sizes. Don't
 // impose a second cap tied to how many calls the director has made.
-export const MIN_SHOT_SECONDS=.5;
-export const MAX_FILM_SECONDS=120;
+import {MAX_FILM_SECONDS,MIN_SHOT_SECONDS} from "./film-capacity.mjs";
+export {MIN_SHOT_SECONDS,MAX_SVG_SECONDS,TIMELINE_SLOTS,MAX_FILM_SECONDS} from "./film-capacity.mjs";
 export const millis = value => Math.round(value*1000)/1000;
 export const filmSeconds = value => Math.max(1, Math.min(MAX_FILM_SECONDS, millis(Number(value) || 1)));
 export const validFilmSeconds = value => Number.isFinite(value) && value>=1 && value<=MAX_FILM_SECONDS && value===millis(value);
-export const TIMELINE_SLOTS=MAX_FILM_SECONDS/MIN_SHOT_SECONDS;
+
 
 // Script and finished timeline use the same edit vocabulary. Only editable
 // fields travel back to the server; media is resolved from the source snapshot.

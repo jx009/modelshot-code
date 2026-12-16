@@ -1,4 +1,5 @@
 import {directSpec,filmSpec,SPEC_FILE} from "./film-spec.js";
+import {lessonOutline} from "./lesson-films.js";
 import {lessonScene,syncLessonLabels} from "./lesson-scenes.js";
 import {chapterTimes} from "./film-pacing.js";
 import {templateArrangement,filmMusic,chapterMusic} from "./film-score.js";
@@ -225,13 +226,15 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   const motion=item.motion || base.style.split("Motion: ")[1] || subject;
   const layout=item.id==="tcp-handshake"?(zh?"两端设备保持可见，消息沿中线传递":"Keep both endpoints visible around the message path"):
     item.id==="dynasty-river"?(zh?"山河长卷横向延展，时间线分合":"Branch and join the timeline across a continuous scroll"):subject;
+  const outline=item.lesson && lessonOutline(item.id,rows,zh);
   const plan=directSpec({
+    ...(outline?{story:outline.story}:{}),
     title,style:base.style,scenes:rows,arrangement:settings,...(item.lesson?{lesson:item.id}:{}),...(guide?{guide}:{}),
     bed:{...defaultBed},captions,originalMusic:score,effects:score,
     ...(chart?{chart}:{}),...(variant?{variant}:{}),directionTone:item.tone
   },{
     summary:subject,purpose:brief,visualDirection:{styleName:item.style,layout,motion,background:subject},
-    scenes:rows.map(row=>({layout,animation:row.title+" · "+motion,
+    scenes:rows.map((row,i)=>({layout,...(outline?{beat:i+1,focusPhrase:outline.phrases[i]}:{}),animation:row.title+" · "+motion,
       imagePlan:{subject:row.title},acceptance:[zh?`「${row.title}」与插画、字幕同时可读`:`Keep “${row.title}” clear of artwork and subtitles`]}))
   },{ratio:options.ratio,genre:item.genre,styleId:item.style,language:zh?"zh-CN":"en"});
   const {scenes}=plan;

@@ -1,5 +1,6 @@
 import {checkScene} from "./animation-checks.js";
 import {sceneMotionIssue} from "../../video/shot-composition.js";
+import {focusWindow} from "../../video/film-story.js";
 import {shotCaptions} from "../../video/animation-director.js";
 
 const defaults={x:0,y:0,scale:1,rotate:0,opacity:1,strokeDashoffset:0};
@@ -27,7 +28,12 @@ export function endPoses(part) {
 function chapterTracks(actors,chapter,scene,width) {
   if (!Array.isArray(chapter.moves) || !chapter.moves.length || chapter.moves.length>80) throw new Error("Provide 1–80 moves per chapter");
   const cues=shotCaptions(scene,width);
+  const focus=focusWindow(scene,cues);
   const moves=chapter.moves.map(move=>{
+    if (move.onFocus===true) {
+      if (!focus) throw new Error("Use onFocus only when actionClock.focus is present");
+      return {...move,start:focus.start,duration:move.duration ?? Number((focus.end-focus.start).toFixed(6))};
+    }
     if (move.phrase==null) return move;
     const cue=Number.isInteger(move.phrase) && cues[move.phrase-1];
     if (!cue) throw new Error("Use a one-based spoken phrase index");

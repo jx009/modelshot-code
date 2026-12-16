@@ -1,9 +1,8 @@
-import {TIMELINE_SLOTS} from "./shot-plan.js";
+import {TIMELINE_SLOTS,MAX_FILM_SECONDS,SCORE_RATE as rate} from "./film-capacity.mjs";
 // The model composes a score, not executable code or URLs. Persist only the
 // cues. Both the browser and the offline renderer use the same PCM master.
 export const instruments = ["keys", "bell", "pad", "bass", "kick", "tick", "air", "sweep"];
 export const MAX_SCORE_CUES=TIMELINE_SLOTS*64;
-const rate = 24000;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi));
 const bounded = (value, fallback, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : fallback;
 export const scoreBytes = duration => 44 + 2 * Math.round(duration * rate);
@@ -97,14 +96,29 @@ export function scoreWindows(cues) {
   return rows;
 }
 
+// Cut away edit metadata and source selectors before public playback.
+export function playbackScore(cues,duration) {
+  return {duration,cues:cues.map(({sound,start,duration,note,endNote,gain,skip,original,seed})=>({
+    sound,start,duration,note,endNote,gain,...(skip!=null?{skip}:{}),
+    ...(original!=null?{original}:{}),...(seed!=null?{seed}:{})
+  }))};
+}
+
 export function renderScore(cues, duration) {
   if (!cues?.length) return null;
-  if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || cues.length > MAX_SCORE_CUES) throw new Error("Invalid score duration or size");
+  if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_FILM_SECONDS || cues.length > MAX_SCORE_CUES) throw new Error("Invalid score duration or size");
+  for (const cue of cues) {
+    if (!instruments.includes(cue?.sound) || ![cue.start, cue.duration, cue.gain, cue.skip ?? 0, cue.original ?? cue.duration].every(Number.isFinite) ||
+        cue.start<0 || cue.start+cue.duration>duration+.002 || cue.duration<=0 || (cue.skip ?? 0)<0 ||
+        (cue.original ?? cue.duration)<=0 || (cue.original ?? cue.duration)>MAX_FILM_SECONDS+.002) {
+      throw new Error("Invalid score event");
+    }
+  }
   const samples = new Float32Array(Math.round(duration * rate));
   let work = 0,decode=0;
   for (const [i, cue] of scoreWindows(cues).entries()) {
     decode+=cue.duration+(cue.skip || 0);
-    if (!Number.isFinite(decode) || decode>960) throw new Error("Invalid score windows");
+    if (!Number.isFinite(decode) || decode>Math.max(960,8*duration)) throw new Error("Invalid score windows");
     work += cue.duration;
     if (!Number.isFinite(work) || work > 4 * duration + .02) throw new Error("Invalid sound layers");
     voice(samples, cue, i + 1);
@@ -122,8 +136,8 @@ export function renderScore(cues, duration) {
   return bytes;
 }
 
-// Pitch and effects are independent PCM stems for new timelines. A storyboard
-// with both enabled must have room for both before the first paid recording.
+// Estimate local PCM memory only. No generated WAV is billed against the
+// project's uploaded media and voice budget.
 export function plannedScoreBytes(sound,duration) {
   if (!sound) return scoreBytes(duration); // legacy single, pre-ducked master
   return scoreBytes(duration)*(Number(sound.music==='original')+Number(!!sound.effects));

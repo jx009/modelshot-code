@@ -3,6 +3,8 @@ ARG NEXT_DEPLOYMENT_ID
 FROM ${NODE_IMAGE} AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
+ARG NEXT_PUBLIC_ANIMATION_FRAME_BUDGET
+ENV NEXT_PUBLIC_ANIMATION_FRAME_BUDGET=$NEXT_PUBLIC_ANIMATION_FRAME_BUDGET
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

@@ -117,8 +117,6 @@ export async function prepareAnimation(file, session, signal) {
     let src;
     if (spec.cues) {
       const pcm=renderScore(spec.cues,spec.duration);
-      budget.left-=pcm.length;
-      if (budget.left<0) throw locateFailure({code:"ANIMATION_MEDIA_LIMIT"},file,spec,specs);
       src=await blobUrl(new Blob([pcm],{type:"audio/wav"}));
     } else {
       const path=spec.builtin ? spec.builtin.src : spec.library ? `/api/video/music/${encodeURIComponent(spec.library)}/audio` : `/api/assets/${encodeURIComponent(spec.asset)}`;

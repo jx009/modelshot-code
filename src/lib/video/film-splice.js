@@ -109,6 +109,7 @@ export function splitFinished(scene,part,at,newId,width) {
       narration:texts[i],title:i?`${scene.title.slice(0,75)} · 2`:scene.title,transition:i?'cut':scene.transition || 'cut',
       layers:windowLayers(scene.layers,from,to),subtitles:subrange(subtitles,from,to),fx:sliceAudio(scene.fx || [],from,to),
       autoCuts:scene.autoCuts ?? !Array.isArray(scene.subtitles)};
+    if (shot.focusPhrase && !shot.narration.includes(shot.focusPhrase)) delete shot.focusPhrase;
     if (scene.waypoints) shot.waypoints=guideWindow(scene,from,to);
     return {scene:withTakes(shot,sliceAudio(takes,from,to,true)),part:{pieces,score:sliceNotes(part.score,from,to)}};
   });
@@ -122,6 +123,7 @@ export function mergeFinished(first,second,width) {
     title:`${a.title} · ${b.title}`.slice(0,80),description:[a.description,b.description].join('\n').slice(0,500),
     narration:[a.narration,b.narration].filter(Boolean).join(a.phraseTiming==="characters" && /\p{Script=Han}/u.test(a.narration || "")?"":" "),subtitles:captions,fx:join(a.fx || [],b.fx || []),
     autoCuts:(a.autoCuts ?? !Array.isArray(a.subtitles)) && (b.autoCuts ?? !Array.isArray(b.subtitles))};
+  if (a.beat!==b.beat) {delete scene.beat;delete scene.focusPhrase;}
   if (a.acceptance || b.acceptance) scene.acceptance=[...new Set([...(a.acceptance || []),...(b.acceptance || [])])];
   if (a.animation || b.animation) scene.animation=[a.animation,b.animation].filter(Boolean).join("\n").slice(0,500);
   if (a.waypoints || b.waypoints) scene.waypoints=[

@@ -1,3 +1,4 @@
+import {storyRoles} from "../../video/film-story.js";
 import {compositions} from "../../video/shot-composition.js";
 import { instruments } from "../../video/animation-score.js";
 
@@ -47,7 +48,13 @@ const track = object({ target: string, start: number, duration: number, from: fr
   ease: { type: "string", enum: ["linear", "inOut", "out", "in"] },
   stagger: { type: "number", minimum: 0, description: "Delay per matched element in DOM order, in seconds. End all elements inside the scene." },
 }, ["target", "start", "duration", "from", "to"]);
+const outline=tool("write_story","Plan the viewer's question, answer and a recurring example before dividing the film into shots. Each beat needs a new idea and a visible demonstration.",{
+  question:string,takeaway:string,thread:string,
+  beats:array(object({role:{type:"string",enum:storyRoles},point:string,proof:string,
+    line:{type:"string",description:"Spoken draft in the audience language, up to 400 characters. Empty for silent beats."}}))
+});
 const script = tool("confirm_script", "Propose spec.json for approval, at least 0.5 seconds per scene. Include style, titles, visual action, and duration in seconds. Use fractional seconds. Only fixed-length briefs must total the specified duration. Add concise narration for captions and voiceover, plus a transition to each scene. Wait for approval.", {
+  more:{type:"boolean",description:"Only when the storyboard needs another batch. Supply only new shots. Set false for the last batch."},
   title: string, style: string,summary:string,purpose:string,language:string,genre:string,
   visualDirection:object({
     styleName:string,theme:string,colors:object({background:string,text:string,subText:string,accent:string,accent2:string}),
@@ -70,6 +77,8 @@ const script = tool("confirm_script", "Propose spec.json for approval, at least 
   audience: { type:"string", description:"Intended viewer in the user's language. Max 60 characters." },
   delivery: { type:"string", description:"One consistent vocal performance direction, without spoken text, max 140 characters." },
   voice: { type:"string", description:"Best matching native voice ID from the supplied roster; empty if unavailable." }, scenes: array(object({ title:string,visualSummary:string,durationSec:number,scriptText:string,
+    beat:{type:"integer",minimum:1,description:"One-based editorial beat when an outline is provided. Multiple shots can share a beat."},
+    focusPhrase:{type:"string",description:"Short verbatim phrase in scriptText on which the key visual event should occur."},
     layout:string,animation:string,imagePlan:object({subject:string,note:string}),
     acceptance:{type:"array",maxItems:4,items:string},
     intent:{type:"string",description:"What new idea this shot demonstrates, in the audience language. Not dialogue or code. Up to 120 characters."},
@@ -88,6 +97,7 @@ const film = tool("write_film", "Animate the approved spec on one shared stage. 
   html:string,css:string,initial:array(object({target:string,values:frame})),
   chapters:array(object({index:{type:"integer",minimum:1},
     moves:array(object({target:string,start:number,duration:number,phrase:{type:"integer",minimum:1},
+      onFocus:{type:"boolean",description:"Use the full actionClock.focus time window instead of a start or phrase number for the decisive move."},
       to:frame,ease:track.properties.ease},["target","to"])),effects:score
   },["index","moves"]))
 },["chapters"]);
@@ -96,11 +106,11 @@ const sceneTools = audio => [
   tool("write_scene", "Create or replace one scene by 1-based index. HTML fragment, local CSS and motion tracks and optional audio score. Use a simple #id or .class per target. Times relative to scene in seconds. x/y in px, rotate in degrees. No scripts, outside URLs, feTurbulence, feDisplacementMap or CSS animations. Avoid overlapping keyframes on the same property.", { index: { type: "integer" }, html: string, css: string, tracks: array(track), ...audio }),
 ];
 const legacy = [tool("read_file", "Read index.html."), tool("write_file", "Replace the entire index.html.", { path: string, content: string }), edit, duration];
-export function animationTools(kind, mode, autoSound = false, sharedStage = false) {
+export function animationTools(kind, mode, autoSound = false, sharedStage = false, outlining = false) {
   const audio = autoSound ? { score } : {};
   const soundTools = autoSound ? [tool("write_score", "Replace only the score for one finished shot (1-based, SVG is 1). Leave artwork intact.", { index: { type: "integer" }, score })] : [];
   if (kind === "svg") return [...shared, ...soundTools, tool("read_svg", "Read animation.svg."), tool("write_svg", "Save one standalone SMIL SVG and its separate soundtrack when enabled.", { content: string, ...audio }), edit, duration];
   if (mode === "legacy") return [...shared, ...legacy];
-  if (mode === "plan") return [script, question, report];
+  if (mode === "plan") return [outlining?outline:script, question, report];
   return [...shared, ...soundTools, ...(sharedStage?[film]:[]), ...sceneTools(audio), script];
 }

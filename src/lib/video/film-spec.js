@@ -32,6 +32,8 @@ export function artDirection(input,style="",preset) {
 // media references, locks and render state are supplied by the application.
 export function sceneBrief(input) {
   return {
+    ...(Number.isInteger(input?.beat) && input.beat>0 ? {beat:input.beat}:{}),
+    ...(line(input?.focusPhrase,80)?{focusPhrase:line(input.focusPhrase,80)}:{}),
     layout:line(input?.layout),animation:line(input?.animation,320),
     imagePlan:{kind:"none",subject:line(input?.imagePlan?.subject,120),sourceUrl:"",searchKeywords:"",
       prompt:"",fallback:"html_animation",note:line(input?.imagePlan?.note,120)},
@@ -57,7 +59,7 @@ export function directSpec(plan,input,{ratio,genre,styleId,voiceover=false,langu
 
 export function filmSpec(plan,{portable=false}={}) {
   const {draft,title,style,premise,audience,purpose,language,orientation,genre,styleId,visualDirection,
-    acceptanceChecklist,notes,voiceover,voiceName,scenes,arrangement,...production}=plan;
+    acceptanceChecklist,notes,voiceover,voiceName,scenes,arrangement,story,...production}=plan;
   const {bpm,mood,motif,climax}=arrangement || {};
   const spoken=scenes.map(s=>s.narration || "").filter(Boolean);
   const zh=(language || "").startsWith("zh") || (!language && /\p{Script=Han}/u.test(spoken.join("")));
@@ -70,12 +72,13 @@ export function filmSpec(plan,{portable=false}={}) {
     styleId:styleId || "custom",style:style || "",
     audioPlan:{voiceover:voiced,voice,music:Boolean(plan.originalMusic || plan.music || plan.musicAsset),
       bpm:bpm ?? null,mood,motif,climax},
-    fullScript:script,visualDirection:visualDirection || artDirection(null,style),
-    scenes:scenes.map(({shotId,title,duration,narration,description,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition,...state},i)=>({
+    fullScript:script,...(story?{story}:{}),visualDirection:visualDirection || artDirection(null,style),
+    scenes:scenes.map(({shotId,title,duration,narration,description,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase,...state},i)=>({
       id:shotId || `s${i+1}`,title,durationSec:duration,scriptText:narration || "",visualSummary:description,
       layout:layout || composition || "",animation:animation || description,transition:transition || "cut",
       imagePlan:imagePlan || sceneBrief().imagePlan,acceptance:acceptance?.length?acceptance:[intent || title].filter(Boolean),
-      intent,handoff,composition,...(portable?{}:{production:state})
+      intent,handoff,composition,...(story && story.beats[beat-1]?{beat}:{}),
+      ...(focusPhrase && narration?.includes(focusPhrase)?{focusPhrase}:{}),...(portable?{}:{production:state})
     })),
     acceptanceChecklist:acceptanceChecklist || [],notes:notes || [],
     ...(portable?{}:{production})
@@ -87,14 +90,14 @@ export function filmSpec(plan,{portable=false}={}) {
 export function editorPlan(value) {
   if (value?.version!==SPEC_VERSION) return value;
   const {production={},title,summary,audience,purpose,language,orientation,genre,styleId,style,visualDirection,
-    acceptanceChecklist,notes,audioPlan={},scenes}=value;
+    acceptanceChecklist,notes,audioPlan={},scenes,story}=value;
   const {bpm,mood,motif,climax}=audioPlan;
   return {...production,...(value.status==="draft"?{draft:true}:{}),title,premise:summary,audience,purpose,language,orientation,genre,styleId,style,
-    visualDirection,acceptanceChecklist,notes,
+    visualDirection,acceptanceChecklist,notes,...(story?{story}:{}),
     voiceover:!!audioPlan.voiceover,voiceName:audioPlan.voice || "",
     ...(mood?{arrangement:{mood,bpm,motif,climax}}:{}),
     scenes:scenes.map(({production,id,title,durationSec,scriptText,visualSummary,layout,animation,transition,
-      imagePlan,acceptance,intent,handoff,composition})=>({...production,shotId:id,title,duration:durationSec,
+      imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase})=>({...production,...(beat?{beat}:{}),...(focusPhrase?{focusPhrase}:{}),shotId:id,title,duration:durationSec,
       narration:scriptText,description:visualSummary,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition}))
   };
 }

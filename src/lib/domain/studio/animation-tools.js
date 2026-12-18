@@ -48,8 +48,9 @@ const track = object({ target: string, start: number, duration: number, from: fr
   ease: { type: "string", enum: ["linear", "inOut", "out", "in"] },
   stagger: { type: "number", minimum: 0, description: "Delay per matched element in DOM order, in seconds. End all elements inside the scene." },
 }, ["target", "start", "duration", "from", "to"]);
-const outline=tool("write_story","Plan the viewer's question, answer and a recurring example before dividing the film into shots. Each beat needs a new idea and a visible demonstration.",{
-  question:string,takeaway:string,thread:string,
+const coverage={type:"array",minItems:2,items:{type:"string",maxLength:80},description:"For surveys, short distinct names of the major periods or branches taught, copied verbatim from the spoken lines or silent actions. No shot numbers."};
+const outline=tool("write_story","Plan the full requested subject before dividing it into shots. Each beat needs a new idea and a visible demonstration.",{
+  question:string,takeaway:string,thread:{type:"string",description:"What connects the whole film, such as a timeline, comparison, process or recurring example."},
   beats:array(object({role:{type:"string",enum:storyRoles},point:string,proof:string,
     line:{type:"string",description:"Spoken draft in the audience language, up to 400 characters. Empty for silent beats."}}))
 });
@@ -106,11 +107,21 @@ const sceneTools = audio => [
   tool("write_scene", "Create or replace one scene by 1-based index. HTML fragment, local CSS and motion tracks and optional audio score. Use a simple #id or .class per target. Times relative to scene in seconds. x/y in px, rotate in degrees. No scripts, outside URLs, feTurbulence, feDisplacementMap or CSS animations. Avoid overlapping keyframes on the same property.", { index: { type: "integer" }, html: string, css: string, tracks: array(track), ...audio }),
 ];
 const legacy = [tool("read_file", "Read index.html."), tool("write_file", "Replace the entire index.html.", { path: string, content: string }), edit, duration];
-export function animationTools(kind, mode, autoSound = false, sharedStage = false, outlining = false) {
+// Only surveys need coverage terms. A multi-batch script supplies them
+// on completion, unless its outline already records the terms.
+function surveyTool(base) {
+  const {name,description,parameters}=base.function;
+  const required=base===outline?[...parameters.required,"coverage"]:parameters.required;
+  return tool(name,description,{...parameters.properties,coverage},required);
+}
+
+export function animationTools(kind, mode, autoSound = false, sharedStage = false, outlining = false, subjectScope) {
   const audio = autoSound ? { score } : {};
   const soundTools = autoSound ? [tool("write_score", "Replace only the score for one finished shot (1-based, SVG is 1). Leave artwork intact.", { index: { type: "integer" }, score })] : [];
   if (kind === "svg") return [...shared, ...soundTools, tool("read_svg", "Read animation.svg."), tool("write_svg", "Save one standalone SMIL SVG and its separate soundtrack when enabled.", { content: string, ...audio }), edit, duration];
   if (mode === "legacy") return [...shared, ...legacy];
-  if (mode === "plan") return [outlining?outline:script, question, report];
-  return [...shared, ...soundTools, ...(sharedStage?[film]:[]), ...sceneTools(audio), script];
+  const planner=mode==="plan" && outlining?outline:script;
+  const proposal=subjectScope?.survey?surveyTool(planner):planner;
+  if (mode === "plan") return [proposal, question, report];
+  return [...shared, ...soundTools, ...(sharedStage?[film]:[]), ...sceneTools(audio), proposal];
 }

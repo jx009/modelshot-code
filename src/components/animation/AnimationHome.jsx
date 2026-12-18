@@ -249,7 +249,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           </div>
           <label className="vs-setting-check">
             <input type="checkbox" checked={storyPass} disabled={busy} onChange={e=>setStoryChoice(e.target.checked)}/>
-            <span>{t("先策划内容","Plan the story first")}<small>{t("先确定问题、贯穿案例和结论，再安排每一镜展示什么。增加一次按用量计费的策划。","Develop the question, example and payoff before assigning shots. Adds one metered planning call.")}</small></span>
+            <span>{t("先策划内容","Plan the story first")}<small>{t("先确定主题范围、叙事主线和结论，再安排每一镜展示什么。增加一次按用量计费的策划。","Plan the scope, throughline and takeaway before assigning shots. Adds one metered planning call.")}</small></span>
           </label>
           {selected?.webSearch && <label className="vs-setting-check">
             <input type="checkbox" disabled={busy} checked={research} onChange={event=>setResearch(event.target.checked)}/>

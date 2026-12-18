@@ -53,7 +53,7 @@ function ReviewSummary({scenes,zh,references,story}) {
   issues.push(...storyReview(scenes,story,!!references.length));
   const labels={
     opening:t("开头偏泛，试着直接展示问题发生的瞬间","Open on the problem itself"),
-    closing:t("结尾可回到开场的例子，展示发生了什么变化","Return to the opening example and show what changed"),
+    closing:t("结尾直接回答开场的问题","Answer the opening question in the conclusion"),
     reprise:t("几处说法相同，检查是否有意重复","Check whether the repeated line is deliberate"),
     uncued:t("关键动作缺少对应的旁白短语，请核对声画时点","Check which words should trigger the visual change"),
     claims:t("这些具体数字或论断没有关联资料，建议先核实","Verify these claims or numbers against a source"),
@@ -123,11 +123,12 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       {brief?.story && <details className="an-board-style" open={!ready}>
         <summary>{t("内容编排","Story")} · {brief.story.question}</summary>
         {brief.partial && <p role="status">{t(`已保存 ${brief.scenes.length} 镜草稿`,`${brief.scenes.length} draft shots saved`)}</p>}
-        <p>{t("贯穿案例","Throughline")} · {brief.story.thread}</p>
+        {brief.story.coverage?.length>0 && <p>{t("覆盖范围","Coverage")} · {brief.story.coverage.join(zh?"、":" · ")}</p>}
+        <p>{t("叙事主线","Throughline")} · {brief.story.thread}</p>
         <ol className="my-2 list-decimal space-y-1 pl-5">
           {brief.story.beats.map(({point,proof,line},i)=><li key={i}>{point}{line && <p>{line}</p>}<p>{proof}</p></li>)}
         </ol>
-        <p>{t("回到开头","Payoff")} · {brief.story.takeaway}</p>
+        <p>{t("核心结论","Takeaway")} · {brief.story.takeaway}</p>
       </details>}
       {direction && scenes.length>0 && <details className="an-board-style">
         <summary>{t("全片规格","Film spec")} · {direction.styleName || brief.genre} · {Number(start.at(-1).toFixed(3))}s</summary>

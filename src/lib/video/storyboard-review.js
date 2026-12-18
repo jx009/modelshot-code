@@ -80,5 +80,5 @@ export function repairDecision(previous,outcome,truncated=false) {
   if (truncated || !outcome.problem) return {rejections:previous.rejections || 0};
   const rejections=(previous.rejections || 0)+1;
   if (rejections<2) return {rejections};
-  return {rejections:0,pause:outcome.names.includes('confirm_script')?'ANIMATION_PLAN_REVIEW':'ANIMATION_ART_REVIEW'};
+  return {rejections:0,pause:outcome.names.some(name=>name==='confirm_script' || name==='write_story')?'ANIMATION_PLAN_REVIEW':'ANIMATION_ART_REVIEW'};
 }

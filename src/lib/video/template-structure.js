@@ -2,11 +2,11 @@
 // no fixed scene indices or drawing selectors from the old film.
 const structures={
   explain:["question","mechanism","resolution",
-    "让观众先猜结果，跟踪同一个对象的变化，再用看得见的结果解释原因。",
-    "Explain the change by following one object from a prediction to an observable result."],
+    "按题目和文稿的范围展开，先理清各部分的关系，再用看得见的变化说明原因。",
+    "Keep the scope of the brief and text. Relate the parts and show how a mechanism produces a visible change."],
   history:["question","context","evidence",
-    "讲历史时围绕一个具体时间点，区分同时发生和先后发生的事件，在时间线上指出依据。",
-    "Anchor the historical account in a specific date and use the timeline to distinguish overlap from succession."],
+    "按题目和文稿划定历史范围，串联范围内的重要变化，区分先后与并存。",
+    "Follow the time span of the brief and text. Connect historical changes and distinguish successive events from concurrent ones."],
   data:["question","evidence","resolution",
     "沿用同一组数据、单位与来源，先交代比较基准，再用图形展示差异。只说明数据支持的结论。",
     "Keep one dataset, unit and source. Establish the baseline and illustrate only differences the data supports."],

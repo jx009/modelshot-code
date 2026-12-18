@@ -1,3 +1,4 @@
+import {checkCoverage,scriptOutline} from "../../video/film-scope.js";
 import {storyPlan,assignBeats,focusWindow} from "../../video/film-story.js";
 import {SPEC_FILE,OLD_TIMELINE,editorPlan,directSpec,orientationFor} from "../../video/film-spec.js";
 import {sourceNumbers,proposalProblem} from "../../video/storyboard-review.js";
@@ -195,7 +196,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
   const calls = message.tool_calls || [];
   const mode = projectMode(session, files), path = ANIMATION_MAIN_FILE[session.kind];
   const stageAllowed=mode==="scenes" && !onlyScene && !session.frameRef && !session.visualOnly && !!readPlan(files)?.arrangement;
-  const allowed = new Set(animationTools(session.kind, mode, session.autoSound,stageAllowed,session.outlining).map(tool => tool.function.name));
+  const allowed = new Set(animationTools(session.kind, mode, session.autoSound,stageAllowed,session.outlining,session.direction?.subjectScope).map(tool => tool.function.name));
   const out = { changes: new Map(), status: calls.length ? "running" : "waiting_input", errorCode: null, note: "", results: [], names: [] };
   // Never apply partial provider output, even when the first call was valid JSON.
   if (truncated) {
@@ -229,6 +230,9 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       if (name==="write_story") {
         requireValue(session.outlining && mode==="plan" && calls.length===1,"Submit one outline before storyboarding");
         const story=storyPlan(args);
+        const coverage=checkCoverage(session.direction?.subjectScope,args.coverage,
+          story.beats.map(beat=>beat.line || beat.proof));
+        if (coverage) story.coverage=coverage;
         const available=session.direction?.flexible?MAX_FILM_SECONDS:session.promptDuration;
         const capacity=Math.floor(available/MIN_SHOT_SECONDS);
         const target=session.direction?.requestedShots;
@@ -372,7 +376,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           const partial=args.more===true;
           const draft=mode==="plan" && readPlan(current,true);
           const prior=draft?.partial?draft.scenes:[];
-          const story=draft?.draft && draft.story;
+          const story=scriptOutline(draft,session.direction?.subjectScope);
           requireValue(!prior.length || calls.length===1,"Submit a continuation on its own");
           requireValue(!partial || mode==="plan" && session.direction?.continuous && calls.length===1,"Only a new film can submit consecutive storyboard batches");
           requireValue(Array.isArray(args.scenes) && args.scenes.length,"Supply new shots");
@@ -434,6 +438,10 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
             reply({ok:true,written:plan.scenes.length,next:plan.scenes.length+1});
             continue;
           }
+          // Validate the assembled screenplay, including earlier batches and
+          // direct scripts that never had a write_story turn.
+          checkCoverage(session.direction?.subjectScope,story?.coverage ?? args.coverage,
+            plan.scenes.map(scene=>scene.narration || scene.description));
           const voiceSteps = session.nativeVoice ? plan.scenes.filter(scene => scene.narration).length : 0;
           if (session.nativeVoice && (session.sound || session.direction?.spoken)) requireValue(voiceSteps > 0, "Add the requested spoken narration");
           if (session.direction?.noCaptions) plan.captions = "off";

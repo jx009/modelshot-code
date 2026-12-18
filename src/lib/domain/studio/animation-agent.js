@@ -1,3 +1,4 @@
+import {remixArrangement} from "../../video/film-score.js";
 import {editorialScope,scopeDirection,scriptOutline} from "../../video/film-scope.js";
 import {storyInstruction,editorialDirection,storyReview} from "../../video/film-story.js";
 import {filmSpec,OLD_TIMELINE,sceneBrief,artDirection,orientationFor} from "../../video/film-spec.js";
@@ -59,7 +60,7 @@ import { activeTrack } from "./music-library.js";
 import { checkSvg } from "./animation-checks.js";
 import {vectorScore} from "../../video/vector-timing.js";
 import { MAX_SCORE_CUES } from "../../video/animation-score.js";
-import { productionProgress, STALL_THRESHOLD, timedTemplateFiles, rescoreArrangement, projectScore, applyToolCalls, checkProject, reuseSceneImage, publicUsage, publicAnimationMessage, settledAnimationStep, nextUsage, researchContext, researchFacts, researchSources, reviewSamples, MANIFEST, parseArgs, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
+import { productionProgress, STALL_THRESHOLD, voicedFiles, timedTemplateFiles, rescoreArrangement, projectScore, applyToolCalls, checkProject, reuseSceneImage, publicUsage, publicAnimationMessage, settledAnimationStep, nextUsage, researchContext, researchFacts, researchSources, reviewSamples, MANIFEST, parseArgs, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
 import { ANIMATION_MEDIA_BYTES, GSAP_URL, canvasSize, previewDocument, sceneDocument, standaloneDocument, starterFile } from "./animation-templates.js";
 import { imageClient, studioConfig } from "./providers.js";
 import { animationChannelReady, animationCharge } from "../../studio/animation-channels.js";
@@ -159,12 +160,18 @@ function audioDirection(session, mode) {
   const sound = session.sound;
   const speech = mode==="scenes" ? "Use the approved timeline below. Measured voice and phrase times supersede all earlier estimates and tool arguments. Leave narration and recorded audio intact." : session.direction?.voiced ? `Record each spoken shot after approval, then time the visuals to the measured takes. Include at least one spoken sentence. Write spoken copy for every explainer shot. Delivery: ${JSON.stringify(deliveryBrief(sound, session.direction))}. If automatic, choose a delivery that suits the subject.` : "Do not promise generated speech. Write caption copy when appropriate.";
   if (!session.autoSound || mode === "legacy") return `${speech} No programmed score or effects.`;
-  if (session.direction.continuous && mode==="plan") return `${speech} ${sound?.music==="original"?"Design a single film-wide music arrangement in audioPlan. Choose mood, BPM, a short repeating motif and one chapter for the climax.":"Keep the selected music setting."}`;
+  if (mode==="svg") return `${speech} For a new scored animation choose musicStyle to suit the subject and pass score: [] to write_svg. Omit musicStyle for silence or an explicit manual score. Retain existing audio on visual edits. Only use write_score to explicitly replace it.`;
+  if (session.direction.continuous && mode==="plan") {
+    if (sound && sound.music!=="original") return `${speech} Keep the selected music setting.`;
+    const style=sound?.scoreStyle?`Use the selected style ${sound.scoreStyle}.`:
+      "Match style to the subject. Consider guofeng or ink for Chinese heritage, archive or chronicle for history, circuit for networks, wonder for children, and intimate for quiet stories.";
+    return `${speech} Design one continuous score in audioPlan. ${style} Choose mood, BPM and a singable 4–8 note motif with space for dialogue. Select the film-wide climax by 1-based shot index and quote the short exact peakPhrase spoken at the reveal. Use an empty phrase for silent action. On the last batch count all prior shots.`;
+  }
   if (mode==="scenes" && session.arrangement) return `${speech} ${sound?.music==="original"?"The player provides a continuous score across cuts.":"Respect the approved soundtrack setting."} Return score: [] with write_scene${sound?.effects?" or a few shot-local air, sweep or tick effects timed to meaningful physical events":""}. Only use write_score to explicitly replace a shot's entire soundtrack on request.`;
   const score = mode === "plan" ? "Include musical mood, motif, tempo and sonic landmarks in the style brief."
-    : `Include score with each write_${mode === "svg" ? "svg" : "scene"} call. Shot-local seconds, max 64 cues, max 12s per cue, total cue lengths <= 4x shot length.
+    : `Include score with each write_scene call. Shot-local seconds, max 64 cues, max 12s per cue, total cue lengths <= 4x shot length.
 Example: {"sound":"keys","start":0.2,"duration":0.6,"note":64,"gain":0.45}. Write a coherent musical phrase across cuts in a consistent key. Return to the motif for the final resolution. Match harmony, instrumentation, rests and pacing to the story. Time sweeps and percussion to real motion accents, not every entrance. Keep pads and bass quiet.
-Preserve prior cues unless retiming or changing sound. Use write_score to change only the music and effects. Use [] for intentionally silent shots or requests for silence.${mode === "svg" ? " Use write_svg for the first scored SVG." : ""}`;
+Preserve prior cues unless retiming or changing sound. Use write_score to change only the music and effects. Use [] for intentionally silent shots or requests for silence.`;
   const voice = session.direction?.voiced ? "Preserve the approved spoken narration and its timing. Write only spoken words, at most 3 Chinese characters or 1.8 English words per second. Only leave incidental nonverbal shots empty. Do not claim voiceover is finished yet."
     : "This synthesizes music and effects, not spoken words. Do not claim narration has been voiced.";
   const instruments = !sound ? "" : `${sound.music !== "original" ? "No pitched instruments or kick. Only sound effects: air, sweep, tick." : ""} ${!sound.effects ? "No sound effects: omit air, sweep, tick." : ""}`;
@@ -787,7 +794,7 @@ export async function controlAnimation(userId, data, action) {
     if (reused.length) {
       const auto=usage.templatePacing || usage.voiceLead && usage.flexible && plan.autoDuration && !usage.onlyScene && !timeline(files).some(s=>s.ready);
       usage.duration=auto?paceReusedTakes(plan,gaps):session.promptDuration;
-      updates=usage.templatePacing?timedTemplateFiles(files,plan):new Map([[MANIFEST,JSON.stringify(plan)]]);
+      updates=usage.templatePacing?timedTemplateFiles(files,plan):voicedFiles(files,plan);
       for (const [key,content] of updates) files.set(key,content);
       usage.voiceBudget=await remainingVoiceBytes(userId,files,usage.duration);
       usage.listenRequired=speechWarnings(plan,usage).length>0;
@@ -1221,6 +1228,13 @@ export async function saveAnimationMix(userId, data) {
   if (lostSpeech && !data.previewOnly && !data.waiveSpeech) throw new AppError("ANIMATION_WAIVE_REQUIRED",422);
   const mix = { ...plan, scenes, voiceover:!!speechAsset || scenes.some(s=>s.voiceId || s.takes?.length), ...(data.speechFade?{speechFade:data.speechFade}:{}),...(data.bed?{bed:data.bed}:{}),voiceVolume:data.voiceVolume ?? plan.voiceVolume ?? 1,fxVolume:data.fxVolume ?? plan.fxVolume ?? 1,musicAsset, speechAsset, music:data.music, volume:data.volume, captions:data.captions,
     scoreVolume:data.scoreVolume ?? plan.scoreVolume ?? 1, effects:data.effects ?? plan.effects ?? true, originalMusic:data.originalMusic ?? plan.originalMusic ?? true };
+  if (data.recompose) {
+    if (plan.locks?.includes("score")) throw new AppError("ANIMATION_LOCKED_TRACK",422);
+    if (!mix.originalMusic || !plan.arrangement || plan.manualScore || scenes.some(s=>s.locked)) {
+      throw new AppError("ANIMATION_EDIT_CONFLICT",422);
+    }
+    mix.arrangement=remixArrangement(mix,data.recompose.style,data.recompose.take);
+  }
   for (const lane of plan.locks || []) {
     const differs=(a,b,keys)=>keys.some(key=>!isDeepStrictEqual(a[key]??null,b[key]??null));
     const changed=lane==="voice" ? (speechAsset!==(plan.speechAsset||null) || mix.voiceVolume!==(plan.voiceVolume??1) || differs(mix,plan,["speechFade"]) || scenes.some((s,i)=>
@@ -1301,7 +1315,14 @@ export async function saveAnimationMix(userId, data) {
   const problem=mixProblem(mix,duration);
   if (problem) throw new AppError(problem,422);
   files.set(MANIFEST,JSON.stringify(mix));
-  if (duration!==session.promptDuration) rescoreArrangement(files,mix);
+  const syncMusic=mix.arrangement?.version===2 && scenes.some((s,i)=>{
+    const old=plan.scenes[i];
+    return s.narration!==old.narration || s.voiceId!==(old.voiceId || null) ||
+      (s.voiceOffset || 0)!==(old.voiceOffset || 0) || !isDeepStrictEqual(s.subtitles ?? null,old.subtitles ?? null);
+  });
+  if (duration!==session.promptDuration || data.recompose || syncMusic || mix.originalMusic && !plan.originalMusic) {
+    rescoreArrangement(files,mix);
+  }
   if (data.rows) {
     // A recording must never silently override a simultaneous duration edit.
     // Either the editor can fit it into the requested slot, or the user must
@@ -1723,6 +1744,8 @@ async function beginRevoice(userId,session,run,data) {
   const duration=templatePacing && reused.length?paceReusedTakes(plan):session.promptDuration;
   if (templatePacing && reused.length) {
     for (const [key,content] of timedTemplateFiles(files,plan)) files.set(key,content);
+  } else if (reused.length && !pending.length) {
+    for (const [key,content] of voicedFiles(files,plan)) files.set(key,content);
   } else files.set(MANIFEST,JSON.stringify(plan));
   const voiceBudget=await remainingVoiceBytes(userId,files,duration,pending.length);
   const tokenUsage={...nextUsage(run.tokenUsage,run.tokenUsage,duration),templatePacing,...(pending.length?{sound}:{}),operation:"revoice",fromVersion:run.version,
@@ -1773,7 +1796,7 @@ async function resolveTiming(userId,session,run,data) {
     if (extend && usage.templatePacing) {
       rescored=timedTemplateFiles(files,plan);
       for (const [path,content] of rescored) files.set(path,content);
-    } else if (extend && files.get(key) && plan.arrangement) {
+    } else if (files.get(key) && plan.arrangement && (extend || plan.arrangement.version===2)) {
       const oldFiles=new Map(files);
       rescoreArrangement(files,plan);
       rescored=new Map([...files].filter(([path,source])=>oldFiles.get(path)!==source));
@@ -1871,7 +1894,8 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
     if (speaker) scene.speaker=speaker;
     alignCorrection(scene);
   }
-  const changes=previous.templatePacing && natural?[...timedTemplateFiles(files,plan)]:[[MANIFEST, JSON.stringify(plan)]];
+  const changes=previous.templatePacing && natural?[...timedTemplateFiles(files,plan)]:
+    !fit.conflict && !usage.voicePending?[...voicedFiles(files,plan)]:[[MANIFEST,JSON.stringify(plan)]];
   for (const key of ["inputTokens", "cachedInputTokens", "outputTokens"]) usage[key] += tokens[key];
   return commitReceipt(userId, session, run, fence, previous, {
     audioMs:Math.round(voiceDuration*1000),billingUnit:voice.meter?.unit || "clip",billingRate:voice.meter?.rate ?? fixedCost,
@@ -2485,7 +2509,7 @@ async function projectView(session,run,latest,files,version) {
     sources[MANIFEST]=JSON.stringify(filmSpec(previewPlan));
     delete sources[OLD_TIMELINE];
   }
-  const result = { id: latest.id,notices,templatePacing:!!(run.tokenUsage?.template && plan?.autoDuration && plan.arrangement),voiceSuggestion:plan?.voiceSuggestion,directionTone:plan?.directionTone,locks:plan?.locks || [],bed:plan?.bed,fxVolume:plan?.fxVolume ?? 1,voiceVolume:plan?.voiceVolume ?? 1,
+  const result = { id: latest.id,notices,arrangement:plan?.arrangement,manualScore:!!plan?.manualScore,templatePacing:!!(run.tokenUsage?.template && plan?.autoDuration && plan.arrangement),voiceSuggestion:plan?.voiceSuggestion,directionTone:plan?.directionTone,locks:plan?.locks || [],bed:plan?.bed,fxVolume:plan?.fxVolume ?? 1,voiceVolume:plan?.voiceVolume ?? 1,
     speechReview:!!plan?.speechReview,speechFade:plan?.speechFade,speechStart:plan?.speechStart,speechDuration:plan?.speechDuration,speechSourceOffset:plan?.speechSourceOffset,speechTempo:plan?.speechTempo,musicDuration:plan?.musicDuration, ...(version ? {version,width,height,duration:session.promptDuration,ratio:session.promptRatio,
     createdAt:run.createdAt,operation:run.tokenUsage?.operation,channel:run.tokenUsage?.channel,credits:run.tokenUsage?.credits} : {}), scenes, mode, score: projectScore(files, session.promptDuration), scoreVolume: plan?.scoreVolume ?? 1, title: plan?.title, style: plan?.style, captions: captionMode(plan), music: plan?.music || null, musicAsset:plan?.musicAsset || null, speechAsset:plan?.speechAsset || null, effects:plan?.effects !== false, originalMusic:plan?.originalMusic !== false, volume: plan?.volume ?? 0.18,
     sources };

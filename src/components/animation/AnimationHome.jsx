@@ -35,8 +35,8 @@ import { animationMessage } from "./messages";
 const StudioTemplates=dynamic(()=>import("@/components/discover/FilmGallery").then(m=>m.StudioTemplates));
 const field = "w-full rounded-[10px] border border-divider bg-bg-page px-3 py-2 text-sm text-primary-text focus:outline-none focus:border-primary/50";
 
-const Study = memo(function Study({ kind, ratio, seconds, zh, subject, palette, autoSound,obscured }) {
-  const demo = animationStudy(kind,ratio,Math.min(seconds,MAX_SVG_SECONDS),zh,subject,palette);
+const Study = memo(function Study({ kind, ratio, seconds, zh, subject, palette, autoSound,obscured,scoreStyle }) {
+  const demo = animationStudy(kind,ratio,Math.min(seconds,MAX_SVG_SECONDS),zh,subject,palette,scoreStyle);
   return <AnimationPreview {...demo} obscured={obscured} tracks={autoSound ? demo.tracks : undefined}/>;
 });
 
@@ -185,7 +185,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const advanced = [!svg && autoApprove && t("自动确认", "Auto-approve"), !svg && research && t("联网", "Research"), background && t("后台计费", "Background billing"), pauseAt && t(`${pauseAt} 积分暂停`, `Pause at ${pauseAt}`)].filter(Boolean);
   const speaker=library.find(o=>o.provider===sound.voice.provider)?.voices.find(v=>v.id===sound.voice.id);
   const label=speaker?.label || (sound.voice.mode==="off"?t("无人声","No speech"):sound.voice.mode==="upload"?t("已上传","Uploaded"):t("默认旁白","Narration"));
-  const studyId=`${kind}-${ratio}-${seconds}-${subject}-${palette?.id}-${demoMusic}`;
+  const studyId=`${kind}-${ratio}-${seconds}-${subject}-${palette?.id}-${demoMusic}-${sound.scoreStyle || ""}`;
   const tools=svg?["assets","style","settings"]:["assets","voice","music","effects","captions","style","settings"];
   return <AnimationWorkspace creating tool={panel} canvasId={mobilePreview?studyId:null} {...{zh,kind,mobilePreview,setMobilePreview}} title={t("视频工作台","Video workspace")}
     onProjects={guest ? () => auth.open() : projects.show} projectsOpen={projects.open} projectsDisabled={busy || processing || uploading}>
@@ -309,7 +309,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <span className="an-wide">{ratio} · {canvasSize(ratio).join(" × ")}</span>
         <button type="button" className="an-end" onClick={useExample} disabled={busy}>{t("做同款", "Use prompt")}<ArrowUpRight size={14}/></button>
       </div>
-      <Study key={studyId} {...{ kind, ratio, seconds, zh, subject, palette }} autoSound={demoMusic} obscured={!!shelf || projects.open}/>
+      <Study key={studyId} {...{ kind, ratio, seconds, zh, subject, palette }} scoreStyle={sound.scoreStyle} autoSound={demoMusic} obscured={!!shelf || projects.open}/>
     </section>}
   </AnimationWorkspace>;
 }

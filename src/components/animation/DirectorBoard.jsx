@@ -1,5 +1,6 @@
 "use client";
 
+import {scoreLabel} from "@/lib/video/score-styles";
 import {storyReview} from "@/lib/video/film-story.js";
 import {storyboardReview,actionClock,sourceNumbers} from "@/lib/video/storyboard-review";
 import Sketch from "./ShotSketch";
@@ -136,7 +137,9 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         {brief.purpose && <p>{brief.purpose}</p>}
         {direction.layout && <p>{direction.layout}</p>}
         {direction.motion && <p>{direction.motion}</p>}
-        {brief.arrangement && brief.originalMusic && <p>{t("全片配乐","Film score")} · {brief.arrangement.bpm} BPM</p>}
+        {brief.arrangement && brief.originalMusic && <p>{t("全片配乐","Film score")}
+          {brief.arrangement.style && <> · {scoreLabel(brief.arrangement.style,zh)}</>} · {brief.arrangement.bpm} BPM
+          {brief.arrangement.peakPhrase && <> · {t("重音","Accent")}「{brief.arrangement.peakPhrase}」</>}</p>}
         {!!brief.acceptanceChecklist?.length && <div className="my-2">
           <strong>{t("验收清单","Acceptance checklist")}</strong>
           <ul className="list-disc pl-4">{brief.acceptanceChecklist.map((item,i)=><li key={i}>{item}</li>)}</ul>

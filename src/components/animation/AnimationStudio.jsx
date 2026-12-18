@@ -1,5 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
+import {scoreLabel} from "@/lib/video/score-styles";
 import {createPortal} from "react-dom";
 import {Inspector,ToolRail} from "./Inspector";
 import {usePageVisible} from "@/components/ui/LocalNavigation";
@@ -136,7 +137,8 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
   useEffect(()=>{
     onPicks({runId:run.id,voice:spokenBy,style:styleName,swatch:chosen?.paper});
   },[onPicks,run.id,spokenBy,styleName,chosen?.paper]);
-  const soundtrack=({off:zh?"无配乐":"No music",original:zh?"原创配乐":"Original score",library:zh?"曲库配乐":"Library music",upload:zh?"上传配乐":"Uploaded music"})[sound.music];
+  const scoreTitle=scoreLabel(sound.scoreStyle || question.plan.arrangement?.style,zh);
+  const soundtrack=({off:zh?"无配乐":"No music",original:scoreTitle || (zh?"原创配乐":"Original score"),library:zh?"曲库配乐":"Library music",upload:zh?"上传配乐":"Uploaded music"})[sound.music];
   const tooLong = generatedSpeech(sound) ? narration.findIndex((line,i) => remaining.includes(rows[i]) && (Array.from(line.trim()).length>providerLimit || !narrationFits(line,rows[i].duration))) : -1;
   const tracksFull=!speechTracksFit(sound,clips);
   const incomplete = generatedSpeech(sound) && (!clips || (intent.lesson && clips !== narration.length));

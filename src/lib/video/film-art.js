@@ -197,16 +197,6 @@ function shot(item, chapter, width, height, seconds, title, zh,chart,variant) {
   return {html,css,tracks};
 }
 
-function music(item,length,index) {
-  const chords={history:[45,41,48],explain:[50,45,43],class:[48,53,55],data:[38,45,41],product:[43,47,48],motion:[45,48,50],story:[53,48,50],brand:[50,48,46]};
-  const root=chords[item.genre][index], count=item.genre==="data"?8:6;
-  const cues=[{sound:"pad",note:root,start:0,duration:length,gain:.31},{sound:"air",start:0,duration:.55,gain:.22}];
-  for(let j=0;j<count;j++) {
-    cues.push({sound:j%4===3?"bell":"keys",note:root+[12,19,22,24,26,19,15,19][j],start:j*length/count,duration:Math.min(1.6,2*length/count),gain:j%4===3?.17:.32});
-    if(j%2===0 && ["brand","product","motion","data"].includes(item.genre)) cues.push({sound:"kick",start:j*length/count,duration:.31,gain:.33});
-  }
-  return cleanScore(cues,length);
-}
 export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   const [width,height]=options.ratio==="4:5" ? [768,960] : canvasSize(options.ratio);
   const {duration:seconds,score,chart,captions,variant}=options;
@@ -215,9 +205,8 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   const brief=options.shots?.map(s=>s.title.trim()).join(" → ");
   const subject=variant?variableDescription(variant,zh):chart?(zh?`十二组数据柱形图，单位：${chart.unit}，来源：${chart.source}`:`Twelve bars in ${chart.unit}. Source: ${chart.source}`):(zh?item.motif:item.motifEn);
   const base={title,style:templateDirection(item),prompt:brief?`${title} · ${subject} · ${brief}`:variant?`${title} · ${subject}`:recipeText({...item,[zh?"title":"titleEn"]:title},zh),width,height,duration:seconds};
-  if(item.kind==="svg")return {...base,svg:loopArtwork(item.id,width,height,seconds,variant,title),cues:score?music(item,seconds,0):[]};
+  if(item.kind==="svg")return {...base,svg:loopArtwork(item.id,width,height,seconds,variant,title),cues:score?filmMusic([{duration:seconds}],templateArrangement(item,1,[],title)):[]};
   const windows=chapterTimes(options.shots,seconds);
-  const settings=templateArrangement(item,windows.length);
   const guide=item.id==="dynasty-river"?{ink:"#f9edd3",accent:"#f4be6e",paper:"#101b22"}:null;
   const chapters=zh?["序","秦","汉","隋","宋","元明清","合卷"]:["Prologue","Qin","Han","Sui","Song","Yuan–Qing","Coda"];
   const rows=options.shots.map((s,i)=>({
@@ -239,7 +228,7 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
   });
   const plan=directSpec({
     ...(story?{story,templateStory:item.id}:{}),
-    title,style:base.style,scenes:rows,arrangement:settings,...(item.lesson?{lesson:item.id}:{}),...(guide?{guide}:{}),
+    title,style:base.style,scenes:rows,...(item.lesson?{lesson:item.id}:{}),...(guide?{guide}:{}),
     bed:{...defaultBed},captions,originalMusic:score,effects:score,
     ...(chart?{chart}:{}),...(variant?{variant}:{}),directionTone:item.tone
   },{
@@ -255,7 +244,8 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
     })
   },{ratio:options.ratio,genre:item.genre,styleId:item.style,language:zh?"zh-CN":"en"});
   const {scenes}=plan;
-  const musicBed=score?filmMusic(scenes,settings):[];
+  plan.arrangement=templateArrangement(item,windows.length,scenes,title);
+  const musicBed=score?filmMusic(scenes,plan.arrangement):[];
   const parts=scenes.map(({title,duration},i)=>{
     const part=item.lesson?lessonScene(item,i,width,height,windows[i],seconds,title,zh).part:
       item.adaptation?openScene(item,i,width,height,duration,title,zh,scenes,variant).part:

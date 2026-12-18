@@ -97,7 +97,7 @@ describe('V06/V12 • reuse settled whole-shot audio',()=>{
     expect(shots[0].voiceId).toBeUndefined();
   });
   it('reserves two independent masters only when both are enabled',()=>{
-    expect(plannedScoreBytes({music:'original',effects:true},120)).toBe(2*scoreBytes(120));
+    expect(plannedScoreBytes({music:'original',effects:true},120)).toBe(scoreBytes(120,true)+scoreBytes(120));
     expect(plannedScoreBytes({music:'library',effects:true},60)).toBe(scoreBytes(60));
     expect(plannedScoreBytes({music:'off',effects:false},60)).toBe(0);
   });

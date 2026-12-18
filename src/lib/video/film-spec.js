@@ -7,6 +7,12 @@ const line = (value,max=180) => typeof value==="string" ? value.trim().slice(0,m
 const list = (input,size) => Array.isArray(input) ? input.slice(0,size).map(s=>line(s)).filter(Boolean) : [];
 const color = value => typeof value==="string" && /^#[\da-f]{6}$/i.test(value) ? value : "";
 
+function musicFields(value) {
+  if (value?.version!==2) return {};
+  const {style,seed,peakPhrase,peakShotId}=value;
+  return {version:2,style,seed,...(peakPhrase?{peakPhrase}:{}),...(peakShotId?{peakShotId}:{})};
+}
+
 export function orientationFor(ratio) {
   const [w,h]=String(ratio || "16:9").split(":").map(Number);
   return w<h?"portrait":w===h?"square":"landscape";
@@ -81,6 +87,15 @@ export function filmSpec(plan,{portable=false}={}) {
   const {draft,title,style,premise,audience,purpose,language,orientation,genre,styleId,visualDirection,
     acceptanceChecklist,notes,voiceover,voiceName,scenes,arrangement,story,...production}=plan;
   const {bpm,mood,motif,climax}=arrangement || {};
+  const music=musicFields(arrangement);
+  let peak=climax;
+  if (music.version===2) {
+    const index=music.peakShotId?scenes.findIndex(s=>s.shotId===music.peakShotId):-1;
+    peak=index>=0?index+1:Math.min(climax,scenes.length);
+    const anchor=scenes[peak-1];
+    if (anchor) music.peakShotId=anchor.shotId || `s${peak}`;
+    if (music.peakPhrase && !anchor?.narration?.includes(music.peakPhrase)) delete music.peakPhrase;
+  }
   const spoken=scenes.map(s=>s.narration || "").filter(Boolean);
   const zh=(language || "").startsWith("zh") || (!language && /\p{Script=Han}/u.test(spoken.join("")));
   const script=spoken.join(zh?"":" ");
@@ -91,7 +106,7 @@ export function filmSpec(plan,{portable=false}={}) {
     language:language || (zh?"zh-CN":"en"),orientation:orientation || "landscape",genre:genre || "explainer",
     styleId:styleId || "custom",style:style || "",
     audioPlan:{voiceover:voiced,voice,music:Boolean(plan.originalMusic || plan.music || plan.musicAsset),
-      bpm:bpm ?? null,mood,motif,climax},
+      bpm:bpm ?? null,mood,motif,climax:peak,...music},
     fullScript:script,...(story?{story}:{}),visualDirection:visualDirection || artDirection(null,style),
     scenes:scenes.map(({shotId,title,duration,narration,description,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase,...state},i)=>({
       id:shotId || `s${i+1}`,title,durationSec:duration,scriptText:narration || "",visualSummary:description,
@@ -115,7 +130,7 @@ export function editorPlan(value) {
   return {...production,...(value.status==="draft"?{draft:true}:{}),title,premise:summary,audience,purpose,language,orientation,genre,styleId,style,
     visualDirection,acceptanceChecklist,notes,...(story?{story}:{}),
     voiceover:!!audioPlan.voiceover,voiceName:audioPlan.voice || "",
-    ...(mood?{arrangement:{mood,bpm,motif,climax}}:{}),
+    ...(mood?{arrangement:{mood,bpm,motif,climax,...musicFields(audioPlan)}}:{}),
     scenes:scenes.map(({production,id,title,durationSec,scriptText,visualSummary,layout,animation,transition,
       imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase})=>({...production,...(beat?{beat}:{}),...(focusPhrase?{focusPhrase}:{}),shotId:id,title,duration:durationSec,
       narration:scriptText,description:visualSummary,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition}))

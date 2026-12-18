@@ -1,4 +1,5 @@
 import {cleanScore} from './animation-score.js';
+import {sampledSound} from './score-sampler.js';
 
 // Cue time is always relative to the saved version, not to the last slider
 // tick. Otherwise repeated retiming would round and truncate the source.
@@ -6,7 +7,10 @@ export function vectorScore(score,from,to,enabled=true) {
   if (!enabled || !score?.length) return [];
   if (to===from) return score;
   const factor=to/from;
-  return cleanScore(score.map(c=>({...c,start:c.start*factor,duration:c.duration*factor})),to);
+  const mapped=score.map(c=>({...c,start:c.start*factor,duration:c.duration*factor}));
+  // These are already validated, stored notes. Scaling preserves their work
+  // ratio, even for templates longer than a 64-event manual tool call.
+  return score.some(c=>sampledSound(c.sound))?mapped:cleanScore(mapped,to);
 }
 export function vectorTimingIssue(entry,duration) {
   if (entry.begin==null || entry.dur==null) return 'linked';

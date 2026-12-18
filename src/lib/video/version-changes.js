@@ -12,7 +12,7 @@ const part=(file,scene)=>{
 export function versionChanges(prior,next) {
   const result=[];
   if (prior.ratio!==next.ratio) result.push({kind:'frame'});
-  if (!same(prior,next,['music','musicAsset','volume','bed','scoreVolume','originalMusic','fxVolume','effects']) ||
+  if (!same(prior,next,['music','musicAsset','volume','bed','scoreVolume','arrangement','originalMusic','fxVolume','effects']) ||
     prior.sources?.['score.json']!==next.sources?.['score.json']) result.push({kind:'mix'});
   if (!same(prior,next,['speechAsset','speechStart','speechDuration','speechTempo','speechSourceOffset','speechFade','voiceVolume'])) result.push({kind:'voice'});
   if (prior.captions!==next.captions) result.push({kind:'captions'});

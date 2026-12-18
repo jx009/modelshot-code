@@ -13,7 +13,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
 COPY src/workers/animation-render.mjs src/workers/animation-audio.mjs ./src/workers/
 ARG NEXT_PUBLIC_ANIMATION_FRAME_BUDGET
 ENV NEXT_PUBLIC_ANIMATION_FRAME_BUDGET=$NEXT_PUBLIC_ANIMATION_FRAME_BUDGET
-COPY src/lib/video/ducking.mjs src/lib/video/film-capacity.mjs src/lib/video/animation-score.js ./src/lib/video/
+COPY src/lib/video/ducking.mjs src/lib/video/film-capacity.mjs src/lib/video/animation-score.js src/lib/video/score-sampler.js src/lib/video/score-bank.js ./src/lib/video/
 RUN printf '%s\n' '{"type":"module"}' > src/lib/video/package.json
 USER node
 EXPOSE 8094

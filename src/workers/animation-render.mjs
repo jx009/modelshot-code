@@ -18,9 +18,8 @@ let busy = false, activeJob=null;
 
 async function encode(page, seek, project, directory, signal) {
   const fps = FILM_FPS, args = ["-nostdin", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-vcodec", "mjpeg", "-i", "pipe:0"];
-  const graph=mixGraph(project.tracks,project.duration);
   const dry=join(directory,"voice.s16le");
-  let synthesized=0;
+  let synthesized=0,stereo=false;
   for (const [i,source] of project.audio.entries()) {
     signal.throwIfAborted();
     const path=join(directory,`${i}.audio`);
@@ -32,8 +31,11 @@ async function encode(page, seek, project, directory, signal) {
     if (++synthesized>2 || !["score","effects"].includes(stem?.kind) ||
         !Array.isArray(source?.cues) || !source.cues.length || source.duration!==stem.length ||
         source.duration>project.duration+.001) throw new Error("Invalid generated track");
-    await writeFile(path,renderScore(source.cues,source.duration));
+    const wav=renderScore(source.cues,source.duration);
+    stereo ||= new DataView(wav.buffer).getUint16(22,true)===2;
+    await writeFile(path,wav);
   }
+  const graph=mixGraph(project.tracks,project.duration,stereo);
   for (const [i, track] of project.tracks.entries()) {
     const path = join(directory, `${track.input ?? i}.audio`);
     if (track.loop && !track.region) args.push("-stream_loop", "-1");

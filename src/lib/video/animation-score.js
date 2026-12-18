@@ -1,3 +1,4 @@
+import {sampledSound,writeEnsemble} from "./score-sampler.js";
 import {TIMELINE_SLOTS,MAX_FILM_SECONDS,SCORE_RATE as rate} from "./film-capacity.mjs";
 // The model composes a score, not executable code or URLs. Persist only the
 // cues. Both the browser and the offline renderer use the same PCM master.
@@ -5,13 +6,15 @@ export const instruments = ["keys", "bell", "pad", "bass", "kick", "tick", "air"
 export const MAX_SCORE_CUES=TIMELINE_SLOTS*64;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi));
 const bounded = (value, fallback, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : fallback;
-export const scoreBytes = duration => 44 + 2 * Math.round(duration * rate);
+const channelsFor = (duration,ensemble) => ensemble && 44+4*Math.round(duration*rate)<=64*1024*1024 ? 2 : 1;
+export const scoreBytes = (duration,ensemble=false) => 44 + 2 * channelsFor(duration,ensemble) * Math.round(duration * rate);
+const knownSound=name=>instruments.includes(name) || sampledSound(name);
 
 export function cleanScore(cues, duration) {
   if (!Array.isArray(cues) || cues.length > 64) throw new Error("Use an array of at most 64 sound cues");
   let work = 0;
   return cues.map(cue => {
-    if (!instruments.includes(cue?.sound) || !Number.isFinite(cue.start) || cue.start < 0 || cue.start >= duration || !(Number.isFinite(cue.duration) && cue.duration > 0)) {
+    if (!knownSound(cue?.sound) || !Number.isFinite(cue.start) || cue.start < 0 || cue.start >= duration || !(Number.isFinite(cue.duration) && cue.duration > 0)) {
       throw new Error(`Use a known sound, positive duration and start within ${duration}s`);
     }
     const length = Math.min(duration - cue.start, clamp(cue.duration, 0.025, 12));
@@ -108,27 +111,35 @@ export function renderScore(cues, duration) {
   if (!cues?.length) return null;
   if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_FILM_SECONDS || cues.length > MAX_SCORE_CUES) throw new Error("Invalid score duration or size");
   for (const cue of cues) {
-    if (!instruments.includes(cue?.sound) || ![cue.start, cue.duration, cue.gain, cue.skip ?? 0, cue.original ?? cue.duration].every(Number.isFinite) ||
+    if (!knownSound(cue?.sound) || (sampledSound(cue.sound) && !(Number.isFinite(cue.note) && cue.note>=28 && cue.note<=96)) || ![cue.start, cue.duration, cue.gain, cue.skip ?? 0, cue.original ?? cue.duration].every(Number.isFinite) ||
         cue.start<0 || cue.start+cue.duration>duration+.002 || cue.duration<=0 || (cue.skip ?? 0)<0 ||
         (cue.original ?? cue.duration)<=0 || (cue.original ?? cue.duration)>MAX_FILM_SECONDS+.002) {
       throw new Error("Invalid score event");
     }
   }
-  const samples = new Float32Array(Math.round(duration * rate));
+  const frames=Math.round(duration*rate);
+  const windows=scoreWindows(cues);
+  const ensemble=windows.some(c=>sampledSound(c.sound));
+  const channels=channelsFor(duration,ensemble);
+  const samples=windows.some(c=>!sampledSound(c.sound)) ? new Float32Array(frames) : null;
   let work = 0,decode=0;
-  for (const [i, cue] of scoreWindows(cues).entries()) {
+  for (const [i, cue] of windows.entries()) {
     decode+=cue.duration+(cue.skip || 0);
     if (!Number.isFinite(decode) || decode>Math.max(960,8*duration)) throw new Error("Invalid score windows");
     work += cue.duration;
     if (!Number.isFinite(work) || work > 4 * duration + .02) throw new Error("Invalid sound layers");
-    voice(samples, cue, i + 1);
+    if (!sampledSound(cue.sound)) voice(samples, cue, i + 1);
   }
-  const bytes = new Uint8Array(scoreBytes(duration)), view = new DataView(bytes.buffer);
+  const bytes = new Uint8Array(scoreBytes(duration,ensemble)), view = new DataView(bytes.buffer);
   const tag = (at, text) => { for (let i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i); };
   const u32 = (at, n) => view.setUint32(at, n, true), u16 = (at, n) => view.setUint16(at, n, true);
   tag(0, "RIFF"); u32(4, bytes.length - 8); tag(8, "WAVEfmt "); u32(16, 16);
-  u16(20, 1); u16(22, 1); u32(24, rate); u32(28, rate * 2); u16(32, 2); u16(34, 16);
+  u16(20, 1); u16(22, channels); u32(24, rate); u32(28, rate * channels * 2); u16(32, channels * 2); u16(34, 16);
   tag(36, "data"); u32(40, bytes.length - 44);
+  if (ensemble) {
+    writeEnsemble(view,frames,channels,windows,samples);
+    return bytes;
+  }
   for (let i = 0; i < samples.length; i++) {
     const x = samples[i];
     view.setInt16(44 + i * 2, Math.round(32767 * x / (1 + Math.abs(x))), true);
@@ -140,5 +151,5 @@ export function renderScore(cues, duration) {
 // project's uploaded media and voice budget.
 export function plannedScoreBytes(sound,duration) {
   if (!sound) return scoreBytes(duration); // legacy single, pre-ducked master
-  return scoreBytes(duration)*(Number(sound.music==='original')+Number(!!sound.effects));
+  return scoreBytes(duration,true)*Number(sound.music==='original')+scoreBytes(duration)*Number(!!sound.effects);
 }

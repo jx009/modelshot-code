@@ -10,6 +10,14 @@ const MOTION = new Set(["animate", "animateTransform", "animateMotion", "set"]);
 const SAFE_ANIMATED = /^(?:x[12]?|y[12]?|cx|cy|r[xy]?|d|points|width|height|offset|transform|opacity|visibility|fill|stroke|fill-opacity|stroke-(?:width|opacity|dashoffset|dasharray)|stop-(?:color|opacity)|font-size|letter-spacing|stdDeviation|viewBox|pathLength)$/;
 const unsafeStyle = value => /(?:^|[;{\s])(?:-webkit-)?(?:animation|transition)(?:-[\w-]+)?\s*:|:host|::slotted|::part/i.test(value) || /[@\\]|\/\*|(?:https?:|data:|javascript:|expression\s*\(|image-set\s*\(|url\s*\(\s*(?!#[\w.-]+\)))/i.test(value);
 const fail = message => { throw new Error(message); };
+
+// Automatic notes have a bounded, server-issued playback window. A long
+// one-shot film should have the same artwork budget as a shorter one.
+export function authoredSize(part) {
+  const score=part.score?.filter(c=>!(c.original && c.seed && c.skip!=null));
+  return JSON.stringify({...part,score}).length;
+}
+
 function checkAttribute(key, value) {
   if (/^on|^(?:src|srcset|action|formaction|xml:base|srcdoc|autofocus|is|ping|poster|tabindex)$/i.test(key)) fail(`Unsupported attribute: ${key}`);
   if (/(?:^|:)href$/i.test(key) && !/^#[\w.-]+$/.test(value)) fail("Only local #id references are allowed");

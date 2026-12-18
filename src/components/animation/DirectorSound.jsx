@@ -7,6 +7,7 @@ import LoopPicker from "./LoopPicker";
 import MusicBrowser,{songTitle} from "./MusicBrowser";
 import RecordingFit from "./RecordingFit";
 import { musicChoices } from "@/lib/video/audio-library";
+import {scoreLabel,scoreStyleIds} from "@/lib/video/score-styles";
 import { DEFAULT_VOICE_SAMPLE, speechReady, rateLabel, speechCredits,offerTerms } from "@/lib/video/speech-selection";
 import { Choice, useDecision } from "./DirectorControls";
 
@@ -111,6 +112,13 @@ export default function DirectorSound({ panel, prompt,intent,onAudition,duration
           <option value="original">{t("AI 原创配乐","Original score")}</option><option value="off">{t("无背景音乐","Off")}</option>
           {sound.music==="upload" && <option disabled value="upload">{t("已上传配乐","Uploaded music")}</option>}
           {sound.music==="library" && <option disabled value="library">{song?songTitle(song):t("曲库音乐","Library track")}</option>}
+        </Choice>
+      </label>}
+      {showMusic && sound.music==="original" && <label>
+        <span><Music size={14}/>{t("编曲风格","Arrangement")}</span>
+        <Choice zh={zh} aria-label={t("编曲风格","Arrangement")} value={sound.scoreStyle || ""} onChange={e=>patch({scoreStyle:e.target.value || undefined})}>
+          <option value="">{t("根据内容自动编曲","Match the story")}</option>
+          {scoreStyleIds.map(id=><option key={id} value={id}>{scoreLabel(id,zh)}</option>)}
         </Choice>
       </label>}
       {showCaptions && <label><span><Captions size={14}/>{t("同步字幕","Captions")}</span>

@@ -1,4 +1,5 @@
 "use client";
+import {scoreLabel,scoreStyleIds} from "@/lib/video/score-styles";
 import {planSeconds} from "@/lib/video/shot-plan";
 import {alignEffect} from "@/lib/video/motion-edit";
 import {audioNameHeader} from "@/lib/video/audio-profile";
@@ -103,7 +104,18 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   const track=songs.find(s=>s.id===music);
   const textLocked=file.locks?.includes("text"),voiceLocked=file.locks?.includes("voice");
   const musicLocked=file.locks?.includes("music"),scoreLocked=file.locks?.includes("score");
-  const hasScore=file.score?.some(c=>!isEffect(c));
+  const {recompose}=history.present;
+  const canCompose=!!file.arrangement && !file.manualScore;
+  const hasScore=canCompose || file.score?.some(c=>!isEffect(c));
+  const chosenStyle=recompose?.style || file.arrangement?.style || "";
+  const blockedScore=scoreLocked || file.scenes.some(s=>s.locked);
+  function newScore(style) {
+    if (blockedScore || !style) return;
+    change("recompose")({style,take:(recompose?.take || 0)%1000000+1});
+    setOriginalMusic(true);
+    if (scoreVolume===0) setScoreVolume(1);
+    if (!musicLocked && !layerScore && (music || musicAsset)) chooseMusic(null);
+  }
   const [layerScore,setLayerScore]=useState(()=>!!(file.music || file.musicAsset) && !!file.originalMusic);
   function chooseMusic(id,offset=0,region,upload) {
     if (musicLocked) return;
@@ -142,7 +154,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
     const seconds=event.currentTarget.duration;
     if (Number.isFinite(seconds)) measure(previous=>({...previous,[id]:seconds}));
   }
-  const draft={scenes,speechFit,speechFade,music,musicAsset,speechAsset,effects,originalMusic,volume,scoreVolume,captions,voiceVolume,fxVolume,bed};
+  const draft={scenes,...(originalMusic && recompose?{recompose}:{}),speechFit,speechFade,music,musicAsset,speechAsset,effects,originalMusic,volume,scoreVolume,captions,voiceVolume,fxVolume,bed};
   const unfit=scenes.findIndex((s,i)=>s.voiceId && s.voiceId!==original[i].voiceId && lengthOf(s.voiceId)>file.scenes[i].duration-s.voiceOffset && !s.voiceFit);
   const unresolved=unfit>=0 || (speechAsset && speechAsset!==file.speechAsset && lengthOf(speechAsset)>duration && !speechFit);
   const issue=unresolved ? "ANIMATION_VOICE_LONG" : scenes.map((s,i)=>layerProblem(s.layers,file.scenes[i].duration)).find(Boolean) || mixProblem({...draft,musicDuration,speechDuration:speechAsset===file.speechAsset?file.speechDuration:undefined,scenes:scenes.map((s,i)=>({...file.scenes[i],...s,...(file.scenes[i].voiceId===s.voiceId?{}:{voiceDuration:null,takes:null})}))},duration);
@@ -397,6 +409,28 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
         {speechAsset!==file.speechAsset && <RecordingFit whole seconds={lengthOf(speechAsset)} slot={duration} total={duration} locked={file.locks?.length || file.scenes.at(-1).locked || file.scenes.at(-1).captionsLocked} value={speechFit} change={setSpeechFit} zh={zh}/>}<button type="button" className={button} disabled={voiceLocked} onClick={() => {setSpeechAsset(null);setSpeechFit(undefined);setSpeechFade(undefined);}}>{t("移除整片旁白后可逐镜配音", "Remove full voice track for per-shot speech")}</button></div>}
       </div>
       <div className="vt-stack" hidden={section!=="music"}>
+        {hasScore && <section className="vt-section">
+          <label className="vt-toggle">{t("原创配乐","Original score")}<input type="checkbox" checked={originalMusic} disabled={scoreLocked} onChange={e=>{setOriginalMusic(e.target.checked);setLayerScore(e.target.checked);}}/></label>
+          {canCompose && <>
+            <div className="vt-field">
+              <span>{t("编曲风格","Arrangement")}</span>
+              <Choice zh={zh} disabled={blockedScore} aria-label={t("编曲风格","Arrangement")} value={chosenStyle} onChange={e=>newScore(e.target.value)}>
+                {!file.arrangement.style && <option value="" disabled>{t("旧版合成配乐","Legacy score")}</option>}
+                {scoreStyleIds.map(id=><option key={id} value={id}>{scoreLabel(id,zh)}</option>)}
+              </Choice>
+            </div>
+            <div className="vt-section-title">
+              <span>{recompose ? t(`草稿 · 第 ${recompose.take} 版`,`Draft · Take ${recompose.take}`) : `${file.arrangement.bpm} BPM`}</span>
+              <button type="button" className={button} disabled={blockedScore || !chosenStyle} onClick={()=>newScore(chosenStyle)}>{t("换一版","New variation")}</button>
+            </div>
+            {file.arrangement.peakPhrase && <p>{t("音乐重音","Musical accent")} · {file.arrangement.peakPhrase}</p>}
+            <p>{blockedScore?t("解锁原创配乐和全部分镜后可重新编曲。","Unlock the score and all shots to recompose."):
+              t("用「预览草稿」试听。重新编曲保留画面、配音和音效。","Listen with Preview. Recomposing keeps visuals, voice and effects.")}</p>
+          </>}
+          {file.manualScore && <p>{t("这条乐谱已手动编辑，保留现有编排。","This score has manual edits and will be preserved.")}</p>}
+          {scoreLocked && <p role="status">{t("原创乐谱已锁定，选择新曲目不会关闭原轨。","The locked score keeps its current state.")}</p>}
+          <Level lane="score" disabled={scoreLocked} label={t("原创配乐音量","Score volume")} value={scoreVolume} change={setScoreVolume}/>
+        </section>}
         {musicLocked && <p role="status">{t("配乐轨已锁定，请先在时间轴解锁。","Unlock the music lane in the timeline to edit.")}</p>}
         <fieldset disabled={musicLocked} className="vt-stack">
           {(music || musicAsset) && <section className="vt-current">
@@ -428,11 +462,6 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
           }}/></label>
           <MusicBrowser expanded {...{songs,zh}} selected={music} allowOffset context={{duration,prompt:[file.title,...file.scenes.map(s=>s.title)].join(" "),tone:file.directionTone,spoken:!!speechAsset || scenes.some(s=>s.voiceId)}} choose={chooseMusic}/>
         </fieldset>
-        {file.score?.length>0 && <section className="vt-section">
-          {hasScore && <label className="vt-toggle">{t("原创配乐","Original score")}<input type="checkbox" checked={originalMusic} disabled={scoreLocked} onChange={e=>{setOriginalMusic(e.target.checked);setLayerScore(e.target.checked);}}/></label>}
-          {scoreLocked && <p role="status">{t("原创乐谱已锁定，选择新曲目不会关闭原轨。","The locked score keeps its current state.")}</p>}
-          <Level lane="score" disabled={scoreLocked} label={t("原创配乐与音效","Original score & effects")} value={scoreVolume} change={setScoreVolume}/>
-        </section>}
       </div>
       {combined && <p role="status">{t("分镜也有修改。素材按原镜头编辑，预览和保存时跟随新顺序，一起生成一个版本。","Board edits pending. Edit media on the original shots; preview and save the new order and mix in one version.")}</p>}
     </fieldset>

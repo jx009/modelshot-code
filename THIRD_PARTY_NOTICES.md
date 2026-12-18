@@ -62,3 +62,11 @@ Existing dependency licenses remain applicable. Model checkpoint terms and hoste
 `src/lib/commerce/editorial-template.json` is copied from buluslan/gpt-image2-ecommerce, `references/templates/20-magazine-editorial.json` (MIT, Copyright 2026 Buluu@新西楼). Full license: `docs/upstream/ecommerce-templates-LICENSE.txt`. The planner uses its editorial photography guidance; its shell scripts and agent runtime are not embedded.
 
 Photography references in `public/inspiration/` are from Unsplash under the Unsplash License. Exact source URLs and usage are recorded in `public/inspiration/sources.json`. Photographs demonstrate layouts and art direction; they are not generated product results. Depicted trademarks do not imply affiliation.
+
+## Video score instruments
+
+`src/lib/video/score-bank.js` contains short excerpts of individual notes from two CC0 1.0 collections by Versilian Studios and contributors. The recordings have been trimmed, mixed to mono, resampled to 24 kHz and logarithmically encoded. See `scripts/pack-score-bank.py` for the exact paths, pitch mapping and conversion. No finished compositions are included.
+
+- [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e) by Sam Gossner and Simon Dalzell, with sample editing by Elan Hickler / Soundemote. Harp, cello and violin sections, pizzicato, flute and upright piano.
+- [Versilian Community Sample Library](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e) for đàn tranh (Vietnamese zither), Kenyan kalimba and TX81Z FM piano.
+- [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).

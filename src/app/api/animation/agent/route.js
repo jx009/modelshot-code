@@ -1,3 +1,4 @@
+import {scoreStyleIds} from "@/lib/video/score-styles";
 import {validFilmSeconds,MAX_FILM_SECONDS,MAX_SVG_SECONDS,MIN_SHOT_SECONDS,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {openFilms} from "@/lib/video/open-films";
 import {metricIds} from "@/lib/video/film-variables";
@@ -50,6 +51,7 @@ const layers=z.array(z.discriminatedUnion("type",[
 const voiceId = z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/);
 const libraryVoice=z.object({ mode:z.literal("library"),meter:z.object({unit:z.enum(["characters","seconds"]),rate:z.number().int().min(1).max(100000)}).strict().optional(), id:voiceId, speed:z.number().min(.75).max(1.25).optional(), provider:z.string().min(1).max(128), quote:terms, cost:z.number().int().min(0).max(1000000) }).strict();
 const sound = z.object({
+  scoreStyle:z.enum(scoreStyleIds).optional(),
   voice: z.discriminatedUnion("mode", [
     z.object({ mode:z.literal("auto") }).strict(), z.object({ mode:z.literal("off") }).strict(),
     z.object({ mode:z.literal("upload"), id:sessionId,seconds:z.number().positive().max(1800).optional(),fit:fitChoice.optional() }).strict(),
@@ -61,6 +63,7 @@ const sound = z.object({
 const voiceFade=z.object({fadeIn:level,fadeOut:level}).strict().optional();
 const arrangement=z.array(shot.extend({source:shotId.optional(),locked:z.boolean()}).strict()).min(1).max(TIMELINE_SLOTS);
 const mixSchema=z.object({ ...cursor,rows:arrangement.optional(), revision:z.number().int().positive().optional(), previewOnly:z.boolean().optional(),
+    recompose:z.object({style:z.enum(scoreStyleIds),take:z.number().int().min(1).max(1000000)}).strict().optional(),
     speechFade:voiceFade,speechFit:fitChoice.optional(),bed:bed.optional(),voiceVolume:positiveLevel.optional(),fxVolume:level.optional(),waiveSpeech:z.boolean().optional(), musicAsset:sessionId.nullable().optional(), speechAsset:sessionId.nullable().optional(), effects:z.boolean().optional(), originalMusic:z.boolean().optional(), scoreVolume: z.number().min(0).max(1).optional(), music: sessionId.nullable(), volume: z.number().min(0).max(1),
     captions: z.enum(["off", "outline", "panel", "top"]), scenes: z.array(z.object({
       motions:z.array(z.object({segment:z.number().int().min(0).max(23),slot:z.number().int().min(0).max(79),start:position,

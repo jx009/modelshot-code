@@ -54,11 +54,14 @@ export function verifyOutput(info,{width,height,duration,tracks},fps) {
 }
 
 const speech=track=>track.kind==='voice' || track.kind==='speech';
-export function mixGraph(tracks,total) {
+export function mixGraph(tracks,total,stereo=false) {
   if (!tracks.length) return {filter:'',check:false};
   const lines=[],dry=[];
   for (const [i,track] of tracks.entries()) {
-    const chain=audioFilter(track,i,total);
+    let chain=audioFilter(track,i,total);
+    // A mono voice is usually input 1. Explicitly negotiate stereo before
+    // amix so that it cannot collapse a later stereo orchestral stem.
+    if (stereo) chain=chain.replace(/\[a\d+\]$/,`,aformat=channel_layouts=stereo[a${i}]`);
     if (!speech(track)) {lines.push(chain);continue;}
     // Branch *after* trim, tempo, gain and timeline delay. Neither the reference
     // nor any other extra stream is ever muxed into the public MP4.

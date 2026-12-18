@@ -1,4 +1,5 @@
 import { cleanScore } from "../../lib/video/animation-score.js";
+import {arrangement,filmMusic} from "../../lib/video/film-score.js";
 import { canvasSize, previewDocument, sceneDocument } from "../../lib/domain/studio/animation-templates.js";
 
 // Only original, local artwork. Never interpolate the user's brief or uploaded SVG here.
@@ -39,34 +40,31 @@ function finishStudy(base, scenes, style) {
   return { ...base, sources, scenes, preview: previewDocument("html", sceneDocument(scenes,width,height,duration)) };
 }
 
-// Hand-scored studies: their audio is generated lazily on the first listen.
-function studyAudio(duration, cancellation) {
+// Keep the audible cancellation experiment in the sound lesson. Other
+// examples and explicit choices audition the film sampler before creation.
+function studyAudio(duration,subject,scoreStyle) {
+  if (scoreStyle || subject!=="sound") {
+    const style=scoreStyle || (subject==="history"?"guofeng":"orbit");
+    const settings=arrangement({style},"explain",1,{identity:"study",subject});
+    return [{kind:"score",cues:filmMusic([{duration}],settings),start:0,duration,loop:false,volume:1}];
+  }
   const cues = [];
   const add = (sound, fraction, span, note, gain, endNote) => cues.push({ sound, start: fraction * duration, duration: span * duration, note, gain, endNote });
-  if (cancellation) {
-    // Low rumble, inversion sweep, residual and a quiet resolving interval.
-    for (let i = 0; i < 6; i++) {
-      add("pad", i / 8, .126, 41, .48 - .035 * i);
-      add("air", i / 8, .125, 60, .72 - .065 * i);
-    }
-    add("sweep", .44, .18, 50, .52, 66);
-    add("bass", .68, .17, 41, .35);
-    add("keys", .88, .12, 65, .21);
-    add("bell", .92, .08, 72, .12);
-  } else {
-    for (const [i, base] of [45, 41, 48].entries()) {
-      add("pad", i / 3, 1 / 3, base, .34);
-      add("sweep", i / 3, .08, base + 12, .25, base + 19);
-      for (const [j, step] of [12, 19, 26, 24].entries()) add(j === 2 ? "bell" : "keys", (4 * i + j) / 12, .12, base + step, j === 2 ? .16 : .37);
-    }
+  for (let i = 0; i < 6; i++) {
+    add("pad", i / 8, .126, 41, .48 - .035 * i);
+    add("air", i / 8, .125, 60, .72 - .065 * i);
   }
+  add("sweep", .44, .18, 50, .52, 66);
+  add("bass", .68, .17, 41, .35);
+  add("keys", .88, .12, 65, .21);
+  add("bell", .92, .08, 72, .12);
   return [{ kind: "score", cues: cleanScore(cues, duration), start: 0, duration, loop: false, volume: 1 }];
 }
 
-export function animationStudy(kind, ratio, duration, zh, subject = "orbit", style) {
+export function animationStudy(kind, ratio, duration, zh, subject = "orbit", style,scoreStyle) {
   const [width, height] = canvasSize(ratio);
   const portrait = height >= width, k = Math.min(width/1280, height/720);
-  const base = { width, height, duration, zh, demo: true, tracks: studyAudio(duration, kind === "html" && subject === "sound") };
+  const base = { width, height, duration, zh, demo: true, tracks: studyAudio(duration,kind==="html"?subject:"orbit",scoreStyle) };
   if (kind === "html" && subject === "history") return historyStudy(base,style);
   if (kind === "html" && subject === "sound") return soundStudy(base, style);
   const root = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#081328"/><g fill="#c3ddff">${stars}</g>`;

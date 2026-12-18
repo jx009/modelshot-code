@@ -9,14 +9,17 @@ import {fullNarration} from "../../video/clip-sources.js";
 import { millis,planSeconds,validFilmSeconds,retimePart, MAX_SVG_SECONDS, MAX_FILM_SECONDS, MIN_SHOT_SECONDS, TIMELINE_SLOTS } from "../../video/shot-plan.js";
 import { narrationFits,shotCaptions } from "../../video/animation-director.js";
 import {arrangement,filmMusic,chapterMusic} from "../../video/film-score.js";
-import {isEffect} from "../../video/audio-plan.js";
+import {scoreStyleIds} from "../../video/score-styles.js";
+import {vectorScore} from "../../video/vector-timing.js";
+import {sampledSound} from "../../video/score-sampler.js";
+import {defaultBed,isEffect} from "../../video/audio-plan.js";
 import {compileStage} from "./animation-stage.js";
 import {reuseDrawings} from "./animation-cast.js";
 import {chapterGuide,bindGuide,timedGuide} from "../../video/film-guide.js";
 import {syncTemplateAction} from "../../video/template-motion.js";
 import {syncLessonLabels} from "../../video/lesson-scenes.js";
 import { cleanScore } from "../../video/animation-score.js";
-import { checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
+import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
 
@@ -98,6 +101,17 @@ export function rescoreArrangement(files,plan) {
     files.set(key,JSON.stringify(part));
     start=Number((start+scene.duration).toFixed(6));
   }
+}
+
+// A take can shift a musical accent without changing the shot's duration.
+// Voice-first generation has no rendered shots to update at this stage.
+export function voicedFiles(files,plan) {
+  const updates=new Map([[MANIFEST,JSON.stringify(plan)]]);
+  if (plan.arrangement?.version!==2 || !plan.scenes.some((_,i)=>files.has(scenePath(i+1)))) return updates;
+  const next=new Map(files);
+  rescoreArrangement(next,plan);
+  for (const [path,content] of next) if (files.get(path)!==content) updates.set(path,content);
+  return updates;
 }
 // References are one-based scene positions within the same saved version.
 export function reuseSceneImage(files, target, source, slot) {
@@ -265,7 +279,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
             part.score=[...chapterMusic(music,scene.start,scene.duration),...effects];
           }
           const source=JSON.stringify(part);
-          requireValue(source.length<=64000,"Keep the compiled chapter below 64000 characters");
+          requireValue(source.length<=64000 || authoredSize(part)<=64000,"Keep the compiled chapter below 64000 characters");
           return [scenePath(scene.index),source];
         });
         for (const [key,source] of batch) write(key,source);
@@ -323,7 +337,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         if (session.fillOnly && !session.partialFill && !existing && remaining().every(i=>i===scene.index) && !value.score?.some(musicalCue)) {
           checkMusic(session,current);
         }
-        requireValue(JSON.stringify(value).length <= 64000, "Keep the scene below 64000 characters");
+        requireValue(authoredSize(value)<=64000, "Keep the scene below 64000 characters");
         if (name==="write_score" && session.autoSound) {
           const plan=readPlan(current);
           if (plan.arrangement && !plan.manualScore) write(MANIFEST,JSON.stringify({...plan,manualScore:true}));
@@ -357,16 +371,24 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         if (mode === "svg") checkSvg(content); else checkLegacyHtml(content);
         if (mode === "svg" && session.autoSound && name === "edit_file") requireValue(current.has(SVG_SCORE), "Use write_svg with the initial score first");
         if (mode === "svg" && session.autoSound && !session.frameRef && name === "write_svg") {
-          const cues = args.score === undefined && current.has(SVG_SCORE) ? JSON.parse(current.get(SVG_SCORE)) : args.score;
-          write(SVG_SCORE, JSON.stringify(cleanScore(cues, out.duration || session.promptDuration)));
+          const duration=out.duration || session.promptDuration;
+          if (!current.has(SVG_SCORE) && scoreStyleIds.includes(args.musicStyle) &&
+              (!session.sound || session.sound.music==="original")) {
+            const settings=arrangement({style:args.musicStyle},"motion",1,{identity:session.id,subject:session.name});
+            write(SVG_SCORE,JSON.stringify(filmMusic([{duration}],settings)));
+          } else if (!current.has(SVG_SCORE) || args.score?.length) {
+            write(SVG_SCORE,JSON.stringify(cleanScore(args.score,duration)));
+          }
         }
         write(path, content);
       } else if (name === "set_duration") {
         requireValue(!onlyScene, "A visual edit cannot change project duration");
         requireValue(Number.isInteger(args.duration) && args.duration >= 1 && args.duration <= (mode==="svg"?MAX_SVG_SECONDS:MAX_FILM_SECONDS), "Invalid duration");
         if (mode === "svg" && current.has(SVG_SCORE)) {
-          const cues = JSON.parse(current.get(SVG_SCORE)).filter(cue => cue.start < args.duration);
-          write(SVG_SCORE, JSON.stringify(cues.map(cue => ({ ...cue, duration: Math.min(cue.duration, args.duration - cue.start) }))));
+          const cues=JSON.parse(current.get(SVG_SCORE));
+          const timed=cues.some(c=>sampledSound(c.sound))?vectorScore(cues,out.duration || session.promptDuration,args.duration):
+            cues.filter(c=>c.start<args.duration).map(c=>({...c,duration:Math.min(c.duration,args.duration-c.start)}));
+          write(SVG_SCORE,JSON.stringify(timed));
         }
         out.duration = args.duration;
       } else if (name === "confirm_script" || name === "ask_user_question") {
@@ -414,10 +436,15 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
               plan.story=partial?story:{...story,beats:story.beats.map(({role,point,proof})=>({role,point,proof}))};
             } else for (const scene of plan.scenes) delete scene.beat;
             for (const [i,s] of prior.entries()) plan.scenes[i].shotId=s.shotId;
+            plan.bed={...defaultBed};
             plan.originalMusic=session.sound?session.sound.music==="original":!!session.autoSound;
             plan.effects=session.sound?!!session.sound.effects:!!session.autoSound;
             const scorePlan=proposal.audioPlan || proposal.music;
-            plan.arrangement=arrangement(prior.length?{...scorePlan,climax:args.audioPlan?.climax}:scorePlan,session.direction.history?"history":session.direction.lesson?"explain":"story",plan.scenes.length);
+            const genre=session.direction.history?"history":session.direction.lesson?"explain":"story";
+            plan.arrangement=arrangement(prior.length?{...scorePlan,climax:args.audioPlan?.climax,
+              peakPhrase:args.audioPlan?.peakPhrase}:scorePlan,genre,plan.scenes.length,{
+              identity:session.id,subject:plan.title || plan.premise,scenes:plan.scenes
+            });
             const chronological=session.direction.history || plan.scenes.some(s=>s.composition==="timeline");
             const guide=!partial && !session.direction.noText && chapterGuide(args.guide,plan.scenes,chronological);
             if (guide) {

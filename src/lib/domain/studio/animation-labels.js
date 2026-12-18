@@ -1,6 +1,6 @@
 import {parseFragment,serialize} from "parse5";
 import {AppError} from "../../http.js";
-import {checkScene} from "./animation-checks.js";
+import {authoredSize,checkScene} from "./animation-checks.js";
 
 // Match the sandbox's tree walker, including repeated labels and mixed HTML/SVG.
 // The client submits plain text, never selectors, HTML or executable fragments.
@@ -40,6 +40,6 @@ export function editLabels(part,edits,duration) {
   }
   const updated={...part,html:serialize(root)};
   try { checkScene(updated,duration); } catch {throw new AppError("ANIMATION_INVALID_FILE",422);}
-  if (!part.vector && JSON.stringify(updated).length>64000) throw new AppError("ANIMATION_INVALID_FILE",422);
+  if (!part.vector && authoredSize(updated)>64000) throw new AppError("ANIMATION_INVALID_FILE",422);
   return updated;
 }

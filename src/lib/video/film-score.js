@@ -1,3 +1,5 @@
+import {chooseStyle,scoreStyles} from "./score-styles.js";
+import {ensembleMusic} from "./ensemble.js";
 import {sliceNotes} from "./film-splice.js";
 import {planSeconds,millis} from "./shot-plan.js";
 
@@ -10,31 +12,56 @@ const palettes={
   pulse:{bpm:114,root:50,scale:[0,3,5,7,10],bass:[0,-2,-5,-2],theme:[0,0,3,1,4,2,3,1]},
 };
 
-export function arrangement(input,genre,count) {
-  const fallback=genre==="history"?"history":genre==="story"?"gentle":
-    ["brand","product","data","motion"].includes(genre)?"pulse":"clear";
-  const mood=typeof input?.mood==="string" && Object.hasOwn(palettes,input.mood)?input.mood:fallback;
-  const palette=palettes[mood];
-  const bpm=Number.isFinite(input?.bpm)?Math.max(60,Math.min(132,Math.round(input.bpm))):palette.bpm;
-  const motif=Array.isArray(input?.motif) && input.motif.length>=4 && input.motif.length<=8 &&
-    input.motif.every(n=>Number.isInteger(n) && n>=0 && n<=4)?input.motif:palette.theme;
-  const climax=Number.isInteger(input?.climax) && input.climax>0 && input.climax<=count?input.climax:Math.max(1,count-1);
-  return {mood,bpm,motif,climax};
+// Store only a stable 32-bit variation, never a project or user identifier.
+function variation(value) {
+  let hash=2166136261;
+  for (const c of String(value)) hash=Math.imul(hash^c.charCodeAt(0),16777619);
+  return hash>>>0;
 }
 
-// Every template keeps its identity when its copy, language or runtime changes.
-export function templateArrangement(item,count) {
-  const settings=arrangement(null,item.genre,count);
-  const key=Array.from(item.id).reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,0);
-  const shift=key%settings.motif.length;
-  settings.motif=settings.motif.slice(shift).concat(settings.motif.slice(0,shift));
-  settings.bpm+=2*((key>>>3)%9-4);
-  if (item.id==="dynasty-river") Object.assign(settings,{bpm:82,motif:[0,2,3,2,0,1,3,4],climax:5});
-  if (item.id==="tcp-handshake") Object.assign(settings,{bpm:96,motif:[0,2,4,3,2,1],climax:5});
+export function arrangement(input,genre,count,{identity="",subject="",scenes=[]}={}) {
+  const fallback=genre==="history"?"history":genre==="story"?"gentle":
+    ["brand","product","data","motion"].includes(genre)?"pulse":"clear";
+  const moodHint=typeof input?.mood==="string" && Object.hasOwn(palettes,input.mood)?input.mood:null;
+  const seed=variation([identity,subject,genre].join("|"));
+  const style=typeof input?.style==="string" && Object.hasOwn(scoreStyles,input.style)?input.style:
+    chooseStyle(subject,genre,moodHint || fallback,seed);
+  const preset=scoreStyles[style],mood=moodHint || preset.mood;
+  const bpm=Number.isFinite(input?.bpm)?Math.max(60,Math.min(132,Math.round(input.bpm))):preset.bpm+2*((seed>>>8)%5-2);
+  const motif=Array.isArray(input?.motif) && input.motif.length>=4 && input.motif.length<=8 &&
+    input.motif.every(n=>Number.isInteger(n) && n>=0 && n<=4)?input.motif:palettes[mood].theme;
+  const climax=Number.isInteger(input?.climax) && input.climax>0 && input.climax<=count?input.climax:Math.max(1,count-1);
+  const scene=scenes[climax-1];
+  const phrase=typeof input?.peakPhrase==="string"?input.peakPhrase.trim().slice(0,80):"";
+  const peakPhrase=phrase && scene?.narration?.includes(phrase)?phrase:scene?.focusPhrase;
+  return {version:2,style,seed,mood,bpm,motif,climax,...(peakPhrase?{peakPhrase}:{})};
+}
+
+// A template copy starts with the music heard in its preview. Remixes based
+// on a new title or script get another variation, stable across TTS passes.
+export function templateArrangement(item,count,scenes=[],title=item.title) {
+  const input=item.id==="dynasty-river"?{style:"guofeng",bpm:82,motif:[0,2,3,2,0,1,3,4],climax:5}:
+    item.id==="tcp-handshake"?{style:"circuit",bpm:96,motif:[0,2,4,3,2,1],climax:5}:null;
+  return arrangement(input,item.genre,count,{
+    identity:[item.id,title,...scenes.map(s=>s.narration)].join("|"),
+    subject:[item.id,item.title,item.titleEn].join(" "),scenes
+  });
+}
+
+export function remixArrangement(plan,style,take) {
+  const current=plan.arrangement;
+  const same=style===current.style;
+  const settings=arrangement({style,climax:current.climax,peakPhrase:current.peakPhrase,
+    ...(same?{bpm:current.bpm,motif:current.motif,mood:current.mood}:{})},plan.genre,plan.scenes.length,
+    {identity:[current.seed,style,take].join("|"),subject:plan.title,scenes:plan.scenes});
+  if (current.peakShotId) settings.peakShotId=current.peakShotId;
   return settings;
 }
 
 export function filmMusic(scenes,settings) {
+  if (!scenes.length) return [];
+  if (settings.version===2 && Object.hasOwn(scoreStyles,settings.style)) return ensembleMusic(scenes,settings);
+  // Existing unversioned arrangements retain their old sound when retimed.
   const {mood,bpm,motif,climax}=settings;
   const {root,scale,bass}=palettes[mood];
   const total=planSeconds(scenes), beat=60/bpm, bar=beat*4;

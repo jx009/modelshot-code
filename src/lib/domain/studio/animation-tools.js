@@ -1,3 +1,4 @@
+import {scoreStyleIds} from "../../video/score-styles.js";
 import {storyRoles} from "../../video/film-story.js";
 import {compositions} from "../../video/shot-composition.js";
 import { instruments } from "../../video/animation-score.js";
@@ -69,6 +70,8 @@ const script = tool("confirm_script", "Propose spec.json for approval, at least 
     })}
   }),
   audioPlan:object({
+    style:{type:"string",enum:scoreStyleIds,description:"Instrumentation and rhythm suited to the subject."},
+    peakPhrase:{type:"string",maxLength:80,description:"Short verbatim excerpt from the climax shot scriptText. Empty for unspoken action."},
     mood:{type:"string",enum:["history","clear","gentle","pulse"]},
     bpm:{type:"integer",minimum:60,maximum:132},
     motif:{type:"array",minItems:4,maxItems:8,items:{type:"integer",minimum:0,maximum:4},description:"Recurring pentatonic scale degrees."},
@@ -118,7 +121,10 @@ function surveyTool(base) {
 export function animationTools(kind, mode, autoSound = false, sharedStage = false, outlining = false, subjectScope) {
   const audio = autoSound ? { score } : {};
   const soundTools = autoSound ? [tool("write_score", "Replace only the score for one finished shot (1-based, SVG is 1). Leave artwork intact.", { index: { type: "integer" }, score })] : [];
-  if (kind === "svg") return [...shared, ...soundTools, tool("read_svg", "Read animation.svg."), tool("write_svg", "Save one standalone SMIL SVG and its separate soundtrack when enabled.", { content: string, ...audio }), edit, duration];
+  if (kind === "svg") return [...shared, ...soundTools, tool("read_svg", "Read animation.svg."), tool("write_svg",
+    "Save one standalone SMIL SVG. Select musicStyle to automatically arrange the separate soundtrack.",
+    {content:string,...audio,...(autoSound?{musicStyle:{type:"string",enum:scoreStyleIds}}:{})},
+    autoSound?["content","score"]:["content"]), edit, duration];
   if (mode === "legacy") return [...shared, ...legacy];
   const planner=mode==="plan" && outlining?outline:script;
   const proposal=subjectScope?.survey?surveyTool(planner):planner;

@@ -2,6 +2,7 @@ import {MIN_SHOT_SECONDS, filmSeconds,planSeconds} from "./shot-plan.js";
 import {briefNumbers,requestedSeconds,readingTime,narrationWeight} from "./film-pacing.js";
 import {sentenceChunks,wordAligned} from "./speech-timing.js";
 import {defaultBed,recordingWindow} from "./audio-plan.js";
+import {scoreStyles} from "./score-styles.js";
 // Shared defaults for the launcher, the studio and the server-side director.
 export function directBrief(text = "") {
   const history = /朝代|朝政|王朝|历史|秦汉|dynast|history|historical/i.test(text);
@@ -76,6 +77,11 @@ export function applySound(plan, sound, voices = []) {
     musicAsset: sound.music === "upload" ? sound.trackId : null,
     speechAsset: sound.voice.mode === "upload" ? sound.voice.id : null,
     originalMusic: sound.music === "original", effects: sound.effects };
+  if (result.originalMusic && plan.arrangement?.version===2 && sound.scoreStyle!==plan.arrangement.style &&
+      Object.hasOwn(scoreStyles,sound.scoreStyle)) {
+    const {mood,bpm}=scoreStyles[sound.scoreStyle];
+    result.arrangement={...plan.arrangement,style:sound.scoreStyle,mood,bpm};
+  }
   if (result.musicAsset && sound.trackSeconds) result.musicDuration=sound.trackSeconds;
   else delete result.musicDuration;
   delete result.speechStart;delete result.speechTempo;delete result.speechSourceOffset;delete result.speechDuration;

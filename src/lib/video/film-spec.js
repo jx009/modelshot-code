@@ -7,6 +7,17 @@ const line = (value,max=180) => typeof value==="string" ? value.trim().slice(0,m
 const list = (input,size) => Array.isArray(input) ? input.slice(0,size).map(s=>line(s)).filter(Boolean) : [];
 const color = value => typeof value==="string" && /^#[\da-f]{6}$/i.test(value) ? value : "";
 
+// Older plans acquired default palettes during migration. Those placeholders
+// are not evidence that an originally white canvas was meant to be dark.
+export function filmPaper(plan) {
+  const paper=color(plan?.visualDirection?.colors?.background);
+  const guide=color(plan?.guide?.paper);
+  if (paper && paper.toLowerCase()!=="#111827") return paper;
+  if (guide && guide.toLowerCase()!=="#151923") return guide;
+  if (paper && (line(plan.style,500).toLowerCase().includes(paper.toLowerCase()) || plan.scenes?.some(s=>s.phraseCaptions))) return paper;
+  return undefined;
+}
+
 function musicFields(value) {
   if (value?.version!==2) return {};
   const {style,seed,peakPhrase,peakShotId}=value;

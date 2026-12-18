@@ -1,4 +1,4 @@
-import {editorPlan} from "../../video/film-spec.js";
+import {editorPlan,filmPaper} from "../../video/film-spec.js";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../prisma.js";
 import { AppError } from "../../http.js";
@@ -31,7 +31,8 @@ export async function projectCovers(userId, ids, db = prisma) {
         if (content === starterFile(kind, promptRatio, duration)) continue;
         checkSvg(content, false);
       } else {
-        const scene = editorPlan(JSON.parse(row.manifest))?.scenes?.[0];
+        const plan = editorPlan(JSON.parse(row.manifest));
+        const scene = plan?.scenes?.[0];
         if (!scene || !Number.isFinite(scene.duration) || scene.duration <= 0) continue;
         duration = scene.duration;
         const part = JSON.parse(row.source);
@@ -40,7 +41,7 @@ export async function projectCovers(userId, ids, db = prisma) {
           covers.push({ id, currentVersion, coverAssetId: picture });
           continue;
         }
-        const shot = { ...scene, ...part, index: 1, start: 0, ready: false, duration };
+        const shot = { ...scene, ...part, paper:filmPaper(plan), index: 1, start: 0, ready: false, duration };
         content = sceneDocument([shot], width, height, duration);
       }
       const preview = previewDocument(kind, content, false, "", duration, duration * 0.65);

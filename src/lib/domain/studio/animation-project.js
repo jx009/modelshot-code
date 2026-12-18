@@ -1,6 +1,6 @@
 import {checkCoverage,scriptOutline} from "../../video/film-scope.js";
 import {storyPlan,assignBeats,focusWindow} from "../../video/film-story.js";
-import {SPEC_FILE,OLD_TIMELINE,editorPlan,directSpec,orientationFor} from "../../video/film-spec.js";
+import {SPEC_FILE,OLD_TIMELINE,editorPlan,directSpec,orientationFor,filmPaper} from "../../video/film-spec.js";
 import {sourceNumbers,proposalProblem} from "../../video/storyboard-review.js";
 import {mentionedImage} from "../../video/image-references.js";
 import {pendingVisuals} from "../../video/production-revision.js";
@@ -44,8 +44,10 @@ export function projectMode(session, files) {
 export function timeline(files) {
   let start = 0;
   const plan=readPlan(files);
+  const paper=filmPaper(plan);
   const scenes=(plan?.scenes || []).map((scene, i) => {
     const item = { ...scene, shotId:scene.shotId || `legacy-${i+1}`, index: i + 1, start:plan.arrangement?Number(start.toFixed(6)):start, ready: Boolean(files.get(scenePath(i + 1))) };
+    if (paper) item.paper=paper;
     start += scene.duration;
     return item;
   });
@@ -298,12 +300,15 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         requireValue(!onlyScene || (Array.isArray(onlyScene) ? onlyScene.includes(args.index) : args.index === onlyScene), `Only scene ${onlyScene} can be changed`);
         const existing = current.get(key) && JSON.parse(current.get(key));
         if (name === "write_score") requireValue(existing, "Write the scene first");
-        const carryStage=scene.index>1 && !existing && scene.phraseCaptions && !onlyScene;
-        const value = name === "write_score" ? existing : { html: reuseDrawings(current,args.html,carryStage), css: args.css, tracks: args.tracks };
-        if (name==="write_scene") requireValue(hasBrandColor(`${value.html} ${value.css}`,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
-        const inspect=name==="write_scene" && session.requireIllustration;
         const pieceIndex=session.frameRef?.pieceIndex;
         const piece=pieceIndex!=null && existing?.pieces?.[pieceIndex];
+        const layer=scene.panels?.[pieceIndex] || scene;
+        const carryStage=!layer.film && layer.imageLayout?.layer!=="background" && !(piece || existing)?.vector;
+        const value = name === "write_score" ? existing : {
+          html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css}),css:args.css,tracks:args.tracks
+        };
+        if (name==="write_scene") requireValue(hasBrandColor(`${value.html} ${value.css}`,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
+        const inspect=name==="write_scene" && session.requireIllustration;
         if (session.frameRef) requireValue(existing && (pieceIndex==null ? !existing.pieces : piece), "Invalid frame source");
         const targets=!value.pieces && checkScene(value,piece?.original ?? scene.duration,name==="write_scene" && session.direction?.lesson && !session.direction.noText,inspect);
         if (inspect) {
@@ -448,7 +453,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
             const chronological=session.direction.history || plan.scenes.some(s=>s.composition==="timeline");
             const guide=!partial && !session.direction.noText && chapterGuide(args.guide,plan.scenes,chronological);
             if (guide) {
-              plan.guide=guide;
+              const {background:paper,text:ink,accent}=plan.visualDirection.colors;
+              plan.guide={...guide,paper,ink,accent};
               bindGuide(plan);
             }
             for (const scene of plan.scenes) {

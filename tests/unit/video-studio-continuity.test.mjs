@@ -11,7 +11,8 @@ import {lessonFilms} from "../../src/lib/video/lesson-films.js";
 import {compileFilm} from "../../src/lib/video/film-art.js";
 import {sceneDocument} from "../../src/lib/domain/studio/animation-templates.js";
 import {checkScene} from "../../src/lib/domain/studio/animation-checks.js";
-import {castLibrary,reuseDrawings} from "../../src/lib/domain/studio/animation-cast.js";
+import {castLibrary,handoffContext,playbackFiles,reuseDrawings} from "../../src/lib/domain/studio/animation-cast.js";
+import {filmPaper,filmSpec} from "../../src/lib/video/film-spec.js";
 import {applyToolCalls,validatedPlan,MANIFEST,scenePath,timeline,checkProject,projectScore,readPlan,
   timedTemplateFiles,reviewSamples,rescoreArrangement} from "../../src/lib/domain/studio/animation-project.js";
 
@@ -143,6 +144,91 @@ describe("Continuity across cuts",()=>{
     expect(samples.some(s=>s.time<2 && s.time>1.9)).toBe(true);
     expect(samples.some(s=>s.time>2 && s.time<2.5)).toBe(true);
     expect(reviewSamples(session,files,2,null,[2]).map(s=>s.index)).toEqual([2,1]);
+  });
+});
+
+describe("Film backdrop continuity",()=>{
+  const canvas=body=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="100%" height="100%">'+body+'</svg>';
+  const foreground='<g class="focus"><circle r="12" fill="#fff"/></g>';
+  const page=color=>({...part,html:canvas('<defs><symbol id="cast-stage" viewBox="0 0 1280 720">'+
+    '<path fill="'+color+'" d="M0 0H1280V720H0Z"/><path stroke="#aa8251" d="M48 95H1234V605H48Z"/>'+
+    '</symbol></defs><use href="#cast-stage" width="100%" height="100%"/>'+foreground+'<text>old heading</text>')});
+  const paper=page("#f7eed9");
+  const clear={...part,html:canvas(foreground),css:"svg{display:block; background:transparent}"};
+  const plan={visualDirection:{colors:{background:"#F7EED9"}},scenes:Array.from({length:9},(_,i)=>({...shot(2),shotId:"s"+i,phraseCaptions:true}))};
+  const start=Array.from({length:4},()=>({...part,sharedStage:true,html:canvas('<rect fill="#f7eed9" width="100%" height="100%"/>'+foreground)}));
+
+  it("recovers shots 6–9 from the first stage in shot 5 for full and single-frame playback without saving edits",()=>{
+    const files=snapshot(filmSpec(plan),[...start,paper,clear,clear,clear,clear]);
+    const scenes=timeline(files),resolved=playbackFiles(files,scenes);
+    const shots=scenes.map(s=>({...s,...JSON.parse(resolved.get(scenePath(s.index)))}));
+    for (let i=1;i<=5;i++) expect(resolved.get(scenePath(i))).toBe(files.get(scenePath(i)));
+    for (const scene of shots.slice(5)) {
+      expect(files.get(scenePath(scene.index))).not.toContain("cast-stage");
+      expect(scene.html.match(/href="#cast-stage"/g)).toHaveLength(1);
+      expect(scene.html).toContain('stroke="#aa8251"');
+      expect(scene.html).toContain(foreground);
+      expect(scene.html.indexOf('href="#cast-stage"')).toBeLessThan(scene.html.indexOf(foreground));
+      expect(scene.html).not.toContain("old heading");
+      expect(scene.tracks).toEqual(clear.tracks);
+      const poster=sceneDocument([{...scene,start:0,ready:false}],1280,720,2,"top");
+      expect(poster).toContain("--film-paper:#F7EED9");
+      expect(poster).toContain("#cast-stage");
+    }
+    expect(playbackFiles(resolved,scenes)).toBe(resolved);
+    expect(sceneDocument(shots,1280,720,18).match(/#cast-stage/g)).toHaveLength(5);
+    expect(()=>checkProject({...session,promptDuration:18},resolved)).not.toThrow();
+  });
+
+  it("materializes the most recent stage for creation, targeted fills and revisions without borrowing from the future",()=>{
+    const files=snapshot(plan,[...start,paper,clear,page("#123456"),clear]);
+    const write=(index,scope)=>applyToolCalls({...session,promptDuration:18},{tool_calls:[{id:"one",function:{
+      name:"write_scene",arguments:JSON.stringify({index,...clear})
+    }}]},files,false,false,scope);
+    expect(write(3,3).changes.get(scenePath(3))).not.toContain("cast-stage");
+    expect(write(6,6).changes.get(scenePath(6))).toContain("#f7eed9");
+    expect(write(7,7).changes.get(scenePath(7))).toContain("#123456");
+    expect(write(9,[9]).changes.get(scenePath(9))).toContain("#123456");
+    expect(write(9).changes.get(scenePath(9))).toContain("#123456");
+    expect(JSON.parse(handoffContext(files,clear,3)).cast).toEqual([]);
+    expect(JSON.parse(handoffContext(files,clear,6)).cast).toContainEqual({id:"cast-stage",viewBox:[0,0,1280,720]});
+  });
+
+  it("keeps the backdrop outside the subject budget and resolves each side of a splice in order",()=>{
+    const symbols=Array.from({length:12},(_,i)=>'<symbol id="cast-icon'+i+'" viewBox="0 0 8 8"><circle r="1"/></symbol>').join("");
+    const library={...part,html:canvas('<defs>'+symbols+'</defs>'+foreground)};
+    const merged=mergeFinished({scene:shot(2),part:paper},{scene:shot(2),part:clear},1280);
+    const files=snapshot({scenes:[shot(2),merged.scene,shot(2)]},[library,merged.part,clear]);
+    const result=playbackFiles(files,timeline(files));
+    expect(JSON.parse(result.get(scenePath(2))).pieces[1].html).toContain("#cast-stage");
+    expect(reuseDrawings(files,canvas('<use href="#cast-icon11"/>'),true,{index:3})).toContain("#cast-stage");
+    expect(result.get(scenePath(3))).toContain("#cast-stage");
+  });
+
+  it("does not paint over standalone art, incompatible canvases or user backgrounds",()=>{
+    const files=snapshot(plan,[paper,clear,clear,clear,clear,clear]);
+    const scenes=timeline(files);
+    scenes[1].locked=true;
+    scenes[2].imageLayout={layer:"background"};
+    scenes[3].film="template";
+    files.set(scenePath(5),JSON.stringify({...clear,css:"svg{background:white}"}));
+    files.set(scenePath(6),JSON.stringify({...clear,html:clear.html.replace("<svg ",'<svg data-backdrop="local" ')}));
+    expect(playbackFiles(files,scenes)).toBe(files);
+    const square=clear.html.replace("1280 720","720 720");
+    expect(reuseDrawings(files,square,true)).toBe(square);
+    for (const bad of ['<text>title</text>','<path id="actor"/>','<use href="#other"/>','<path class="focus"/>']) {
+      const invalid={...paper,html:paper.html.replace("</symbol>",bad+"</symbol>")};
+      expect(reuseDrawings(snapshot(plan,[invalid]),clear.html,true)).toBe(clear.html);
+    }
+  });
+
+  it("uses only validated paper colors and keeps the original fallback for legacy palettes",()=>{
+    expect(filmPaper({guide:{paper:"#ebdca0"}})).toBe("#ebdca0");
+    expect(filmPaper({visualDirection:{colors:{background:"#111827"}},guide:{paper:"#151923"}})).toBeUndefined();
+    const doc=sceneDocument([{...shot(2),...clear,paper:"#fff;</style><script>unsafe()</script>",start:0}],1280,720,2);
+    expect(doc).toContain("background:var(--film-paper,white)");
+    expect(doc).not.toContain("--film-paper:");
+    expect(doc).not.toContain("unsafe()");
   });
 });
 

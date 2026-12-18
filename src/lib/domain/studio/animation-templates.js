@@ -198,7 +198,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
   // outside the moving artwork and independent of its opacity and z-indexes.
   host.style.isolation='isolate';
   const artwork = document.createElement('div');
-  artwork.style.cssText='position:absolute;inset:0;isolation:isolate;overflow:hidden;background:white';
+  artwork.style.cssText='position:absolute;inset:0;isolation:isolate;overflow:hidden;background:var(--film-paper,white)';
   host.append(artwork);
   const root = artwork.attachShadow({mode:'closed'});
   const style = document.createElement('style');
@@ -208,6 +208,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
   if (layout?.css) style.textContent+=layout.css;
   else if (layout) {
     artwork.style.background='#101116';
+    stage.style.backgroundColor='var(--film-paper,transparent)';
     stage.style.width=layout.w+'px';stage.style.height=layout.h+'px';
     stage.style.transformOrigin='top left';
     stage.style.transform='translate('+layout.left+'px,'+layout.top+'px) scale('+layout.scale+')';
@@ -472,6 +473,10 @@ window.addEventListener('message',event=>{
 
 export function sceneDocument(scenes, width, height, seconds, captions = "off", pictures = {}, layoutEditor = false) {
   // 发布文档只保留播放所需数据，作品之外的脚本说明与素材 ID 不进入源码。
+  // Read the parent shot before expanding its splice windows. The canvas
+  // remains opaque on dissolves even when captions hide the chapter guide.
+  const color=scenes[0]?.paper;
+  const paper=typeof color==="string" && /^#[0-9a-f]{6}$/i.test(color)?"--film-paper:"+color+";":"";
   const images = {}, keys = new Map();
   let licensed = false;
   const playback = scenes.flatMap(scene=>playbackPieces(scene,width)).map(({ index,from,rate,layers:stack,html, css, tracks, start, duration, transition, narration, ready, imageId, imageLayout, film, subtitles, phraseCaptions, phraseTiming, captionStyle,voiceReview,voiceTiming,voiceDuration, voiceOffset, voiceId, camera, vector }) => {
@@ -505,7 +510,7 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
     playback[0].guide={ink,paper,accent,points,offset:scenes[0].guideStart-scenes[0].start || 0};
   }
   const json = JSON.stringify(playback).replaceAll("<", "\\u003c");
-  return `<!doctype html><html><head><meta charset="utf-8">${licensed ? `<!-- Microsoft Fluent Emoji. ${FLUENT_NOTICE} -->` : ""}<style>body{margin:0;font-family:system-ui;overflow:hidden;background:white}section{position:absolute;inset:0;width:${width}px;height:${height}px;overflow:hidden}</style></head><body><script>(()=>{const data=${json},total=${seconds},captions=${JSON.stringify(captions).replaceAll("<", "\\u003c")},pictures=${JSON.stringify(images).replaceAll("<", "\\u003c")};${SCENE_RUNTIME}${layoutEditor?LAYOUT_RUNTIME:""}})()</script></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${licensed ? `<!-- Microsoft Fluent Emoji. ${FLUENT_NOTICE} -->` : ""}<style>body{margin:0;font-family:system-ui;overflow:hidden;${paper}background:var(--film-paper,white)}section{position:absolute;inset:0;width:${width}px;height:${height}px;overflow:hidden}</style></head><body><script>(()=>{const data=${json},total=${seconds},captions=${JSON.stringify(captions).replaceAll("<", "\\u003c")},pictures=${JSON.stringify(images).replaceAll("<", "\\u003c")};${SCENE_RUNTIME}${layoutEditor?LAYOUT_RUNTIME:""}})()</script></body></html>`;
 }
 
 export function previewDocument(kind, content, legacy = false, engine = "", duration = 8, stillTime = null) {

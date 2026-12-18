@@ -1,4 +1,4 @@
-import {directSpec,filmSpec,SPEC_FILE} from "./film-spec.js";
+import {directSpec,filmPaper,filmSpec,SPEC_FILE} from "./film-spec.js";
 import {templateOutline,templateLayout} from "./template-story.js";
 import {syncTemplateAction} from "./template-motion.js";
 import {lessonScene,syncLessonLabels} from "./lesson-scenes.js";
@@ -261,7 +261,8 @@ export function compileFilm(item,zh=true,options=remixDefaults(item,zh)) {
 
 export function filmPreview(item,zh,pictures={},options) {
   const {width,height,duration,svg,scenes,parts,windows,cues,plan}=compileFilm(item,zh,options);
-  const shots=scenes?.map((scene,i)=>({...scene,...parts[i],index:i+1,start:windows[i].start,ready:true}));
+  const paper=filmPaper(plan);
+  const shots=scenes?.map((scene,i)=>({...scene,...parts[i],paper,index:i+1,start:windows[i].start,ready:true}));
   const guide=timedGuide(shots,plan?.guide);
   if (guide) for (const scene of shots) Object.assign(scene,{guide,guideStart:scene.start});
   const captions=plan?.captions || "off";

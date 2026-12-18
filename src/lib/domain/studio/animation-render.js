@@ -1,4 +1,5 @@
 import {verifiedFilmAudio} from "./film-audio-integrity.js";
+import {playbackFiles} from "./animation-cast.js";
 import {usedStickers} from "../../video/stickers.js";
 import {filmNotices} from "./film-notices.js";
 import {visualSources} from "../../video/clip-sources.js";
@@ -38,6 +39,7 @@ async function renderInputs(userId, session, files, times,signal,compact=true) {
   const [width, height] = canvasSize(session.promptRatio), duration = session.promptDuration;
   const plan = readPlan(files), pictures = {}, audio = [], tracks = [];
   let scenes=timeline(files);
+  if (mode==="scenes") files=playbackFiles(files,scenes);
   if (mode==="scenes" && times?.length===1) {
     const shot=frameScene(scenes,times[0],duration);
     if (!shot?.ready) throw new AppError("ANIMATION_FRAME_REFERENCE",422);

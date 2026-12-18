@@ -12,6 +12,7 @@ import { editorPlan, filmSpec, SPEC_FILE } from "@/lib/video/film-spec";
 import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText, MessageSquareText, LockKeyhole } from "lucide-react";
 import { directBrief, narrationFits } from "@/lib/video/animation-director";
 import { Poster } from "./AnimationTimeline";
+import { LogTime } from "./ProductionTime";
 
 const pad = n => String(n).padStart(2, "0");
 const clock = seconds => {
@@ -217,21 +218,8 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   </div>;
 }
 
-// Preserve conversation turns and thresholds. Only adjacent production calls
-// collapse; provider diagnostics stay available for support without flooding chat.
-export function groupProduction(messages) {
-  const groups = [];
-  for (const m of messages) {
-    if (m.role !== "assistant" || m.kind || m.sources || m.threshold || m.tools?.includes("report_error") || (!m.tools?.length && !m.problem)) {
-      groups.push(m); continue;
-    }
-    if (!groups.at(-1)?.events) groups.push({ id:m.id, events:[] });
-    groups.at(-1).events.push(m);
-  }
-  return groups;
-}
-
-export function ProductionLog({ events, zh, labels }) {
+export function ProductionLog({ log, zh, labels }) {
+  const { events } = log;
   const t = (a,b) => zh ? a : b;
   const tools = events.flatMap(event => event.tools || []);
   const shots = new Set(events.flatMap(event => event.shots || []));
@@ -239,7 +227,11 @@ export function ProductionLog({ events, zh, labels }) {
   const summary = [shots.size && t(`${shots.size} 镜画面`, `${shots.size} shots`), tools.includes("review_frames") && t("关键帧复核", "Frames reviewed"), voices && t(`${voices} 段人声`, `${voices} voices`)].filter(Boolean);
   const names=[...new Set(tools)].filter(name=>Object.hasOwn(labels,name) && !name.startsWith("read_") && !["complete","contract_check"].includes(name));
   if (!summary.length && !names.length) return null;
-  return <details className="an-process-history"><summary><ListChecks size={15}/><span>{t("制作记录","Production log")}</span><small>{summary.join(" · ") || t("查看详情","Details")}</small><ChevronDown size={14}/></summary>
+  return <details className="an-process-history"><summary>
+    <ListChecks size={15}/><span>{t("制作记录","Production log")}</span>
+    <small>{summary.join(" · ") || t("查看详情","Details")}</small>
+    <LogTime log={log} zh={zh}/><ChevronDown size={14}/>
+  </summary>
     <ol>{names.map(name=>{
       const count=tools.filter(item=>item===name).length;
       return <li key={name}><span>{t(...labels[name])}</span><small>{t(`${count} 次`,`${count}×`)}</small></li>;

@@ -120,7 +120,7 @@ async function hasBalance(userId, channel) {
 // Keep the project cursor and related records on one PostgreSQL snapshot. No
 // model, media or rendering I/O may run while the read transaction is open.
 const readSnapshot = read => prisma.$transaction(read, { isolationLevel: "RepeatableRead" });
-const cursorFields = { id: true,pausedAt:true,pendingEdit:true, version: true, status: true, eventSequence: true, updatedAt: true,
+const cursorFields = { id: true,createdAt:true,pausedAt:true,pendingEdit:true, version: true, status: true, eventSequence: true, updatedAt: true,
   lockedUntil: true, errorCode: true, tokenUsage: true };
 async function loadSession(db, userId, sessionId, view = "command") {
   const session = await db.animationSession.findFirst({ where: { id: sessionId, userId },
@@ -681,6 +681,14 @@ async function fillShots(userId,session,run,data) {
   return saveProductionVersion(userId,session,run,{where,files,message,note,scene,tokenUsage,status:"running"});
 }
 
+// Manual resumes do not add a chat message. Carry their idle time until the
+// next receipt so a refresh (or another pause) never restarts the clock.
+function resumedUsage(run) {
+  if (!run.pausedAt) return run.tokenUsage;
+  const idle = Math.max(0, Date.now() - run.pausedAt.getTime());
+  return { ...run.tokenUsage, stepPausedMs: (run.tokenUsage?.stepPausedMs || 0) + idle };
+}
+
 export async function controlAnimation(userId, data, action) {
   if (action==="stageEdit") return stageEdit(userId,data);
   // 暂停按版本生效：点击时上一步可能恰好已完成，仍然要阻止该版本的下一步。
@@ -853,7 +861,7 @@ export async function controlAnimation(userId, data, action) {
   if (run.tokenUsage?.operation==="revoice") {
     if (data.skipReview || data.skipResearch || data.terms) throw busy();
     await validateSound(userId,run.tokenUsage.sound,session.promptDuration,voiceGaps(readPlan(await projectFiles(run.id)),run.tokenUsage));
-    const result=await prisma.animationRun.updateMany({where:{...revision(run),updatedAt:run.updatedAt,status:"paused",...unlocked()},data:{status:"running",pausedAt:null,lockedUntil:null,errorCode:null}});
+    const result=await prisma.animationRun.updateMany({where:{...revision(run),updatedAt:run.updatedAt,status:"paused",...unlocked()},data:{status:"running",pausedAt:null,lockedUntil:null,errorCode:null,tokenUsage:resumedUsage(run)}});
     if (!result.count) throw busy();
     return;
   }
@@ -915,7 +923,7 @@ export async function controlAnimation(userId, data, action) {
     if (voice) await validateSound(userId,{voice,music:"off"},session.promptDuration,missing);
     else throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   }
-  const usage = { ...run.tokenUsage, channel: channel.name, terms, stalled:0 };
+  const usage = { ...resumedUsage(run), channel: channel.name, terms, stalled:0 };
   if (data.skipVoice) {
     // A failed opening clip must never turn a storyboard into a finished project.
     usage.waived=true;
@@ -1519,6 +1527,17 @@ async function settleStep(userId, session, run, fence, receipt) {
     const credits = await chargeStep(tx, userId, run, channel, tokens);
     if (credits !== receipt.cost) throw busy();
     const { usage, message, status } = settledAnimationStep(receipt, latest.status);
+    // Voice-only revisions can start without a user message between versions.
+    if (!run.eventSequence && run.createdAt) message.startedAt = run.createdAt.getTime();
+    if (usage.stepPausedMs) {
+      message.pausedMs = usage.stepPausedMs;
+      delete usage.stepPausedMs;
+    }
+    if (run.tokenUsage?.pendingSettlement && run.pausedAt) {
+      // Record when the result became available without counting the top-up.
+      message.at = Date.now();
+      message.pausedMs = (message.pausedMs || 0) + Math.max(0, message.at - run.pausedAt.getTime());
+    }
     const plan=readPlan(new Map(changes));
     if (plan) {
       if (usage.nativeVoice) usage.speechProgress=speechProgress(plan,usage);
@@ -1776,7 +1795,7 @@ async function resolveTiming(userId,session,run,data) {
     usage.speechProgress=speechProgress(plan,usage);
     usage.listenRequired=speechWarnings(plan,usage).length>0;
     const update=await tx.animationRun.updateMany({where:{...revision(run),updatedAt:run.updatedAt,status:"paused",lockedUntil:null},
-      data:{tokenUsage:usage,status,errorCode:null,pausedAt:status==="paused"?new Date():null,completedAt:status==="completed"?new Date():null}});
+      data:{tokenUsage:usage,status,errorCode:null,pausedAt:status==="paused"?run.pausedAt || new Date():null,completedAt:status==="completed"?new Date():null}});
     if (!update.count) throw busy();
     const owned=await tx.animationSession.updateMany({where:{id:session.id,userId,currentVersion:run.version,updatedAt:session.updatedAt},data:{promptDuration:usage.duration}});
     if (!owned.count) throw busy();
@@ -2332,6 +2351,7 @@ export async function animationSnapshot(userId, sessionId, watch) {
     serverExport: rendererEnabled(),
     session: { id: session.id,revision:session.updatedAt.getTime(), kind: session.kind, name: session.name, ratio: session.promptRatio, duration: session.promptDuration, width, height, messages: asArray(session.messages).map(publicAnimationMessage) },
     run: run ? { id: run.id,pendingEdit:run.pendingEdit || null, version: run.version, status: run.status, errorCode: run.errorCode, steps: run.eventSequence, revision: run.updatedAt.getTime(),
+      createdAt: run.createdAt?.getTime(), pausedAt: run.pausedAt?.getTime(), serverAt: Date.now(), stepPausedMs: run.tokenUsage?.stepPausedMs || 0,
       busy: Boolean(run.lockedUntil && run.lockedUntil > new Date()), usage: publicUsage(run.tokenUsage), channel: run.tokenUsage?.channel,
       ...(run.status === "running" && run.tokenUsage?.background ? { workerReady: workerReady ?? await backgroundReady() } : {}) } : null,
     shared: shared.map(row => ({ runId: row.id, version: row.version })),

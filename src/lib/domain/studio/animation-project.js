@@ -630,10 +630,11 @@ export function publicAnimationMessage(message) {
   }
   // Old sessions stored the whole search response, sometimes a second, conflicting
   // screenplay. Project a citation card without rewriting history or replaying a step.
-  const { id, at, role, threshold } = message;
+  const { id, at, role, threshold, startedAt, pausedMs } = message;
   const sources=cleanSources(message.sources);
   const facts=sources.length && Array.isArray(message.facts)?cleanFacts(message.facts):[];
   return { id, at, role, kind:"research", tools:["web_research"], sources,...(facts.length?{facts}:{}),
+    ...(Number.isFinite(startedAt) ? {startedAt} : {}), ...(Number.isFinite(pausedMs) ? {pausedMs} : {}),
     ...(threshold ? { threshold } : {}) };
 }
 

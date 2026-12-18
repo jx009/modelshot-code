@@ -27,7 +27,7 @@ import {editIntent,fullFilmRequest,namesShot} from "@/lib/video/edit-intent";
 import { arrangementConflict, arrangementRows,moveSelection, editableShots, editHistory, travelHistory, planProblem, planSeconds } from "@/lib/video/shot-plan";
 import StudioComposer, { ComposerParameters, DirectorChoice } from "./StudioComposer";
 
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { ScanLine, History, PanelsTopLeft, Film, ListChecks, ChevronDown, X, Download, LoaderCircle, Ellipsis, CodeXml, Clapperboard, Share2, Star, Bookmark, RotateCcw, Keyboard, ChevronRight } from "lucide-react";
 import Link from "@/components/ui/NavigationLink";
@@ -51,7 +51,9 @@ import VersionViewer from "./VersionViewer";
 import AnimationPreview from "./AnimationPreview";
 import DirectionPicker from "./DirectionPicker";
 import ShotSketch from "./ShotSketch";
-import DirectorBoard, { groupProduction, productionPhase, ProductionLog } from "./DirectorBoard";
+import DirectorBoard, { productionPhase, ProductionLog } from "./DirectorBoard";
+import { productionHistory } from "./production-time";
+import { LocalTime } from "./ProductionTime";
 import DirectorSound from "./DirectorSound";
 import DirectorMessage, { ScriptOutline } from "./DirectorMessage";
 import "./studio-chat.css";
@@ -325,6 +327,7 @@ export default function AnimationStudio({ sessionId }) {
   const [mixIndex, setMixIndex] = useState(0);
   const [mixTarget, setMixTarget] = useState(null);
   const session = snapshot?.session, run = snapshot?.run, fileId = snapshot?.fileId;
+  const historyLog = useMemo(() => productionHistory(session?.messages || [], run), [session?.messages, run]);
   const runId = run?.id, paused = run?.status === "paused", completed = run?.status === "completed";
   useEffect(() => {
     if (catalog?.account && runId) invalidateProjectLists(catalog.account);
@@ -1159,10 +1162,11 @@ export default function AnimationStudio({ sessionId }) {
     <section className="an-chat" aria-label={t("创作对话","Creative chat")}>
       <h1 className="an-heading">{t("创作对话", "Creative chat")}<small>{session.ratio} · {duration}s</small></h1>
       <div className="an-messages" ref={messages} onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<64;}} aria-live="polite">
-        {groupProduction(session.messages).map(message => message.events ? <ProductionLog key={message.id} events={message.events} zh={zh} labels={TOOL_LABELS}/> : <article key={message.id} data-user={message.role === "user"}>
+        {historyLog.groups.map(message => message.events ? <ProductionLog key={message.id} log={message} zh={zh} labels={TOOL_LABELS}/> : <article key={message.id} data-user={message.role === "user"}>
           {message.frameTime!=null && <time className="vs-frame-history"><ScanLine size={13}/>{frameClock(message.frameTime)}{message.scene && t(` · 第 ${message.scene} 镜`,` · Shot ${message.scene}`)}</time>}
           {message.frameTime==null && message.scene && <p className="mb-1 text-xs text-secondary-text">{t(`第 ${[message.scene].flat().join("、")} 镜`, `Scene ${[message.scene].flat().join(", ")}`)}{message.imageFrom && ` · ${imageMention(message.imageFrom,message.imageSlot,zh)}`}</p>}
           <DirectorMessage message={message} zh={zh}/>
+          {message.role === "user" && <LocalTime at={message.at} date className="vs-message-time"/>}
           {message.plan && !(pendingScript && message===last) && <ScriptOutline plan={message.plan} zh={zh} estimate={message.estimate} autoApproved={message.autoApproved} voiceSteps={!message.sound?message.voiceSteps:0}
             onBoard={message.plan===plan && !recording ? ()=>{switchView(true);setMobilePreview(true);} : null}/>}
           {!message.plan && message.estimate && !(pendingScript && message === last) && <p className="mt-2 text-xs text-secondary-text">{t(`后续制作约 ${[...new Set(message.estimate)].join("–")} 积分，按实际用量结算，非上限。`, `Est. ${[...new Set(message.estimate)].join("–")} more credits. Not a cap.`)} {message.autoApproved && t("已自动确认", "Auto-approved")}</p>}
@@ -1171,7 +1175,7 @@ export default function AnimationStudio({ sessionId }) {
 
         </article>)}
         {run?.usage.frameRef && <div className="vs-frame-receipt" role="status"><ScanLine size={14}/><span>{frameClock(run.usage.frameRef.time)} · {run.usage.frameRef.mode==="image"?t("已使用画面与源码","Still and source used"):run.usage.frameRef.mode==="source"?t("未传画面，使用时间与源码","No still sent; time and source used"):t("正在准备参考画面…","Preparing frame…")}</span></div>}
-        {run && !candidate && !(pendingScript && !run.pendingEdit) && <ProductionCard {...{file,run,session,zh,status,fill,startFill}} disabled={sending || recording || rendering}
+        {run && !candidate && !(pendingScript && !run.pendingEdit) && <ProductionCard {...{file,run,session,zh,status,fill,startFill}} timing={historyLog.timing} disabled={sending || recording || rendering}
           preview={time=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:false,fileId:file.id,time});playNow({id:file.id,time});}}
           review={()=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:true});}}
           resolveTiming={async choice=>{

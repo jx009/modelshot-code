@@ -1,5 +1,7 @@
 "use client";
 import StudioAudio from "./StudioAudio";
+import { RunTime } from "./ProductionTime";
+import { elapsedText } from "./production-time";
 
 import {Poster} from "./ShotPoster";
 import {savedIntervals} from "@/lib/video/preview-window";
@@ -33,7 +35,7 @@ export function narrationLabel(scenes,voices,fullTrack,zh) {
   return label && label!==speaker.id?label:t("旁白","Narration");
 }
 
-export default function ProductionCard({file,run,session,zh,status,preview,review,pause,resume,retry,changeVoice,voices,resolveTiming,disabled,fill,startFill}) {
+export default function ProductionCard({file,run,session,zh,status,preview,review,pause,resume,retry,changeVoice,voices,resolveTiming,disabled,fill,startFill,timing}) {
   const t=(cn,en)=>zh?cn:en;
   const state=deliveryState(run,file);
   const scenes=file?.scenes || [];
@@ -55,9 +57,10 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
   if (finished) {
     const narration=narrationLabel(scenes,voices,file.speechAsset,zh);
     const meta=[`V${run.version}`,`${session.duration}s`,scenes.length?t(`${scenes.length} 镜`,`${scenes.length} shots`):session.kind.toUpperCase(),narration].filter(Boolean);
-    return <button className="vs-delivery" type="button" disabled={disabled} onClick={()=>preview(0)} aria-label={`${t("播放成片","Play film")} · ${session.name}`}>
+    const elapsed = timing && `${t("本版耗时","Production time")} ${elapsedText(timing.elapsed, zh)}`;
+    return <button className="vs-delivery" type="button" disabled={disabled} onClick={()=>preview(0)} aria-label={[t("播放成片","Play film"), session.name, elapsed].filter(Boolean).join(" · ")}>
       <span className="vs-cover">{source && <Poster large {...{source}} scene={first} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/>}<i><Play size={13} fill="currentColor"/></i></span>
-      <span><small>{t("成片已就绪","Ready to play")}</small><strong>{file.title || session.name}</strong><small>{meta.join(" · ")}</small></span>
+      <span><small className="vs-ready-time">{t("成片已就绪","Ready to play")}{elapsed && <span>{elapsed}</span>}</small><strong>{file.title || session.name}</strong><small>{meta.join(" · ")}</small></span>
     </button>;
   }
   const title=fit?t(`第 ${fit.index} 镜 · 旁白已录好，需调整时长`,`Shot ${fit.index} · Timing adjustment needed`):partial && gaps.length ? t(`还差 ${gaps.length} 段旁白`,`${gaps.length} missing voice clips`) :
@@ -68,6 +71,7 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
   return <div className="an-production an-state-card" data-state={state} role="status">
     <div>{running?<LoaderCircle size={15} className="animate-spin"/>:<CircleAlert size={15}/>}<small>{session.kind.toUpperCase()} · V{run.version} · {session.ratio} · {session.duration}s</small></div>
     <strong>{title}</strong>
+    {timing && <RunTime key={run.serverAt} timing={timing} zh={zh}/>}
     {!!scenes.length && <><p>{t("画面","Visuals")} {ready}/{scenes.length}　{file.speechAsset?t("整轨旁白","Full narration"):speech && `${t("人声","Speech")} ${spoken}/${lines}`}　{file.captions!=="off" && t("字幕","Captions")}</p>
       <div className="an-state-bars" role="progressbar" aria-label={t("画面进度","Shot progress")} aria-valuemin={0} aria-valuemax={scenes.length} aria-valuenow={ready}>{scenes.map(s=><i key={s.shotId||s.index} data-state={saved(s) && (file.speechAsset || !speech || !s.narration || s.voiceId)?"ready":s.ready || s.voiceId?"part":"pending"}/>)}</div></>}
     {!file?.mediaError && ready>0 && ready<scenes.length && <div className="an-saved-intervals">

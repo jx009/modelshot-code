@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { startAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { watchAnimationRun, workerOwnsRun } from "../../src/components/animation/animation-watch.js";
+import { elapsedText, productionHistory } from "../../src/components/animation/production-time.js";
 import { confirmProduction } from "../../src/components/animation/StudioSettings.jsx";
 
 const { findFirst, step, api } = vi.hoisted(() => ({ findFirst:vi.fn(), step:vi.fn(), api:vi.fn() }));
@@ -12,6 +13,39 @@ vi.mock("../../src/lib/client-api.js", () => ({ api }));
 const run = { id:"r", sessionId:"s", userId:"u", version:1, session:{ currentVersion:1 },
   updatedAt:new Date(), lockedUntil:null, eventSequence:2 };
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
+
+it("includes the first call and queue delays but excludes script approval and manual pauses", () => {
+  const start = Date.UTC(2026, 11, 18, 23, 55);
+  const messages = [
+    { id:"a", role:"user", at:start },
+    { id:"b", role:"assistant", tools:["write_story"], at:start + 20000 },
+    { id:"c", role:"assistant", kind:"script", tools:["confirm_script"], at:start + 60000 },
+    { id:"d", role:"user", at:start + 600000 },
+    { id:"e", role:"assistant", tools:["library_voice"], at:start + 630000 },
+    { id:"f", role:"assistant", tools:["write_scene","complete"], at:start + 4301000, pausedMs:60000 },
+  ];
+  const { groups, timing } = productionHistory(messages, {status:"completed", steps:4, createdAt:start});
+  expect(groups.map(g=>g.id)).toEqual(["a","log-b","c","d","log-e"]);
+  expect(groups[1]).toMatchObject({start,end:start + 60000,elapsed:60000});
+  expect(groups[2]).toBe(messages[2]);
+  expect(groups[4]).toMatchObject({start:start + 600000,end:start + 4301000,elapsed:3641000});
+  expect(timing).toEqual({start,elapsed:3701000,live:false});
+  expect(elapsedText(timing.elapsed,true)).toBe("1小时1分41秒");
+  expect(elapsedText(timing.elapsed,false)).toBe("1h 1m 41s");
+});
+
+it("keeps the clock on the current version across reloads, revoices and pauses", () => {
+  const previous = [{id:"q",role:"user",at:1000},{id:"a",role:"assistant",at:2000,tools:["write_scene"]}];
+  const active = {createdAt:20000,serverAt:26000,steps:0,status:"running"};
+  expect(productionHistory(previous,active).timing).toEqual({start:20000,elapsed:6000,live:true});
+  const messages = [...previous, {id:"v",role:"assistant",at:24000,tools:["library_voice"]}];
+  const paused = productionHistory(messages,{...active,steps:1,status:"paused",pausedAt:25000});
+  expect(paused.groups.at(-1)).toMatchObject({start:20000,elapsed:4000});
+  expect(paused.timing).toEqual({start:20000,elapsed:5000,live:false});
+  expect(productionHistory(messages,{...active,steps:1,serverAt:46000,stepPausedMs:20000}).timing.elapsed).toBe(6000);
+  expect(productionHistory(previous,{...active,status:"completed"}).timing).toBeNull();
+  expect(productionHistory([{role:"assistant",tools:["write_scene"]}],{...active,steps:1}).timing).toBeNull();
+});
 
 it("does not infer billing consent from closing the dialog, local mode or worker availability", async () => {
   const options = { zh:true, model:{}, notes:[], ready:true, background:false, title:"本次制作授权", accept:"开始制作" };

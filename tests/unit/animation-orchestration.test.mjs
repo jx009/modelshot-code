@@ -128,6 +128,20 @@ it("pauses on missing usage without publishing or charging the response", async 
   expect(db.animationCharge.create).not.toHaveBeenCalled();
 });
 
+it("carries manual pause time across a resume and records it on just the next message", async () => {
+  const now = Date.now();
+  run = { ...run, createdAt:new Date(now - 65000), pausedAt:new Date(now - 60000), status:"paused" };
+  await controlAnimation("owner", { ...cursor, revision: run.updatedAt.getTime() }, "resume");
+  const resumed = db.animationRun.updateMany.mock.calls.at(-1)[0].data;
+  expect(resumed.tokenUsage.stepPausedMs).toBeGreaterThanOrEqual(60000);
+  run = { ...run, ...resumed };
+  await stepAnimationSession("owner", cursor);
+  expect(db.animationSession.update.mock.calls[0][0].data.messages.at(-1)).toMatchObject({
+    startedAt: run.createdAt.getTime(), pausedMs: resumed.tokenUsage.stepPausedMs,
+  });
+  expect(db.animationRun.update.mock.calls[0][0].data.tokenUsage).not.toHaveProperty("stepPausedMs");
+});
+
 it("settles an opted-in story draft once and pauses before drawing or buying speech",async()=>{
   db.animationFile.createMany=vi.fn();
   run.tokenUsage={...run.tokenUsage,storyPass:true,pauseAt:2};

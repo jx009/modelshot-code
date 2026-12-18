@@ -1,4 +1,4 @@
-import { STORYBOARD_ENTRY_ENABLED } from "../creation/launcher-items.js";
+import { SINGLE_SHOT_ENTRY_ENABLED, STORYBOARD_ENTRY_ENABLED } from "../creation/launcher-items.js";
 
 export const ANIMATION_RATIOS = ["16:9", "9:16", "1:1", "4:3"];
 export const isAnimationMode = mode => mode === "html" || mode === "svg";
@@ -7,7 +7,7 @@ export const isAnimationMode = mode => mode === "html" || mode === "svg";
 // are opened by ID instead and never depend on the current launcher configuration.
 export function videoModes(caps) {
   const modes = caps?.animation ? ["html", "svg"] : [];
-  if (caps?.video && caps.launcherVisibility?.video !== false) modes.push("video");
+  if (SINGLE_SHOT_ENTRY_ENABLED && caps?.video && caps.launcherVisibility?.video !== false) modes.push("video");
   if (STORYBOARD_ENTRY_ENABLED && caps?.motion && caps.launcherVisibility?.motion !== false) modes.push("motion");
   return modes;
 }

@@ -5,6 +5,6 @@ export const CREATION_LAUNCHER_ITEMS = [
   { key: "slides", label: "演示文稿" },
 ];
 
-// 分镜成片暂时下线：入口全部隐藏，已有分镜项目仍可通过项目列表打开。
-// 恢复时把这里改成 true 即可，不需要再改任何组件。
+// 仅隐藏创作入口，已有项目仍可从「全部视频」打开。恢复时将对应开关改为 true。
+export const SINGLE_SHOT_ENTRY_ENABLED = false;
 export const STORYBOARD_ENTRY_ENABLED = false;

@@ -51,9 +51,12 @@ it("opens existing video documents independently of creation shortcuts", async (
   expect(videoDestination({ documentId: "bad/id", modes: [] }).error).toBe("invalid");
 });
 
-it("retains explicit model generation when available, including model-only accounts", () => {
-  expect(videoModes({ animation: true, video: true })).toEqual(["html", "svg", "video"]);
-  expect(videoDestination({ modes: videoModes({ video: true }) })).toEqual({ mode: "video" });
+it("hides single-shot creation even when enabled for the account or saved as the preferred mode", () => {
+  const modes = videoModes({ animation: true, video: true, launcherVisibility: { video: true } });
+  expect(modes).toEqual(["html", "svg"]);
+  expect(videoDestination({ modes, preferred: "video" })).toEqual({ mode: "html" });
+  expect(videoDestination({ modes, requested: "video" })).toEqual({ error: "unavailable" });
+  expect(videoDestination({ modes: videoModes({ video: true }) })).toEqual({ error: "unavailable" });
   expect(videoDestination({ modes: [], preferred: "svg" })).toEqual({ error: "unavailable" });
 });
 

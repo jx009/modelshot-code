@@ -1,6 +1,6 @@
 "use client";
 import ProjectCover from "./ProjectCover";
-import { STORYBOARD_ENTRY_ENABLED } from "@/lib/creation/launcher-items";
+import { SINGLE_SHOT_ENTRY_ENABLED, STORYBOARD_ENTRY_ENABLED } from "@/lib/creation/launcher-items";
 import { useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { useSession } from "next-auth/react";
@@ -18,7 +18,13 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import "./projects.css";
 
 const filters = [["all", "全部", "All"], ["canvas", "自由画布", "Canvas"], ["films", "视频", "Video"], ["commerce", "电商套图", "Commerce"], ["slides", "PPT", "Slides"], ["trash", "已删除", "Deleted"]];
-const videoFilters = [["films", "全部视频", "All videos"], ["html", "HTML 视频", "HTML video"], ["svg", "SVG 动画", "SVG animation"], ["video", "单镜头视频", "Single shot"], ...(STORYBOARD_ENTRY_ENABLED ? [["motion", "分镜成片", "Storyboard"]] : [])];
+const videoFilters = [
+  ["films", "全部视频", "All videos"],
+  ["html", "HTML 视频", "HTML video"],
+  ["svg", "SVG 动画", "SVG animation"],
+  ...(SINGLE_SHOT_ENTRY_ENABLED ? [["video", "单镜头视频", "Single shot"]] : []),
+  ...(STORYBOARD_ENTRY_ENABLED ? [["motion", "分镜成片", "Storyboard"]] : []),
+];
 
 export default function CreativeProjects() {
   const { status, data: session } = useSession();

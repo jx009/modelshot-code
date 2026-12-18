@@ -251,6 +251,14 @@ export async function GET(request) {
     }
     if (query.has("catalog")) return Response.json({ account: user.id,backgroundReady:await backgroundReady(), models: await animationCatalog(user.id), voices: await animationVoiceLibrary(user.id) }, { headers: { "Cache-Control": "private, no-store" } });
     const id = query.get("sessionId");
+    if (query.has("watch")) {
+      const runId = query.get("watch"), revision = Number(query.get("revision"));
+      if (!id || id.length > 64 || !runId || runId.length > 64 || !Number.isSafeInteger(revision) || revision < 1) {
+        throw new AppError("INVALID_INPUT", 422);
+      }
+      const progress = await animationSnapshot(user.id, id, { runId, revision });
+      return Response.json(progress, { headers: { "Cache-Control": "private, no-store" } });
+    }
     if (query.has("before")) {
       const before=Number(query.get("before"));
       if (!id || id.length>64 || !Number.isInteger(before) || before<1 || before>2147483647) throw new AppError("INVALID_INPUT",422);

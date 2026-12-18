@@ -1,11 +1,12 @@
-// AnimationRun 本身是持久队列。前台优先，关闭页面或断线后由语言 Worker 接手。
+// AnimationRun is the durable queue. Always reselect the oldest eligible run
+// after a settlement, so another project or a pause can take precedence.
 import { prisma } from "../../prisma.js";
 import { getCreationEnv, assertCreationAccess } from "../../creation/access.js";
 import { stepAnimationSession } from "./animation-agent.js";
 
 export async function advanceAnimationQueue() {
   const run = await prisma.animationRun.findFirst({
-    where: { status: "running", updatedAt: { lt: new Date(Date.now() - 8000) },
+    where: { status: "running",
       tokenUsage: { path: ["background"], equals: true }, OR: [{ lockedUntil: null }, { lockedUntil: { lt: new Date() } }] },
     orderBy: { updatedAt: "asc" }, select: { id: true, userId: true, sessionId: true, eventSequence: true, version: true, updatedAt: true, lockedUntil: true, session: { select: { currentVersion: true } } },
   });
@@ -22,7 +23,7 @@ export async function advanceAnimationQueue() {
   }
   try {
     assertCreationAccess(await getCreationEnv(run.userId), { kind: "animation", runs: true });
-    await stepAnimationSession(run.userId, { sessionId: run.sessionId, runId: run.id, steps: run.eventSequence,workerRevision:run.updatedAt.getTime() });
+    return await stepAnimationSession(run.userId, { sessionId: run.sessionId, runId: run.id, steps: run.eventSequence,workerRevision:run.updatedAt.getTime() });
   } catch (error) {
     if (error.code === "ANIMATION_RUN_BUSY") return;
     console.error("[ANIMATION_BACKGROUND_FAILED]", { runId: run.id, code: error.code });
@@ -34,9 +35,17 @@ export async function advanceAnimationQueue() {
 }
 
 export function startAnimationQueue() {
-  let active;
-  const timer = setInterval(() => {
-    if (!active) active = advanceAnimationQueue().catch(() => console.error("[ANIMATION_POLL_FAILED]")).finally(() => { active = null; });
-  }, 5000);
-  return async () => { clearInterval(timer); await active; };
+  let active, timer, stopping = false;
+  function poll() {
+    if (stopping) return;
+    active = advanceAnimationQueue()
+      .catch(() => console.error("[ANIMATION_POLL_FAILED]"))
+      .then(committed => {
+        // Only a committed step can trigger immediate dispatch. Empty queues,
+        // busy leases, backoff and errors must never cause a hot polling loop.
+        if (!stopping) timer = setTimeout(poll, committed === true ? 0 : 5000);
+      });
+  }
+  poll();
+  return async () => { stopping = true; clearTimeout(timer); await active; };
 }

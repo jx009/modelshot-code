@@ -7,7 +7,7 @@ import {speechWarnings} from "@/lib/video/clip-sources";
 import ReviewTakes from "./ReviewTakes";
 import DesignLock from "./DesignLock";
 import AnimationStatement from "./AnimationStatement";
-import { BillingPermission, BillingReview, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
+import { BillingPermission, BillingReview, confirmProduction, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
 import ProjectDraft,{DraftMenu} from "./ProjectDraft";
 import Modal from "@/components/ui/Modal";
 import VideoShareDialog from "@/components/video/VideoShare";
@@ -36,6 +36,7 @@ import VideoProjectManager, { useVideoProjects } from "@/components/video/VideoP
 import { downloadBlob, recordingType } from "@/lib/video/export";
 import { registerNavigationGuard } from "@/lib/navigation-guard";
 import { api, requestKey } from "@/lib/client-api";
+import { watchAnimationRun, workerOwnsRun } from "./animation-watch";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { standaloneDocument } from "@/lib/domain/studio/animation-templates";
 import { prepareAnimation, sceneRequest } from "@/lib/video/animation-media";
@@ -428,12 +429,24 @@ export default function AnimationStudio({ sessionId }) {
     previousPreview.current=savedFile?{fileId,runId,reviewTime}:null;
   },[reviewTime,runId,fileId,savedFile]);
 
-  // Only this foreground loop can initiate an interactive paid step. Hidden
-  // tabs stop scheduling even when the account opted into the separate worker.
-  // On resume always read the authoritative cursor before considering a POST.
+  // With consent the worker owns dispatch. The page only observes progress.
   const interactive=pageVisible && foreground;
+  const managed=workerOwnsRun(run);
+  const [connected, setConnected] = useState(true);
   useEffect(()=>{
-    if (!interactive || !running || sending || conflict || observed===runId || hold || run?.busy) return;
+    if (!interactive || !managed || sending || conflict || hold?.wait) return;
+    return watchAnimationRun({
+      sessionId,runId,revision:run.revision,immediate:observed!==runId,
+      connection:setConnected,
+      update(next) {
+        setSnapshot(next);observe(next.run?.id);setRetries(0);
+      },
+    });
+  },[interactive,managed,sending,conflict,hold?.wait,sessionId,runId,run?.revision,observed]);
+  // Foreground-only mode and worker outages still require a visible tab.
+  // On resume always read the authoritative cursor before considering a POST.
+  useEffect(()=>{
+    if (managed || !interactive || !running || sending || conflict || observed===runId || hold || run?.busy) return;
     const controller=new AbortController();
     const {signal}=controller;
     const timer=setTimeout(()=>{
@@ -443,9 +456,9 @@ export default function AnimationStudio({ sessionId }) {
       }).catch(error=>{if(!signal.aborted)setHold({code:error.code || "REQUEST_FAILED",wait:true});});
     },0);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[interactive,running,runId,sessionId,sending,conflict,observed,hold,run?.busy]);
+  },[managed,interactive,running,runId,sessionId,sending,conflict,observed,hold,run?.busy]);
   useEffect(()=>{
-    if (!interactive || !running || sending || conflict || hold || run?.busy || observed!==runId) return;
+    if (managed || !interactive || !running || sending || conflict || hold || run?.busy || observed!==runId) return;
     const controller=new AbortController();
     const timer=setTimeout(()=>{
       if (document.hidden || navigator.onLine===false || inFlight.current) return;
@@ -459,8 +472,9 @@ export default function AnimationStudio({ sessionId }) {
         });
     },Math.max(0,Math.min(9000,(run?.usage.retryAt || 0)-Date.now()+100)));
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[interactive,observed,running,runId,steps,hold,retries,sessionId,sending,conflict,run?.usage.retryAt,run?.revision,run?.busy]);
+  },[managed,interactive,observed,running,runId,steps,hold,retries,sessionId,sending,conflict,run?.usage.retryAt,run?.revision,run?.busy]);
   useEffect(()=>{
+    if (managed && !hold?.wait) return;
     if (!interactive || sending || conflict || (hold && !hold.wait) || (!hold?.wait && !((paused || running) && run?.busy))) return;
     const controller=new AbortController();
     const timer=setTimeout(()=>{
@@ -471,12 +485,12 @@ export default function AnimationStudio({ sessionId }) {
             setConflict(next);setHold({code:"ANIMATION_EDIT_CONFLICT",wait:false});return;
           }
           setSnapshot(next);observe(next.run?.id);if (next.run?.steps!==steps) setRetries(0);
-          setHold(next.run?.busy?{...hold,wait:true}:null);
+          setHold(next.run?.busy && !workerOwnsRun(next.run)?{...hold,wait:true}:null);
         })
         .catch(failure=>{if (!controller.signal.aborted) setHold({code:failure.code || "REQUEST_FAILED",wait:false,refresh:true,checkEdits:hold?.checkEdits});});
     },3000);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[interactive,hold,sessionId,paused,running,run?.busy,runId,run?.revision,sending,steps,conflict]);
+  },[managed,interactive,hold,sessionId,paused,running,run?.busy,runId,run?.revision,sending,steps,conflict]);
 
   function adoptLatest(next) {
     setFrame(null);
@@ -561,9 +575,11 @@ export default function AnimationStudio({ sessionId }) {
         const review=still?.withImage && director.reviewFrames>0?t("候选版最多按同一时间点自查一次，自查也按用量计费。\n","The estimate includes up to one billed review at this time.\n"):"";
         const impact = scope ? t(`只改第 ${scope} 镜画面。保护原配乐、人声、字幕与其余镜头。`,`Edit shots ${scope}: visuals only. Keep score, speech, captions and other shots.`) : still?t("只改矢量画面，保留声音和原版。","Edit SVG artwork only. Keep audio and original."): t("范围：全片。新建版本，原版保留。","Scope: full project. Keep the original version.");
         const image=args.imageFrom?`\n${imageMention(args.imageFrom,args.imageSlot,zh)} · ${t("替换本镜主配图并绘制候选版，不修改源图。","Replace the shot’s main image and draw a candidate. Source unchanged.")}`:"";
-        const consent=args.background?t("\n已允许关页后继续生成并计费。","\nProduction and billing can continue after leaving this page."):"";
-        if (!await ask(<BillingReview zh={zh} model={director} price={price} notes={[impact,reference,review,image,consent]}/>,t("确认修改范围和费用","Review changes and pricing"),t("制作新版","Create version"))) return;
-        args = {...args, model:director.id,terms:director.terms};
+        const permission = await confirmProduction(ask, { zh, model:director, price, notes:[impact,reference,review,image],
+          title:t("确认修改范围和费用","Review changes and pricing"), accept:t("制作新版","Create version"),
+          ready:session.kind==="html" && catalog?.backgroundReady, background:args.background });
+        if (!permission) return;
+        args = {...args, ...permission, model:director.id,terms:director.terms};
       }
       if (["resume", "cancel", "settle"].includes(action)) args = { ...args, revision: run.revision };
       if (action === "resume" && !skipFrameReview && (!args.skipVoice || run.usage.voiceLead) && !args.revisionApproved && ["ANIMATION_TERMS_CHANGED","ANIMATION_STEP_LIMIT","ANIMATION_VOICE_LIMIT"].includes(run.errorCode)) {
@@ -1188,7 +1204,10 @@ export default function AnimationStudio({ sessionId }) {
       <footer className="an-footer vs-chat-footer">
         <div className="an-billing">
         {running && !run.usage.background && <p className="text-xs text-secondary-text">{t("仅在本页可见时继续。切到后台会停止发起新步骤，已发出的请求仍可能结算。","New steps start only while this page is visible. In-flight requests may still be billed.")}</p>}
-        {run?.usage.background && running && <p className="text-xs text-secondary-text">{t("已允许后台续跑，离开后仍可能产生费用。", "Background processing enabled. Usage may accrue after leaving.")}</p>}
+        {managed && <p role="status" className="text-xs text-secondary-text">{connected
+          ? t("服务器正在制作，关页后继续生成并计费。", "Running on the server. Production and billing continue after leaving.")
+          : t("正在重新连接进度，后台制作和计费可能仍在继续。", "Reconnecting to progress. Production and billing may continue.")}</p>}
+        {running && run.usage.background && !managed && <p role="status" className="text-xs text-secondary-text">{t("后台暂不可用，请保持本页可见。服务恢复后会自动接手并继续计费。", "Keep this page visible. Background production and billing will resume when the worker reconnects.")}</p>}
         {(paused || run?.status === "waiting_input") && !run.busy && <button type="button" className="text-xs text-secondary-text underline" disabled={sending} onClick={endProduction}>{t("结束本轮", "End run")}</button>}
         {paused && !pendingCost && !run.busy && !run.pendingEdit && !run.usage.timing && run.usage.voicePending && !["revoice","nativeBackfill"].includes(run.usage.operation) && <button type="button" className="text-xs text-primary" disabled={sending} onClick={async () => {if(await ask(t("保留已录音频，明确放弃剩余人声？这不会补录缺段。","Keep existing clips and explicitly waive the missing narration?")))command("resume", { skipVoice: true });}}>{run.usage.voiceLead ? t("跳过人声，继续制作画面并计费", "Skip speech and resume billed visuals") : t("保留已有声音，跳过剩余旁白并完成", "Keep existing audio and finish without remaining narration")}</button>}
         {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.researchPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipResearch: true })}>{t("跳过联网调研，继续制作", "Skip research and continue")}</button>}

@@ -1,7 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import {DesignFields} from "./DesignLock";
-import { BillingPermission, BillingReview, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
+import { BillingPermission, confirmProduction, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
 import { Choice,useDecision } from "./DirectorControls";
 import { chooseSpeech, speechReady,rateLabel } from "@/lib/video/speech-selection";
 import {uploadImage} from "@/lib/upload-image";
@@ -136,7 +136,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       const svg = kind === "svg" && upload ? await upload.text() : undefined;
       const count=kind==="svg"?1:plannedShots(prompt,seconds);
       const longScript=kind==="html" && count*350>selected.maxOutputTokens;
-      if (storyPass || longScript || autoApprove || background || research || reference || material) {
+      let permission = { background: false };
+      if (kind==="html" || storyPass || longScript || autoApprove || background || research || reference || material) {
         const clips=kind==="html" && generatedSpeech(sound)?count:0;
         const libraryVoice=sound.voice.mode==="library";
         const recheck=kind==="html" && selected.reviewFrames>=6;
@@ -153,10 +154,13 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           autoApprove && t("不再等待审稿，自动继续计费。","Continue billing without a script review."),
           recheck && t("估价包含关键帧检查和修复后的一次复查，按实际调用计费。","Frame review and one follow-up after repairs are included in the estimate. Only actual calls are billed."),
           research && t("将创作需求交给搜索服务核实。","The search service will receive the brief."),
-          background && t("关页后仍会继续制作和计费。","Production and billing continue after leaving.")];
-        if (!await ask(<BillingReview zh={zh} model={selected} price={price} notes={details}/>,t("本次制作授权","Production permissions"),t("开始制作","Start"))) {submitting.current=false;setBusy(false);return;}
+          pauseAt && t(`本版达到 ${pauseAt} 积分后暂停。`,`Pause this version at ${pauseAt} credits.`)];
+        permission = await confirmProduction(ask, { zh, model:selected, price, notes:details,
+          title:t("本次制作授权","Production permissions"), accept:t("开始制作","Start"),
+          ready:kind==="html" && backgroundReady, background });
+        if (!permission) {submitting.current=false;setBusy(false);return;}
       }
-      const body = { kind, ratio,design,storyPass,recommended:kind==="html" && preferredSound.voice.mode==="auto" && sound.voice.mode==="library",material:material?{...material,consent:true}:undefined,reference:reference?{id:reference.id,role:referenceRole,consent:true}:undefined, flexible:automatic, direction: direction.trim() || undefined, sound: kind === "html" ? sound : undefined, autoSound: autoSound && !intent.silent, duration: seconds, prompt: prompt.trim(), model: selected.id, terms: selected.terms, research: Boolean(kind === "html" && selected.webSearch && research), style: kind === "html" ? style : undefined, autoApprove: kind === "html" && autoApprove, background, svg, pauseAt: pauseAt ? Number(pauseAt) : undefined };
+      const body = { kind, ratio,design,storyPass,recommended:kind==="html" && preferredSound.voice.mode==="auto" && sound.voice.mode==="library",material:material?{...material,consent:true}:undefined,reference:reference?{id:reference.id,role:referenceRole,consent:true}:undefined, flexible:automatic, direction: direction.trim() || undefined, sound: kind === "html" ? sound : undefined, autoSound: autoSound && !intent.silent, duration: seconds, prompt: prompt.trim(), model: selected.id, terms: selected.terms, research: Boolean(kind === "html" && selected.webSearch && research), style: kind === "html" ? style : undefined, autoApprove: kind === "html" && autoApprove, background:permission.background, svg, pauseAt: pauseAt ? Number(pauseAt) : undefined };
       const digest = JSON.stringify(body);
       if (request.current?.digest !== digest) request.current = { digest, key: requestKey() };
       const { sessionId } = await api("/api/animation/agent?action=create", { method: "POST", key: request.current.key, body });

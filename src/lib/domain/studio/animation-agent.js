@@ -1548,6 +1548,7 @@ async function settleStep(userId, session, run, fence, receipt) {
 async function commitReceipt(userId, session, run, fence, previous, receipt) {
   try {
     await settleStep(userId, session, run, fence, receipt);
+    return true;
   } catch (error) {
     if (error.code !== "INSUFFICIENT_CREDITS") throw error;
     await prisma.$transaction(async tx=>{
@@ -1853,7 +1854,7 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
   }
   const changes=previous.templatePacing && natural?[...timedTemplateFiles(files,plan)]:[[MANIFEST, JSON.stringify(plan)]];
   for (const key of ["inputTokens", "cachedInputTokens", "outputTokens"]) usage[key] += tokens[key];
-  await commitReceipt(userId, session, run, fence, previous, {
+  return commitReceipt(userId, session, run, fence, previous, {
     audioMs:Math.round(voiceDuration*1000),billingUnit:voice.meter?.unit || "clip",billingRate:voice.meter?.rate ?? fixedCost,
     operationId,respondedAt,costUsd:costUsd ?? null,requestId:requestId || null,speechModel:speechModel || null,units:Array.from(scene.narration).length,
     channel: { name:speechProvider, fixedCost }, tokens, cost: fixedCost,
@@ -1895,7 +1896,11 @@ async function addFrameContext(messages, userId, session, files, channel, ref) {
 export async function stepAnimationSession(userId, data) {
   const { session, run } = await currentRun(userId, data);
   if (run.status !== "running" || run.pendingEdit || run.tokenUsage?.awaitingShots || run.tokenUsage?.retryAt>Date.now()) return;
-  if (data.workerRevision!=null && (!run.tokenUsage?.background || run.updatedAt.getTime()!==data.workerRevision)) return;
+  const worker = data.workerRevision != null;
+  if (worker && (run.tokenUsage?.background !== true || run.updatedAt.getTime() !== data.workerRevision)) return;
+  // A stale page must not race the worker. If its heartbeat expires, an open
+  // studio can still advance under the same revision and lease checks.
+  if (!worker && run.tokenUsage?.background && await backgroundReady()) return;
   if (run.lockedUntil && run.lockedUntil <= new Date()) {
     const retired=await prisma.animationRun.updateMany({ where: { ...revision(run), status: "running", lockedUntil: run.lockedUntil },
       data: { status: "paused", pausedAt: new Date(), lockedUntil: null, errorCode: "ANIMATION_INTERRUPTED" } });
@@ -1905,6 +1910,9 @@ export async function stepAnimationSession(userId, data) {
   const lease = new Date(Date.now() + STEP_LEASE_MS);
   const claimed = await prisma.animationRun.updateMany({ where: { ...revision(run), updatedAt: run.updatedAt, status: "running", lockedUntil: null }, data: { lockedUntil: lease } });
   if (!claimed.count) throw busy();
+  console.info("[ANIMATION_STEP_CLAIMED]", { runId: run.id, step: run.eventSequence,
+    source: worker ? "worker" : run.tokenUsage?.background ? "foreground_fallback" : "foreground",
+    sinceUpdateMs: Math.max(0, Date.now() - run.updatedAt.getTime()) });
   const fence = { ...revision(run), lockedUntil: lease };
   let operationId;
   const pause = errorCode => prisma.animationRun.updateMany({ where: fence, data: { status: "paused", pausedAt: new Date(), errorCode, lockedUntil: null } });
@@ -2211,7 +2219,7 @@ export async function stepAnimationSession(userId, data) {
     // Only validated, serializable data goes into the pending receipt. Never store channel credentials.
     const receipt = { operationId,respondedAt,requestId:reply.requestId || null,channel: { name: channel.name, animationPricing: channel.animationPricing }, tokens: reply.usage,
       cost: animationCharge(channel.animationPricing, reply.usage), usage, appended, message, changes: [...outcome.changes], status: outcome.status, errorCode: outcome.errorCode };
-    await commitReceipt(userId, session, run, fence, previous, receipt);
+    return await commitReceipt(userId, session, run, fence, previous, receipt);
   } catch (error) {
     if (operationId) {
       const failure={endedAt:new Date(),errorCode:error instanceof AppError?error.code:"ANIMATION_INTERRUPTED"};
@@ -2290,7 +2298,22 @@ export async function animationStatement(userId, sessionId, version) {
   return {version,charges,extras,reusedShots:run.operations.filter(op=>op.stage==="reuse").map(op=>op.shot),versionCredits,projectCredits:(total._sum.creditsCharged ?? 0)+media.reduce((sum,c)=>sum+c.credits,0)};
 }
 
-export async function animationSnapshot(userId, sessionId) {
+export async function animationSnapshot(userId, sessionId, watch) {
+  // Most polls during a model call need neither the transcript nor the
+  // project history. Revalidate ownership, the current version and liveness.
+  let workerReady;
+  if (watch) {
+    const current = await prisma.animationRun.findFirst({
+      where: { id: watch.runId, sessionId, userId, status: "running",
+        tokenUsage: { path: ["background"], equals: true } },
+      select: { updatedAt: true, version: true, session: { select: { currentVersion: true } } },
+    });
+    if (current && current.version === current.session.currentVersion &&
+        current.updatedAt.getTime() === watch.revision) {
+      workerReady = await backgroundReady();
+      if (workerReady) return { unchanged: true };
+    }
+  }
   const { session, run, versions, shared, file } = await readSnapshot(async db => {
     const { session, run } = await loadSession(db, userId, sessionId, "snapshot");
     const where = { sessionId, userId, status: "completed" };
@@ -2309,7 +2332,8 @@ export async function animationSnapshot(userId, sessionId) {
     serverExport: rendererEnabled(),
     session: { id: session.id,revision:session.updatedAt.getTime(), kind: session.kind, name: session.name, ratio: session.promptRatio, duration: session.promptDuration, width, height, messages: asArray(session.messages).map(publicAnimationMessage) },
     run: run ? { id: run.id,pendingEdit:run.pendingEdit || null, version: run.version, status: run.status, errorCode: run.errorCode, steps: run.eventSequence, revision: run.updatedAt.getTime(),
-      busy: Boolean(run.lockedUntil && run.lockedUntil > new Date()), usage: publicUsage(run.tokenUsage), channel: run.tokenUsage?.channel } : null,
+      busy: Boolean(run.lockedUntil && run.lockedUntil > new Date()), usage: publicUsage(run.tokenUsage), channel: run.tokenUsage?.channel,
+      ...(run.status === "running" && run.tokenUsage?.background ? { workerReady: workerReady ?? await backgroundReady() } : {}) } : null,
     shared: shared.map(row => ({ runId: row.id, version: row.version })),
     versions: versions.map(row => row.version), fileId: file?.id || null,
   };

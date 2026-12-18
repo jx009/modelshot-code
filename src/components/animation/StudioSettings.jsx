@@ -66,6 +66,23 @@ export function BillingReview({ zh, model, previous, price, notes = [], capabili
   </div>;
 }
 
+// Keep the choice in the same dialog as the price. Closing, navigating away
+// or choosing the foreground action never grants permission to keep billing.
+export async function confirmProduction(ask, { zh, model, price, notes, title, accept, ready, background }) {
+  const t = (cn, en) => zh ? cn : en;
+  const offer = Boolean(ready || background);
+  const foreground = t("仅本页制作", "Run in this tab");
+  const notice = offer
+    ? t("后台制作会在切换标签或关页后继续计费，直到需要确认、暂停或完成。仅本页制作时，页面隐藏后不再发起新步骤。",
+        "Background production and billing continue after leaving until review, pause or completion. In this tab, new steps start only while visible.")
+    : t("请保持本页可见。页面隐藏后不再发起新步骤。", "Keep this tab visible to start each new step.");
+  const choice = await ask(<BillingReview zh={zh} model={model} price={price} notes={[...notes, notice]}/>,
+    title, offer ? t("授权后台制作并计费", "Allow background billing and start") : accept,
+    undefined, offer && !background ? foreground : undefined);
+  if (!choice) return null;
+  return { background: offer && choice === true };
+}
+
 export function BillingPermission({ zh, ready, checked, change, next, disabled }) {
   return <label className="vs-setting-check">
     <input type="checkbox" disabled={disabled || (!ready && !checked)} checked={checked} onChange={e => change(e.target.checked)}/>

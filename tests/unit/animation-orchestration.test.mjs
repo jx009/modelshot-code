@@ -1,6 +1,6 @@
 // Exercise the orchestration boundary entirely in memory. No DB, network or paid calls.
 import { beforeEach, expect, it, vi } from "vitest";
-import { animationCatalog, auditionVoice, controlAnimation, postAnimationMessage, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
+import { animationCatalog, animationSnapshot, auditionVoice, controlAnimation, postAnimationMessage, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
 import { advanceAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { assertCreationAccess } from "../../src/lib/creation/access.js";
 import { publicUsage } from "../../src/lib/domain/studio/animation-project.js";
@@ -43,6 +43,7 @@ let run;
 beforeEach(async () => {
   Object.assign(db, {
     $transaction: callback => callback(db),
+    serviceHeartbeat: { findUnique: vi.fn().mockResolvedValue({ updatedAt: new Date() }) },
     modelProvider: { findMany: async () => [{ name: channel.name, config: JSON.stringify(channel) }] },
     videoOperation: {create:vi.fn().mockResolvedValue({id:"op"}),update:vi.fn(),updateMany:vi.fn().mockResolvedValue({count:1})},
     animationSession: { findFirst: async () => session, update: vi.fn() },
@@ -271,6 +272,48 @@ it("coalesces a paid sample, replays its receipt and rejects a mismatched receip
     expect(speech).toHaveBeenCalledTimes(1);
     expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
   } finally { vi.unstubAllEnvs(); }
+});
+
+it("gives a healthy worker exclusive dispatch and settles a paid step once", async () => {
+  run.tokenUsage.background = true;
+  await stepAnimationSession("owner", cursor);
+  expect(db.animationRun.updateMany).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
+  const committed = await stepAnimationSession("owner", { ...cursor, workerRevision: run.updatedAt.getTime() });
+  expect(committed).toBe(true);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+  expect(db.animationRun.update.mock.calls[0][0].data.status).toBe("waiting_input");
+});
+
+it("allows foreground fallback only after losing the worker heartbeat", async () => {
+  run.tokenUsage.background = true;
+  db.serviceHeartbeat.findUnique.mockResolvedValue({ updatedAt: new Date(1) });
+  await stepAnimationSession("owner", cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationRun.updateMany.mock.calls[0][0].where).toMatchObject({
+    id:run.id, eventSequence:0, updatedAt:run.updatedAt, status:"running", lockedUntil:null,
+  });
+});
+
+it("watches only the owner's current revision and reports a worker outage even without a new step", async () => {
+  run.tokenUsage.background = true;
+  const watch = { runId:run.id, revision:run.updatedAt.getTime() };
+  db.animationRun.findFirst = vi.fn().mockResolvedValue({ ...run, session });
+  db.animationSession.findFirst = vi.fn().mockResolvedValue({ ...session, updatedAt:new Date() });
+  db.animationRun.findMany = vi.fn().mockResolvedValue([]);
+  db.animationFile.findFirst = vi.fn().mockResolvedValue(null);
+  expect(await animationSnapshot("owner",session.id,watch)).toEqual({ unchanged:true });
+  expect(db.animationRun.findFirst.mock.calls[0][0].where).toMatchObject({
+    userId:"owner", sessionId:session.id, id:run.id, status:"running",
+  });
+  expect(db.animationSession.findFirst).not.toHaveBeenCalled();
+  expect(db.animationRun.findMany).not.toHaveBeenCalled();
+  db.serviceHeartbeat.findUnique.mockResolvedValue(null);
+  expect(await animationSnapshot("owner",session.id,watch)).toMatchObject({
+    run:{ id:run.id, workerReady:false, usage:{background:true} },
+  });
+  expect(provider).not.toHaveBeenCalled();
 });
 
 it('does not dispatch a stale background claim after the user withdrew permission',async()=>{

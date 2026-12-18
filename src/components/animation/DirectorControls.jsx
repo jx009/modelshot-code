@@ -12,9 +12,9 @@ export function useDecision(zh) {
   const answer = useCallback(value => {
     pending.current?.(value); pending.current=null; setQuestion(null);
   },[]);
-  const ask = useCallback((description,title,accept,decline) => new Promise(resolve => {
+  const ask = useCallback((description,title,accept,decline,alternative) => new Promise(resolve => {
     pending.current?.(false); pending.current=resolve;
-    setQuestion({description,title,accept,decline});
+    setQuestion({description,title,accept,decline,alternative});
   }),[]);
   useEffect(()=>()=>{pending.current?.(false);pending.current=null;},[]);
   const title=question?.title || (zh?"确认操作":"Confirm changes");
@@ -24,6 +24,7 @@ export function useDecision(zh) {
       {typeof question.description === "string" ? question.description.split("\n").filter(Boolean).map((line,i)=><p key={i}>{line}</p>) : question.description}
     </div>
     <footer><button type="button" onClick={()=>answer(false)}>{question.decline || (zh?"返回":"Back")}</button>
+      {question.alternative && <button type="button" onClick={()=>answer("alternative")}>{question.alternative}</button>}
       <button type="button" onClick={()=>answer(true)}>{question.accept || (zh?"确认继续":"Continue")}</button></footer>
   </Modal>;
   return [ask,dialog];

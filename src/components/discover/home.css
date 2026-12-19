@@ -364,19 +364,19 @@
   .cr-shell.ls .lh-hero .cr-home-composer.lh-composer:is([data-kind="video"],[data-kind="image"]) { margin-top: 26px; }
 }
 
-/* Share the spare space equally above and below the video composer.
-   The title uses only its share, even when the header or the quote wraps. */
-.cr-shell.ls .lh-hero:has(.lh-composer .vx-launch) {
+/* Only Verbatim and Adapt render the manuscript editor. Freeform and SVG
+   keep the same hero as Image, including its responsive title and spacing. */
+.cr-shell.ls .lh-hero:has(.vx-launch .ms-editor) {
   --lh-inset: clamp(12px, 2dvh, 24px);
   height: calc(100dvh - var(--site-announcement-height, 0px));
   min-height: 0;
   padding-block: calc(var(--ls-top) * var(--ls-zoom, 1) + var(--lh-inset)) var(--lh-inset);
   overflow-anchor: none;
 }
-.cr-shell.ls .lh-hero:has(.vx-launch) :is(.lh-eyebrow, .lh-subtitle, .lh-scroll-hint) { display: none; }
-.cr-shell.ls .lh-hero-inner:has(.vx-launch) { flex: 1; min-height: 0; }
-.cr-shell.ls .lh-hero-inner:has(.vx-launch)::after { content: ""; flex: 1; }
-.cr-shell.ls .lh-hero:has(.lh-composer .vx-launch) .lh-title {
+.cr-shell.ls .lh-hero:has(.vx-launch .ms-editor) :is(.lh-eyebrow, .lh-subtitle, .lh-scroll-hint) { display: none; }
+.cr-shell.ls .lh-hero-inner:has(.vx-launch .ms-editor) { flex: 1; min-height: 0; }
+.cr-shell.ls .lh-hero-inner:has(.vx-launch .ms-editor)::after { content: ""; flex: 1; }
+.cr-shell.ls .lh-hero:has(.vx-launch .ms-editor) .lh-title {
   container: video-title / size; flex: 1; min-height: 0; width: 100%;
   flex-direction: row; flex-wrap: nowrap; justify-content: center;
 }
@@ -386,14 +386,16 @@
 @container video-title (height >= 48px) {
   .cr-shell.ls .lh-title > * { font-size: min(7.5cqw, 54cqh, 64px); white-space: nowrap; letter-spacing: -.045em; }
 }
-.cr-shell.ls .lh-hero-inner .lh-compose-slot:has(.vx-launch) { display: flex; flex-direction: column; min-height: 0; }
+.cr-shell.ls .lh-hero-inner .lh-compose-slot:has(.ms-editor) { display: flex; flex-direction: column; min-height: 0; }
 .cr-shell.ls .lh-hero .cr-home-composer.lh-composer:has(.vx-launch) {
   display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(var(--lh-editor-min, 64px), 1fr) auto auto;
-  width: 100%; margin-top: 0; padding-inline: 12px; transform: none;
+  width: 100%; padding-inline: 12px;
   overflow-y: auto; scrollbar-width: thin;
 }
-.cr-shell.ls .lh-composer:has(.ms-editor) { --lh-editor-min: min(124px, 21dvh); }
+.cr-shell.ls .lh-hero .cr-home-composer.lh-composer:has(.ms-editor) {
+  --lh-editor-min: min(124px, 21dvh); margin-top: 0; transform: none;
+}
 .cr-shell.ls .lh-composer:has(.vx-launch) :is(.lh-surface, .vx-launch) { display: contents; }
 .cr-shell.ls .lh-composer .vx-launch-info { max-height: 23dvh; overflow-y: auto; scrollbar-width: thin; }
 .cr-shell.ls .lh-composer .vx-launch textarea.lh-prompt { max-height: 100%; }

@@ -50,13 +50,22 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const problem = catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
     : animationDraftError(brief, zh) || (voiceUnavailable ? t("当前旁白不可用，请换一个音色或选择无人声。", "Choose another voice or select No voice.") : "");
   const {manuscript}=brief;
-  const writingMode = manuscript?.mode || mode;
-  const previousMode = useRef(writingMode);
+  const manuscriptMode = manuscript?.mode;
+  const previousMode = useRef(null);
   useLayoutEffect(() => {
-    // Only real switches (including long pastes) should realign the home hero.
-    if (visible && previousMode.current !== writingMode) window.scrollTo({ top: 0, behavior: "instant" });
+    const writingMode = manuscriptMode || mode;
+    if (!visible || previousMode.current === writingMode) return;
     previousMode.current = writingMode;
-  }, [visible, writingMode]);
+    if (manuscriptMode) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
+    // Keep the full hero in place unless the controls fall below a short viewport.
+    const composer = editor.current?.closest(".lh-composer");
+    if (!composer) return;
+    const overflow = composer.getBoundingClientRect().bottom + 12 - window.innerHeight;
+    if (overflow > 0) window.scrollBy({ top: Math.ceil(overflow), behavior: "instant" });
+  }, [visible, manuscriptMode, mode]);
   const quote = model && brief.prompt.trim() && !problem ? animationQuote(brief) : null;
   const { material, reference, upload } = draft;
   const sources = [manuscript && (manuscript.name || t("视频原稿","Manuscript")), material?.name, reference?.name, upload?.name].filter(Boolean).join("、");

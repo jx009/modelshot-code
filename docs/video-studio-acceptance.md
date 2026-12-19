@@ -31,7 +31,7 @@
 - **V10**：匹配云端、分享、离线和 MP4 的图层几何与素材。对指定图片、复用音频、音乐和音效制造受控读取失败，检查故障位置和替换入口、原版不变、不可误导出。待重绘项不属于可预览的新镜头；各段按钮从标记的起点播放，不能跨过缺镜。
 - **V11/V12**：一次导演响应同时落多镜、素材任务带独立上游 ID、配音待充值后原价取回、单次退款各做一轮。校验后台按流水、结算键、上游 ID 均能定位；制作时间线不把预留、结算和流水重复相加，核对单和用户账本一致。按通道失败项下钻要保持原时间区间，不能混入同项目其他通道的失败。
 - **V01/V02/V04**：重新审核 `song / fraction / rain / waves / pulse`（HTML v4）与 `orbit`（SVG v3）。取自定义年份、8/12 约分、角色服装和台词、产品名包含 `&`、全零柱形、四圈轨道各一例，对照预览、复制工程及导出。插画测试在非模板 HTML 中添加同一 Fluent PNG 两次，跨镜复制、拆分合并、撤销后断网检查 HTML 内嵌图和 MIT 许可；比较分享、MP4 与画布布局。团队模板测试不得计入从零生成样本。
-- **V06/V07/V10/V11**：分别指定豆包语音 3.0 和 2.0，核验补录的候选确认，测试中英默认样音不存在、摘要错误、旧样音、服务繁忙、切换后的旧报价及失效声线。新渲染器必须同时提供 `mix:3`、`review:2`，队列心跳 `animation-mp4-worker-v5`。验证 24 fps 的 H.264 帧数、完整 AAC 时长和有声首尾；用包含轻声、停顿、短切、背景音乐的录音验证误报率，再在隔离环境人工去掉首个字、末尾或中间一段检查拦截结果。须保留原片与问题片，不得单凭信号核对宣布听辨合格。
+- **V06/V07/V10/V11**：分别指定豆包语音 3.0 和 2.0，核验补录的候选确认，测试中英默认样音不存在、摘要错误、旧样音、服务繁忙、切换后的旧报价及失效声线。新渲染器必须同时提供 `mix:3`、`review:2`，队列心跳 `animation-mp4-worker-v6`。验证 24 fps 的 H.264 帧数、完整 AAC 时长和有声首尾；用包含轻声、停顿、短切、背景音乐的录音验证误报率，再在隔离环境人工去掉首个字、末尾或中间一段检查拦截结果。须保留原片与问题片，不得单凭信号核对宣布听辨合格。
 - **V03/V04/V05**：核对审稿中讲解意图、运动衔接、参考来源按镜头转移，改稿后不得假称出处仍有效。模拟重复构图、只更换标题和只有标题在动，检查连续失败会暂停且不会后台无限续费。SVG 点选组、上级组、组内错峰、撤销重做、修改总长、配乐关闭与重新打开后检查其他组不变，逐帧评估首尾。
 - **V06/V08/V12**：同时移动第七镜、换素材和调整配音淡化，确认仅产生一个合并版本。检查分镜与素材台不同转场的冲突、剪到淡化区、整轨和跨镜头连续录音；同一 run 驳回后重出脚本、双标签同时保存、云端慢响应及主动同步。取回待结算的旁白前模拟文件损坏、删除或权限变化，确认不扣款、无新模型调用。执行 `video-studio-directing.test.mjs` 与更新后的草稿、音轨、引用及动画编排回归；不以静态检查替代运行结果。
 
@@ -40,8 +40,21 @@
 1. 确认备份、回滚和旧任务排空，按实施方案第 5 节的 **14** 个迁移顺序演练，在 CI 生成 Prisma Client 并构建同 SHA 的镜像。不要在小型 Web 机安装模型、拉起新服务或转码。发布任务构建不等于节点已上线。已有图片/普通视频需按原流程做回归。
 2. `compose.video-nodes.yaml` 供独立 amd64 节点按角色部署，不在生产 Web Compose 默认启动。分别选 `render` 或 `review`，用 `VIDEO_NODE_REPOSITORY` 与 `VIDEO_NODE_SHA` 指向同一成功发布的仓库及完整提交号。网络不发布主机端口，各自只连接受控的私网 TLS 网关；禁止外网出口、缓存和报文日志。资源限制为部署起点，需在相应主机实测。可选复核服务按 `services/speech-review/README.md` 挂载本地模型。旁白仅通过后台指定的火山服务生成；逐条听审与切换流程参见 `video-studio-rework-2026-12-13.md`。只在渲染容器隔离、Chromium 用户命名空间和沙箱可用后设置 `ANIMATION_RENDER_ISOLATED=true`，不要关闭浏览器沙箱。
 3. 私有代理放行渲染 `GET /ready`、`GET /progress`、`POST /frames`、`POST /mp4`，保留 `Authorization`、`X-Export-Id`、`X-Film-Mix: 3`、`X-Film-Review: 2`、`X-Film-Error`、`Content-Type`、`Content-Length`。MP4 允许最长约 10 分钟的首包等待，流式输出，客户端断开要能终止渲染。媒体节点放行 `/capabilities`、`/motion/inspect`（保留 `waveform`、`speech` 查询参数）和 `/motion/music`，透传 `X-Music-Duration`、`X-Music-Peaks`、`X-Music-Levels`。核对媒体返回 `speechInspection:2`、`musicMaster:2`、`audioWaveform:1`。
-4. `compose.creation-export.yaml` 由独立导出机注入 `ANIMATION_RENDER_URL/KEY` 才会处理影片，纯办公导出留空。站点创作权限与 Web 一致；如使用 COS 主存储，可经密钥管理提供 `COS_EXPORT_READ_CONFIG`（遵循 `cosConfigSchema`，同桶、同区域与前缀，仅授予读取素材权限），不向导出机发放全站解密密钥。Web 和语言 Worker 需要同一渲染配置；可选复核服务 URL/KEY 一并配置。代理与运维检查不要打印密钥。导出心跳为 `animation-mp4-worker-v5`，旧节点务必先停止领取。
+4. `compose.creation-export.yaml` 由独立导出机注入 `ANIMATION_RENDER_URL/KEY` 才会处理影片，纯办公导出留空。站点创作权限与 Web 一致；如使用 COS 主存储，可经密钥管理提供 `COS_EXPORT_READ_CONFIG`（遵循 `cosConfigSchema`，同桶、同区域与前缀，仅授予读取素材权限），不向导出机发放全站解密密钥。Web 和语言 Worker 需要同一渲染配置；可选复核服务 URL/KEY 一并配置。代理与运维检查不要打印密钥。导出心跳为 `animation-mp4-worker-v6`，旧节点务必先停止领取。
 5. CI 的 `tests/deployment/video-mix-smoke.mjs` 使用合成信号检查真实 FFmpeg 循环、语音避让、AAC、漏段拦截。独立环境的 `scripts/animation-render-smoke.mjs` 再经渲染器核对双轨复用、头字段和两类画面。二者均不能替代历史题真实朗读与人工评审。
+
+### 工作台打开、稿件与 MP4 计费验收
+
+- 在隔离环境比较相同 9 镜项目首次打开和再次打开的首帧、声音可播放时间及网络传输量。切换账号和版本，检查旧画面及旧音轨不会串用。下载 HTML 后断网检查配乐、逐镜人声和署名。
+- 在窄屏和桌面从两个入口切换三种创作方式，核对当前稿件保留、重复导入、严格照稿和补充要求。用中英文多页 PDF、含图片的 DOCX、带空格的 ODT、不同编码的 TXT、Markdown 和字幕文件验收。扫描页、加密 PDF 和超长文件应提示且不替换原文。
+- 用两个窗口同时导出同一版本，在排队和运行阶段分别取消、断开、重试，核对账户、项目用量和管理员流水。分别验证改价、停用、余额不足、文件到期、上传失败和后台补偿重试。确认无效人声在逐帧截图前被拦截，真片交付后再检验声音和时长。
+
+### Chromium 沙箱与 MP4 导出
+
+- 同机 `video` 与独立节点 `render` 都要在 Compose 文件所在目录下保留 `docker/animation-render/seccomp.json`。仅渲染容器使用这份规则。保留非 root、`cap_drop: [ALL]`、`no-new-privileges` 和浏览器沙箱。
+- 渲染器日志出现 `sys_chroot("/proc/self/fdinfo/") == 0` 断言失败时，核对实际部署的规则。若 `chroot` 仍要求容器持有 `CAP_SYS_CHROOT`，Docker 会在创建容器时过滤掉这条规则，Chromium 无法在子用户命名空间内收紧文件访问权限。
+- 在隔离预发布环境先检查 Compose 配置，再用原镜像和新规则重新创建 `animation-render`。只重启旧容器不会更新规则。确认健康检查通过、日志中无沙箱启动错误，再从预发布私网运行 `node scripts/animation-render-smoke.mjs` 验证截图、无声和有声 MP4。独立节点的 `/ready` 只报告接口能力，还需要实际渲染样片。
+- 经授权上线时，确认没有在途渲染任务，备份原配置并确认本机已有当前渲染镜像。同机部署仅更新上述 JSON，在原部署目录执行 `docker compose --env-file .env.production -f compose.prod.yaml --profile video up -d --no-deps --no-build --pull never --force-recreate animation-render`。保留原有项目名和部署参数。检查容器健康及日志，若需回退则恢复备份并用相同参数重新创建该容器。
 
 ### 新增场景留证
 

@@ -6,7 +6,7 @@ import { rateLabel } from "@/lib/video/speech-selection";
 import { api } from "@/lib/client-api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { animationMessage } from "@/components/animation/messages";
-import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "./animation-creation";
+import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "./animation-creation";
 import { useEffect, useRef, useState } from "react";
 import { Palette, Mic, ArrowUpRight, LoaderCircle, WandSparkles } from "lucide-react";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
@@ -16,7 +16,7 @@ import AnimationStyles from "@/components/animation/AnimationStyles";
 import { animationExample } from "@/lib/video/animation-examples";
 import { useVideoDrafts, useVideoMode } from "./VideoDrafts";
 import VideoModes from "./VideoModes";
-import ManuscriptInput from "./ManuscriptInput";
+import ManuscriptInput,{ManuscriptParameter} from "./ManuscriptInput";
 
 export default function AnimationLauncher({ mode, modes, onMode, zh, account, visible, busy, setBusy }) {
   const t = (cn, en) => zh ? cn : en, svg = mode === "svg";
@@ -24,6 +24,8 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const auth = useAuth(), { handoff } = useVideoMode();
   const request = useRef(null), submitting = useRef(false);
   const [catalog, setCatalog] = useState(null);
+  const [preferServer,setPreferServer]=useState(true);
+  const background=serverProduction(catalog,preferServer);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [consent, setConsent] = useState(null);
@@ -53,7 +55,8 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const sources = [manuscript && (manuscript.name || t("视频原稿","Manuscript")), material?.name, reference?.name, upload?.name].filter(Boolean).join("、");
   const shareSources = !!consent && consent.model === model && consent.material === material && consent.manuscript === manuscript &&
     consent.reference === reference && consent.upload === upload;
-  const blocked = busy || loading || !!problem || (!!model && !!(manuscript || material || reference || upload) && !shareSources);
+  const [reading,setReading]=useState(false);
+  const blocked = busy || reading || loading || !!problem || (!!model && !!(manuscript || material || reference || upload) && !shareSources);
   function settings() {
     router.push(`/video?mode=${mode}`);
   }
@@ -75,7 +78,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     setError("");
     try {
       const source = svg && upload ? await readAnimationSvg(upload) : undefined;
-      const sessionId = await startAnimation(brief, request, account, { svg: source, shareSources });
+      const sessionId = await startAnimation(brief, request, account, { svg: source, shareSources, background });
       setConsent(null);
       drafts.clear(mode);
       router.push(`/animation/${sessionId}`);
@@ -91,13 +94,14 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     }
   }
   return <div className="vx-launch">
-    <VideoModes {...{ mode, modes, zh }} disabled={busy} onMode={next => { setError(""); onMode(next); }} />
-    <ManuscriptInput {...{brief,zh,edit}} disabled={busy}>
+    <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); onMode(next); }} />
+    <ManuscriptInput key={manuscript?.mode || "free"} {...{brief,zh,edit,reading,setReading}} disabled={busy}>
       <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,edit,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={4000} value={prompt} disabled={busy}
-      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("写下视频创意，例如用三个镜头讲清耳机如何降噪。有现成稿件可在上方选择创作方式。", "Describe your story. For an existing script, choose Verbatim or Adapt above.")}
+      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("写下视频创意，例如用三个镜头讲清耳机如何降噪。有现成稿件可在下方切换创作方式。", "Describe your story. For an existing script, choose Verbatim or Adapt below.")}
       onChange={event => edit({ prompt: event.target.value })} onKeyDown={event => sendOnEnter(event,create)} />
     </ManuscriptInput>
     <div className="vx-tools">
+      <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
       {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> : <>
         <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={palette?t(palette.zh,palette.en):direction?t("自定义风格","Custom"):t("自动风格","Style")}>
@@ -121,15 +125,20 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
         {t(`同意将「${sources}」发送给 ${model.label} 用于本次创作，按用量计费。参考图仅发送缩略图。`,
           `Share ${sources} with ${model.label} for this project. Usage charges apply. Only thumbnails of reference images are sent.`)}
       </label>}
+      {quote && serverProduction(catalog) && <label className="vx-server-choice">
+        <input type="checkbox" checked={background} disabled={busy} onChange={event=>setPreferServer(event.target.checked)}/>
+        {t("关页后继续制作并计费","Continue production and billing after leaving")}
+      </label>}
       {loading ? <span role="status">{t("正在加载模型和价格…","Loading models and rates…")}</span>
         : quote && <details>
           <summary>{t(`预计 ${quote.costs.join("–")} 积分 · 按实际用量结算`, `Est. ${quote.costs.join("–")} credits · Billed by usage`)}
             {!svg && t(" · 先审脚本"," · Review script first")}</summary>
-          <p>{model.label} · {t("仅本页制作，请保持页面可见。","Keep this tab visible during production.")}</p>
+          <p>{model.label} · {background?t("服务器制作，等待确认时暂停。","Runs on the server until review."):t("仅本页制作，请保持页面可见。","Keep this tab visible during production.")}</p>
           {brief.storyPass && <p>{t("估价包含分镜前的内容策划。","Includes story planning before the storyboard.")}</p>}
           {quote.libraryVoice && !svg && <p>{t("文稿将发送至配音服务。","The script goes to the voice service.")} {rateLabel(brief.sound.voice, zh)}</p>}
         </details>}
-      <button type="button" disabled={busy} onClick={settings}>{t("高级设置","More settings")}</button>
+      <button type="button" disabled={busy || reading} onClick={settings}>{t("高级设置","More settings")}</button>
+      {quote && background && !catalog.backgroundReady && <span role="status">{t("后台正在重连，关页后将等待服务恢复。","Background worker reconnecting. Queued work resumes when online.")}</span>}
     </div>
     {((problem && (!manuscript || manuscript.text)) || error) && <p role="alert" className="lh-error">{problem || error}
       {(catalogError || voiceUnavailable) && <button type="button" disabled={busy} onClick={() => {

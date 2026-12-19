@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+/public/pdfjs/
 /docker/creation-export/node_modules/
 /.pnp
 .pnp.*

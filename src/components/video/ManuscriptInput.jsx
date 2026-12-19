@@ -1,47 +1,58 @@
 "use client";
 
 import {useRef,useState} from "react";
-import {FileUp, LockKeyhole} from "lucide-react";
-import {MANUSCRIPT_LIMIT,sourceText,lockedRanges} from "@/lib/video/manuscript";
+import {FileUp, LockKeyhole,Check,PenLine,FileText,ListTree} from "lucide-react";
+import {FilmParameter} from "./FrameParameters";
+import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
+import {sourceText,lockedRanges} from "@/lib/video/manuscript";
 import "./manuscript.css";
 
-export default function ManuscriptInput({brief,zh,edit,disabled,children}) {
+export function ManuscriptParameter({brief,zh,edit,disabled}) {
+  if (brief.kind!=="html") return null;
+  const {draft,manuscript}=brief;
+  const mode=manuscript?.mode || "";
+  const options=[
+    {id:"",icon:PenLine,title:zh?"自由创作":"Freeform",help:zh?"写下主题，由 AI 编排脚本":"Let AI plan the script from a topic"},
+    {id:"exact",icon:FileText,title:zh?"严格照稿":"Verbatim",help:zh?"旁白和字幕保留原文":"Keep the original wording"},
+    {id:"guided",icon:ListTree,title:zh?"沿主线优化":"Adapt",help:zh?"保留主线，可润色、扩写或锁定原句":"Refine an outline and lock key lines"},
+  ];
+  const active=options.find(item=>item.id===mode) || options[0];
+  return <FilmParameter title={zh?"创作方式":"Writing mode"} variant="writing" width={288}
+    icon={active.icon} label={active.title} disabled={disabled}>
+    {close=><div className="vx-sound-options ms-options">{options.map(({id,icon:Icon,title,help})=>
+      <button type="button" key={id} aria-pressed={mode===id} onClick={()=>{
+        if (mode!==id) {
+          const base=draft.manuscript || {text:draft.prompt,name:"",level:"rewrite",locks:[]};
+          edit({manuscript:{...base,mode:id}});
+        }
+        close();
+      }}><Icon size={16}/><span>{title}<small>{help}</small></span>{id===mode && <Check size={15}/>}</button>)}</div>}
+  </FilmParameter>;
+}
+
+export default function ManuscriptInput({brief,zh,edit,disabled,children,reading,setReading}) {
   const {draft,manuscript,prepared}=brief;
   const t=(cn,en)=>zh?cn:en;
   const picker=useRef(null);
   const [error,setError]=useState("");
-  const [reading,setReading]=useState(false);
   const mode=manuscript?.mode || "";
   const source=prepared?.source;
-  const options=[["",t("自由创作","Freeform")],["exact",t("严格照稿","Verbatim")],["guided",t("沿主线优化","Adapt")]];
   const patch=values=>edit({manuscript:{...manuscript,...values},...(values.locks ? {
     lockedRanges:values.locks.length?lockedRanges(source,values.locks):[]
   }:{})});
-  function select(next) {
-    if (mode===next) return;
-    setError("");
-    const base=draft.manuscript || {text:draft.prompt,name:"",level:"rewrite",locks:[]};
-    edit({manuscript:{...base,mode:next}});
-  }
   async function importText(file) {
     if (!file) return;
     setReading(true);
     setError("");
     try {
-      if (file.size>48000 || !/\.(txt|md)$/i.test(file.name)) throw new Error();
-      const text=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
-      if (!text.trim() || text.includes("\0") || text.length>MANUSCRIPT_LIMIT) throw new Error();
+      const text=await importManuscript(file);
       patch({text,name:file.name.slice(0,100),locks:[]});
-    } catch {
-      setError(t("请选择 UTF-8 的 TXT 或 Markdown 文件，最多 12,000 字符、48 KB。原稿未更改。","Use UTF-8 TXT or Markdown, up to 12,000 characters and 48 KB. The previous text is unchanged."));
+    } catch (error) {
+      setError(importError(error,zh));
     } finally {setReading(false);}
   }
   if (brief.kind!=="html") return children;
   return <>
-    <div className="ms-switch" role="group" aria-label={t("创作方式","Writing mode")}>
-      {options.map(([id,label])=><button type="button" key={id} disabled={disabled || reading}
-        aria-pressed={id===mode} onClick={()=>select(id)}>{label}</button>)}
-    </div>
     {!manuscript ? children : <fieldset disabled={disabled || reading} className="ms-editor">
       <div className="ms-line">
         {mode==="guided" ? <select aria-label={t("优化程度","Editing level")} value={manuscript.level} onChange={event=>patch({level:event.target.value})}>
@@ -49,9 +60,11 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children}) {
           <option value="rewrite">{t("优化表达","Improve flow")}</option>
           <option value="expand">{t("大纲扩写","Expand outline")}</option>
         </select> : <span>{t("只填需要朗读的原文，含标题和标点。","Enter only the text to be spoken, including punctuation.")}</span>}
-        <input hidden ref={picker} type="file" accept=".txt,.md" onChange={e=>{importText(e.target.files?.[0]);e.target.value="";}}/>
-        <button type="button" onClick={()=>picker.current?.click()}><FileUp size={14}/>{t("导入稿件","Import text")}</button>
+        <input hidden ref={picker} type="file" accept={manuscriptTypes} onChange={e=>{importText(e.target.files?.[0]);e.target.value="";}}/>
+        <button type="button" onClick={()=>picker.current?.click()}><FileUp size={14}/>{reading?t("读取中…","Reading…"):t("导入稿件","Import script")}</button>
       </div>
+      <small className="ms-formats">{manuscript.name ? t("已提取正文，请核对文字、换行和朗读顺序。","Check the extracted wording, line breaks and reading order.") :
+        t("支持 TXT、Markdown、文字版 PDF、DOCX、ODT、SRT、VTT","TXT, Markdown, text PDFs, DOCX, ODT, SRT and VTT")}</small>
       <textarea className="ms-text" rows={5} aria-label={t("视频原稿","Manuscript")} value={manuscript.text}
         placeholder={mode==="exact"?t("粘贴完整旁白，按原文分镜、配音和生成字幕…","Paste the exact narration for speech and subtitles…"):
           t("粘贴稿件，或按顺序每行写一个要点。可在下方锁定原句…","Paste a draft or outline, one point per line. Lock wording below…")}

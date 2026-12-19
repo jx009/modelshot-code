@@ -13,7 +13,10 @@ export function mixReducer(state,action) {
   const {key,value,group}=action;
   const next=typeof value==='function' ? value(state.present[key]):value;
   if (Object.is(state.present[key],next)) return state;
-  const present={...state.present,[key]:next};
+  const updated={...state.present,[key]:next};
+  // The editor uses base identity to detect unsaved work. Restoring the
+  // last changed level should clear that flag while remaining undoable.
+  const present=Object.keys(updated).every(k=>Object.is(updated[k],state.base[k])) ? state.base : updated;
   const past=group===state.group ? state.past:[...state.past.slice(-39),state.present];
   return {...state,group,past,present,future:[]};
 }

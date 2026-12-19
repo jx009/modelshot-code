@@ -1,12 +1,16 @@
 import {randomUUID} from "node:crypto";
 import {AppError,readBytes} from "../../http.js";
 import {isDoubaoChannel} from "../../studio/doubao-speech.js";
+import {DEFAULT_VOICE_SAMPLE} from "../../video/speech-selection.js";
 
 const unavailable=()=>new AppError("PERSONAL_VOICE_PROVIDER",502);
 export const validSlot=value=>typeof value==="string" && /^S_[a-zA-Z0-9_-]{1,62}$/.test(value);
+export const customPrefix="LTclone";
+export const newSpeaker=()=>customPrefix+randomUUID().replaceAll("-","");
+export const customSpeaker=value=>typeof value==="string" && value.startsWith(customPrefix) && /^[a-f0-9]{32}$/.test(value.slice(customPrefix.length));
 
 // Only accept the recorder's fixed mono 16 kHz, 16-bit PCM format. Validate the
-// actual sample count and signal before reserving a prepaid speaker.
+// actual sample count and signal before reserving a speaker.
 export function checkRecording(encoded) {
   const b=Buffer.from(encoded,"base64"), size=b.length-44;
   const reject=()=>{throw new AppError("PERSONAL_VOICE_AUDIO",422);};
@@ -26,23 +30,26 @@ export function checkRecording(encoded) {
 }
 
 export async function voiceRequest(channel,speaker,recording,fetcher=fetch) {
-  if (!channel.apiKey || !isDoubaoChannel(channel) || channel.voiceOptions.appId || !validSlot(speaker)) throw unavailable();
+  const custom=customSpeaker(speaker);
+  if (!channel.apiKey || !isDoubaoChannel(channel) || channel.voiceOptions.appId || (!validSlot(speaker) && !custom)) throw unavailable();
   const base=channel.baseURL.replace(/\/+$/,"");
-  const body={speaker_id:speaker};
+  const body=custom ? {speaker_id:"custom_speaker_id",custom_speaker_id:speaker} : {speaker_id:speaker};
   if (recording) {
     body.audio={data:recording.audio,format:"wav"};
     body.language=recording.language;
-    body.extra_params={demo_text:recording.language===1?"Welcome. This is a sample of my narration.":"你好，欢迎收听我的视频讲解。"};
+    body.extra_params={demo_text:recording.language===1?"Welcome. This is a sample of my narration.":DEFAULT_VOICE_SAMPLE};
   }
   const response=await fetcher(base+"/api/v3/tts/"+(recording?"voice_clone":"get_voice"),{
     method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(recording?55000:10000),
     headers:{"Content-Type":"application/json","X-Api-Key":channel.apiKey,"X-Api-Request-Id":randomUUID()},
     body:JSON.stringify(body),
   });
-  if (recording && response.status>=400 && response.status<500) return {state:"failed"};
+  if (recording && response.status>=400 && response.status<500 && response.status!==408) return {state:"failed"};
   if (!response.ok) throw unavailable();
   const data=JSON.parse((await readBytes(response,65536)).toString());
-  if (data.speaker_id!==speaker || ![0,1,2,3,4].includes(data.status)) throw unavailable();
+  const returned=custom && data.speaker_id==="custom_speaker_id" ? data.custom_speaker_id : data.speaker_id;
+  if (returned!==speaker || (custom && data.custom_speaker_id!=null && data.custom_speaker_id!==speaker) ||
+      ![0,1,2,3,4].includes(data.status)) throw unavailable();
   // New registrations return type 5. The 2.0 query API can also return ICL V2 (4).
   const match=data.speaker_status?.find(v=>v.model_type===5) ||
     (channel.voiceOptions.protocol==="volc" && data.speaker_status?.find(v=>v.model_type===4));

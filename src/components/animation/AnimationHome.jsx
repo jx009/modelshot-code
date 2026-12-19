@@ -14,12 +14,13 @@ import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
 import { narrationCapacity } from "@/lib/video/animation-director";
-import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "@/components/video/animation-creation";
+import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "@/components/video/animation-creation";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
-import ManuscriptInput from "@/components/video/ManuscriptInput";
+import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
+import ManuscriptInput,{ManuscriptParameter} from "@/components/video/ManuscriptInput";
 import VideoModes from "@/components/video/VideoModes";
 import {useVideoDrafts,useVideoMode} from "@/components/video/VideoDrafts";
 import { canvasSize } from "@/lib/domain/studio/animation-templates";
@@ -59,7 +60,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const setUpload = upload => drafts.edit("svg", { upload });
   const [account,setAccount]=useState(null);
   const [catalogAttempt,refresh]=useState(0);
-  const [backgroundReady,setReady]=useState(false);
+  const [worker,setWorker]=useState(null);
   const [models, setModels] = useState(null), [provider, setProvider] = useState("");
   const [library, setLibrary] = useState([]), [processing,setProcessing] = useState(false);
   const { material,design,reference,referenceRole="style",audio = {}, style:preset = "" } = draft;
@@ -78,7 +79,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     const controller = new AbortController();
     api("/api/animation/agent?catalog=1", { signal: controller.signal }).then(data => {
       if (controller.signal.aborted) return;
-      setAccount(data.account);setReady(!!data.backgroundReady);setModels(data.models); setLibrary(data.voices || []);
+      setAccount(data.account);setWorker({backgroundEnabled:data.backgroundEnabled,backgroundReady:data.backgroundReady});setModels(data.models); setLibrary(data.voices || []);
     }).catch(() => { if (!controller.signal.aborted) setModels([]); });
     return () => controller.abort();
   }, [guest,catalogAttempt]);
@@ -87,11 +88,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     if (!file || uploading) return;
     setError("");setUploading(true);
     try {
-      if (file.size>48000 || !/\.(txt|md|srt)$/i.test(file.name)) throw new Error();
-      const text=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()).trim();
-      if (!text || text.length>12000 || text.includes("\0")) throw new Error();
+      const text=await importManuscript(file,{reference:true});
       update({material:{text,name:file.name.slice(0,100)}});
-    } catch {setError(t("请选择 UTF-8 文本、Markdown 或 SRT，最多 12000 字符和 48 KB。","Use a UTF-8 TXT, Markdown or SRT file up to 12,000 characters and 48 KB."));}
+    } catch (error) {setError(importError(error,zh));}
     finally {setUploading(false);}
   }
   async function addReference(file) {
@@ -106,7 +105,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   }
   const [allowResearch, setResearch] = useState(false);
   const research=!manuscript && allowResearch;
-  const [background, setBackground] = useState(false);
+  const [preferServer, setBackground] = useState(true);
+  const background=serverProduction(worker,preferServer);
   const [pauseAt, setPauseAt] = useState("");
   const [panel,setPanel]=useState("");
   const closePanel=useCallback(()=>setPanel(""),[setPanel]);
@@ -140,12 +140,13 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
           autoApprove && t("不再等待审稿，自动继续计费。","Continue billing without a script review."),
+          background && !worker.backgroundReady && t("后台正在重连，关页后将等待服务恢复。","Queued work will resume when the worker reconnects."),
           recheck && t("估价包含关键帧检查和修复后的一次复查，按实际调用计费。","Frame review and one follow-up after repairs are included in the estimate. Only actual calls are billed."),
           research && t("将创作需求交给搜索服务核实。","The search service will receive the brief."),
           pauseAt && t(`本版达到 ${pauseAt} 积分后暂停。`,`Pause this version at ${pauseAt} credits.`)];
         permission = await confirmProduction(ask, { zh, model:selected, price, notes:details,
           title:t("本次制作授权","Production permissions"), accept:t("开始制作","Start"),
-          ready:kind==="html" && backgroundReady, background });
+          ready:background, background });
         if (!permission) {submitting.current=false;setBusy(false);return;}
       }
       const sessionId = await startAnimation(brief, request, account, {
@@ -154,7 +155,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       drafts.clear(kind);
       router.push(`/animation/${sessionId}`);
     } catch (failure) {
-      if (failure.code==="ANIMATION_BACKGROUND_OFFLINE") {setReady(false);setBackground(false);}
+      if (failure.code==="ANIMATION_BACKGROUND_OFFLINE") {setWorker(null);setBackground(false);}
       setError(animationMessage(failure.code || failure.message, zh));
       submitting.current = false; setBusy(false);
     }
@@ -192,7 +193,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
             </Choice><button type="button" disabled={busy} aria-label={t("移除参考图","Remove reference")} onClick={()=>update({reference:null})}><X size={14}/></button></>}
         </div>
         <div className="an-upload">
-          <label><FileUp size={14}/>{t("参考资料","Source notes")}<input className="sr-only" type="file" disabled={busy || uploading} accept=".txt,.md,.srt" onChange={e=>{readMaterial(e.target.files?.[0]);e.target.value="";}}/></label>
+          <label><FileUp size={14}/>{t("参考资料","Source notes")}<input className="sr-only" type="file" disabled={busy || uploading} accept={manuscriptTypes} onChange={e=>{readMaterial(e.target.files?.[0]);e.target.value="";}}/></label>
+          {!material && <small>{t("支持 TXT、Markdown、文字版 PDF、DOCX、ODT、SRT、VTT","TXT, Markdown, text PDFs, DOCX, ODT, SRT and VTT")}</small>}
           {material && <><details><summary>{material.name} · {material.text.length}</summary><textarea aria-label={t("资料内容","Source text")} rows={4} maxLength={12000} value={material.text} onChange={e=>update({material:{...material,text:e.target.value}})}/></details><button type="button" aria-label={t("移除资料","Remove source")} onClick={()=>update({material:null})}><X size={14}/></button></>}
         </div>
         {svg && <div className="an-upload">
@@ -249,20 +251,21 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <section className="vs-setting-group">
           <h3>{t("制作与计费", "Production & billing")}</h3>
           <PauseLimit zh={zh} value={pauseAt} change={setPauseAt} disabled={busy}/>
-          <BillingPermission zh={zh} ready={backgroundReady} checked={background} change={setBackground} disabled={busy}/>
+          <BillingPermission zh={zh} ready={serverProduction(worker)} checked={background} change={setBackground} disabled={busy}/>
         </section>
       </div>
     </Inspector>
     <section className="vs-start" hidden={mobilePreview}>
       <div className="vs-brief">
         <h1>{t("想做一部怎样的","What will your next ")}<em>{svg?t("动画","animation"):t("视频","film")}</em>{t("？"," be?")}</h1>
-        <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing} onMode={next => { closePanel();setError(""); setBackground(false); setAutoApprove(false); setResearch(false); onMode(next); }} />
+        <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing || uploading} onMode={next => { closePanel();setError(""); setAutoApprove(false); setResearch(false); onMode(next); }} />
         <form className="an-composer" onSubmit={create}>
-        <ManuscriptInput {...{brief,zh}} edit={update} disabled={busy || processing}>
-          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,update,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={4000} required={!guest} value={prompt} disabled={busy} onChange={event => update({ prompt: event.target.value })} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("写下视频创意。有现成稿件，可选择严格照稿或沿主线优化。", "Describe your film. For an existing script, choose Verbatim or Adapt above.")} />
+        <ManuscriptInput key={manuscript?.mode || "free"} {...{brief,zh}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
+          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,update,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={4000} required={!guest} value={prompt} disabled={busy} onChange={event => update({ prompt: event.target.value })} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("写下视频创意。有现成稿件，可选择严格照稿或沿主线优化。", "Describe your film. For an existing script, choose Verbatim or Adapt below.")} />
         </ManuscriptInput>
           <div className="vs-pills">
             <button type="button" aria-label={t("素材","Media")} onClick={()=>setPanel("assets")}><FileUp size={15}/>{[material,reference,svg && upload].filter(Boolean).length || ""}</button>
+            <ManuscriptParameter {...{brief,zh}} edit={update} disabled={busy || processing || uploading}/>
             <FrameParameters {...{zh,ratio,seconds,automatic,svg}} disabled={busy} edit={update}/>
             {!svg && <button type="button" onClick={()=>setPanel("voice")}><Mic size={15}/>{label}</button>}
             {svg && <SoundParameter {...{zh,autoSound}} disabled={busy} edit={update}/>}

@@ -1,8 +1,8 @@
 // 浏览器本地录制。裁剪失败、离开标签页或用户取消时，丢弃整段数据。
 export function recordingType(audio = false) {
   if (typeof window === "undefined" || !window.CropTarget?.fromElement || !navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) return null;
-  if (audio) return ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/webm;codecs=vp9,opus", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
-  return ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
+  if (audio) return ["video/webm;codecs=vp9,opus", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
+  return ["video/webm;codecs=vp9", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
 }
 
 export async function recordStage({ stage, type, duration, signal, play, audio, audioReady, complete }) {

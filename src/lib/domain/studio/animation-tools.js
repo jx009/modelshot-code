@@ -105,6 +105,11 @@ const film = tool("write_film", "Animate the approved spec on one shared stage. 
       to:frame,ease:track.properties.ease},["target","to"])),effects:score
   },["index","moves"]))
 },["chapters"]);
+export const repairSceneTool = tool("repair_scene", "Fix only the current rejected draft. Each edit replaces one unique literal in html or css. Supply tracks or score only to replace that entire list. The server validates the complete result again.", {
+  index: {type:"integer", minimum:1},
+  edits: {type:"array",maxItems:8,items:object({field:{type:"string",enum:["html","css"]},before:string,after:string})},
+  tracks:array(track),score
+}, ["index"]);
 const sceneTools = audio => [
   tool("read_scene", "Read one scene by its 1-based number.", { index: { type: "integer" } }),
   tool("write_scene", "Create or replace one scene by 1-based index. HTML fragment, local CSS and motion tracks and optional audio score. Use a simple #id or .class per target. Times relative to scene in seconds. x/y in px, rotate in degrees. No scripts, outside URLs, feTurbulence, feDisplacementMap or CSS animations. Avoid overlapping keyframes on the same property.", { index: { type: "integer" }, html: string, css: string, tracks: array(track), ...audio }),

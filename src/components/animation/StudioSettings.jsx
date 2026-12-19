@@ -30,8 +30,8 @@ function RateFacts({ model, zh, capabilities }) {
   return <div className="vs-rates">
     <small>{zh ? "每百万 token 所需积分" : "Credits per million tokens"}</small>
     <dl className="vs-rate-grid">
-      <div><dt>{zh ? "输入" : "Input"}</dt><dd>{inputTokensPer1M}</dd></div>
-      <div><dt>{zh ? "缓存" : "Cached"}</dt><dd>{cachedInputTokensPer1M}</dd></div>
+      <div><dt>{zh ? "未缓存输入" : "Uncached input"}</dt><dd>{inputTokensPer1M}</dd></div>
+      <div><dt>{zh ? "缓存输入" : "Cached input"}</dt><dd>{cachedInputTokensPer1M}</dd></div>
       <div><dt>{zh ? "输出" : "Output"}</dt><dd>{outputTokensPer1M}</dd></div>
     </dl>
     <dl className="vs-facts">
@@ -41,7 +41,7 @@ function RateFacts({ model, zh, capabilities }) {
         {!!services.length && <div><dt>{zh ? "支持" : "Supports"}</dt><dd>{services.join(" · ")}</dd></div>}
       </>}
     </dl>
-    <small>{zh ? "连续无进展时自动暂停" : "Pauses automatically if progress stalls"}</small>
+    <small>{zh ? "每次调用合计后向上取整。连续无进展时自动暂停。" : "Charges round up once per call. Production pauses if progress stalls."}</small>
   </div>;
 }
 
@@ -68,7 +68,7 @@ export function BillingReview({ zh, model, previous, price, notes = [], capabili
 
 // Keep the choice in the same dialog as the price. Closing, navigating away
 // or choosing the foreground action never grants permission to keep billing.
-export async function confirmProduction(ask, { zh, model, price, notes, title, accept, ready, background }) {
+export async function confirmProduction(ask, { zh, model, price, notes, title, accept, ready, background, capabilities }) {
   const t = (cn, en) => zh ? cn : en;
   const offer = Boolean(ready || background);
   const foreground = t("仅本页制作", "Run in this tab");
@@ -76,11 +76,21 @@ export async function confirmProduction(ask, { zh, model, price, notes, title, a
     ? t("后台制作会在切换标签或关页后继续计费，直到需要确认、暂停或完成。仅本页制作时，页面隐藏后不再发起新步骤。",
         "Background production and billing continue after leaving until review, pause or completion. In this tab, new steps start only while visible.")
     : t("请保持本页可见。页面隐藏后不再发起新步骤。", "Keep this tab visible to start each new step.");
-  const choice = await ask(<BillingReview zh={zh} model={model} price={price} notes={[...notes, notice]}/>,
+  const choice = await ask(<BillingReview zh={zh} model={model} price={price} notes={[...notes, notice]} capabilities={capabilities}/>,
     title, offer ? t("授权后台制作并计费", "Allow background billing and start") : accept,
     undefined, offer && !background ? foreground : undefined);
   if (!choice) return null;
   return { background: offer && choice === true };
+}
+
+export async function confirmResume(ask, {zh,ready,model,capabilities=false}) {
+  const t=(a,b)=>zh?a:b;
+  const title=t("从保存处继续","Resume from checkpoint");
+  const price=t("保留已完成的画面和配音，后续请求按实际用量计费。","Saved artwork and narration are kept. Further requests are billed by usage.");
+  if (model) return confirmProduction(ask,{zh,model,price,notes:[],title,accept:t("继续制作","Resume"),ready,capabilities});
+  const choice=await ask(price,title,ready?t("关页后继续制作并计费","Continue and bill in background"):t("继续制作","Resume"),
+    undefined,ready?t("仅本页制作","Run in this tab"):undefined);
+  return choice?{background:!!ready && choice===true}:null;
 }
 
 export function BillingPermission({ zh, ready, checked, change, next, disabled }) {

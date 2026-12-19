@@ -100,7 +100,8 @@ async function renderInputs(userId, session, files, times,signal,compact=true) {
   }
   const content = mode === "svg" ? files.get("animation.svg") : sceneDocument(scenes.map(scene => ({ ...scene, ...JSON.parse(files.get(scenePath(scene.index))),ready:false })), width, height, duration, captionMode(plan), pictures);
   const notices=times?"":await filmNotices(files,plan);
-  return { notices,preview: previewDocument(session.kind, content, false, "", duration), width, height, duration, times, audio, tracks };
+  const preview = previewDocument(session.kind, content, false, "", duration, null, { review: Boolean(times) });
+  return { notices, preview, width, height, duration, times, audio, tracks };
 }
 
 export async function sharedDocument(userId, session, files, { playback = false, compact = playback, signal } = {}) {
@@ -122,7 +123,10 @@ function requestVideo(url, body, headers, signal) {
         response.destroy(); reject(new AppError("ANIMATION_RENDER_BUSY",503)); return;
       }
       if (response.statusCode===422 && response.headers["x-film-error"]==="ANIMATION_MIX_MISMATCH") {
-        response.destroy();reject(new AppError("ANIMATION_MIX_MISMATCH",422));return;
+        const error=new AppError("ANIMATION_MIX_MISMATCH",422);
+        const shot=Number(response.headers["x-film-shot"]);
+        if (Number.isSafeInteger(shot) && shot>0 && shot<=10000) error.shot=shot;
+        response.destroy();reject(error);return;
       }
       const size = Number(response.headers["content-length"]);
       if (response.statusCode !== 200 || response.headers["x-film-mix"] !== "3" || response.headers["x-film-review"] !== "2" || response.headers["content-type"] !== "video/mp4" ||

@@ -4,7 +4,7 @@ import {duckProfile} from "../lib/video/ducking.mjs";
 // text, URLs and provider responses never enter the FFmpeg filter grammar.
 const finite=(v,lo,hi)=>Number.isFinite(v) && v>=lo && v<=hi;
 const fmt=n=>Number(n.toFixed(6));
-export function audioFilter(track,index,total) {
+export function audioFilter(track,index,total,firstInput=1) {
   const {start,length,volume,loop,tempo=1,offset=0,fadeIn=0,fadeOut=0,ducking=[]}=track;
   if (!finite(start,0,total) || !finite(length,.0001,total-start+.001) || !finite(volume,0,1) ||
       !finite(tempo,1,1.25) || !finite(offset,0,1800) || !finite(fadeIn,0,length) || !finite(fadeOut,0,length) ||
@@ -33,7 +33,7 @@ export function audioFilter(track,index,total) {
     previous=span[1];
   }
   filters.push(`volume='${gain}':eval=frame`,`adelay=${Math.round(start*1000)}:all=1`);
-  return `[${index+1}:a]${filters.join(",")}[a${index}]`;
+  return `[${index+firstInput}:a]${filters.join(",")}[a${index}]`;
 }
 
 export function verifyOutput(info,{width,height,duration,tracks},fps) {
@@ -54,11 +54,11 @@ export function verifyOutput(info,{width,height,duration,tracks},fps) {
 }
 
 const speech=track=>track.kind==='voice' || track.kind==='speech';
-export function mixGraph(tracks,total,stereo=false) {
+export function mixGraph(tracks,total,stereo=false,firstInput=1) {
   if (!tracks.length) return {filter:'',check:false};
   const lines=[],dry=[];
   for (const [i,track] of tracks.entries()) {
-    let chain=audioFilter(track,i,total);
+    let chain=audioFilter(track,i,total,firstInput);
     // A mono voice is usually input 1. Explicitly negotiate stereo before
     // amix so that it cannot collapse a later stereo orchestral stem.
     if (stereo) chain=chain.replace(/\[a\d+\]$/,`,aformat=channel_layouts=stereo[a${i}]`);
@@ -78,23 +78,37 @@ export function mixGraph(tracks,total,stereo=false) {
 // audio stream cannot distinguish dialogue from a music-only render. This is
 // signal verification, not an intelligibility or factual accuracy judgement.
 export function verifyNarration(reference,decoded,tracks,rate=8000) {
-  const reject=()=>{throw Object.assign(new Error('Narration did not survive mix'),{code:'ANIMATION_MIX_MISMATCH'});};
+  const reject=(reason,at=0,shot)=>{throw Object.assign(new Error('Narration did not survive mix'),{
+    code:'ANIMATION_MIX_MISMATCH',reason,shot,at:Math.round(at*1000/rate)
+  });};
   const windows=[];
   for (const track of tracks.filter(speech).sort((a,b)=>a.start-b.start)) {
     const start=Math.round(track.start*rate),end=Math.round((track.start+track.length)*rate);
-    if (start<0 || end>decoded.length+rate*.08 || end>reference.length+rate*.08) reject();
-    windows.push([start,Math.min(end,reference.length,decoded.length)]);
+    if (start<0 || end>decoded.length+rate*.08 || end>reference.length+rate*.08) reject('truncated',start,track.shot);
+    windows.push([start,Math.min(end,reference.length,decoded.length),track.shot]);
   }
   const block=Math.round(rate*.16),drift=Math.ceil(rate*.001);
   let checked=0;
-  for (const [start,end] of windows) {
+  for (const [start,end,shot] of windows) {
     let audible=0,matched=0,first=false,last=false,missed=0;
+    // A quiet lead-in, breath or tail can exceed the fixed noise floor
+    // while being masked by the score. Measure each take independently.
+    const spans=[];
+    let peakRms=0;
     for (let from=start;from<end;from+=block) {
       const to=Math.min(end,from+block);
       if (to-from<rate*.015) continue;
       let power=0;
       for (let i=from;i<to;i++) power+=reference[i]*reference[i];
-      if (power<(to-from)*16*16) continue;
+      const rms=Math.sqrt(power/(to-from));
+      peakRms=Math.max(peakRms,rms);
+      spans.push({from,to,power,rms});
+    }
+    // Clamp the relative floor so a louder syllable cannot mask the rest
+    // of a line. Still verify quiet takes and both ends of audible speech.
+    const floor=Math.max(16,Math.min(128,peakRms*.03));
+    for (const {from,to,power,rms} of spans) {
+      if (rms<floor) continue;
       let best=0;
       // Encoder delay is removed by the MP4 decoder. Allow one millisecond
       // for sample-rate conversion without searching elsewhere in the film.
@@ -110,14 +124,16 @@ export function verifyNarration(reference,decoded,tracks,rate=8000) {
       if (!audible) first=ok;
       last=ok;audible++;
       if (ok) {matched++;missed=0;}
-      else if (++missed>=2) reject();
+      else if (++missed>=2) reject('gap',from,shot);
     }
     // A cut in an existing pause can be shorter than a phoneme. Never waive
     // an entirely empty soundtrack, even if every clip is a short slice.
     if (!audible && end-start<rate*.25) continue;
-    if (!audible || matched/audible<.8 || !first || !last) reject();
+    if (!audible) reject('silent-source',start,shot);
+    if (!first || !last) reject('edge',first?end:start,shot);
+    if (matched/audible<.8) reject('coverage',start,shot);
     checked++;
   }
-  if (windows.length && !checked) reject();
+  if (windows.length && !checked) reject('silent-source');
   return checked;
 }

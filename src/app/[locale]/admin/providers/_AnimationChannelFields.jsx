@@ -1,28 +1,42 @@
 import { animationStyles } from "@/lib/video/animation-styles";
+import { ANIMATION_PRICING_DEFAULTS, CREDITS_PER_CNY, animationCharge, animationCreditRates, validAnimationPricing } from "@/lib/studio/animation-channels";
 import { cloneElement } from "react";
 
 function Field({ label, children }) {
   return <label className="block text-xs text-secondary-text space-y-1"><span>{label}</span>{cloneElement(children, { className: `w-full bg-bg-page border border-divider rounded-[10px] px-3 py-2 text-xs text-primary-text focus:outline-none focus:border-primary/50 ${children.props.className || ""}` })}</label>;
 }
 
-const EMPTY_PRICING = { inputTokensPer1M: "", cachedInputTokensPer1M: "", outputTokensPer1M: "" };
+const EMPTY_PRICING = { inputTokensPer1M: "", cachedInputTokensPer1M: "", outputTokensPer1M: "", ...ANIMATION_PRICING_DEFAULTS };
 const whole = event => Math.max(0, Math.round(Number(event.target.value) || 0));
+const sample = { inputTokens: 10000, cachedInputTokens: 10000, outputTokens: 1000 };
+const format = value => value.toLocaleString("zh-CN", { maximumFractionDigits: 12 });
 
 // 动画模型的计价与限额。value 是带 animation* 字段的对象，onChange 接收要合并进去的字段。
 export function AnimationSettingsFields({ value, onChange }) {
   const styles = value.animationStyles || animationStyles;
   const pricing = { ...EMPTY_PRICING, ...value.animationPricing };
-  const price = key => event => onChange({ animationPricing: { ...pricing, [key]: event.target.value === "" ? "" : whole(event) } });
+  const price = key => event => onChange({ animationPricing: { ...pricing, [key]: event.target.value === "" ? "" : Number(event.target.value) } });
+  const rates = validAnimationPricing(pricing) ? animationCreditRates(pricing) : null;
   return <div className="space-y-3">
     <p className="col-span-full text-xs text-secondary-text">保存已启用的动画通道前会向供应商发起一次小额连接测试，确认工具调用和 token 用量上报。验证失败不会保存。</p>
     <fieldset className="rounded-[12px] border border-divider p-4 space-y-3">
-      <legend className="px-1 text-xs text-secondary-text">Token 计价（每百万 token 的积分）</legend>
+      <legend className="px-1 text-xs text-secondary-text">模型单价（美元 / 百万 Token）</legend>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <Field label="输入 token 单价"><input required type="number" min="0" max="1000000" step="1" value={pricing.inputTokensPer1M} onChange={price("inputTokensPer1M")} /></Field>
-        <Field label="缓存输入 token 单价"><input required type="number" min="0" max="1000000" step="1" value={pricing.cachedInputTokensPer1M} onChange={price("cachedInputTokensPer1M")} /></Field>
-        <Field label="输出 token 单价"><input required type="number" min="0" max="1000000" step="1" value={pricing.outputTokensPer1M} onChange={price("outputTokensPer1M")} /></Field>
+        <Field label="未缓存输入"><input required type="number" min="0" max="1000000" step="0.0001" value={pricing.inputTokensPer1M} onChange={price("inputTokensPer1M")} /></Field>
+        <Field label="缓存输入"><input required type="number" min="0" max="1000000" step="0.0001" value={pricing.cachedInputTokensPer1M} onChange={price("cachedInputTokensPer1M")} /></Field>
+        <Field label="输出"><input required type="number" min="0" max="1000000" step="0.0001" value={pricing.outputTokensPer1M} onChange={price("outputTokensPer1M")} /></Field>
+        <Field label="结算汇率（元 / 美元）"><input required type="number" min="0.0001" max="100" step="0.0001" value={pricing.cnyPerUsd} onChange={price("cnyPerUsd")} /></Field>
+        <Field label="扣费倍率（1 为原价，0.1 为一折）"><input required type="number" min="0" max="1000" step="0.0001" value={pricing.multiplier} onChange={price("multiplier")} /></Field>
+        <div className="text-xs text-secondary-text space-y-1">
+          <p>折算后（1 元 = {CREDITS_PER_CNY} 积分）</p>
+          <p className="py-2 text-primary-text font-medium break-words">{rates ? `1 美元 = ${format(Number((pricing.cnyPerUsd * CREDITS_PER_CNY * pricing.multiplier).toFixed(8)))} 积分` : "—"}</p>
+        </div>
       </div>
-      <p className="text-xs text-secondary-text">每次模型调用后按实际 token 用量扣费，单次不足 1 积分按 1 积分计。输入包含对话历史、工具定义与文件内容；缓存输入是上游命中 prompt cache 的部分。请逐项填写，三个单价均明确设为 0 时不扣费。</p>
+      {rates && <div className="rounded-[10px] bg-bg-page px-3 py-2 text-xs leading-relaxed text-secondary-text" aria-live="polite">
+        <p>每百万 Token 折合积分　未缓存输入 {format(rates.inputTokensPer1M)} · 缓存输入 {format(rates.cachedInputTokensPer1M)} · 输出 {format(rates.outputTokensPer1M)}</p>
+        <p>单次示例　未缓存输入 1 万、缓存输入 1 万、输出 1 千，<strong className="text-primary-text">扣 {format(animationCharge(pricing, sample))} 积分</strong></p>
+      </div>}
+      <p className="text-xs leading-relaxed text-secondary-text">每次调用的美元金额 × 结算汇率 × {CREDITS_PER_CNY} × 扣费倍率，最后向上取整。缓存命中只计一次。倍率为 0 时模型免费。配音和导出按各自配置计费。</p>
     </fieldset>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
       <Field label="最大输出 token 数（1000–100000）"><input required type="number" min="1000" max="100000" step="1000" value={value.animationMaxOutputTokens ?? 16000} onChange={event => onChange({ animationMaxOutputTokens: whole(event) })} /></Field>

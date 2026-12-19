@@ -1,4 +1,5 @@
 import {isDoubaoChannel,selectedSpeech} from "../../../../lib/studio/doubao-speech.js";
+import { ANIMATION_PRICING_DEFAULTS, validAnimationPricing } from "../../../../lib/studio/animation-channels.js";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, readJson, errorResponse } from "../../../../lib/http.js";
@@ -66,7 +67,11 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   videoResolutionModels: z.object(Object.fromEntries(RESOLUTIONS.map(tier => [tier, z.string().trim().min(1).max(128).optional()])))
     .strict().refine(value => Object.values(value).some(Boolean), "VIDEO_RESOLUTION_MODELS_REQUIRED").optional(),
   // 动画模型（SVG / HTML）的 token 计价与配置。
-  animationPricing: z.object({ inputTokensPer1M: z.number().int().min(0).max(1000000), cachedInputTokensPer1M: z.number().int().min(0).max(1000000), outputTokensPer1M: z.number().int().min(0).max(1000000) }).strict().optional(),
+  animationPricing: z.object({
+    inputTokensPer1M: z.number(), cachedInputTokensPer1M: z.number(), outputTokensPer1M: z.number(),
+    cnyPerUsd: z.number().default(ANIMATION_PRICING_DEFAULTS.cnyPerUsd),
+    multiplier: z.number().default(ANIMATION_PRICING_DEFAULTS.multiplier),
+  }).strict().refine(validAnimationPricing).optional(),
   animationMaxOutputTokens: z.number().int().min(1000).max(100000).optional(),
   animationStreaming: z.boolean().optional(),
   animationPexels: z.boolean().optional(),
@@ -113,7 +118,7 @@ function safeConfig(configStr, row) {
       speechRollback:cfg.speechRollback?{at:cfg.speechRollback.at,creditCost:cfg.speechRollback.creditCost}:null,
       speechProofs:currentProofs(row.kind,cfg).map(({id,voice,sampleText,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,sha256,costUsd,requestId})=>({id,voice,sampleText,approved,duration,bytes,characters,elapsedMs,at,sampleRate,channels,timing,activeSeconds,hashed:!!sha256,costUsd,requestId:/^[a-zA-Z0-9_.:-]{1,160}$/.test(requestId || "")?requestId:null,src:proofUrl(row.name,{id},true)})) } : {}),
     ...(channelCapability(row, cfg) === "animation" ? {
-      animationPricing: cfg.animationPricing,
+      animationPricing: { ...ANIMATION_PRICING_DEFAULTS, ...cfg.animationPricing },
       animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
       animationStyles: cfg.animationStyles,
       animationStreaming: Boolean(cfg.animationStreaming),

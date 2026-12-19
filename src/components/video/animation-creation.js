@@ -94,6 +94,12 @@ export async function readAnimationSvg(file) {
   return file.text();
 }
 
+// A worker heartbeat can briefly lapse during a deployment. Keep the user's
+// durable queue choice and let the studio display the current worker status.
+export function serverProduction(catalog, preferred=true) {
+  return preferred && (catalog?.backgroundEnabled ?? catalog?.backgroundReady)===true;
+}
+
 // The create endpoint records the first user message and starts the run atomically.
 // Retrying an unchanged request after a lost response must reopen that same session.
 export async function startAnimation(brief, request, account, options = {}) {

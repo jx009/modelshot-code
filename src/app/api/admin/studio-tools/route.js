@@ -6,7 +6,9 @@ import { AppError, errorResponse, readJson } from "@/lib/http";
 import { supportsChannelCapability, toolRouting, supportsImageTask } from "@/lib/studio/model-channels";
 import { TOOLS } from "@/lib/studio/tools";
 
-const configurable = TOOLS.filter(tool => !["generate", "edit"].includes(tool.id));
+import { mp4Tool } from "@/lib/domain/studio/animation-exports";
+
+const configurable = [mp4Tool,...TOOLS.filter(tool => !["generate", "edit"].includes(tool.id))];
 const toolIds = configurable.map(tool => tool.id);
 
 export async function GET(request) {

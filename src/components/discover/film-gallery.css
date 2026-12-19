@@ -17,11 +17,9 @@
 .film-grid .ig-cover { display:block; margin-bottom:8px; position:relative; border-radius:14px; overflow:hidden; }
 .film-grid small { position:absolute; bottom:9px; right:10px; color:#fff; background:#1119; padding:3px 7px; border-radius:6px; font:500 11px system-ui; }
 .film-filters,.film-dialog footer { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:16px; }
-.film-more,.film-dialog footer button,.film-close { display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:99px; background:var(--bg-card-hover); }
+.film-dialog footer button,.film-close { display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:99px; background:var(--bg-card-hover); }
 .film-dialog footer button[aria-pressed=true],.film-dialog a { color:var(--primary); }
-.film-pagination { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:16px; margin:24px auto 8px; color:var(--secondary-text); font-size:13px; font-variant-numeric:tabular-nums; overflow-anchor:none; }
-.film-pagination .film-more { min-height:44px; padding-inline:20px; color:var(--primary-text); border:1px solid var(--divider); }
-.film-pagination .film-more:is(:hover,:focus-visible) { color:var(--primary); background:var(--primary-muted); }
+.film-feed-end { height:1px; overflow-anchor:none; }
 .film-dialog { position:fixed; inset:0; margin:auto; padding:0; width:min(1220px,95vw); max-height:92dvh; color:var(--primary-text); background:var(--bg-elevated); border:1px solid var(--divider); border-radius:22px; overflow:auto; overscroll-behavior:contain; }
 .film-dialog::backdrop { background:#080809b8; }
 .film-detail { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(310px,1fr); }

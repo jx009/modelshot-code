@@ -5,6 +5,13 @@
 .next
 node_modules
 test-results
+test-results-*
+test/
+artifacts/
+.workbuddy/
+.claude/
+scratch/
+.ci-next-cache/
 playwright-report
 coverage
 .env*
@@ -12,6 +19,7 @@ coverage
 *.key
 *.log
 public/uploads
+public/pdfjs
 tests
 docs
 Dockerfile*

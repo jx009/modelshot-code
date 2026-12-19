@@ -8,6 +8,7 @@ import { CHANNEL_PRESETS, channelScope, channelCapability } from "@/lib/studio/m
 import { api } from "@/lib/client-api";
 import { DOUBAO_TTS, doubaoPreset } from "@/lib/studio/doubao-speech";
 import { SpeechChecks, SpeechFields } from "./_SpeechFields";
+import { validAnimationPricing } from "@/lib/studio/animation-channels";
 import { AnimationChannelFields, AnimationSettingsFields } from "./_AnimationChannelFields";
 import { VIDEO_KINDS, VIDEO_PROTOCOLS, VIDEO_DURATIONS, videoModelOptions } from "@/lib/video/model-protocols";
 import { GPTBEST_VIDEO_APIS, gptBestApi, validVideoParameters } from "@/lib/video/gptbest-catalog";
@@ -123,13 +124,13 @@ export default function AdminProviders() {
     finally { setSavingId(null); }
   };
 
-  const probe = async (provider, voice, sample) => {
+  const probe = async (provider, voice, sample, replace) => {
     const approval=await reasonPrompt.ask();
     if (!approval) return;
     setSavingId(provider.id);
     try {
-      await api("/api/admin/providers/speech",{method:"POST",key:approval.key,timeoutMs:210000,body:{id:provider.id,voice,sample,revision:provider.updatedAt,reason:approval.reason}});
-      toast.success(sample ? "音色已确认" : "已收到可解码的音频，请完整试听");
+      await api("/api/admin/providers/speech",{method:"POST",key:approval.key,timeoutMs:210000,body:{id:provider.id,voice,sample,replace,revision:provider.updatedAt,reason:approval.reason}});
+      toast.success(sample ? (provider.isActive?"新版样音已替换":"音色已确认") : "新版样音已生成，请完整试听后验收");
       await load();
     } catch(error) { toast.error(SAVE_ERRORS[error.code] || "试音未通过，请核对语音通道和媒体检测服务。"); }
     finally {setSavingId(null);}
@@ -157,7 +158,7 @@ export default function AdminProviders() {
     </div>
 
     <div className="flex flex-wrap gap-2" role="tablist" aria-label="模型分类">{[["public", "生图模型"], ["video", "视频模型"], ["voice", "语音模型"], ["animation", "动画模型（SVG / HTML）"], ["language", "后台大语言模型"], ["tool", "工具专用模型"]].map(([id, label]) => <button key={id} role="tab" aria-selected={category === id} className={`px-4 py-2 rounded-[10px] text-sm border ${category === id ? "border-primary text-primary bg-primary-muted" : "border-divider text-secondary-text"}`} onClick={() => { setCategory(id); setAdding(false); }}>{label}</button>)}</div>
-    <p className="text-xs text-secondary-text">{category === "animation" ? "HTML 视频与 SVG 动画由支持工具调用的大语言模型以 Agent 方式生成，每次模型调用后按实际 token 扣积分。填写 OpenAI 兼容接口的 Base URL、API Key 和模型名，并设置输入 / 缓存输入 / 输出三个单价（每百万 token 的积分）。三个单价都为 0 时不扣费。" : category === "voice" ? "豆包语音 3.0 和 2.0 分别配置。保存后逐个试听并审核，再到「视频旁白与音色」指定唯一线上通道。启用不等于已指定。" : category === "video" ? "支持 GPT-Best 视频接口、吱吱鼠 Videos JSON、第三方 OpenAI Videos、方舟 / Seedance、百炼 / 万相兼容协议。按供应商文档选择协议，填写自定义 Base URL、API Key 和实际模型名；同一家供应商可配置多个模型。仅 Chat Completions 兼容不代表视频接口兼容。" : category === "public" ? "图片工作台、海报配图与演示文稿配图共用这里的生图模型。" : category === "language" ? "后台通用大语言模型负责规划和反推提示词。OCR 在工具专用模型中独立配置，不会替换这里的通用模型。" : "按用途独立配置图像编辑、物体分割、图层拆分、OCR 和超分；再进入“工具配置”选择对应模型与单次积分。OCR 支持火山方舟或 OpenAI 兼容接口，超分使用火山 AK/SK。"}</p>
+    <p className="text-xs text-secondary-text">{category === "animation" ? "HTML 视频与 SVG 动画由支持工具调用的大语言模型以 Agent 方式生成，每次模型调用后按实际 token 扣积分。填写 OpenAI 兼容接口的 Base URL、API Key 和模型名，并填写未缓存输入、缓存输入、输出的美元单价（每百万 Token）。按本模型的结算汇率和倍率折算积分。" : category === "voice" ? "豆包语音 3.0 和 2.0 分别配置。保存后逐个试听并审核，再到「视频旁白与音色」指定唯一线上通道。启用不等于已指定。" : category === "video" ? "支持 GPT-Best 视频接口、吱吱鼠 Videos JSON、第三方 OpenAI Videos、方舟 / Seedance、百炼 / 万相兼容协议。按供应商文档选择协议，填写自定义 Base URL、API Key 和实际模型名；同一家供应商可配置多个模型。仅 Chat Completions 兼容不代表视频接口兼容。" : category === "public" ? "图片工作台、海报配图与演示文稿配图共用这里的生图模型。" : category === "language" ? "后台通用大语言模型负责规划和反推提示词。OCR 在工具专用模型中独立配置，不会替换这里的通用模型。" : "按用途独立配置图像编辑、物体分割、图层拆分、OCR 和超分；再进入“工具配置”选择对应模型与单次积分。OCR 支持火山方舟或 OpenAI 兼容接口，超分使用火山 AK/SK。"}</p>
     {category === "tool" && <div className="flex flex-wrap gap-2">{["ocr", "upscale"].map(purpose => <button key={purpose} type="button" className="h-9 px-4 rounded-[10px] border border-divider text-primary-text text-xs inline-flex items-center gap-1.5" onClick={() => { setChannel(dedicatedPreset(purpose)); setAdding(true); }}><Plus size={14} />新增{PURPOSE_LABELS[purpose]}配置</button>)}</div>}
     {adding && <form onSubmit={create} className="rounded-[16px] border border-primary/50 bg-primary-muted/20 p-5 space-y-4">
       <div className="flex items-center justify-between"><div><h2 className="text-sm font-medium text-primary-text">新增模型</h2><p className="text-xs text-secondary-text mt-1">凭据、地址和实际模型名只在服务端使用。</p></div><button type="button" className="text-secondary-text" onClick={() => setAdding(false)}><X size={16} /></button></div>
@@ -264,8 +265,8 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
     if (selectedCapability==="voice" && (p.config.voiceOptions?.protocol || "compatible")!==(voiceOptions.protocol || "compatible") && !apiKey.trim()) {
       toast.error("切换语音协议需要重新填写豆包语音 API Key。"); return;
     }
-    if (selectedCapability === "animation" && (!Number.isInteger(animation.animationMinBalance) || !["inputTokensPer1M", "cachedInputTokensPer1M", "outputTokensPer1M"].every(key => Number.isInteger(animation.animationPricing?.[key])))) {
-      toast.error("请填写余额门槛与三个 token 单价，免费项请明确填 0。"); return;
+    if (selectedCapability === "animation" && (!Number.isInteger(animation.animationMinBalance) || !validAnimationPricing(animation.animationPricing))) {
+      toast.error("请检查余额门槛、美元单价、汇率和倍率。价格和倍率可为 0，汇率须大于 0，最多 4 位小数。"); return;
     }
     if (videoKind === "gptbest" && (!validVideoParameters(videoOptions?.parameters || {}) || !videoVariantsSchema.safeParse(videoOptions?.variants || []).success || !videoFieldChoicesSchema.safeParse(videoOptions?.fieldChoices || {}).success)) { toast.error("模型附加参数无效，请检查 JSON。"); return; } onPatch(p.id, { displayName: displayName.trim(), creditCost: Number(creditCost), costPerImage: Number(costPerImage), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), ...(accessKeyId.trim() ? { accessKeyId: accessKeyId.trim() } : {}), ...(secretAccessKey.trim() ? { secretAccessKey: secretAccessKey.trim() } : {}), baseURL, model, scope: selectedScope, studioCapability: selectedCapability, ...(selectedCapability === "video" && videoOptions ? { kind: videoKind, ...videoSettings(videoKind, videoOptions) } : {}), ...(selectedCapability === "voice" ? {voiceOptions,speechRevision:p.updatedAt} : {}), ...(selectedCapability === "animation" ? animation : {}), ...(selectedScope === "language" ? { isPlanner: true } : p.isPlanner ? { isPlanner: false } : {}) }, "模型配置已保存"); setAnimation(value => ({ ...value, pexelsKey: "" })); setApiKey(""); setAccessKeyId(""); setSecretAccessKey(""); };
 

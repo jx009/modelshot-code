@@ -1,5 +1,12 @@
 import { getTool } from "./studio/tool-catalog.js";
 
+const VIDEO_DETAILS = {
+  "animation-mp4": ["导出 MP4", "MP4 export"],
+  "animation-sample": ["音色试听", "Voice sample"],
+  "animation-production": ["制作步骤", "Production step"],
+  "animation-speech": ["单独配音", "Separate speech"],
+  "animation-media": ["生成素材", "Generated media"],
+};
 const ACTIVITIES = {
   generate: ["生图", "Image generation"],
   "studio-optimize": ["提示词优化", "Prompt optimization"],
@@ -24,6 +31,7 @@ const STATUSES = {
 
 export function activityName(operation, locale) {
   const index = locale === "zh" ? 0 : 1;
+  if (Object.hasOwn(VIDEO_DETAILS, operation)) return locale === "zh" ? "视频制作" : "Video production";
   if (ACTIVITIES[operation]) return ACTIVITIES[operation][index];
   const tool = getTool(operation);
   return tool ? tool[locale === "zh" ? "zh" : "en"] : null;
@@ -46,7 +54,8 @@ export function recordDetail(row, locale) {
     adjustment: zh ? "管理员调整" : "Administrator adjustment",
     payment_refund: zh ? "退款对应积分已扣回" : "Refunded credits reclaimed",
   };
-  return [details[row.type] || (zh ? "余额已更新" : "Balance updated"), row.resolution].filter(Boolean).join(" · ");
+  const video = VIDEO_DETAILS[row.operation]?.[zh ? 0 : 1];
+  return [video, details[row.type] || (zh ? "余额已更新" : "Balance updated"), row.resolution].filter(Boolean).join(" · ");
 }
 
 export function orderStatus(row, locale) {

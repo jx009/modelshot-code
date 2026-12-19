@@ -5,6 +5,8 @@ import {frameClock} from "@/lib/video/frame-reference";
 import { LockKeyhole,LockKeyholeOpen,AudioLines, Film, Captions, Mic, Music, Plus, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useState, useRef } from "react";
 import TimelineClips from "./TimelineClips";
+import TrackVolume from "./TrackVolume";
+import {audioLane} from "@/lib/video/track-volume";
 export {Poster} from "./ShotPoster";
 import { shotCaptions } from "@/lib/video/animation-director";
 import { waveform } from "@/lib/video/animation-media";
@@ -78,7 +80,7 @@ const Bars = memo(function Bars({ peaks, label }) {
 
 const seconds = value => `${Number(value.toFixed(1))}s`;
 
-export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor, scenes, total, time, active, disabled, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, editTimeline, onSelectScene, onMix, svg }) {
+export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor, volume, scenes, total, time, active, disabled, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, editTimeline, onSelectScene, onMix, svg }) {
   const peaks = usePeaks(tracks);
   const [manualZoom,setZoom]=useState(null);
   const strip = useRef(null), dragging=useRef(false);
@@ -89,7 +91,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
     return ()=>observer.disconnect();
   },[]);
   const t = (cn, en) => zh ? cn : en;
-  const channels=(tracks || []).map((track,index)=>({...track,index,kind:track.kind==="speech"?"voice":track.kind || (track.loop?"music":"voice")}));
+  const channels=(tracks || []).map((track,index)=>({...track,index,kind:audioLane(track)}));
   // Keep the real keys for locking, monitoring and trim operations. A second
   // row is only useful for a layered mix or to unlock an inactive stem.
   const scoreRow=channels.some(c=>c.kind==="score") || locks.includes("score");
@@ -116,6 +118,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
   }
   function solo(key) {setMonitor(old=>({...old,solo:old.solo===key?null:key}));}
   function mute(key) {setMonitor(old=>({...old,mutes:old.mutes.includes(key)?old.mutes.filter(k=>k!==key):[...old.mutes,key]}));}
+  const muted=key=>key!=="text" && (monitor?.solo ? monitor.solo!==key : monitor?.mutes.includes(key));
   function lane(key,label) {
     const rows=channels.filter(track=>track.kind===key);
     const cells=key==="text" ? scenes.flatMap(s=>{
@@ -123,7 +126,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
       return cues.length ? cues.map((c,event)=>({event,shot:s.index,start:s.start+c.start,duration:c.end-c.start,text:c.text})) : [{shot:s.index,start:s.start,duration:s.duration,empty:true}];
     }) : rows;
     const clips=cells.length?cells:[{start:0,duration:total,empty:true}];
-    return <div className="an-lane" data-locked={locks.includes(key)} data-muted={monitor?.mutes.includes(key) || (!!monitor?.solo && monitor.solo!==key && key!=="text")} data-kind={key} key={key}>
+    return <div className="an-lane" data-locked={locks.includes(key)} data-muted={muted(key) || volume?.levels[key]===0} data-kind={key} key={key}>
       {clips.map((cell,i)=>{
         const title=`${label} ${cell.shot||""} · ${seconds(cell.start)} – ${seconds(cell.start+cell.duration)} ${cell.text||""}`;
         return <LaneClip key={i} lane={key} source={key==="effects" && cell.shot?sources?.[`scenes/${cell.shot}.json`]:null} {...{cell,scenes,time,total,title}}
@@ -193,16 +196,20 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
         <button type="button" aria-label={t("放大时间轴","Zoom in")} disabled={zoom===levels.at(-1)} onClick={()=>setZoom(levels[levels.indexOf(zoom)+1])}><ZoomIn size={15}/></button>
       </div>
       <span title={t("画面","Video")}><Film size={14}/><em>{svg ? "SVG" : t("画面", "Video")}</em></span>
-      {lanes.map(([key,Icon,label])=><span key={key} title={label} data-kind={key}><Icon size={14}/><em>{label}</em>
+      {lanes.map(([key,Icon,label])=>{
+        const hasAudio=key!=="text" && channels.some(c=>c.kind===key);
+        return <div className="an-lane-title" key={key} data-kind={key}>
+        {hasAudio && volume ? <TrackVolume {...{zh,label,volume}} lane={key} locked={locks.includes(key)} muted={muted(key)}/>
+          : <><Icon size={14}/><em>{label}</em></>}
         {onLane && <button type="button" className="an-lane-lock" disabled={disabled} aria-pressed={locks.includes(key)}
           aria-label={`${label} · ${t("锁定轨道","Lock track")}`} onClick={()=>onLane({lane:key,edge:"lock"},time,`${label} · ${locks.includes(key)?t("解锁","Unlock"):t("锁定","Lock")}`)}>
           {locks.includes(key)?<LockKeyhole size={12}/>:<LockKeyholeOpen size={12}/>}
         </button>}
-        {key!=="text" && channels.some(c=>c.kind===key) && setMonitor && <span className="an-monitors">
+        {hasAudio && setMonitor && <span className="an-monitors">
           <button type="button" aria-label={`${label} · ${t("仅预览静音","Mute preview")}`} title={t("仅在预览中静音","Mute monitor only")} aria-pressed={monitor.mutes.includes(key)} onClick={()=>mute(key)}>M</button>
           <button type="button" aria-label={`${label} · ${t("仅预览独听","Solo preview")}`} title={t("仅在预览中独听","Solo monitor only")} aria-pressed={monitor.solo===key} onClick={()=>solo(key)}>S</button>
         </span>}
-      </span>)}
+      </div>;})}
     </div>
     <div className="an-strip" ref={strip}>
       <div className="an-tracks" style={{width:`${zoom*100}%`}}>

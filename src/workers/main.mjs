@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { installShutdown, waitForIdle } from "./shutdown.mjs";
 import { Queue, Worker } from "bullmq";
 import { prisma } from "../lib/prisma.js";
 import { queueConnection, workQueue, QUEUE_NAME, MIRROR_QUEUE_NAME, GENERATION_QUEUE_NAME, CREATION_QUEUE_NAME, CREATION_LANGUAGE_QUEUE_NAME, CREATION_EXPORT_QUEUE_NAME, dispatchOutbox } from "../lib/infra/queue/index.js";
@@ -46,14 +47,14 @@ mirrorWorker.on("failed", job => console.error(JSON.stringify({ code: "COS_MIRRO
 
 // 换桶迁移：按批推进，游标持久化在 cos_migration，重启后接着跑。
 // 只有显式启动后才会工作，空闲时每 10 秒才查一次状态。
-let migrating = false;
+let migrating = false, stopping = false;
 async function migrateLoop() {
-  if (migrating) return;
+  if (migrating || stopping) return;
   migrating = true;
   try {
-    for (;;) {
+    while (!stopping) {
       const state = await getMigrationState();
-      if (!isMigrating(state)) break;
+      if (stopping || !isMigrating(state)) break;
       const result = await migrateBatch();
       if (!result.remaining) break;
     }
@@ -61,8 +62,8 @@ async function migrateLoop() {
     console.error(JSON.stringify({ code: "COS_MIGRATION_FAILED", message: String(error?.message || error).slice(0, 200) }));
   } finally { migrating = false; }
 }
-setInterval(() => { void migrateLoop(); }, Number(process.env.COS_MIGRATION_POLL_MS) || 10000).unref();
-setTimeout(() => { void migrateLoop(); }, 3000).unref();
+const migrationTimer = setInterval(migrateLoop, Number(process.env.COS_MIGRATION_POLL_MS) || 10000).unref();
+const migrationStart = setTimeout(migrateLoop, 3000).unref();
 mirrorWorker.on("error", () => console.error(JSON.stringify({ code: "COS_WORKER_ERROR" })));
 const handlers = { generate: executeOutput, delivery: processDelivery, qa: processQuality, export: processExport, payment: async id => processPaymentEvent(id, { stripe: await getStripe() }), refund: async id => processRefundRequest(id, { stripe: await getStripe() }) };
 handlers.subscription = async id => processSubscriptionChange(id, { stripe: await getStripe() });
@@ -80,7 +81,6 @@ worker.on("failed", (job, error) => {
 });
 worker.on("error", () => console.error(JSON.stringify({ code: "WORKER_CONNECTION_ERROR" })));
 connection.on("error", () => console.error(JSON.stringify({ code: "REDIS_UNAVAILABLE" })));
-let stopping = false;
 let dispatching = false;
 let iteration = 0;
 const shutdownTimeoutMs = Math.min(30_000, Math.max(5_000, Number(process.env.WORKER_SHUTDOWN_TIMEOUT_MS) || 20_000));
@@ -96,48 +96,35 @@ async function tick() {
         imageProcessing.setLimit(limits.processingConcurrency);
       } catch { console.warn(JSON.stringify({ code: "EXECUTION_CONFIG_RETAINED" })); }
     }
+    if (stopping) return;
     if (iteration++ % 15 === 0) {
       await recoverWork(prisma);
     }
-    if (iteration % 1800 === 1) { await cleanupStorage(); await cleanupDirectUploads(); }
+    if (stopping) return;
+    if (iteration % 1800 === 1) { await cleanupStorage(); if (!stopping) await cleanupDirectUploads(); }
+    if (stopping) return;
     await dispatchOutbox(prisma, queue, 500, mirrorQueue, generationQueue, creationQueue, languageQueue, exportQueue);
     await prisma.serviceHeartbeat.upsert({ where: { id: "worker" }, create: { id: "worker", details: { queue: QUEUE_NAME } }, update: { updatedAt: new Date() } });
   } catch { console.error(JSON.stringify({ code: "DISPATCH_RETRY_PENDING" })); }
   finally { dispatching = false; }
 }
 const timer = setInterval(tick, 2000);
+installShutdown({
+  name: "WORKER", warnMs: shutdownTimeoutMs, connection, prisma,
+  stop() {
+    stopping = true;
+    clearInterval(timer);
+    clearInterval(migrationTimer);
+    clearTimeout(migrationStart);
+  },
+  drain: {
+    jobs: () => worker.close(),
+    generation: () => generationWorker.close(),
+    mirror: () => mirrorWorker.close(),
+    dispatch: () => waitForIdle(() => dispatching),
+    migration: () => waitForIdle(() => migrating),
+  },
+  queues: [queue, mirrorQueue, generationQueue, creationQueue, languageQueue, exportQueue],
+});
 await tick();
-console.log(JSON.stringify({ code: "WORKER_READY", queue: QUEUE_NAME }));
-async function shutdown() {
-  if (stopping) return;
-  stopping = true;
-  const started = Date.now();
-  const forceAt = setTimeout(() => {
-    console.error(JSON.stringify({ code: "WORKER_FORCE_CLOSE", timeoutMs: shutdownTimeoutMs }));
-    // BullMQ's forced close releases the Redis connection and lets the queue
-    // recovery loop reclaim a job whose provider call outlived the container.
-    worker.close(true).catch(() => {});
-    generationWorker.close(true).catch(() => {});
-    mirrorWorker.close(true).catch(() => {});
-  }, shutdownTimeoutMs);
-  forceAt.unref();
-  console.log(JSON.stringify({ code: "WORKER_STOPPING", stage: "drain_active_jobs" }));
-  clearInterval(timer);
-  try {
-    await Promise.all([worker.close(), generationWorker.close(), mirrorWorker.close()]);
-    while (dispatching) await new Promise(resolve => setTimeout(resolve, 100));
-    await queue.close();
-    await mirrorQueue.close();
-    await generationQueue.close();
-    await creationQueue.close();
-    await languageQueue.close();
-    await exportQueue.close();
-    await connection.quit();
-    await prisma.$disconnect();
-    console.log(JSON.stringify({ code: "WORKER_STOPPED", durationMs: Date.now() - started }));
-  } finally {
-    clearTimeout(forceAt);
-  }
-}
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+if (!stopping) console.log(JSON.stringify({ code: "WORKER_READY", queue: QUEUE_NAME }));

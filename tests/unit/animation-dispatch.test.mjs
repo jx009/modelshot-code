@@ -1,18 +1,130 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+import { getCreationEnv } from "../../src/lib/creation/access.js";
 import { startAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { watchAnimationRun, workerOwnsRun } from "../../src/components/animation/animation-watch.js";
 import { elapsedText, productionHistory } from "../../src/components/animation/production-time.js";
-import { confirmProduction } from "../../src/components/animation/StudioSettings.jsx";
+import { confirmProduction, confirmResume } from "../../src/components/animation/StudioSettings.jsx";
+import { visualTurn, patchDrawing, rejectedDrawing } from "../../src/lib/domain/studio/animation-visual-turn.js";
+import { resultTrace } from "../../src/lib/domain/studio/animation-agent-trace.js";
+import { productionStats } from "../../src/lib/video/operation-trace.js";
+import { serverProduction, startAnimation } from "../../src/components/video/animation-creation.js";
+import { directorWatch } from "../../src/lib/domain/studio/animation-recovery.js";
 
 const { findFirst, step, api } = vi.hoisted(() => ({ findFirst:vi.fn(), step:vi.fn(), api:vi.fn() }));
 vi.mock("../../src/lib/prisma.js", () => ({ prisma:{ animationRun:{ findFirst } } }));
 vi.mock("../../src/lib/domain/studio/animation-agent.js", () => ({ stepAnimationSession:step }));
 vi.mock("../../src/lib/creation/access.js", () => ({ getCreationEnv:vi.fn(), assertCreationAccess:vi.fn() }));
-vi.mock("../../src/lib/client-api.js", () => ({ api }));
+vi.mock("../../src/lib/client-api.js", () => ({ api, requestKey:()=>"create-key" }));
+vi.mock("../../src/lib/studio/project-list.js", () => ({ invalidateProjectLists:vi.fn() }));
 
 const run = { id:"r", sessionId:"s", userId:"u", version:1, session:{ currentVersion:1 },
   updatedAt:new Date(), lockedUntil:null, eventSequence:2 };
-afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
+
+it("keeps project wall time across interrupted versions and freezes on delivery",()=>{
+  const start=Date.UTC(2026,11,19,12,33,3);
+  const end=start+5661000;
+  const latest={version:7,steps:1,status:"completed",projectStartedAt:start,createdAt:end-465000,completedAt:end,serverAt:end+86400000};
+  const messages=[{role:"user",at:start},{role:"assistant",at:start+6000},{role:"user",at:latest.createdAt},{role:"assistant",at:end}];
+  const timing=productionHistory(messages,latest).timing;
+  expect(elapsedText(timing.projectElapsed,true)).toBe("1小时34分21秒");
+  expect(elapsedText(timing.elapsed,true)).toBe("7分45秒");
+  expect(productionHistory(messages,{...latest,completedAt:null,pausedAt:end+500,status:"paused"}).timing.projectElapsed).toBe(5661500);
+  expect(productionHistory(messages,{...latest,completedAt:null,status:"running",serverAt:end+1000}).timing.projectElapsed).toBe(5662000);
+});
+
+it.each([true,false])("offers explicit resume consent with or without a refreshed quote (%s)",async withModel=>{
+  const options={zh:true,ready:true,model:withModel?{label:"fixture"}:null};
+  const ask=vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce("alternative").mockResolvedValue(true);
+  expect(await confirmResume(ask,options)).toBeNull();
+  expect(ask.mock.calls[0][4]).toBe("仅本页制作");
+  expect(await confirmResume(ask,options)).toEqual({background:false});
+  expect(await confirmResume(ask,options)).toEqual({background:true});
+  expect(await confirmResume(ask,{...options,ready:false})).toEqual({background:false});
+});
+
+it("plans consecutive writes within the actual budget and avoids existing, deferred and locked shots",()=>{
+  const missing=[{index:4},{index:5},{index:6},{index:7}];
+  const plan=(list=missing,prior={},limit=32000,range)=>visualTurn(list,prior,limit,range)?.indices;
+  expect(plan()).toEqual([4,5,6]);
+  expect(plan(missing,{},16000)).toEqual([4,5]);
+  expect(plan(missing,{sceneTokens:8000},16000)).toEqual([4]);
+  expect(plan(missing,{},32000,{to:5})).toEqual([4,5]);
+  expect(plan([missing[0],missing[2]])).toEqual([4]);
+  expect(plan([missing[0],{index:5,ready:true}])).toEqual([4]);
+  expect(plan([{index:4,locked:true}])).toBeUndefined();
+  expect(plan(missing,{truncated:true})).toEqual([4]);
+  expect(plan(missing,{visualRecovery:{index:4}})).toEqual([4]);
+});
+
+it("edits only an exact fragment of the server draft and refuses ambiguous changes",()=>{
+  const draft=rejectedDrawing({index:12,html:"<svg><g/><g/></svg>",css:".a{}",tracks:[],secret:"omit"});
+  expect(draft).not.toHaveProperty("secret");
+  const edit={field:"html",before:"<g/>",after:"<path/>"};
+  expect(()=>patchDrawing(draft,{index:12,edits:[edit]})).toThrow(/exactly/);
+  expect(()=>patchDrawing(draft,{index:2,tracks:[]})).toThrow();
+  expect(patchDrawing(draft,{index:12,edits:[{...edit,field:"css",before:".a",after:".b"}]}).css).toBe(".b{}");
+  expect(draft.css).toBe(".a{}");
+  expect(rejectedDrawing({...draft,html:"a".repeat(25000)})).toBeNull();
+});
+
+it("measures request gaps after completion and excludes later exports and reused assets",()=>{
+  const events=[
+    {stage:"visual",submittedAt:"2026-12-19T13:22:02Z",endedAt:"2026-12-19T13:24:08Z",agentTrace:{retry:1,issue:"duration"}},
+    {stage:"visual",submittedAt:"2026-12-19T12:54:28Z",endedAt:"2026-12-19T12:56:01Z",saved:true},
+    {stage:"reuse",submittedAt:"2026-12-19T13:00:00Z"},
+    {stage:"export",submittedAt:"2026-12-19T18:00:00Z"},
+    {stage:"voice",submittedAt:null},
+  ];
+  expect(productionStats(events)).toMatchObject({requests:2,visual:2,saved:1,retries:1,checks:1,recorded:1,gap:{ms:1561000}});
+  expect(productionStats(events.slice(2))).toBeNull();
+});
+
+it("limits admin diagnostics to safe tool identifiers, shot numbers and reason codes",()=>{
+  const text="private-prompt";
+  const reply={message:{tool_calls:[{function:{name:text,arguments:text}},{function:{name:"write_scene",arguments:JSON.stringify({index:8,html:text})}}]}};
+  const trace=resultTrace({source:"worker",retry:1},reply,{names:[],results:[{}, {content:JSON.stringify({ok:false,error:"Missing or invalid target: "+text})}],problem:"Missing or invalid target: "+text},{stalled:1});
+  expect(trace.calls).toEqual([{name:"unknown",skipped:true},{name:"write_scene",shot:8,issue:"target"}]);
+  expect(JSON.stringify(trace)).not.toContain(text);
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
+
+it("sends the server choice with creation even while the worker heartbeat is reconnecting",async()=>{
+  const catalog={backgroundEnabled:true,backgroundReady:false};
+  const brief={kind:"html",draft:{ratio:"16:9"},model:{id:"motion",terms:"terms"},intent:{},seconds:120,
+    sound:{voice:{mode:"off"}},preferredSound:{voice:{mode:"off"}},direction:"",prompt:"My video"};
+  api.mockResolvedValue({sessionId:"s"});
+  const create=background=>startAnimation(brief,{current:null},"u",{background});
+  await create(serverProduction(catalog));
+  await create(serverProduction(catalog,false));
+  await create(serverProduction({backgroundEnabled:false,backgroundReady:true}));
+  expect(api.mock.calls.map(([,options])=>options.body.background)).toEqual([true,false,false]);
+  expect(serverProduction(null)).toBe(false);
+  expect(serverProduction({backgroundReady:true})).toBe(true);
+  expect(api.mock.calls[0][0]).toBe("/api/animation/agent?action=create");
+});
+
+it("keeps reading a slow non-streaming response while the body makes progress",async()=>{
+  vi.useFakeTimers();
+  const watch=directorWatch(async()=>{});
+  try {
+    let writer;
+    const source=new ReadableStream({start(controller){writer=controller;}});
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(source,{headers:{"x-oneapi-request-id":"gw"}})));
+    const response=await watch.fetch("https://example.invalid");
+    expect(response.headers.get("x-oneapi-request-id")).toBe("gw");
+    const reading=response.json();
+    for (const text of ['{"ok":','true}']) {
+      await vi.advanceTimersByTimeAsync(180000);
+      writer.enqueue(new TextEncoder().encode(text));
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    writer.close();
+    expect(await reading).toEqual({ok:true});
+    expect(watch.signal.aborted).toBe(false);
+  } finally { await watch.finish(); }
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it("includes the first call and queue delays but excludes script approval and manual pauses", () => {
   const start = Date.UTC(2026, 11, 18, 23, 55);
@@ -102,6 +214,36 @@ it("backs off on no progress and does not redispatch after shutdown during a ste
   await stopped;
   await vi.advanceTimersByTimeAsync(10000);
   expect(step).toHaveBeenCalledTimes(2);
+});
+
+it("queries for missing, null or due retry times before choosing the oldest project",async()=>{
+  vi.useFakeTimers();
+  findFirst.mockResolvedValueOnce({...run,id:"ready"});
+  const stop=startAnimationQueue();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const {where,orderBy}=findFirst.mock.calls[0][0];
+    expect(where.AND).toEqual([{OR:[
+      {tokenUsage:{path:["retryAt"],equals:Prisma.AnyNull}},
+      {tokenUsage:{path:["retryAt"],lte:Date.now()}},
+    ]}]);
+    expect(orderBy).toEqual({updatedAt:"asc"});
+    expect(step.mock.calls[0][1].runId).toBe("ready");
+  } finally { await stop(); }
+});
+
+it("rechecks access after a temporary database outage before dispatching",async()=>{
+  vi.useFakeTimers();
+  findFirst.mockResolvedValue(run);
+  getCreationEnv.mockRejectedValueOnce(Object.assign(new Error(),{code:"P1001"}));
+  const stop=startAnimationQueue();
+  try {
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(step).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getCreationEnv).toHaveBeenCalledTimes(2);
+    expect(step).toHaveBeenCalledTimes(1);
+  } finally { await stop(); }
 });
 
 it("only delegates running, explicitly authorized versions to a live worker", () => {

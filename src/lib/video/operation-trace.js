@@ -32,3 +32,23 @@ export function dispatchLabel(record) {
   if (record.kind==='video' || !record.dispatched && (record.calls || record.untimed)) return null;
   return `${record.dispatched}${record.untimed?'+':''}`;
 }
+
+// Use only timestamped, submitted generation operations. Exports and
+// zero-cost asset reuse can happen long after a film was finished.
+export function productionStats(events) {
+  const calls=events.filter(e=>["script","research","voice","visual","review"].includes(e.stage) &&
+    Number.isFinite(Date.parse(e.submittedAt))).sort((a,b)=>Date.parse(a.submittedAt)-Date.parse(b.submittedAt));
+  if (!calls.length) return null;
+  let end=0,gap=null,saved=0,retries=0,checks=0;
+  for (const entry of calls) {
+    const start=Date.parse(entry.submittedAt);
+    if (end && start-end>(gap?.ms || 0)) gap={from:end,to:start,ms:start-end};
+    const finish=Date.parse(entry.endedAt || entry.respondedAt);
+    end=finish>=start?Math.max(end,finish):0;
+    if (entry.stage==="visual" && entry.saved) saved++;
+    if (entry.agentTrace?.retry) retries++;
+    if (entry.agentTrace?.issue) checks++;
+  }
+  return {requests:calls.length,visual:calls.filter(e=>e.stage==="visual").length,saved,gap,
+    retries,checks,recorded:calls.filter(e=>e.agentTrace).length};
+}

@@ -16,7 +16,7 @@ export default function VersionViewer({session,versions,initial,zh,close,restore
   useEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
-    api(`/api/animation/files?sessionId=${encodeURIComponent(session.id)}&version=${version}`,{signal})
+    api(`/api/animation/files?compact=1&sessionId=${encodeURIComponent(session.id)}&version=${version}`,{signal})
       .then(data=>prepareAnimation(data,data,signal).catch(error=>{
         signal.throwIfAborted();
         return {...data,content:null,mediaError:error.code || 'ANIMATION_MEDIA_MISSING',mediaLocations:error.locations};
@@ -65,7 +65,7 @@ export default function VersionViewer({session,versions,initial,zh,close,restore
       })}
     </div>}
     {file?.mediaError && <MediaFailure {...{file,zh}} retry={()=>retry(n=>n+1)}/>}
-    {visible?.preview ? <AnimationPreview ref={player} key={visible.id} {...visible} autoPlay={false}
+    {visible?.preview ? <AnimationPreview ref={player} key={visible.id} {...visible} savedMix={visible} autoPlay={false}
       initialTime={view?.version===version?view.time:canCompare?matchingTime(latest,file,initialTime):0} zh={zh} svg={session.kind==="svg"}/> : <p className="m-auto" role="status">{current?.error ? <button onClick={()=>retry(n=>n+1)}>{t("加载失败，点击重试","Load failed. Retry")}</button> : t("加载版本…","Loading version…")}</p>}
     <footer><button type="button" onClick={close}>{t("返回当前版本","Back to current version")}</button>
       {restore && file && !active && version!==activeVersion && <button type="button" className="an-primary-action" onClick={()=>restore(version)}>{file.mediaError?t(`创建 V${version} 修复副本（素材仍需替换）`,`Copy V${version} to repair missing media`):t(`用 V${version} 创建新版`,`Restore V${version} as a new version`)}</button>}

@@ -211,20 +211,24 @@ it("encodes a two-frame GIF with a readable palette and frame durations", async 
 describe("animation pricing and version boundaries", () => {
   const pricing = { inputTokensPer1M: 1000, cachedInputTokensPer1M: 100, outputTokensPer1M: 2000 };
   const channel = { kind: "openai", model: "motion", baseURL: "https://example.org/v1", apiKey: "example", animationPricing: pricing, animationMinBalance: 0, animationMaxOutputTokens: 8000 };
-  it("requires all three explicit nonnegative integer rates and a bounded output limit", () => {
+  it("requires three explicit nonnegative USD rates, valid conversion terms and a bounded output limit", () => {
     expect(animationChannelReady(channel)).toBe(true);
     for (const balance of [undefined, null, -1, 0.5, 10001]) {
       expect(animationChannelReady({ ...channel, animationMinBalance: balance })).toBe(false);
     }
-    for (const rate of [undefined, null, -1, 0.5, 1000001]) {
+    expect(animationChannelReady({ ...channel, animationPricing: { ...pricing, cachedInputTokensPer1M: 0.5, cnyPerUsd: 7.1234, multiplier: 0.1 } })).toBe(true);
+    for (const rate of [undefined, null, -1, 0.00001, 1000001]) {
       expect(animationChannelReady({ ...channel, animationPricing: { ...pricing, cachedInputTokensPer1M: rate } })).toBe(false);
+    }
+    for (const changes of [{multiplier:-1},{multiplier:null},{multiplier:0.12345},{cnyPerUsd:0},{cnyPerUsd:NaN},{cnyPerUsd:"7"}]) {
+      expect(animationChannelReady({ ...channel, animationPricing: { ...pricing, ...changes } })).toBe(false);
     }
     expect(animationChannelReady({ ...channel, animationMaxOutputTokens: 100001 })).toBe(false);
   });
   it("rounds once per call, accounting for cached and noncached input separately", () => {
     const usage = { inputTokens: 500, cachedInputTokens: 1000, outputTokens: 200 };
-    expect(animationCharge(pricing, usage)).toBe(1);
-    expect(animationCharge(pricing, { ...usage, outputTokens: 201 })).toBe(2);
+    expect(animationCharge(pricing, usage)).toBe(70);
+    expect(animationCharge(pricing, { ...usage, outputTokens: 201 })).toBe(71);
     expect(animationCharge({ inputTokensPer1M: 0, cachedInputTokensPer1M: 0, outputTokensPer1M: 0 }, usage)).toBe(0);
     expect(() => animationCharge(pricing, { ...usage, inputTokens: Number.MAX_SAFE_INTEGER })).toThrow();
   });

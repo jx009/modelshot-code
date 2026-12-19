@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { installShutdown, waitForIdle } from "./shutdown.mjs";
 import {animationWorkerId} from "../lib/domain/studio/animation-heartbeat.js";
 import { AGENT_PIPELINE_VERSION, AGENT_LANGUAGE_HEARTBEAT } from "../lib/creation/contracts/agent.js";
 import { HTML_PIPELINE_VERSION, HTML_LANGUAGE_HEARTBEAT } from "../lib/creation/contracts/html-runtime.js";
@@ -49,18 +50,16 @@ async function heartbeat() {
   } catch { console.error(JSON.stringify({ code: "CREATION_LANGUAGE_HEARTBEAT_FAILED" })); }
   finally { beating = false; }
 }
-await heartbeat();
 const timer = setInterval(heartbeat, 30000);
-console.log(JSON.stringify({ code: "CREATION_LANGUAGE_WORKER_READY", queue: CREATION_LANGUAGE_QUEUE_NAME, concurrency }));
-async function shutdown() {
-  if (stopping) return;
-  stopping = true; clearInterval(timer);
-  // The provider timeout is bounded at 180 seconds. Let an active request save
-  // its result when the host grants a graceful shutdown; crash recovery still
-  // refuses to repeat a request with a persisted submission marker.
-  await Promise.all([worker.close(), stopAnimationQueue?.()]);
-  while (beating) await new Promise(resolve => setTimeout(resolve, 100));
-  await connection.quit(); await prisma.$disconnect();
-}
-process.on("SIGTERM", () => void shutdown().catch(() => process.exitCode = 1));
-process.on("SIGINT", () => void shutdown().catch(() => process.exitCode = 1));
+installShutdown({
+  name: "CREATION_LANGUAGE_WORKER", connection, prisma,
+  stop() { stopping = true; clearInterval(timer); },
+  // Both sources must stop claiming immediately. Give paid requests time to save.
+  drain: {
+    language: () => worker.close(),
+    animation: () => stopAnimationQueue?.(),
+    heartbeat: () => waitForIdle(() => beating),
+  },
+});
+await heartbeat();
+if (!stopping) console.log(JSON.stringify({ code: "CREATION_LANGUAGE_WORKER_READY", queue: CREATION_LANGUAGE_QUEUE_NAME, concurrency }));

@@ -1,11 +1,13 @@
 import {requireAdmin} from "@/lib/admin-auth";
 import {prisma} from "@/lib/prisma";
-import {errorResponse} from "@/lib/http";
+import {z} from "zod";
+import {errorResponse,readJson} from "@/lib/http";
+import {auditedOperation} from "@/lib/domain/identity/admin-operation";
 import {isDoubaoChannel} from "@/lib/studio/doubao-speech";
 import {currentProofs,proofUrl,speechPublished,visibleVoices} from "@/lib/domain/studio/speech-proof";
+import {personalVoiceStatus,saveVoiceSettings} from "@/lib/domain/studio/personal-voice-settings";
 
-// Publication uses the provider transaction and audit trail, not a second
-// settings key. This read-only overview never calls the supplier.
+// The overview reads local reservations only. It never calls the supplier.
 export async function GET(request) {
   try {
     const auth=await requireAdmin(request,"root");
@@ -27,6 +29,26 @@ export async function GET(request) {
             sample:proof?proofUrl(row.name,proof,true):null};
         })}];
     });
-    return Response.json({enabled:tool?.isEnabled!==false,channels},{headers:{"Cache-Control":"private,no-store"}});
+    const current=channels.find(channel=>channel.selected);
+    const row=current && rows.find(item=>item.id===current.id);
+    const cloning=row ? await personalVoiceStatus(row.name,JSON.parse(row.config).voiceOptions) : null;
+    return Response.json({enabled:tool?.isEnabled!==false,channels,cloning},{headers:{"Cache-Control":"private,no-store"}});
+  } catch(error) {return errorResponse(error);}
+}
+
+const settingsInput=z.object({
+  id:z.string().min(1).max(128),channelRevision:z.string().datetime(),revision:z.string().min(1).max(128),
+  mode:z.enum(["off","prepaid","postpaid"]),slots:z.array(z.string().max(64)).max(1000),
+  limit:z.number().int().positive().max(1000000),confirmCharges:z.boolean(),reason:z.string().trim().min(3).max(500),
+}).strict();
+
+export async function PATCH(request) {
+  try {
+    const auth=await requireAdmin(request,"root");
+    if (auth.response) return auth.response;
+    const input=await readJson(request,settingsInput,80*1024);
+    const result=await auditedOperation(auth.user.id,request.headers.get("idempotency-key"),"UPDATE_VOICE_CLONING",
+      input,tx=>saveVoiceSettings(tx,input),prisma,"root");
+    return Response.json(result,{headers:{"Cache-Control":"private,no-store"}});
   } catch(error) {return errorResponse(error);}
 }

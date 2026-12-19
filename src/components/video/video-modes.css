@@ -66,6 +66,7 @@
 .vx-launch-info > button { margin-left: auto; padding: 3px 0; color: inherit; white-space: nowrap; }
 .vx-launch-info :is(summary,button):hover { color: white; }
 .vx-launch-info label { flex-basis: 100%; overflow-wrap: anywhere; }
+.vx-launch-info .vx-server-choice { flex: 0 1 auto; cursor: pointer; }
 .vx-launch-info input { margin-right: 6px; accent-color: var(--primary); }
 @media (max-width: 540px) {
   .cr-shell.ls .lh-composer .vx-tools { gap: 4px; padding-inline: 0; }

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { publicFilmCatalog } from "../../src/lib/domain/studio/film-catalog.js";
 
-test("film discovery appends stable batches and filters creator topics", async ({ page, isMobile }) => {
+test("film discovery appends on scroll without moving cards or focus and filters creator topics", async ({ page, isMobile }) => {
   const items = await publicFilmCatalog(null, []);
   await page.route("**/api/animation/templates", route => route.fulfill({ json: { items } }));
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -11,30 +11,32 @@ test("film discovery appends stable batches and filters creator topics", async (
   const gallery = page.locator("#film-inspiration");
   const grid = gallery.locator(".film-grid");
   const cards = grid.locator(":scope > button");
-  const more = gallery.locator(".film-more");
+  const scrollToEnd = () => grid.evaluate(el => el.scrollIntoView({ block: "end", behavior: "instant" }));
   const firstBatch = () => cards.evaluateAll(nodes => nodes.slice(0, 24)
     .map(node => [node.getAttribute("aria-label"), node.offsetLeft, node.offsetTop, node.offsetHeight]));
   await expect(cards).toHaveCount(24);
+  await expect(gallery.getByText(/^(已展示 \d+ \/ \d+ 套|再看 \d+ 套)$/)).toHaveCount(0);
   await page.evaluate(async () => { await document.fonts.ready; });
   await expect.poll(() => grid.evaluate(el => el.style.gridAutoRows)).not.toBe("");
   const original = await firstBatch();
-  await more.click();
-  await expect(cards).toHaveCount(48);
-  expect(await firstBatch()).toEqual(original);
-  await more.press("Enter");
-  await expect(cards).toHaveCount(72);
-  await expect(cards.nth(48)).toBeFocused();
-  await expect(more).toHaveText("再看 21 套");
-  await more.click();
-  await expect(cards).toHaveCount(93);
-  await expect(more).toHaveCount(0);
-  expect(await firstBatch()).toEqual(original);
+  await cards.nth(23).evaluate(el => el.focus({ preventScroll: true }));
+  for (let shown = 24; shown < items.length; shown += 24) {
+    await scrollToEnd();
+    await expect(cards).toHaveCount(Math.min(shown + 24, items.length));
+    await expect(cards.nth(23)).toBeFocused();
+    expect(await firstBatch()).toEqual(original);
+  }
+  await expect(gallery.locator(".film-feed-end")).toHaveCount(0);
   expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   const search = gallery.getByRole("searchbox", { name: "搜索视频" });
   await search.fill("quiet lake");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("给 AI 说清楚一张图");
   await search.clear();
+  // A tall viewport may have already pulled in a second batch after the reset.
+  await expect(gallery.locator(".film-feed-end")).toHaveCount(1);
+  await scrollToEnd();
+  await expect(cards.nth(47)).toBeAttached();
   await gallery.getByRole("button", { name: "自媒体", exact: true }).click();
   await gallery.getByRole("button", { name: "旅行 Vlog", exact: true }).click();
   await expect(cards).toHaveCount(5);

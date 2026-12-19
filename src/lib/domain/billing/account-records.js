@@ -11,7 +11,7 @@ export async function accountRecords(userId, { page = 1, tab = "all" } = {}, db)
     tab === "orders" ? [] : db.creditTransaction.findMany({
       where: { userId, amount: { not: 0 } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: usageSize + 1, skip: (page - 1) * usageSize,
-      select: { id: true, type: true, channel: true, amount: true, tryOnId: true, createdAt: true },
+      select: { id: true, type: true, channel: true, amount: true, tryOnId: true, businessKey: true, createdAt: true },
     }),
   ]);
   const orders = orderRows.slice(0, orderSize), transactions = transactionRows.slice(0, usageSize);
@@ -27,9 +27,16 @@ export async function accountRecords(userId, { page = 1, tab = "all" } = {}, db)
   const tasksById = new Map(tasks.map(row => [row.id, row]));
   return {
     orders: orders.map(row => ({ ...row, creditedCredits: ["paid", "refunded"].includes(row.status) ? Math.max(0, creditsByOrder.get(row.id) || 0) : 0 })),
-    transactions: transactions.map(({ tryOnId, ...row }) => {
+    transactions: transactions.map(({ tryOnId, businessKey, ...row }) => {
       const task = tasksById.get(tryOnId), snapshot = task?.snapshot || {};
-      const operation = task ? snapshot.tool || (snapshot.kind === "language" ? snapshot.purpose : !snapshot.kind ? "generate" : null) : null;
+      // Production steps have no TryOn. The original and its reversal share
+      // the same business key once the refund prefix has been removed.
+      const key = businessKey?.replace(/^refund:/, "");
+      const operation = key?.startsWith("animation:mp4:") ? "animation-mp4"
+        : key?.startsWith("animation:sample:") ? "animation-sample"
+        : key?.startsWith("animation:") ? "animation-production"
+        : snapshot.animationRunId ? (snapshot.tool === "tts" ? "animation-speech" : "animation-media")
+        : task ? snapshot.tool || (snapshot.kind === "language" ? snapshot.purpose : !snapshot.kind ? "generate" : null) : null;
       // 图像按 1K/2K/4K 记，视频按 480p/720p/1080p/4K 记；两套都要能显示到扣费记录里。
       const resolution = ["1K", "2K", "4K", "480p", "720p", "1080p"].includes(snapshot.pricing?.resolution) ? snapshot.pricing.resolution : null;
       return { ...row, operation, resolution };

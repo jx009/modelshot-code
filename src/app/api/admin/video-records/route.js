@@ -37,10 +37,11 @@ function base(f) {
     predicates.push(Prisma.sql`(EXISTS(SELECT 1 FROM "VideoOperation" e WHERE e."runId"=v.id AND e.stage=${f.stage} AND e.status IN ('failed','interrupted') ${channel}) OR (v.kind='video' AND v.status='failed' AND v.operation=${f.stage} ${video}))`);
   }
   if (f.q) predicates.push(Prisma.sql`(v.id=${f.q} OR v.project=${f.q} OR v.request=${f.q}
-    OR EXISTS(SELECT 1 FROM "VideoOperation" e WHERE e."runId"=v.id AND (e.id=${f.q} OR e."requestId"=${f.q} OR e."auditionId"=${f.q}))
+    OR EXISTS(SELECT 1 FROM "VideoOperation" e WHERE e."runId"=v.id AND (e.id=${f.q} OR e."requestId"=${f.q} OR e."gatewayRequestId"=${f.q} OR e."auditionId"=${f.q}))
     OR EXISTS(SELECT 1 FROM "AnimationCharge" c WHERE c."runId"=v.id AND c."userId"=v.owner AND (c.id=${f.q} OR c."idempotencyKey"=${f.q}))
     OR EXISTS(SELECT 1 FROM "CreditTransaction" t WHERE t.id=${f.q} AND t."userId"=v.owner AND
-      (t."tryOnId"=v.id OR EXISTS(SELECT 1 FROM "AnimationCharge" c WHERE c."runId"=v.id AND c."userId"=v.owner AND
+      (t."tryOnId"=v.id OR EXISTS(SELECT 1 FROM "VideoOperation" e WHERE e."runId"=v.id AND e.stage='export' AND t."businessKey"='animation:mp4:'||e.id)
+       OR EXISTS(SELECT 1 FROM "AnimationCharge" c WHERE c."runId"=v.id AND c."userId"=v.owner AND
         t."businessKey" IN ('animation:'||c."idempotencyKey",'refund:animation:'||c."idempotencyKey"))))
     OR EXISTS(SELECT 1 FROM "TryOn" j WHERE j."userId"=v.owner AND (j.id=v.id OR (j.snapshot ? 'animationRunId' AND j.snapshot->>'animationRunId'=v.id)) AND
       (j.id=${f.q} OR j."requestId"=${f.q} OR EXISTS(SELECT 1 FROM "GenerationAttempt" a WHERE a."tryOnId"=j.id AND (a.id=${f.q} OR a."requestId"=${f.q}))
@@ -132,11 +133,12 @@ async function records(db,f) {
   if (f.metrics) return metrics(db,f);
   const order=f.order==="asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
   const list=await db.$queryRaw`WITH page AS (${base(f)} ORDER BY created ${order},kind,id LIMIT ${take+1} OFFSET ${f.detail?0:(f.page-1)*take})
-    SELECT p.*,stat.calls,stat.credits,media.charges,media."heldCredits",shots.summary,expense."recordedCost",expense.dispatched,expense.untimed,expense.exports
+    SELECT p.*,stat.calls,stat.credits,media.charges,media."heldCredits",shots.summary,expense."recordedCost",expense.dispatched,expense.untimed,expense.exports,expense."exportCredits"
     FROM page p
     LEFT JOIN LATERAL (SELECT sum(e."costUsd") AS "recordedCost",
       count(e."submittedAt") FILTER (WHERE e.stage NOT IN ('export','reuse'))::int AS dispatched,
       count(*) FILTER (WHERE e.stage NOT IN ('export','reuse') AND e."submittedAt" IS NULL AND e.status NOT IN ('not_submitted','cancelled','queued'))::int AS untimed,
+      (sum(e.credits) FILTER (WHERE e.stage='export' AND e.status IN ('succeeded','expired')))::int AS "exportCredits",
       count(*) FILTER (WHERE e.stage='export')::int AS exports FROM "VideoOperation" e WHERE e."runId"=p.id) expense ON true
     LEFT JOIN LATERAL (SELECT count(*)::int calls,(sum(c."creditsCharged") FILTER (WHERE c."refundedAt" IS NULL))::int credits FROM "AnimationCharge" c WHERE c."runId"=p.id) stat ON true
     LEFT JOIN LATERAL (SELECT sum((SELECT -sum(t.amount) FROM "CreditTransaction" t WHERE t."tryOnId"=j.id AND t."userId"=j."userId" AND t.channel='credits' AND t.type IN ('consume','refund')))::int charges,
@@ -152,19 +154,23 @@ async function records(db,f) {
       FROM (SELECT content::jsonb doc FROM "AnimationFile" WHERE "runId"=p.id AND path='timeline.json' ORDER BY "createdAt" DESC,id DESC LIMIT 1) a) shots ON true
     ORDER BY p.created ${order},p.kind,p.id`;
   const items=list.slice(0,take).map(({request,calls,credits,charges,...row})=>({...row,request:cleanId(request),error:cleanId(row.error),
-    calls:row.kind==="video"?null:calls,credits:row.kind==="video"?charges:(credits||0)+(charges||0),mediaCredits:charges}));
+    calls:row.kind==="video"?null:calls,credits:row.kind==="video"?charges:(credits||0)+(charges||0)+(row.exportCredits||0),mediaCredits:charges}));
   if (!f.detail) return {items,more:list.length>take};
   const item=items[0];
   if (!item) throw new AppError("ANIMATION_RUN_NOT_FOUND",404);
   const jobs=await db.$queryRaw`SELECT j.id,j.status,j.snapshot->>'tool' AS tool,COALESCE(j.snapshot->>'videoProvider',j.snapshot->>'provider',j.provider) AS provider,
+    CASE j.snapshot->>'tool' WHEN 'video' THEN j.snapshot->>'videoModel' WHEN 'motion-plan' THEN j.snapshot->>'chatModel' WHEN 'motion-render' THEN NULL ELSE j.snapshot->>'imageModel' END AS model,
+    CASE WHEN j.snapshot->>'tool'='tts' THEN char_length(trim(j.snapshot#>>'{params,prompt}')) END AS characters,
     j."costUsd",j."errorCode",j."createTime",j."updateTime",j."requestId",j."retryOfId",b.channel AS "holdChannel",b.amount AS "holdAmount",b.state AS "holdState",b."createdAt" AS "reservedAt"
     FROM "TryOn" j LEFT JOIN "CreditReservation" b ON b."tryOnId"=j.id AND b."userId"=j."userId"
     WHERE j."userId"=${item.owner} AND (j.id=${item.id} OR (j.snapshot ? 'animationRunId' AND j.snapshot->>'animationRunId'=${item.id})) ORDER BY j."createTime" LIMIT 200`;
   const ids=jobs.map(v=>v.id);
   const attempts=await db.generationAttempt.findMany({where:{tryOnId:{in:ids}},orderBy:{startedAt:"asc"},take:400,select:{id:true,fence:true,tryOnId:true,provider:true,requestId:true,state:true,errorCode:true,startedAt:true,endedAt:true}});
-  const events=await db.videoOperation.findMany({where:{runId:item.id},orderBy:{createdAt:"asc"},take:400});
+  const events=await db.videoOperation.findMany({where:{runId:item.id},orderBy:[{createdAt:"asc"},{id:"asc"}],take:400});
   const charges=await db.animationCharge.findMany({where:{runId:item.id,userId:item.owner},orderBy:{createdAt:"asc"},select:{id:true,refundedAt:true,allocations:true,channelName:true,idempotencyKey:true,creditsCharged:true,inputTokens:true,cachedInputTokens:true,outputTokens:true,createdAt:true}});
-  const transactions=await db.creditTransaction.findMany({where:{userId:item.owner,OR:[{tryOnId:{in:ids}},{businessKey:{in:charges.flatMap(c=>[`animation:${c.idempotencyKey}`,`refund:animation:${c.idempotencyKey}`])}}]},orderBy:{createdAt:"asc"},take:500,select:{id:true,sourceTransactionId:true,tryOnId:true,type:true,amount:true,channel:true,createdAt:true}});
+  const keys=charges.flatMap(c=>[`animation:${c.idempotencyKey}`,`refund:animation:${c.idempotencyKey}`]);
+  for (const event of events) if (event.stage==="export" && event.credits) keys.push(`animation:mp4:${event.id}`);
+  const transactions=await db.creditTransaction.findMany({where:{userId:item.owner,OR:[{tryOnId:{in:ids}},{businessKey:{in:keys}}]},orderBy:{createdAt:"asc"},take:500,select:{id:true,sourceTransactionId:true,tryOnId:true,type:true,amount:true,channel:true,createdAt:true}});
   return {item,events:events.map(e=>({...e,requestId:cleanId(e.requestId),errorCode:cleanId(e.errorCode)})),charges:charges.map(({allocations,...row})=>({...row,reversible:Array.isArray(allocations) && !!row.creditsCharged && !row.refundedAt})),transactions,
     jobs:jobs.map(j=>({...j,requestId:cleanId(j.requestId),errorCode:cleanId(j.errorCode)})),attempts:attempts.map(a=>({...a,requestId:cleanId(a.requestId),errorCode:cleanId(a.errorCode)})),
     truncated:jobs.length>=200 || attempts.length>=400 || events.length>=400 || transactions.length>=500};

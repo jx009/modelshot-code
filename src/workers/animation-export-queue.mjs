@@ -6,7 +6,8 @@ import {objectStorage} from "../lib/infra/storage/s3.js";
 import {getCreationEnv,assertCreationAccess} from "../lib/creation/access.js";
 import {renderSavedVersion} from "../lib/domain/studio/animation-agent.js";
 import {renderProgress,rendererEnabled} from "../lib/domain/studio/animation-render.js";
-import {exportKey,queueHeartbeat} from "../lib/domain/studio/animation-exports.js";
+import {exportKey,queueHeartbeat,publishExport} from "../lib/domain/studio/animation-exports.js";
+import {waitForIdle} from "./shutdown.mjs";
 
 const lease=()=>new Date(Date.now()+60000);
 const queue={stage:"export",progress:{not:null}};
@@ -23,14 +24,14 @@ async function claim() {
     await tx.videoOperation.updateMany({where:{...queue,status:"running",leaseUntil:{lt:now},attempt:{gte:3}},data:{status:"failed",endedAt:now,errorCode:"ANIMATION_INTERRUPTED",leaseUntil:null}});
     if (await tx.videoOperation.findFirst({where:{...queue,status:"running",leaseUntil:{gte:now}},select:{id:true}})) return null;
     const job=await tx.videoOperation.findFirst({where:{...queue,OR:[{status:"queued"},{status:"running",leaseUntil:{lt:now}}]},
-      orderBy:[{createdAt:"asc"},{id:"asc"}],select:{id:true,status:true,runId:true,attempt:true,run:{select:{userId:true}}}});
+      orderBy:[{createdAt:"asc"},{id:"asc"}],select:{id:true,status:true,runId:true,billingRate:true,attempt:true,run:{select:{userId:true}}}});
     if (!job) return null;
     const held=await tx.videoOperation.updateMany({where:{id:job.id,status:job.status,attempt:job.attempt,...(job.status==="running"?{leaseUntil:{lt:now}}:{})},
       data:{status:"running",attempt:{increment:1},progress:0,leaseUntil:lease()}});
     return held.count?{...job,attempt:job.attempt+1}:null;
   });
 }
-async function execute(job,stop) {
+async function execute(job,stop,isStopping) {
   const {id,attempt,runId,run:{userId}}=job;
   const where={id,attempt,status:"running"};
   const key=exportKey(userId,id,attempt),controller=new AbortController();
@@ -65,9 +66,9 @@ async function execute(job,stop) {
     try {await objectStorage().putStream(key,source,size,"video/mp4",signal);uploaded=true;}
     finally {input.destroy();source.destroy();}
     if (written!==size) throw new Error("Incomplete export");
-    const done=await prisma.videoOperation.updateMany({where,data:{status:"succeeded",saved:true,resultBytes:size,resultHash:hash.digest("hex"),progress:100,
-      expiresAt:new Date(Date.now()+7*86400000),endedAt:new Date(),leaseUntil:null,errorCode:null}});
-    if (!done.count) await objectStorage().delete(key);
+    const digest=hash.digest("hex");
+    const published=await prisma.$transaction(tx=>publishExport(tx,job,size,digest));
+    if (!published) await objectStorage().delete(key);
   } catch(error) {
     if (uploaded) {
       // A commit may have succeeded despite a lost acknowledgement. Never
@@ -76,33 +77,36 @@ async function execute(job,stop) {
       if (row?.status==="succeeded" && row.attempt===attempt) return;
       await objectStorage().delete(key).catch(()=>{});
     }
-    const retry=stop.aborted || (error.code==="ANIMATION_RENDER_BUSY" && attempt<3);
-    const errorCode=["ANIMATION_INVALID_FILE","ANIMATION_LISTEN_REQUIRED","ANIMATION_MIX_MISMATCH","ANIMATION_MEDIA_MISSING","ANIMATION_VOICE_MISSING","ANIMATION_MEDIA_LIMIT","CREATION_NOT_ENABLED"].includes(error.code)?error.code:"ANIMATION_RENDER_UNAVAILABLE";
-    await prisma.videoOperation.updateMany({where,data:retry?{status:"queued",leaseUntil:null,progress:0}:{status:"failed",errorCode,endedAt:new Date(),leaseUntil:null}});
-  } finally {clearInterval(interval);controller.abort();}
+    const errorCode=["INSUFFICIENT_CREDITS","ANIMATION_INVALID_FILE","ANIMATION_LISTEN_REQUIRED","ANIMATION_MIX_MISMATCH","ANIMATION_MEDIA_MISSING","ANIMATION_VOICE_MISSING","ANIMATION_MEDIA_LIMIT","CREATION_NOT_ENABLED"].includes(error.code)?error.code:"ANIMATION_RENDER_UNAVAILABLE";
+    // The local renderer may exit before our 45s grace period is over.
+    const retry=stop.aborted || (isStopping() && errorCode==="ANIMATION_RENDER_UNAVAILABLE") || (error.code==="ANIMATION_RENDER_BUSY" && attempt<3);
+    await prisma.videoOperation.updateMany({where,data:retry?{status:"queued",leaseUntil:null,progress:0}:{status:"failed",errorCode,
+      shot:errorCode==="ANIMATION_MIX_MISMATCH"?error.shot ?? null:null,endedAt:new Date(),leaseUntil:null}});
+  } finally {clearInterval(interval);controller.abort();await waitForIdle(()=>polling);}
 }
 
-// A single slot across all exporter replicas. A request for a movie never
-// starts a language-model call and never carries permission to spend credits.
+// A single slot across replicas. Only the rate confirmed at admission can be charged.
 export function startFilmExports(signal) {
   if (!rendererEnabled()) return;
-  let work,heartbeat,online=false;
+  let work,heartbeat,online=false,stopping=false;
   const tick=()=>{
-    if (work || signal.aborted || !online) return;
-    work=checkRenderNode().then(state=>state==="ready" && !signal.aborted?claim():null).then(job=>job && execute(job,signal)).catch(()=>console.error("[VIDEO_EXPORT_QUEUE_FAILED]")).finally(()=>{work=null;});
+    if (stopping || work || signal.aborted || !online) return;
+    work=checkRenderNode().then(state=>state==="ready" && !stopping && !signal.aborted?claim():null)
+      .then(job=>job && execute(job,signal,()=>stopping))
+      .catch(()=>console.error("[VIDEO_EXPORT_QUEUE_FAILED]")).finally(()=>{work=null;});
   };
   const beat=()=>{
-    if (heartbeat || signal.aborted) return;
+    if (stopping || heartbeat || signal.aborted) return;
     heartbeat=checkRenderNode().then(async state=>{
       online=state==="ready" || state==="busy";
-      if (online && !signal.aborted) {
+      if (online && !stopping && !signal.aborted) {
         await prisma.serviceHeartbeat.upsert({where:{id:queueHeartbeat},create:{id:queueHeartbeat,details:{mix:3,review:2}},update:{updatedAt:new Date(),details:{mix:3,review:2}}});
         if (state==="ready") tick();
       }
-      await expireOne();
+      if (!stopping && !signal.aborted) await expireOne();
     }).catch(()=>{online=false;console.error("[VIDEO_EXPORT_HEARTBEAT_FAILED]");}).finally(()=>{heartbeat=null;});
   };
   beat();tick();
   const runner=setInterval(tick,5000),refresh=setInterval(beat,30000);
-  return async()=>{clearInterval(runner);clearInterval(refresh);await work;await heartbeat;};
+  return async()=>{stopping=true;clearInterval(runner);clearInterval(refresh);await Promise.all([work,heartbeat]);};
 }

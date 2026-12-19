@@ -4,6 +4,7 @@ import {locateFailure} from "./media-locations.js";
 import {readMention,mentionedImage} from "./image-references.js";
 import {visualSources} from "./clip-sources.js";
 import {mixPlan,mixGain,publicTrack,playbackTracks} from "./audio-plan.js";
+import {audioLane} from "./track-volume.js";
 import { filmImage } from "./film-templates.js";
 import { renderScore } from "./animation-score.js";
 import { ANIMATION_MEDIA_BYTES, previewDocument, sceneDocument, standaloneDocument } from "../domain/studio/animation-templates.js";
@@ -96,45 +97,99 @@ export async function layerDocument(file,scene,width,height,captions,signal) {
   return previewDocument('html',sceneDocument([shot],width,height,scene.duration,captions,pictures,true),false,'',scene.duration,0);
 }
 
-export async function prepareAnimation(file, session, signal) {
-  if (!file.preview || !["scenes", "svg"].includes(file.mode)) return file;
-  const pictures = {}, tracks = [], budget = { left: ANIMATION_MEDIA_BYTES };
-  const { width, height, duration } = session;
-  for (const scene of file.scenes.flatMap(visualSources)) {
-    const { imageId } = scene;
-    if (scene.film) await filmPictures(scene.film,signal,false,pictures,budget).catch(error=>{
-      signal?.throwIfAborted();throw locateFailure(error,file,{kind:'image',film:scene.film});
-    });
-    if (imageId && !Object.hasOwn(pictures, imageId)) pictures[imageId] = await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`, signal, budget, "image").catch(error=>{
-      signal?.throwIfAborted();throw locateFailure(error,file,{kind:'image',asset:imageId});
-    });
-  }
-  await stickerPictures(file,file.scenes,pictures,budget,signal);
-  const sounds=new Map();
-  const specs=mixPlan(file,file.scenes,file.score || [],duration);
-  for (const spec of specs) {
+// Synthesis can take longer than fetching the first frame. Transfer the
+// finished PCM off the worker without cloning the full soundtrack.
+async function scoreUrl(spec,signal) {
+  let worker;
+  let stop;
+  try {
     signal?.throwIfAborted();
-    let src;
-    if (spec.cues) {
-      const pcm=renderScore(spec.cues,spec.duration);
-      src=await blobUrl(new Blob([pcm],{type:"audio/wav"}));
-    } else {
-      const path=spec.builtin ? spec.builtin.src : spec.library ? `/api/video/music/${encodeURIComponent(spec.library)}/audio` : `/api/assets/${encodeURIComponent(spec.asset)}`;
-      if (!sounds.has(path)) sounds.set(path,await dataUrl(path,signal,budget,"audio").catch(error=>{
-        signal?.throwIfAborted();throw locateFailure(error,file,spec,specs);
-      }));
-      src=sounds.get(path);
+    const pcm=await new Promise((resolve,reject)=>{
+      worker=new Worker(new URL("../../workers/animation-score.worker.js",import.meta.url),{type:"module"});
+      worker.onmessage=event=>resolve(event.data);
+      worker.onerror=()=>reject(new Error("SCORE_WORKER"));
+      stop=()=>reject(signal.reason);
+      signal?.addEventListener("abort",stop,{once:true});
+      worker.postMessage({cues:spec.cues,duration:spec.duration});
+    });
+    return blobUrl(new Blob([pcm],{type:"audio/wav"}));
+  } catch {
+    signal?.throwIfAborted();
+    return blobUrl(new Blob([renderScore(spec.cues,spec.duration)],{type:"audio/wav"}));
+  } finally {
+    if (stop) signal?.removeEventListener("abort",stop);
+    worker?.terminate();
+  }
+}
+
+// Cap simultaneous requests across pictures, dialogue and effects. The byte
+// budget is shared and decremented synchronously as each response arrives.
+export async function loadMediaBatch(tasks,signal) {
+  let index=0;
+  const controller=new AbortController();
+  const linked=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
+  async function consume() {
+    while (index<tasks.length) {
+      linked.throwIfAborted();
+      await tasks[index++](linked);
     }
-    tracks.push({...publicTrack(spec),src});
   }
-  if (file.mode === "svg") return { ...file, tracks };
-  let preview = file.preview;
-  if (Object.keys(pictures).length) {
-    const parts = file.scenes.map(scene => ({ ...scene, ...(scene.ready ? JSON.parse(file.sources[`scenes/${scene.index}.json`]) : { html: "", css: "", tracks: [] }) }));
-    const engine = file.preview.match(/<script data-engine>([\s\S]*?)<\/script>/)?.[1] || "";
-    preview = previewDocument("html", sceneDocument(parts, width, height, duration, file.captions, pictures), false, engine);
+  try {await Promise.all(Array.from({length:Math.min(3,tasks.length)},consume));}
+  finally {controller.abort();}
+}
+
+function scenePreview(file,{width,height,duration},pictures) {
+  const parts=file.scenes.map(scene=>({...scene,...(scene.ready ? JSON.parse(file.sources[`scenes/${scene.index}.json`]) : {html:"",css:"",tracks:[]})}));
+  return previewDocument("html",sceneDocument(parts,width,height,duration,file.captions,pictures),false,"",duration);
+}
+
+export async function prepareAnimation(file, session, signal, onVisuals) {
+  if ((!file.preview && !file.compilePreview) || !["scenes","svg"].includes(file.mode)) return file;
+  const pictures={},budget={left:ANIMATION_MEDIA_BYTES},images=new Map(),sounds=new Map();
+  const {width,height,duration}=session;
+  for (const {imageId,film} of file.scenes.flatMap(visualSources)) {
+    if (film) images.set(`film:${film}`,async linked=>{
+      try {await filmPictures(film,linked,false,pictures,budget);}
+      catch(error) {linked.throwIfAborted();throw locateFailure(error,file,{kind:"image",film});}
+    });
+    if (imageId) images.set(imageId,async linked=>{
+      try {pictures[imageId]=await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`,linked,budget,"image");}
+      catch(error) {linked.throwIfAborted();throw locateFailure(error,file,{kind:"image",asset:imageId});}
+    });
   }
-  return { ...file, preview, pictures, tracks, content: file.content ? standaloneDocument(preview, width, height, tracks,file.notices) : undefined };
+  if (usedStickers(file.scenes).length) images.set("stickers:",linked=>stickerPictures(file,file.scenes,pictures,budget,linked));
+  const specs=mixPlan(file,file.scenes,file.score || [],duration);
+  let preview=file.preview,remaining=images.size;
+  function showPicture() {
+    if (file.mode==="scenes" && (file.compilePreview || images.size)) preview=scenePreview(file,session,pictures);
+    if (specs.length && onVisuals && !signal?.aborted) onVisuals({...file,preview,pictures,preparing:true,tracks:specs.map(publicTrack)});
+  }
+  if (!remaining) showPicture();
+  const tasks=[...images.values()].map(load=>async linked=>{
+    await load(linked);
+    if (!--remaining) showPicture();
+  });
+  const paths=specs.map(spec=>{
+    if (spec.cues) return spec;
+    return spec.builtin ? spec.builtin.src : spec.library ? `/api/video/music/${encodeURIComponent(spec.library)}/audio` : `/api/assets/${encodeURIComponent(spec.asset)}`;
+  });
+  const queued=new Set();
+  // Start the score alongside the first network transfers.
+  for (const [index,spec] of specs.entries()) {
+    const path=paths[index];
+    if (queued.has(path)) continue;
+    queued.add(path);
+    if (spec.cues) tasks.unshift(async linked=>sounds.set(path,await scoreUrl(spec,linked)));
+    else tasks.push(async linked=>{
+      try {sounds.set(path,await dataUrl(path,linked,budget,"audio"));}
+      catch(error) {linked.throwIfAborted();throw locateFailure(error,file,spec,specs);}
+    });
+  }
+  await loadMediaBatch(tasks,signal);
+  signal?.throwIfAborted();
+  const tracks=specs.map((spec,index)=>({...publicTrack(spec),src:sounds.get(paths[index])}));
+  if (file.mode==="svg") return {...file,tracks};
+  return {...file,preview,pictures,tracks,content:file.content?standaloneDocument(preview,width,height,tracks,file.notices):undefined};
 }
 
 // Having the bytes (usually a data URL) doesn't mean the element has decoded
@@ -181,7 +236,7 @@ export function soundtrack(tracks, onFailure) {
     gain.gain.value = track.volume;
     const listening=context.createGain();
     source.connect(gain); gain.connect(output); gain.connect(listening); listening.connect(monitor);
-    return { ...track, audio, local, gain, listening };
+    return { ...track, lane:audioLane(track), audio, local, gain, listening, listenLevel:1 };
   });
   return {
     stream: output.stream,
@@ -199,7 +254,7 @@ export function soundtrack(tracks, onFailure) {
         // device is waking up, but don't wait on dialogue many shots away.
         const resumed=context.resume();
         const limit=Math.min(end,time+.35*speed);
-        const opening=nodes.filter(n=>n.volume && (recording || n.listening.gain.value) &&
+        const opening=nodes.filter(n=>n.volume && (recording || n.listenLevel) &&
           n.start<limit && n.start+n.duration>time);
         const interrupted=new Promise((_,reject)=>{
           signal.addEventListener("abort",()=>reject(signal.reason),{signal:events.signal});
@@ -212,10 +267,22 @@ export function soundtrack(tracks, onFailure) {
       }
     },
     mute(value) { monitor.gain.value = value ? 0 : 1; },
-    listen(mutes=[],solo=null) {
-      for (const {kind, listening} of nodes) {
-        const lane=kind==="speech"?"voice":kind;
-        listening.gain.value=solo ? Number(lane===solo) : Number(!mutes.includes(lane));
+    listen(mutes=[],solo=null,ratios={}) {
+      for (const node of nodes) {
+        const {lane,listening}=node;
+        const audible=solo ? lane===solo : !mutes.includes(lane);
+        const level=audible ? ratios[lane] ?? 1 : 0;
+        if (level===node.listenLevel) continue;
+        node.listenLevel=level;
+        // Smooth live fader moves without changing the capture branch or
+        // re-seeking decoders. At startup use the requested mix immediately.
+        const param=listening.gain;
+        if (context.state==="running") {
+          param.cancelScheduledValues(context.currentTime);
+          param.setTargetAtTime(level,context.currentTime,.006);
+        } else {
+          param.value=level;
+        }
       }
     },
     sync(time, playing, speed = 1) {

@@ -49,6 +49,8 @@ x-app-environment: &app-environment
   TRUST_PROXY: ${TRUST_PROXY:-false}
   STUDIO_TOOLS_URL: http://tools:8090
   STUDIO_TOOLS_KEY: ${STUDIO_TOOLS_KEY:?STUDIO_TOOLS_KEY is required}
+  # Only web needs to read New API billing logs. Mask the env_file secret elsewhere.
+  NEW_API_BILLING_ACCESS_TOKEN: ""
   # 覆盖 env_file，避免非渲染调用方拿到密钥。
   ANIMATION_RENDER_URL: ""
   ANIMATION_RENDER_KEY: ""
@@ -205,6 +207,9 @@ services:
   animation-render:
     profiles: [video]
     image: ${ANIMATION_RENDER_IMAGE:-jxthdy/modelshot:animation-render-latest}
+    # Compose tracks the profile path only. Bump when its contents change.
+    labels:
+      cn.letaidraw.renderer.seccomp: "2"
     user: node
     init: true
     restart: unless-stopped
@@ -234,7 +239,7 @@ services:
     pids_limit: 512
     # 同机 CPU 争用时，优先让出算力给主站。
     cpu_shares: 256
-    cpus: 1.0
+    cpus: ${ANIMATION_RENDER_CPUS:-1.0}
     mem_limit: 2g
     memswap_limit: 2g
     shm_size: 256m
@@ -272,7 +277,9 @@ services:
 
   web:
     <<: *modelshot-service
-    environment: *film-client
+    environment:
+      <<: *film-client
+      NEW_API_BILLING_ACCESS_TOKEN: ${NEW_API_BILLING_ACCESS_TOKEN:-}
     command: ["web"]
     # 默认只绑回环，由宿主机 Nginx/Caddy 终止 TLS 再转发；不想装反代就把 BIND_ADDR 改成 0.0.0.0。
     ports:

@@ -1,4 +1,5 @@
 import {isDoubaoChannel} from "./doubao-speech.js";
+import { validAnimationPricing } from "./animation-channels.js";
 // Shared, credential-free channel metadata for the administrator and workbench.
 import { VIDEO_KINDS, VIDEO_PROTOCOLS, VIDEO_DURATIONS } from "../video/model-protocols.js";
 import { gptBestApi, validVideoParameters } from "../video/gptbest-catalog.js";
@@ -102,7 +103,7 @@ export function validChannel(kind, config) {
   if (capability === "ocr") return ["openai", "volcengine"].includes(kind) && config.scope === "tool" && Boolean(config.model?.trim());
   if (capability === "animation") return kind === "openai" && config.scope === "public" && Boolean(config.model?.trim()) && Boolean(config.baseURL?.trim())
     && Number.isInteger(config.animationMinBalance) && config.animationMinBalance >= 0 && config.animationMinBalance <= 10000
-    && config.animationPricing && typeof config.animationPricing.inputTokensPer1M === "number" && typeof config.animationPricing.cachedInputTokensPer1M === "number" && typeof config.animationPricing.outputTokensPer1M === "number"
+    && validAnimationPricing(config.animationPricing)
     && typeof config.animationMaxOutputTokens === "number" && config.animationMaxOutputTokens >= 1000;
   return capability === "image" && ["both", "generate", "edit"].includes(config.imageMode || "both") && (!config.scope || ["public", "tool"].includes(config.scope)) && (config.scope !== "public" || supportsImageTask(config, "generate"));
 }

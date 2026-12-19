@@ -16,8 +16,22 @@ const key = process.env.ANIMATION_RENDER_KEY;
 if (process.env.ANIMATION_RENDER_ISOLATED !== "true" || !key || key.length < 32) throw new Error("Isolated rendering host and private key required");
 let busy = false, activeJob=null;
 
-async function encode(page, seek, project, directory, signal) {
-  const fps = FILM_FPS, args = ["-nostdin", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-vcodec", "mjpeg", "-i", "pipe:0"];
+const renderEnv={PATH:process.env.PATH,SystemRoot:process.env.SystemRoot};
+const samples=buf=>new Int16Array(buf.buffer,buf.byteOffset,buf.byteLength/2);
+async function decodeAudio(path,duration,signal) {
+  const {stdout}=await promisify(execFile)("ffmpeg",["-nostdin","-threads","1","-v","error","-xerror","-protocol_whitelist","file",
+    "-i",path,"-map","0:a:0","-vn","-t",String(duration),"-ac","1","-ar","8000","-f","s16le","pipe:1"],{
+    encoding:"buffer",signal,timeout:18000,maxBuffer:Math.ceil(duration+1)*16000,windowsHide:true,env:renderEnv,
+  });
+  return stdout;
+}
+
+// Encode the soundtrack once. A failed voice check must not cost thousands
+// of browser captures. Mux these exact packets into the final MP4.
+async function encodeAudio(project,directory,signal) {
+  if (!project.tracks.length) return null;
+  const path=join(directory,"mix.m4a");
+  const args=["-nostdin","-v","error","-xerror"];
   const dry=join(directory,"voice.s16le");
   let synthesized=0,stereo=false;
   for (const [i,source] of project.audio.entries()) {
@@ -35,22 +49,34 @@ async function encode(page, seek, project, directory, signal) {
     stereo ||= new DataView(wav.buffer).getUint16(22,true)===2;
     await writeFile(path,wav);
   }
-  const graph=mixGraph(project.tracks,project.duration,stereo);
+  const graph=mixGraph(project.tracks,project.duration,stereo,0);
   for (const [i, track] of project.tracks.entries()) {
     const path = join(directory, `${track.input ?? i}.audio`);
     if (track.loop && !track.region) args.push("-stream_loop", "-1");
     args.push("-protocol_whitelist", "file", "-format_whitelist", "mp3,wav,mov,ogg,flac,aac", "-i", path);
   }
-  if (graph.filter) {
-    args.push("-filter_complex_threads","1","-filter_complex",graph.filter,"-map","0:v","-map","[mix]","-c:a","aac");
-  }
+  args.push("-filter_complex_threads","1","-filter_complex",graph.filter,"-map","[mix]","-t",String(project.duration),
+    "-c:a","aac","-b:a",stereo?"192k":"128k","-threads","1",path);
+  if (graph.check) args.push("-map","[reference]","-t",String(project.duration),"-ac","1","-ar","8000","-f","s16le",dry);
+  await promisify(execFile)("ffmpeg",args,{signal,timeout:90000,maxBuffer:65536,windowsHide:true,env:renderEnv});
+  if (!graph.check) return {path};
+  const reference=samples(await readFile(dry));
+  const verified=await decodeAudio(path,project.duration,signal);
+  verifyNarration(reference,samples(verified),project.tracks);
+  return {path,reference,verified};
+}
+
+async function encode(page, seek, project, directory, signal) {
+  const audio=await encodeAudio(project,directory,signal);
+  const fps=FILM_FPS,args=["-nostdin","-loglevel","error","-threads","1","-filter_threads","1",
+    "-f","image2pipe","-framerate",String(fps),"-vcodec","mjpeg","-i","pipe:0"];
+  if (audio) args.push("-protocol_whitelist","file","-i",audio.path,"-map","0:v","-map","1:a","-c:a","copy");
   if (project.notices) {
     if (typeof project.notices!=="string" || Buffer.byteLength(project.notices)>90000 || project.notices.includes("\0")) throw new Error("Invalid notices");
     args.push("-metadata",`comment=${project.notices}`);
   }
   const output = join(directory, "output.mp4");
-  args.push("-t", String(project.duration), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", "129000000", output);
-  if (graph.check) args.push("-map","[reference]","-t",String(project.duration),"-ac","1","-ar","8000","-f","s16le",dry);
+  args.push("-t", String(project.duration), "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", "129000000", output);
   signal.throwIfAborted();
   const ffmpeg = spawn("ffmpeg", args, { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } });
   const terminate = () => { if (ffmpeg.exitCode === null) ffmpeg.kill("SIGKILL"); };
@@ -76,14 +102,10 @@ async function encode(page, seek, project, directory, signal) {
       signal,timeout:12000,maxBuffer:65536,windowsHide:true,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot},
     });
     verifyOutput(JSON.parse(stdout),project,fps);
-    if (graph.check) {
+    if (audio?.verified) {
       if (activeJob) activeJob.progress=96;
-      const {stdout:audio}=await promisify(execFile)("ffmpeg",["-nostdin","-threads","1","-v","error","-xerror","-protocol_whitelist","file",
-        "-i",output,"-map","0:a:0","-vn","-t",String(project.duration),"-ac","1","-ar","8000","-f","s16le","pipe:1"],{
-        encoding:"buffer",signal,timeout:18000,maxBuffer:Math.ceil(project.duration+1)*16000,windowsHide:true,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot},
-      });
-      const samples=buf=>new Int16Array(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.length));
-      verifyNarration(samples(await readFile(dry)),samples(audio),project.tracks);
+      const final=await decodeAudio(output,project.duration,signal);
+      if (!final.equals(audio.verified)) verifyNarration(audio.reference,samples(final),project.tracks);
     }
     return output;
   } finally { signal.removeEventListener("abort", terminate); terminate(); await closed; }
@@ -162,7 +184,11 @@ createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) 
     await render(JSON.parse(Buffer.concat(chunks).toString("utf8")), req.url === "/frames", res, controller.signal);
   } catch (error) {
     if (res.headersSent) res.destroy();
-    else if (error.code==="ANIMATION_MIX_MISMATCH") res.writeHead(422,{"X-Film-Error":error.code}).end();
+    else if (error.code==="ANIMATION_MIX_MISMATCH") {
+      console.warn(JSON.stringify({code:error.code,reason:error.reason,shot:error.shot,atMs:error.at}));
+      res.writeHead(422,{"X-Film-Error":error.code,
+        ...(Number.isSafeInteger(error.shot) && error.shot>0 ? {"X-Film-Shot":String(error.shot)} : {})}).end();
+    }
     else res.writeHead(500).end();
   }
   finally { clearTimeout(timer); busy = false; activeJob=null; }

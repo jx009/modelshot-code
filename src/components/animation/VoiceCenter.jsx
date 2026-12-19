@@ -17,6 +17,7 @@ import {AuditionChoices,useAuditions} from "./AuditionChoices";
 import {chooseSpeech,speechCredits,rateLabel,offerTerms} from "@/lib/video/speech-selection";
 import {soundtrack} from "@/lib/video/animation-media";
 import {animationMessage} from "./messages";
+import {serverProduction} from "../video/animation-creation";
 
 function CompareVoice({file,scene,sample,zh,line}) {
   const t=(cn,en)=>zh?cn:en;
@@ -165,9 +166,13 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
     const reuseNote=reused.length?t(`复用整镜试听：${reuseText}，0 积分。需要新合成 ${remaining.length} 段，最多 ${amount} 积分。复用失败时停止，不自动转为付费合成。`,`Reuse full samples: ${reuseText} for free. ${remaining.length} new takes for up to ${amount} credits. No paid fallback if reuse fails.`):"";
     const notice=!recovery && matching?.error?t("试听记录暂时无法核对，此次将按新录音计费。","Sample lookup failed. This request will be billed as new recordings."):!recovery && choices.length && !reused.length?t("未选中复用，此次将重新合成并计费。","Reuse not selected. All selected takes will be synthesized and billed."):"";
     const summary=recovery && reused.length?t(`仅处理第 ${indices} 镜缺失的旁白。所有已录声音保留，不自动继续收费。全部补齐后返回待确认或暂停的工程。`,`Only fill missing narration in shots ${indices}. Keep all existing takes. No automatic resume. Return to the project to review or continue.`):reused.length?t(`为第 ${indices} 镜创建候选版。保留画面、配乐和原版。${correction?`同步更正讲稿与字幕：${correction.text}`:""}`,`Create a candidate for shots ${indices}. Keep artwork, score and original. ${correction?`Update script and captions: ${correction.text}`:""}`):message;
-    if (!await ask([summary,impact,reuseNote,notice,timing].filter(Boolean).join("\n"),title)) return;
+    const offer=!recovery && remaining.length>0 && serverProduction(catalog);
+    const choice=await ask([summary,impact,reuseNote,notice,timing].filter(Boolean).join("\n"),title,
+      offer?t("关页后继续制作并计费","Continue and bill in background"):undefined,
+      undefined,offer?t("仅本页制作","Run in this tab"):undefined);
+    if (!choice) return;
     remember(chosen);
-    const ok=await submit(recovery?"replaceVoice":"narrate",{voice,amount,...(reused.length?{reuse:reused}:{}),...(correction?{correction:{...correction,confirmed:true}}:{}),revision:run.revision,...(!recovery?{targets:targets.map(s=>s.shotId)}:{})});
+    const ok=await submit(recovery?"replaceVoice":"narrate",{voice,amount,...(reused.length?{reuse:reused}:{}),...(correction?{correction:{...correction,confirmed:true}}:{}),revision:run.revision,...(!recovery?{targets:targets.map(s=>s.shotId),background:offer && choice===true}:{})});
     if (ok) close(); else setError(t("尚未应用，请检查音色、余额或版本。","Not applied. Check voice availability, credits or version."));
   }
   return <Modal label={title} className="an-voice-dialog" onClose={()=>{if(!disabled) close();}}>

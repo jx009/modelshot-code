@@ -22,6 +22,10 @@ services:
   animation-render:
     <<: *private-node
     profiles: [render]
+    # Keep the Chromium sandbox profile scoped to the renderer, as in compose.prod.yaml.
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./docker/animation-render/seccomp.json
     image: ${VIDEO_NODE_REPOSITORY:?Set the release repository}:animation-render-sha-${VIDEO_NODE_SHA:?Set a tested release SHA}
     networks: [film-render]
     environment:
@@ -30,7 +34,7 @@ services:
       ANIMATION_RENDER_KEY: ${ANIMATION_RENDER_KEY:-}
       HOME: /tmp
     pids_limit: 512
-    cpus: 2.0
+    cpus: ${ANIMATION_RENDER_CPUS:-2.0}
     mem_limit: 3g
     memswap_limit: 3g
     shm_size: 256m

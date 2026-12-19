@@ -1,8 +1,6 @@
-.ms-switch,.ms-editor,.ms-review {min-width:0;color:var(--primary-text);font-size:13px;line-height:1.55;text-align:left;}
-.ms-switch {display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;margin:8px 0;padding:3px;border-radius:12px;background:var(--bg-page);gap:2px;}
-.ms-switch button,.ms-editor button,.ms-review button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:4px 11px;border-radius:9px;color:var(--secondary-text);transition:background .15s,color .15s;cursor:pointer;}
-.ms-switch button[aria-pressed=true] {background:var(--bg-elevated);color:var(--primary-text);box-shadow:0 1px 4px #0002;font-weight:600;}
-.ms-switch button:hover,.ms-editor button:hover,.ms-review button:hover {color:var(--primary);background:var(--bg-card-hover);}
+.ms-editor,.ms-review {min-width:0;color:var(--primary-text);font-size:13px;line-height:1.55;text-align:left;}
+.ms-editor button,.ms-review button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:4px 11px;border-radius:9px;color:var(--secondary-text);transition:background .15s,color .15s;cursor:pointer;}
+.ms-editor button:hover,.ms-review button:hover {color:var(--primary);background:var(--bg-card-hover);}
 .ms-editor {display:grid;grid-template-columns:minmax(0,1fr);margin:4px 0 12px;gap:6px;}
 .ms-editor .ms-line,.ms-review .ms-line {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;justify-content:space-between;color:var(--secondary-text);font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 .ms-editor .ms-line button {padding-inline:6px;color:var(--primary-text);}
@@ -27,7 +25,15 @@
 .ms-review .ms-original {white-space:pre-wrap;overflow-wrap:anywhere;}
 @container (max-width:520px) {.ms-review .ms-compare {grid-template-columns:minmax(0,1fr);}}
 @media(max-width:600px) {
-  .ms-switch {font-size:12px;width:100%;}
-  .ms-switch button {padding-inline:4px;flex:auto;min-height:42px;}
   .ms-editor .ms-note,.ms-editor .ms-line select,.ms-editor button,.ms-review button {min-height:42px;}
+}
+.vx-param-panel .ms-options button {height:auto;min-height:58px;padding:9px 10px;gap:10px;}
+.vx-param-panel .ms-options span {font-weight:500;white-space:normal;line-height:1.4;}
+.vx-param-panel .ms-options small,.ms-editor .ms-formats {display:block;color:var(--secondary-text);font-size:12px;line-height:1.5;font-weight:400;}
+.vx-param-panel .ms-options small {margin-top:2px;}
+.vs-pills .vx-param span {min-width:0;overflow:hidden;text-overflow:ellipsis;}
+@media(max-width:600px) {
+  .vs-pills .vx-param svg:last-child {display:none;}
+  .vs-pills .vx-param {gap:4px;padding-inline:9px;}
+  .vs-pills .an-submit button {padding-inline:13px;}
 }

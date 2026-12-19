@@ -65,7 +65,7 @@ export default function StudioToolPricingPage() {
                     </span>
                     <div>
                       <h2 className="text-sm font-medium text-primary-text">{tool.zh}</h2>
-                      <p className="text-xs text-secondary-text mt-0.5">{tool.dependency === "ocr" ? "独立视觉大模型 · 方舟 / OpenAI 兼容" : tool.dependency === "upscale" ? "火山智能视觉 · 图片超分 2×" : tool.dependency === "local" ? "纯代码处理 · 无需模型" : tool.dependency === "vision" ? "自动调用后台通用大语言模型" : tool.dependency === "image" ? "图像模型处理" : tool.dependency === "split" ? "拆分为独立 RGBA 图层" : "使用已部署的专用服务"}</p>
+                      <p className="text-xs text-secondary-text mt-0.5">{tool.dependency === "export" ? "按次计费，文件生成并保存后扣费。同版本 7 天内可重复下载，失败、取消及其他格式免费。设为 0 可免费导出。" : tool.dependency === "ocr" ? "独立视觉大模型 · 方舟 / OpenAI 兼容" : tool.dependency === "upscale" ? "火山智能视觉 · 图片超分 2×" : tool.dependency === "local" ? "纯代码处理 · 无需模型" : tool.dependency === "vision" ? "自动调用后台通用大语言模型" : tool.dependency === "image" ? "图像模型处理" : tool.dependency === "split" ? "拆分为独立 RGBA 图层" : "使用已部署的专用服务"}</p>
                     </div>
                   </div>
                   <button
@@ -94,7 +94,7 @@ export default function StudioToolPricingPage() {
                     </label>}
                     <button
                       onClick={() => save(tool)}
-                      disabled={saving === tool.id}
+                      disabled={saving === tool.id || tool.creditCost === ""}
                       className="h-9 px-4 rounded-[10px] bg-primary text-primary-btn-text text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
                       {saving === tool.id ? <LoaderCircle size={13} className="animate-spin" /> : <Save size={13} />}
@@ -120,7 +120,7 @@ export default function StudioToolPricingPage() {
                     <p className="text-xs text-secondary-text">圈选后使用分割模型提取完整物体；局部修改由工具绑定的图像编辑模型完成。</p>
                   </>}
                   {tool.dependency === "vision" && <Link href="/admin/providers?category=language" className="text-xs text-primary">配置后台大语言模型和每次积分 →</Link>}
-                  {!["image", "split", "vision", "local", "ocr", "upscale"].includes(tool.dependency) && <p className="text-xs text-secondary-text">{tool.dependency === "video" ? "当前接入火山视频服务，使用部署配置 ARK_VIDEO_MODEL。" : "当前由 tools 服务执行本地推理，使用已部署的模型。此工具尚未接入可切换的云端协议。"}</p>}
+                  {!["export", "image", "split", "vision", "local", "ocr", "upscale"].includes(tool.dependency) && <p className="text-xs text-secondary-text">{tool.dependency === "video" ? "当前接入火山视频服务，使用部署配置 ARK_VIDEO_MODEL。" : "当前由 tools 服务执行本地推理，使用已部署的模型。此工具尚未接入可切换的云端协议。"}</p>}
 
                 </div>
               </div>

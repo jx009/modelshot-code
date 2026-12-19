@@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Download, LoaderCircle, Receipt
 import { api } from "@/lib/client-api";
 import { downloadBlob } from "@/lib/video/export";
 import { animationMessage } from "./messages";
+import { productionTotals } from "./production-time";
 
 const PAGE_SIZE = 12;
 const stages = {
@@ -14,6 +15,45 @@ const stages = {
 const rateUnits = { characters: ["100 字", "100 chars"], seconds: ["10 秒", "10 s"], clip: ["段", "clip"] };
 const number = value => typeof value === "number" ? value.toLocaleString("en-US", {maximumFractionDigits: 12}) : value;
 const credits = (value, zh) => zh ? `${number(value)} 积分` : `${number(value)} ${value === 1 ? "credit" : "credits"}`;
+
+// Keep the ledger off the preview's critical path. No per-step polling and no
+// dependence on the export history's page size when calculating project spend.
+export function useProductionCredits(url, run, exportRevision, visible) {
+  const [result, setResult] = useState(null);
+  const version = run?.version;
+  // A held charge can settle while the run stays paused. Refresh that
+  // snapshot without turning every background step into a ledger request.
+  const settled = run && run.status !== "running" ? `${run.steps}:${run.usage.credits}` : "";
+  const key = run && `${url}:${run.id}:${run.status}:${settled}:${exportRevision}`;
+  useEffect(() => {
+    if (!visible || !key || !version) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const summary = await api(`${url}&statement=${version}&summary=1`, { signal: controller.signal });
+        if (!controller.signal.aborted && summary?.version === version && Array.isArray(summary.steps)) {
+          setResult({ key, summary });
+        }
+      } catch {
+        // Keep the known step charge visible if the independent summary fails.
+        if (!controller.signal.aborted) setResult(null);
+      }
+    }, 120);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [key, url, version, visible]);
+  return result?.key === key ? result?.summary : null;
+}
+
+export function ProductionSpend({ run, summary, zh, open, active }) {
+  const totals = productionTotals(run, summary);
+  const value = credits(totals?.versionCredits ?? run.usage.credits, zh);
+  return <button type="button" className="vs-production-spend" onClick={open} aria-pressed={active}>
+    <ReceiptText size={14} aria-hidden="true"/>
+    <span>{totals ? (zh ? "本版消耗" : "This version") : (zh ? "制作步骤" : "Steps")} <b>{value}</b></span>
+    {totals && run.version > 1 && <span>{zh ? "项目累计" : "Project total"} <b>{credits(totals.projectCredits, zh)}</b></span>}
+    <span>{zh ? "明细" : "Details"}<ChevronRight size={13} aria-hidden="true"/></span>
+  </button>;
+}
 
 function shotLabel(shots, zh) {
   return zh ? `第 ${shots.join("、")} 镜` : `${shots.length === 1 ? "Shot" : "Shots"} ${shots.join(", ")}`;
@@ -113,15 +153,16 @@ function StatementBody({ url, version, revision, zh }) {
     <div className="vs-statement-total">
       <dl>{[[zh ? "本版用量" : "This version", versionCredits], [zh ? "项目累计" : "Project total", projectCredits]].map(([label, value]) =>
         <div key={label}><dt>{label}</dt><dd>{number(value)} <small>{zh ? "积分" : value === 1 ? "credit" : "credits"}</small></dd></div>)}</dl>
-      <small>{!current ? (zh ? "正在更新…" : "Updating…") : (zh ? "含关联素材，已扣除退款" : "Includes linked media, net of refunds")}</small>
+      <small>{!current ? (zh ? "正在更新…" : "Updating…") : (zh ? "含关联素材和 MP4 导出，已扣除退款。独立试听另计。" : "Includes linked media and MP4 exports, net of refunds. Standalone samples are billed separately.")}</small>
     </div>
     {(!!reuse.length || !!extras.length) && <section className="vs-related-costs">
-      <h3>{zh ? "素材与试听" : "Media & samples"}</h3>
+      <h3>{zh ? "素材、试听与导出" : "Media, samples & exports"}</h3>
       {!!reuse.length && <div><span>{zh ? "复用已付试听" : "Reused paid samples"}<small>{shotLabel(reuse, zh)}</small></span><strong>{credits(0, zh)}</strong></div>}
-      {extras.map(({tool, credits: value}) => <div key={tool}><span>{tool === "tts" ? (zh ? "单独配音" : "Separate speech") : (zh ? "生成素材" : "Generated media")}</span><strong>{credits(value, zh)}</strong></div>)}
+      {extras.map(({tool, credits: value}) => <div key={tool}><span>{tool === "animation-mp4" ? (zh?"导出 MP4":"Export MP4") : tool === "tts" ? (zh ? "单独配音" : "Separate speech") : (zh ? "生成素材" : "Generated media")}</span><strong>{credits(value, zh)}</strong></div>)}
     </section>}
     <section className="vs-charge-list">
       <h3>{zh ? "制作步骤" : "Production steps"}<span>{charges.length}</span></h3>
+      {!!charges.length && <p className="text-xs text-secondary-text">{zh ? "每次调用按当时的积分单价计算，未缓存输入、缓存输入和输出合计后向上取整。配音按所选音色单独计费。" : "Each call uses the agreed credit rates. Uncached input, cached input and output are added before rounding up. Speech follows the selected voice rate."}</p>}
       {charges.length ? <ol>{charges.slice(0, limit).map((charge, index) => <ChargeRow key={`${index}:${charge.step}`} {...{ charge, index, zh }}/>)}</ol> :
         <div className="vs-usage-state"><ReceiptText size={20}/>{zh ? "本版暂无制作步骤扣费" : "No step charges for this version"}</div>}
       {charges.length > limit && <button type="button" className="vs-setting-action" onClick={() => setLimit(n => n + PAGE_SIZE)}>
@@ -132,9 +173,9 @@ function StatementBody({ url, version, revision, zh }) {
   </section>;
 }
 
-export default function AnimationStatement({ url, run, zh }) {
+export default function AnimationStatement({ url, run, zh, exportRevision="" }) {
   const [version, setVersion] = useState(run.version);
-  const revision = `${run.steps}:${run.usage.pendingCost}:${run.usage.credits}:${run.status}`;
+  const revision = `${run.steps}:${run.usage.pendingCost}:${run.usage.credits}:${run.status}:${exportRevision}`;
   return <div className="vs-settings">
     <div className="vs-version-switch">
       <button type="button" disabled={version <= 1} onClick={() => setVersion(version - 1)}><ChevronLeft size={16}/>{zh ? "上一版" : "Prev"}</button>

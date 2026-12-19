@@ -3,8 +3,7 @@ import { requireUser } from "@/lib/require-user";
 import { AppError,readJson, errorResponse } from "@/lib/http";
 import { getCreationEnv, assertCreationAccess } from "@/lib/creation/access";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
-import { exportAnimation } from "@/lib/domain/studio/animation-agent";
-import { cancelExport,enqueueExport,exportHistory,exportKey,queueEnabled } from "@/lib/domain/studio/animation-exports";
+import { cancelExport,enqueueExport,exportHistory,exportKey,queueEnabled,exportQuote } from "@/lib/domain/studio/animation-exports";
 import {prisma} from "@/lib/prisma";
 import {objectStorage} from "@/lib/infra/storage/s3";
 import {byteRange} from "@/lib/domain/assets/range";
@@ -19,15 +18,10 @@ async function authorize(runs=false) {
 export async function POST(request) {
   try {
     const userId=await authorize(true);
-    const data = await readJson(request, z.object({ sessionId: id, runId: id, steps: z.number().int().nonnegative(),queue:z.boolean().optional() }).strict());
+    const data = await readJson(request, z.object({ sessionId: id, runId: id, steps: z.number().int().nonnegative(),queue:z.literal(true),price:z.number().int().min(0).max(100000) }).strict());
     await rateLimit("animation-render", userId, 6, 3600);
-    if (data.queue) {
-      const job=await enqueueExport(userId,data,request.headers.get("Idempotency-Key"));
-      return Response.json(job,{headers:noStore,status:202});
-    }
-    // Backward compatible with a deployment that only has a synchronous renderer.
-    const {body,size}=await exportAnimation(userId,data,request.signal);
-    return new Response(body,{headers:{...noStore,"Content-Type":"video/mp4","Content-Length":String(size),"Content-Disposition":"attachment; filename=animation.mp4"}});
+    const job=await enqueueExport(userId,data,request.headers.get("Idempotency-Key"));
+    return Response.json(job,{headers:noStore,status:202});
   } catch(error) {return errorResponse(error);}
 }
 export async function DELETE(request) {
@@ -45,7 +39,8 @@ export async function GET(request) {
     if (!download) {
       if (!sessionId || sessionId.length>64) throw new AppError("INVALID_INPUT",422);
       await rateLimit("animation-export-status",userId,120,60);
-      return Response.json({online:await queueEnabled(),jobs:await exportHistory(userId,sessionId)},{headers:noStore});
+      const [online,jobs,quote]=await Promise.all([queueEnabled(),exportHistory(userId,sessionId),exportQuote()]);
+      return Response.json({online,jobs,...quote},{headers:noStore});
     }
     if (!/^[a-f0-9]{32}$/.test(download)) throw new AppError("INVALID_INPUT",422);
     const job=await prisma.videoOperation.findFirst({where:{id:download,stage:"export",status:"succeeded",saved:true,expiresAt:{gt:new Date()},run:{userId,status:"completed"}},

@@ -185,10 +185,17 @@ export function handoffContext(files,frame,index) {
   const stage=stageAt(files,index);
   if (stage) cast.unshift({id:"cast-stage",viewBox:stage.box});
   const finalPose=(frame?.tracks || []).slice(-12).map(({target,to})=>[target,to]);
-  const uses=[];
-  if (frame?.html?.includes("#cast-")) visit(frame.html,node=>{
+  const uses=[],layout=[],labels=[];
+  if (frame?.html) visit(frame.html,node=>{
+    if (node.tagName==="text" && labels.length<6) {
+      const text=node.childNodes?.find(child=>child.value)?.value;
+      if (text) labels.push([text.slice(0,48),attr(node,"x")?.slice(0,12),attr(node,"y")?.slice(0,12)]);
+    }
+    if (node.tagName==="g" && layout.length<12 && (attr(node,"id") || attr(node,"transform"))) {
+      layout.push([attr(node,"id")?.slice(0,40),attr(node,"transform")?.slice(0,80),attr(node,"fill")?.slice(0,24)]);
+    }
     if (node.tagName!=="use" || uses.length>=10 || !attr(node,"href")?.startsWith("#cast-")) return;
     uses.push(Object.fromEntries(["href","x","y","width","height","transform"].map(k=>[k,attr(node,k)?.slice(0,80)])));
   });
-  return JSON.stringify({cast,previousUses:uses,previousEndTracks:finalPose});
+  return JSON.stringify({cast,previousUses:uses,previousEndTracks:finalPose,previousGroups:layout,previousLabels:labels});
 }

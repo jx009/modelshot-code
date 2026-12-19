@@ -36,13 +36,13 @@ export function useFilmExports(sessionId) {
     return ()=>{controller.abort();clearTimeout(timer);document.removeEventListener("visibilitychange",poll);};
   },[sessionId,revision]);
   async function change(run,cancel) {
-    if (locked.current) return;
+    if (locked.current || (!cancel && (!data?.enabled || !Number.isInteger(data.price)))) return;
     locked.current=true;submit(true);fail("");
     try {
       if (cancel) await api(endpoint,{method:"DELETE",body:{id:cancel}});
       else {
         if (!keys.current.has(run.id)) keys.current.set(run.id,requestKey());
-        const job=await api(endpoint,{method:"POST",key:keys.current.get(run.id),body:{sessionId,runId:run.id,steps:run.steps,queue:true},timeoutMs:20000});
+        const job=await api(endpoint,{method:"POST",key:keys.current.get(run.id),body:{sessionId,runId:run.id,steps:run.steps,queue:true,price:data.price},timeoutMs:20000});
         keys.current.delete(run.id);
         set(previous=>previous?.sessionId!==sessionId?previous:{...previous,sessionId,jobs:[job,...(previous?.jobs||[]).filter(j=>j.id!==job.id)]});
       }
@@ -50,7 +50,7 @@ export function useFilmExports(sessionId) {
     finally {locked.current=false;submit(false);refresh();}
   }
   const data=state?.sessionId===sessionId?state:null;
-  return {checked:!!data && !data.stale,online:!!data?.online,jobs:data?.jobs||[],stale:data?.stale,submitting,error,refresh,request:run=>change(run),cancel:id=>change(null,id)};
+  return {checked:!!data && !data.stale,enabled:data?.enabled,price:data?.price,online:!!data?.online,jobs:data?.jobs||[],stale:data?.stale,submitting,error,refresh,request:run=>change(run),cancel:id=>change(null,id)};
 }
 
 export default function ExportPanel({exports:history,run,zh,retry,onShare}) {
@@ -61,11 +61,14 @@ export default function ExportPanel({exports:history,run,zh,retry,onShare}) {
     const available=job.status==="succeeded";
     return <div className="an-export-progress" key={job.id}>
       <span>V{job.version} · MP4 · {job.status==="running" && job.progress===96?t("核对人声","Checking narration"):job.status==="running" && job.progress===97?t("正在保存","Saving"):labels[job.status]}</span>
+      {busy(job) && job.billingRate>0 && <small>{t(`成功后扣 ${job.billingRate} 积分`,`${job.billingRate} credits on delivery`)}</small>}
+      {available && <small>{job.credits?t(`已扣 ${job.credits} 积分 · 重复下载免费`,`${job.credits} credits paid · Free downloads`):t("免费","Free")}</small>}
+      {["failed","cancelled"].includes(job.status) && <small>{t("未扣费","No charge")}</small>}
       {busy(job) && <><progress value={job.progress} max={100}/><span>{job.progress}%</span>
         <button type="button" disabled={history.submitting} onClick={()=>history.cancel(job.id)}>{t("取消","Cancel")}</button></>}
       {available && <a href={`/api/animation/export?download=${encodeURIComponent(job.id)}`} download title={new Date(job.expiresAt).toLocaleString()}>{t("下载","Download")} · {(job.resultBytes/1048576).toFixed(1)} MB · {t("有效至","Until")} {new Date(job.expiresAt).toLocaleString()}</a>}
       {available && onShare && <button type="button" aria-haspopup="dialog" onClick={()=>onShare({runId:job.runId,version:job.version})}>{t(`分享 V${job.version}`,`Share V${job.version}`)}</button>}
-      {job.status==="failed" && <small>{animationMessage(job.errorCode,zh)}</small>}
+      {job.status==="failed" && <small>{job.shot && t(`第 ${job.shot} 镜 · `,`Shot ${job.shot} · `)}{animationMessage(job.errorCode,zh)}</small>}
       {job.runId===run?.id && !available && !busy(job) && !active.some(j=>j.runId===job.runId) && retry && <button type="button" onClick={retry}>{t("重新导出","Retry")}</button>}
     </div>;
   }

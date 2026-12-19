@@ -1,4 +1,4 @@
-seccomp.json - local animation renderer only
+seccomp.json - animation renderer only (local and dedicated nodes)
 
 Derived from Moby's default Linux seccomp profile (Apache-2.0):
 https://github.com/moby/profiles/blob/9ee3204f0d0cfa19ca2c6a7b0fcf5a2b353954ae/seccomp/default.json
@@ -6,6 +6,8 @@ Original SHA-256: 3320527d4568265ac97a077609b1bfd4cfd0d789eeb9239b7e094b15266754
 
 Modified for this project: replace the two architecture-dependent clone-only
 rules with the Playwright Chromium user-namespace rule for clone/setns/unshare.
+Remove the container-level CAP_SYS_CHROOT condition from the chroot rule so
+Chromium can restrict filesystem access inside its child user namespace.
 All remaining Moby rules are unchanged, including the clone3 errno fallback.
 Playwright - Copyright (c) Microsoft Corporation (Apache-2.0):
 https://github.com/microsoft/playwright/blob/ae935a43d9e376e4759548f6b3c6905c7b282333/utils/docker/seccomp_profile.json

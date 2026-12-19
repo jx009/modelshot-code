@@ -10,7 +10,9 @@
   "packageManager": "npm@10.9.2",
   "description": "AI commerce visual production studio for product galleries, detail pages and campaigns",
   "scripts": {
+    "predev": "node scripts/prepare-pdf-assets.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/prepare-pdf-assets.mjs",
     "build": "prisma generate && next build",
     "start": "next start",
     "worker": "node src/workers/main.mjs",
@@ -72,6 +74,7 @@
     "nodemailer": "10.0.3",
     "openai": "^7.10.0",
     "parse5": "^7.3.0",
+    "pdfjs-dist": "5.7.284",
     "pg": "^8.21.0",
     "prisma": "7.10.0",
     "react": "19.2.4",

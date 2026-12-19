@@ -30,7 +30,7 @@ export default function TimelineReview({edit,session,zh,busy,apply,close,error})
   return <Modal className="an-version-dialog" label={title} onClose={()=>{if(!busy)close();}}>
     <header><strong>{title}</strong><span>{current?.file?.scenes?.length ?? mix?.scenes?.length ?? rows?.length ?? "…"} {t("镜","shots")} · {duration}s</span>
       <button type="button" className="ml-auto" disabled={busy} onClick={close} aria-label={t("关闭","Close")}><X size={16}/></button></header>
-    {current?.file ? <AnimationPreview {...current.file} {...{zh,width,height,duration}} initialTime={Math.max(0,start-.8)}/> :
+    {current?.file ? <AnimationPreview {...current.file} savedMix={current.file} {...{zh,width,height,duration}} initialTime={Math.max(0,start-.8)}/> :
       <p role="status" className="m-auto">{current?.error?<>{animationMessage(current.error,zh)} <button type="button" className="text-primary" onClick={()=>retry(n=>n+1)}>{t("重试","Retry")}</button></>:t("正在对齐素材和音轨…","Aligning media…")}</p>}
     <footer>
       <span>{legacy?t("另建分镜工程，原版保留。请确认运动节奏与排版。","New storyboard project. Original kept. Check timing and layout."):edit.note} · {legacy?"":mix?t("试听不保存、不计费。","Preview only. No charges."):t("字幕、旁白与镜头音效随动。原版保留，不调用模型。","Captions, narration and cues follow their shots. No model calls. Original preserved.")}</span>

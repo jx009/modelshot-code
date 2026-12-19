@@ -40,16 +40,15 @@ function matchesFilm(item,shelf,genre,query) {
 // CSS columns rebalance the whole gallery when another page is appended.
 // Place cards in reading order and measure their natural height, including
 // wrapped titles. ResizeObserver handles font loading and zoom independently.
-function FilmGrid({rows,children,focusNext}) {
-  const grid=useRef(null);
-  const ids=rows.map(row=>row.id).join("|");
+function FilmGrid({rows,visible,children}) {
+  const grid=useRef(null),end=useRef(null);
+  const [limit,setLimit]=useState(pageSize);
+  const shown=rows.slice(0,limit);
+  const hasMore=shown.length<rows.length;
+  const ids=shown.map(row=>row.id).join("|");
   useLayoutEffect(()=>{
     const node=grid.current;
-    if (!node) return;
-    const focusIndex=focusNext.current;
-    focusNext.current=null;
-    if (focusIndex!==null) node.children[focusIndex]?.focus();
-    if (typeof ResizeObserver==="undefined") return;
+    if (!node || typeof ResizeObserver==="undefined") return;
     const cards=Array.from(node.children);
     const step=6;
     const place=targets=>{
@@ -64,8 +63,22 @@ function FilmGrid({rows,children,focusNext}) {
     node.style.gridAutoRows=step+"px";
     cards.forEach(card=>observer.observe(card));
     return ()=>observer.disconnect();
-  },[ids,focusNext]);
-  return <div className="film-grid" ref={grid}>{children}</div>;
+  },[ids]);
+  useEffect(()=>{
+    if (!visible || !hasMore || !end.current) return;
+    // Recheck after each batch in case the grid still fits in a tall viewport.
+    const observer=new IntersectionObserver(entries=>{
+      if (!entries.some(entry=>entry.isIntersecting)) return;
+      observer.disconnect();
+      setLimit(limit+pageSize);
+    },{rootMargin:"0px 0px 640px 0px"});
+    observer.observe(end.current);
+    return ()=>observer.disconnect();
+  },[visible,hasMore,limit]);
+  return <>
+    <div className="film-grid" ref={grid}>{shown.map(children)}</div>
+    {hasMore && <div className="film-feed-end" ref={end} aria-hidden="true"/>}
+  </>;
 }
 const ratioOf = item => item.ratio.replace(":","/");
 function FilmCollections({zh,shelf,filter,category,formatAs}) {
@@ -182,8 +195,15 @@ export default function FilmGallery({films,zh,account,modes,onDetail,selected,vi
   const [active,hover]=useState("");
   const [query,search]=useState(""),[genre,category]=useState("all"),[shelf,filter]=useState("all");
   const [kind,setKind]=useState(""),[ratio,setRatio]=useState(""),[length,setLength]=useState("");
-  const [limit,more]=useState(pageSize),[busy,setBusy]=useState(false),[error,setError]=useState("");
-  const focusNext=useRef(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const filterKey=JSON.stringify([shelf,genre,kind,ratio,length,query.trim().toLowerCase()]);
+  const section=useRef(null);
+  useLayoutEffect(()=>{
+    // The sticky filters can be used several screens down the previous list.
+    if (section.current && section.current.getBoundingClientRect().top<0) {
+      section.current.scrollIntoView({block:"start",behavior:"instant"});
+    }
+  },[filterKey]);
   const [saved,favorite]=useShelf(`film:saved:${account||"guest"}`);
   const [recent,remember]=useShelf(`film:recent:${account||"guest"}`);
   const item=films.find(row=>row.id===selected);
@@ -191,8 +211,6 @@ export default function FilmGallery({films,zh,account,modes,onDetail,selected,vi
   const starters=films.filter(f=>f.starter).filter((f,i,all)=>i===all.findIndex(other=>other.genre===f.genre)).slice(0,6);
   const candidates=shelf==="recent"?recent.map(id=>films.find(f=>f.id===id)).filter(Boolean):shelf==="featured"?featured:shelf==="open"?films.filter(f=>f.adaptation):films;
   const results=candidates.filter(row=> (shelf!=="saved"||saved.includes(row.id)) && matchesFilm(row,shelf,genre,query) && (!kind||kind===row.kind) && (!ratio||ratio===row.ratio) && (!length||(length==="short"?row.duration<=15:row.duration>15)));
-  const shown=results.slice(0,limit);
-  const nextCount=Math.min(pageSize,results.length-shown.length);
   function card(row,key) {
     return { type:"button",onMouseEnter:()=>hover(key),onMouseLeave:()=>hover(""),onFocus:()=>hover(key),onBlur:()=>hover(""),
       onClick:()=>{setError("");hover("");onDetail(row.id);} };
@@ -216,7 +234,7 @@ export default function FilmGallery({films,zh,account,modes,onDetail,selected,vi
           <span className="lh-scene-label"><Icon size={15}/>{topicOf(row,zh)}</span></button>;
       })}</div>
     </section>}
-    <section id="film-inspiration" className="cr-inspiration ig-section">
+    <section id="film-inspiration" ref={section} className="cr-inspiration ig-section">
       <div className="cr-section-heading"><div><h2><Sparkles size={18}/>{t("灵感发现","Discover")}</h2><p>{t(`${films.length} 套视频模板 · 先看样片，再带着分镜和配乐开始创作。`,`${films.length} video templates · Preview a film and start with its scenes and score.`)}</p></div></div>
       <div className="cr-filter-bar"><div className="cr-categories">{[["all","全部场景","All topics"],...topics(shelf)].map(([id,cn,en])=><button key={id} className={genre===id?"active":""} aria-pressed={genre===id} onClick={()=>category(id)}>{t(cn,en)}</button>)}</div>
         <label className="cr-search"><Search size={15}/><input type="search" value={query} onChange={e=>search(e.target.value)} aria-label={t("搜索视频","Search films")} placeholder={t("搜索作品、旁白或提示词","Films, narration or prompts")}/></label></div>
@@ -226,19 +244,10 @@ export default function FilmGallery({films,zh,account,modes,onDetail,selected,vi
         <Choice zh={zh} value={ratio} onChange={e=>setRatio(e.target.value)}><option value="">{t("画幅","Frame")}</option>{["16:9","9:16","1:1","4:3"].map(r=><option key={r}>{r}</option>)}</Choice>
         <Choice zh={zh} value={length} onChange={e=>setLength(e.target.value)}><option value="">{t("时长","Duration")}</option><option value="short">≤ 15s</option><option value="long">&gt; 15s</option></Choice>
       </div>
-      <FilmGrid rows={shown} focusNext={focusNext}>{shown.map(row=><button key={row.id} {...card(row,row.id)} className="ig-card" aria-label={`${t(row.title,row.titleEn)} · ${row.duration}s`}>
+      <FilmGrid key={filterKey} rows={results} visible={visible && !item}>{row=><button key={row.id} {...card(row,row.id)} className="ig-card" aria-label={`${t(row.title,row.titleEn)} · ${row.duration}s`}>
         <span className="ig-cover" style={{aspectRatio:ratioOf(row)}}><FilmTile item={row} zh={zh} playing={!item && active===row.id}/><small>{row.kind.toUpperCase()} · {row.duration}s</small></span>
-        <span>{t(row.title,row.titleEn)}</span></button>)}</FilmGrid>
+        <span>{t(row.title,row.titleEn)}</span></button>}</FilmGrid>
       {!results.length && <div className="cr-no-results">{t("没有匹配的视频。","No matching films.")}<button onClick={()=>{search("");filter("all");category("all");setKind("");setLength("");setRatio("");}}>{t("查看全部","Show all")}</button></div>}
-      {results.length>0 && <div className="film-pagination">
-        <span role="status">{t(`已展示 ${shown.length} / ${results.length} 套`,`Showing ${shown.length} of ${results.length}`)}</span>
-        {nextCount>0 && <button type="button" className="film-more" onClick={event=>{
-          if (event.detail===0) focusNext.current=shown.length;
-          more(limit+pageSize);
-        }}>
-          {t(`再看 ${nextCount} 套`,`Show ${nextCount} more`)}
-        </button>}
-      </div>}
     </section>
     {item && visible && <FilmDetail key={`${item.id}:${item.version}:${zh}`} {...{item,zh,busy,error,style,account}} {...remix} enabled={modes.includes(item.kind)} saved={saved.includes(item.id)} favorite={()=>favorite(item.id,saved.includes(item.id))} close={()=>{if(!busy)onDetail(null);}}/>}
   </>;

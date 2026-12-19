@@ -1,4 +1,4 @@
-import {personalPool,includePersonalVoices,bindPersonal} from "./personal-voices.js";
+import {includePersonalVoices,bindPersonal} from "./personal-voices.js";
 import {selectedSpeech} from "../../studio/doubao-speech.js";
 import {inspectMediaBytes} from "./media-inspect.js";
 import {validLoop} from "../../video/music-region.js";
@@ -11,7 +11,7 @@ import {bundledMusic} from "../../video/audio-library.js";
 import { createHash } from "node:crypto";
 import { prisma } from "../../prisma.js";
 import { AppError } from "../../http.js";
-import { channelCapability, voiceChannelReady } from "../../studio/model-channels.js";
+import { channelCapability, voiceChannelReady, VOICE_KINDS } from "../../studio/model-channels.js";
 import { generatedSpeech } from "../../video/animation-director.js";
 import { objectStorage } from "../../infra/storage/s3.js";
 import { ownedAsset } from "../assets/service.js";
@@ -58,14 +58,18 @@ export async function animationVoiceLibrary(userId) {
 }
 
 export async function personalChannel(userId) {
-  const name=process.env.PERSONAL_VOICE_PROVIDER?.trim();
-  if (!name || !userId) return null;
-  const [tool,row]=await prisma.$transaction([
+  if (!userId) return null;
+  const [tool,rows]=await prisma.$transaction([
     prisma.studioToolConfig.findUnique({where:{toolId:"tts"}}),
-    prisma.modelProvider.findFirst({where:{name,isActive:true}}),
-  ]);
-  if (tool?.isEnabled===false || !row || !voiceOffer(row,userId) || !personalPool(name,JSON.parse(row.config).voiceOptions).length) return null;
-  return resolveStudioConfig([row],tool?[tool]:[],name,"voice","tts",{pinned:true}).voiceChannel;
+    prisma.modelProvider.findMany({where:{kind:{in:VOICE_KINDS},isActive:true},
+      select:{name:true,kind:true,config:true,displayName:true,creditCost:true,updatedAt:true}}),
+  ],{isolationLevel:"RepeatableRead"});
+  if (tool?.isEnabled===false) return null;
+  const row=rows.find(item=>voiceOffer(item,userId));
+  if (!row || JSON.parse(row.config).voiceOptions.appId) return null;
+  const {voiceChannel}=resolveStudioConfig([row],tool?[tool]:[],row.name,"voice","tts",{pinned:true});
+  // Keep hidden catalog entries out of the private inventory as well.
+  return voiceChannel && {...voiceChannel,voiceOptions:JSON.parse(row.config).voiceOptions,updatedAt:row.updatedAt};
 }
 
 async function libraryChannel(voice,userId,inspectSample=false) {
@@ -83,7 +87,7 @@ async function libraryChannel(voice,userId,inspectSample=false) {
   const { voiceChannel } = resolveStudioConfig([row],tool ? [tool] : [],voice.provider,"voice","tts",{ pinned:true });
   if (!voiceChannel || voiceChannel.name !== voice.provider || voiceChannel.creditCost !== offered.cost) throw new AppError("ANIMATION_LIBRARY_CHANGED", 409);
   if (personal) {
-    const channel=await bindPersonal(voiceChannel,userId,voice.id);
+    const channel=await bindPersonal(voiceChannel,userId,voice.id,JSON.parse(row.config).voiceOptions);
     return inspectSample?{channel,hashed:false}:channel;
   }
   if (inspectSample) {

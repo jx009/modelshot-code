@@ -5,6 +5,7 @@ import {alignEffect} from "@/lib/video/motion-edit";
 import {audioNameHeader} from "@/lib/video/audio-profile";
 import {referencedIds} from "@/lib/video/clip-sources";
 import {mixHistory,mixReducer} from "@/lib/video/mix-history";
+import {volumeFields} from "@/lib/video/track-volume";
 import {canCorrect,spokenCaptions} from "@/lib/video/voice-correction";
 import MotionEditor from "./MotionEditor";
 import LoopPicker from "./LoopPicker";
@@ -191,7 +192,10 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
     if (file.scenes[index].panels && "imageId" in change) visual.panels=file.scenes[index].panels.map(()=>({imageId:change.imageId}));
     setScenes(items=>items.map((item,i)=>i===index?{...item,...visual,...("voiceId" in change?{voiceFit:undefined}:{}),...change}:item));
   }
+  // A timeline level edit needs the history but not the asset catalogs.
+  useEffect(()=>()=>{controller.current?.abort();controller.current=null;},[]);
   useEffect(() => {
+    if (!active || controller.current) return;
     const abort = new AbortController();
     controller.current = abort;
     api("/api/animation/media", { signal: abort.signal }).then(data => {
@@ -201,8 +205,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
     }).catch(() => { if (!abort.signal.aborted) setError("ANIMATION_MEDIA_MISSING"); });
     api("/api/video/music?type=effect",{signal:abort.signal}).then(data=>setFxLibrary(data.tracks)).catch(()=>{});
     api("/api/video/music", { signal: abort.signal }).then(data => setLibrary(data.tracks)).catch(() => {});
-    return () => abort.abort();
-  }, []);
+  }, [active]);
   async function loadMore() {
     if (!after || busy) return;
     setBusy(true);
@@ -300,7 +303,15 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   const conflictedVoice=Boolean(speechAsset && scenes.some(item=>item.voiceId));
   const blocked=disabled || busy || !!issue || invalidCue>=0 || conflictedVoice;
   useEffect(()=>{onState({id:file.id,busy,dirty,blocked,draft:dirty?history.present:null});},[busy,dirty,blocked,file.id,onState,history.present]);
-  useImperativeHandle(ref,()=>({save(){if (dirty && !blocked) return saveChanges();}}));
+  useImperativeHandle(ref,()=>({
+    id:file.id,
+    save(){if (dirty && !blocked) return saveChanges();},
+    setLevel(lane,value) {
+      if (disabled || busy || file.locks?.includes(lane) || !Object.hasOwn(volumeFields,lane)) return;
+      if (!Number.isFinite(value) || value<(lane==="voice" ? .01 : 0) || value>1) return;
+      dispatch({key:volumeFields[lane],value,group:{}});
+    },
+  }));
   const fixCaption=invalidCue>=0 && (section!=="captions" || index!==invalidCue);
   const fixTake=unfit>=0 && (section!=="voice" || index!==unfit);
   const musicTitle=musicAsset?sounds.find(a=>a.id===musicAsset)?.name || t("上传的配乐","Uploaded music"):track?songTitle(track):t("曲库配乐","Library track");
@@ -441,11 +452,11 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
             </div>}
           </div>
           {scoreOn && songOn && <p>{t("两首配乐正在叠加，换曲将替换两首。","Two tracks are layered. Choosing new music replaces both.")}</p>}
-          {scoreOn && <Level lane="score" disabled={locked} label={songOn?t("原创配乐音量","Score volume"):t("配乐音量","Music volume")} value={scoreVolume} change={setScoreVolume}/>}
-          {songOn && <Level disabled={locked} label={scoreOn?t("自选配乐音量","Track volume"):t("配乐音量","Music volume")} value={volume??.18} change={setVolume}/>}
-          {musicEdited && <small>{t("用「预览草稿」试听混音，保存为新版后生效。","Preview the mix, then save a new version.")}</small>}
+          {scoreOn && <Level lane="score" disabled={scoreLocked} label={songOn?t("原创配乐音量","Score volume"):t("配乐音量","Music volume")} value={scoreVolume} change={setScoreVolume}/>}
+          {songOn && <Level disabled={musicLocked} label={scoreOn?t("自选配乐音量","Track volume"):t("配乐音量","Music volume")} value={volume??.18} change={setVolume}/>}
+          {musicEdited && <small>{t("当前曲目音量可实时试听。换曲或剪辑后，请用「预览草稿」检查完整混音。","Current track levels update live. Preview the draft to hear replacements and trims.")}</small>}
         </section>
-        {locked && <p role="status">{t("配乐已锁定，请先在时间轴解锁。","Unlock music in the timeline to edit.")}</p>}
+        {locked && <p role="status">{t("有配乐轨已锁定，换曲或移除前请先在时间轴解锁。","Unlock the music tracks before replacing or removing music.")}</p>}
         <fieldset disabled={locked} className="vt-stack">
           <div className="vt-replace">
             <label className="vt-upload"><Upload size={15}/>{t("上传配乐 MP3","Upload music MP3")}<input className="sr-only" type="file" accept="audio/mpeg,.mp3" onChange={e=>{

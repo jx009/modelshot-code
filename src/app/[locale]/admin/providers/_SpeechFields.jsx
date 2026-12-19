@@ -52,33 +52,50 @@ export function SpeechChecks({provider:p,busy,probe,onPatch}) {
   if (!isDoubaoChannel(p.config)) return <p className="text-xs text-secondary-text">历史通道不用于视频旁白。请新增豆包语音 3.0 或 2.0，并重新听审。</p>;
   const checks=p.config.speechProofs || [];
   const visible=p.config.voiceOptions.voices.filter(v=>!v.hidden);
+  const updated=visible.filter(v=>checks.some(c=>c.voice===v.id && c.approved && c.sampleText===DEFAULT_VOICE_SAMPLE)).length;
   return <section className="space-y-3 border-t border-divider pt-4 text-xs" onPlayCapture={e=>{
     for (const node of e.currentTarget.querySelectorAll("audio")) if (node!==e.target) node.pause();
   }}>
     {p.config.speechRollback && !p.config.studioDefault && <button type="button" disabled={busy} className="text-primary" onClick={()=>onPatch(p.id,{rollbackSpeech:p.updatedAt},"已恢复音色和计价配置。请复核样音后重新启用。")}>回滚音色配置与计价至 {new Date(p.config.speechRollback.at).toLocaleString()} · {p.config.speechRollback.creditCost} 积分上限（不回滚密钥或地址，立即停用待复核）</button>}
     <p>内部名：{p.name} · 今日准入 {p.speechUsage?.requests ?? 0} 次，{p.speechUsage?.characters ?? 0} 字符</p>
-    <h3 className="font-bold">上架检查 · {visible.filter(v=>checks.some(c=>c.approved && c.voice===v.id)).length}/{visible.length} 个可见音色已验收</h3>
-    <p>默认试音：「{DEFAULT_VOICE_SAMPLE}」。上架后，用户点击免费试听就能听到这里验收的录音。</p>
-    <p className="text-secondary-text">先保存配置，合成后完整试听，核对品牌名和尾音。所有可见音色通过后再启用。当前指定通道如需重测，请先切换到另一通道或停用。</p>
-    {checks.some(item=>item.sampleText!==DEFAULT_VOICE_SAMPLE) && <p className="text-secondary-text">标记为「旧版样音」的录音不会自动更新。要换成新文案，请逐个重新合成并验收。</p>}
+    <h3 className="font-bold">新版样音已验收 · {updated} / {visible.length} 个可见音色</h3>
+    <p>试听文案「{DEFAULT_VOICE_SAMPLE}」</p>
+    {!p.isActive && <p className="text-secondary-text">先保存配置，逐个合成并完整试听，核对品牌名和尾音。所有可见音色验收后再启用。</p>}
+    {p.isActive && updated<visible.length && <p className="text-secondary-text">旧版录音仍可试听。逐个点击「合成新版」，完整听完后点击「验收并替换」，无需停用通道。</p>}
     <p>合成试音会产生供应商费用，{p.config.voiceOptions.supplierUSD==null?"未配置供应商成本，实际费用请核对供应商账单":`USD ${p.config.voiceOptions.supplierUSD} / ${{minute:"分钟音频",thousandCharacters:"千字符"}[p.config.voiceOptions.supplierUnit] || "段"}`}。试音不扣普通用户积分。</p>
     {p.config.voiceOptions.voices.map(v=>{
-      const item=checks.find(c=>c.voice===v.id);
-      return <div key={v.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-divider p-3">
-        <b>{v.label}</b><span>{v.id}{v.hidden?" · 未上架":""}</span>
-        {!p.isActive && <button className="text-primary" type="button" disabled={busy} onClick={()=>probe(p,v.id)}>{item?"重新合成（付费）":"合成试音（付费）"}</button>}
-        {item && item.sampleText!==DEFAULT_VOICE_SAMPLE && <span className="text-secondary-text">旧版样音</span>}
-        {item && <><audio key={item.id} className="h-9 max-w-full" controls preload="none" src={item.src} onEnded={e=>{
+      const current=checks.find(c=>c.voice===v.id && c.approved);
+      const draft=checks.find(c=>c.voice===v.id && !c.approved);
+      const latest=draft || current;
+      const canReplace=p.isActive && !v.hidden && current && current.sampleText!==DEFAULT_VOICE_SAMPLE;
+      return <div key={v.id} className="space-y-2 rounded-xl border border-divider p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <b>{v.label}</b><span className="break-all text-secondary-text">{v.id}{v.hidden?" · 未上架":""}</span>
+          {(!p.isActive || canReplace) && <button className="ml-auto text-primary disabled:opacity-40" type="button" disabled={busy}
+            onClick={()=>probe(p,v.id,undefined,canReplace?latest.id:undefined)}>
+            {!latest?"合成试音":latest.sampleText===DEFAULT_VOICE_SAMPLE?"重新合成":"合成新版"}（付费）
+          </button>}
+        </div>
+        {[current,draft].filter(Boolean).map(item=><div key={item.id} className="flex flex-wrap items-center gap-2 border-t border-divider pt-2">
+          <span className={item.approved?"text-secondary-text":"text-primary"}>
+            {item.sampleText!==DEFAULT_VOICE_SAMPLE?"旧版样音":item.approved?"新版样音":"新版待验收"}
+            {item.approved && p.isActive && p.config.studioDefault && !v.hidden?" · 线上播放":""}
+          </span>
+          <audio aria-label={`${v.label} · ${item.approved?"已验收":"待验收"}`} className="h-9 max-w-full" controls preload="none" src={item.src} onEnded={e=>{
             const audio=e.currentTarget,played=audio.played;
             const full=played.length===1 && played.start(0)<.12 && played.end(0)>=item.duration-.12 && !audio.muted && audio.volume>0;
             setHeard(old=>({...old,[item.id]:full}));
           }}/>
+          {item.approved ? <b>已验收</b> : item.sampleText===DEFAULT_VOICE_SAMPLE &&
+            <button type="button" className="text-primary disabled:opacity-40" disabled={busy || !heard[item.id]} onClick={()=>probe(p,v.id,item.id)}>
+              {current?"验收并替换":"听完并确认合格"}
+            </button>}
           <span>{item.characters} 字 · {item.duration.toFixed(2)} 秒 · {Math.ceil(item.bytes/1024)} KB · 耗时 {item.elapsedMs} ms</span>
           <small>MP3 · {item.sampleRate?`${item.sampleRate} Hz / ${item.channels} 声道`:"历史采样率未知"} · {item.timing==="sentence"?"逐句时间戳":item.timing==="pause"?"按停顿估计":"无逐句时间戳"}{item.activeSeconds>0?` · 有声约 ${item.activeSeconds.toFixed(2)}s`:""}</small>
           <small className="break-all">{item.hashed?"含 SHA-256 校验":"历史样音仅有长度记录"} · 估算成本 {item.costUsd==null?"未记录":`USD ${item.costUsd.toFixed(6)}`} · 上游请求 {item.requestId || "未记录"}</small>
-          {item.approved ? <b>已验收</b> : <button type="button" className="text-primary disabled:opacity-40" disabled={busy || !heard[item.id]} onClick={()=>probe(p,v.id,item.id)}>听完并确认合格</button>}</>}
+        </div>)}
       </div>;
     })}
-    <a className="text-primary" href={`/${locale}/admin/voice-library`}>前往「视频旁白与音色」查看和切换当前通道 →</a>
+    <a className="text-primary" href={`/${locale}/admin/voice-library`}>前往「视频旁白与音色」切换通道、查看音色复刻配置 →</a>
   </section>;
 }

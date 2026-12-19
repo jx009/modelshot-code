@@ -6,6 +6,7 @@ import {metricIds} from "@/lib/video/film-variables";
 import {stickers} from "@/lib/video/stickers";
 import {compositions} from "@/lib/video/shot-composition";
 import {backgroundReady} from "@/lib/domain/studio/animation-heartbeat";
+import {animationCreditSummary} from "@/lib/domain/studio/animation-credits";
 import {filmDraft} from "@/lib/domain/studio/animation-drafts";
 import { z } from "zod";
 import { requireUser } from "@/lib/require-user";
@@ -144,7 +145,7 @@ const schemas = {
     (!value.frameRef || (value.revision && value.model && !value.restore && !value.approve && !value.restyle && !value.scene && !value.imageFrom && (!value.shotIds || value.shotIds.length===1))) &&
     (!value.reuse || value.approve && value.script && value.sound?.voice?.mode==="library" && value.voiceAmount!=null) && (!value.restyle || value.shotIds) && (!value.script || (value.approve && value.revision && !value.narration)) && Boolean(value.model) === Boolean(value.terms) && !(value.model && (value.approve || value.restore)) && [value.approve, value.scene, value.shotIds, value.restore].filter(Boolean).length <= 1 && (!value.imageFrom || value.scene) && (!value.imageSlot || (value.imageFrom && value.revision)) && (!(value.style || value.direction || value.narration || value.sound) || value.approve)),
   auditionMatches:z.object({...control,voice:libraryVoice,script:script.optional(),correction:z.object({shotId,text:z.string().trim().min(1).max(400)}).strict().optional()}).strict(),
-  narrate: z.object({...control,voice:libraryVoice,
+  narrate: z.object({...control,voice:libraryVoice,background:z.boolean().optional(),
     reuse,
     correction:z.object({shotId,text:z.string().trim().min(1).max(400),cues:subtitles.nullable(),style:captionStyle.nullable(),confirmed:z.literal(true)}).strict().optional(),targets:z.array(shotId).min(1).max(TIMELINE_SLOTS),amount:z.number().int().nonnegative()}).strict(),
   heard:z.object({...control,shotId,confirmed:z.literal(true)}).strict(),
@@ -157,9 +158,9 @@ const schemas = {
     title:shot.shape.title.optional(),narration:z.string().trim().max(400).optional(),transition:shot.shape.transition.optional(),composition:z.enum(["auto",...compositions.map(([key])=>key)]).optional(),
   }).strict().refine(v=>v.original || [v.title,v.narration,v.transition,v.composition].every(k=>k===undefined)),
   timing:z.object({...control,choice:z.enum(["extend","tempo","retry"])}).strict(),
-  fillShots:z.object({...control,shotIds:z.array(shotId).min(1).max(TIMELINE_SLOTS),model:z.string().min(1).max(128),terms,zh:z.boolean()}).strict(),
+  fillShots:z.object({...control,shotIds:z.array(shotId).min(1).max(TIMELINE_SLOTS),model:z.string().min(1).max(128),terms,zh:z.boolean(),background:z.boolean().optional()}).strict(),
   resolveEdit:z.object({...control,nonce:shotId,apply:z.boolean()}).strict(),
-  step, pause: step, resume: z.object({ ...control, revisionApproved:z.literal(true).optional(), amount:z.number().int().nonnegative().optional(), terms: terms.optional(), skipVoice: z.boolean().optional(), skipReview: z.boolean().optional(), skipResearch: z.boolean().optional() }).strict(), cancel: z.object(control).strict(), settle: z.object(control).strict(),
+  step, pause: step, resume: z.object({ ...control, background:z.boolean().optional(),revisionApproved:z.literal(true).optional(), amount:z.number().int().nonnegative().optional(), terms: terms.optional(), skipVoice: z.boolean().optional(), skipReview: z.boolean().optional(), skipResearch: z.boolean().optional() }).strict(), cancel: z.object(control).strict(), settle: z.object(control).strict(),
 };
 
 async function authorize(runs = false) {
@@ -261,7 +262,7 @@ export async function GET(request) {
       if (before && !/^[a-f0-9]{32}$/.test(before)) throw new AppError("INVALID_INPUT",422);
       return Response.json(await auditionHistory(user.id,{before,held:query.get("held")==="1"}),{headers:{"Cache-Control":"private,no-store"}});
     }
-    if (query.has("catalog")) return Response.json({ account: user.id,backgroundReady:await backgroundReady(), models: await animationCatalog(user.id), voices: await animationVoiceLibrary(user.id) }, { headers: { "Cache-Control": "private, no-store" } });
+    if (query.has("catalog")) return Response.json({ account: user.id,backgroundEnabled:process.env.ANIMATION_BACKGROUND_DISABLED!=="true",backgroundReady:await backgroundReady(), models: await animationCatalog(user.id), voices: await animationVoiceLibrary(user.id) }, { headers: { "Cache-Control": "private, no-store" } });
     const id = query.get("sessionId");
     if (query.has("watch")) {
       const runId = query.get("watch"), revision = Number(query.get("revision"));
@@ -285,14 +286,17 @@ export async function GET(request) {
     if (query.has("statement")) {
       const version = Number(query.get("statement"));
       if (!id || id.length > 64 || !Number.isInteger(version) || version < 1 || version > 2147483647) throw new AppError("INVALID_INPUT", 422);
-      await rateLimit("animation-statement", user.id, 240, 3600);
-      return Response.json(await animationStatement(user.id, id, version), { headers: { "Cache-Control": "private, no-store" } });
+      const summary = query.get("summary") === "1";
+      await rateLimit(summary ? "animation-credit-summary" : "animation-statement", user.id, 240, 3600);
+      const read = summary ? animationCreditSummary : animationStatement;
+      return Response.json(await read(user.id, id, version), { headers: { "Cache-Control": "private, no-store" } });
     }
     const after=query.get("after");
     if (after && after.length>64) throw new AppError("INVALID_INPUT",422);
     const filter=query.get("filter") || "all",search=(query.get("q") || "").trim();
     if (!["all","html","svg","saved","drafts","attention"].includes(filter) || search.length>100) throw new AppError("INVALID_INPUT",422);
-    const body=id?await animationSnapshot(user.id,id):{sessions:await listAnimationSessions(user.id,after,{filter,query:search})};
+    const opening=query.get("open")==="1"?{cached:query.get("cached")}:null;
+    const body=id?await animationSnapshot(user.id,id,undefined,opening):{sessions:await listAnimationSessions(user.id,after,{filter,query:search})};
     return Response.json(body, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return errorResponse(error); }
 }

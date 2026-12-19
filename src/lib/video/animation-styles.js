@@ -1,3 +1,5 @@
+import { animationCharge, animationCreditRates } from "../studio/animation-channels.js";
+
 // Static presets contain design data only. The same data drives the live swatch and agent brief.
 export const animationStyles = [
   { id: "orbit", zh: "深空图解", en: "Deep space", paper: "#071326", ink: "#edf6ff", accent: "#7ae6ff", title: "Orbit", brief: "Cinematic science editorial. Layer finely detailed silhouettes, sparse depth particles and grazing rim light. Track one luminous signal across scales with restrained labels and a match cut into the mechanism." },
@@ -24,11 +26,23 @@ export function styleBrief(style) {
   return `${style.en}. ${style.brief} Palette ${style.paper} background, ${style.ink} text, ${style.accent} accent.`;
 }
 
+// Quote illustrative calls with the exact same conversion and rounding as
+// settlement. Clients can change the shot count without receiving private rates.
+function estimatePerCall(channel) {
+  const prices = { cachedInputTokensPer1M: 0, ...channel.animationPricing };
+  const cost = (inputTokens, output) => animationCharge(prices, {
+    inputTokens, cachedInputTokens: 0, outputTokens: Math.min(output, channel.animationMaxOutputTokens),
+  });
+  return [cost(2500, 1000), cost(14000, 6000)];
+}
+
+export function publicAnimationPricing(channel) {
+  return { ...animationCreditRates(channel.animationPricing), estimatePerCall: estimatePerCall(channel) };
+}
+
 // Future calls only. Include completion, optional frame review and retry headroom.
 export function animationEstimate(channel, count, voices = 0, review = false, storyPass = false) {
-  const prices = channel.animationPricing;
   const calls = count + 1 + Number(review) + voices + Number(storyPass);
-  const cost = (input, output) => Math.ceil((input * prices.inputTokensPer1M + Math.min(output, channel.animationMaxOutputTokens) * prices.outputTokensPer1M) / 1000000);
-  return [calls * cost(2500, 1000),
-    (calls + Math.ceil(count / 2) + 1) * cost(14000, 6000)];
+  const [low, high] = channel.animationPricing.estimatePerCall ?? estimatePerCall(channel);
+  return [calls * low, (calls + Math.ceil(count / 2) + 1) * high];
 }

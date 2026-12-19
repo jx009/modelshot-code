@@ -1,5 +1,6 @@
 // Admin-approved free clips and no-script auditions share one spoken line.
-export const DEFAULT_VOICE_SAMPLE = "您好，欢迎使用来塔绘梦";
+export const DEFAULT_VOICE_SAMPLE = "欢迎使用来塔绘梦，让我们开始制作视频吧";
+export const VOICE_SAMPLE_MAX_SECONDS = 20;
 
 // Auto is a UI preference, not permission to bill an arbitrary channel. Resolve
 // it to the exact offer shown on screen before signing off a production run.

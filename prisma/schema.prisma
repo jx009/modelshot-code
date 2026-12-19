@@ -1090,6 +1090,12 @@ model VideoOperation {
   submittedAt DateTime?
   respondedAt DateTime?
   requestId String?
+  // New API's relay ID differs from the model response ID. Only retain
+  // verified numerical billing data, never the gateway log or credentials.
+  gatewayRequestId String?
+  gatewayCost Json?
+  // Bounded, admin-only tool outcomes. Never contains prompts, drafts or credentials.
+  agentTrace Json?
   units Int?
   audioMs Int?
   billingUnit String?

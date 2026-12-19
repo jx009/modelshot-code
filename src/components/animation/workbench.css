@@ -299,9 +299,9 @@
 .an-work .an-timeline-wrap .an-timeline {--ticks:30px;--clip:54px;--lane:27px;padding:3px 14px 12px 10px;gap:10px;min-height:100%;max-height:none;overflow:visible;}
 .an-work .an-timeline-wrap[data-size="2"] .an-timeline {--clip:65px;--lane:34px;}
 .an-work .an-timeline :is(.an-legend,.an-tracks) {gap:4px;grid-template-rows:var(--ticks) var(--clip);align-content:start;}
-.an-work .an-legend {width:148px;}
-.an-work .an-legend>span {gap:4px;font-weight:500;padding-left:4px;}
-.an-work .an-legend>span>svg {margin-right:2px;}
+.an-work .an-legend {width:168px;grid-template-columns:minmax(0,1fr);}
+.an-work .an-legend>:is(span,.an-lane-title) {gap:4px;font-weight:500;padding-left:4px;min-width:0;}
+.an-work .an-legend>:is(span,.an-lane-title)>svg {margin-right:2px;}
 .an-work .an-legend em {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .an-work .an-legend :is(.an-lane-lock,.an-monitors button) {display:grid;place-items:center;min-width:24px;width:24px;height:24px;padding:0;border-radius:6px;font-size:11px;font-weight:600;}
 .an-work .an-legend button:hover:not(:disabled) {color:var(--primary-text);background:var(--bg-card-hover);}
@@ -385,10 +385,10 @@
 }
 @media (max-width:820px),(pointer:coarse) {
   .an-work .an-timeline-wrap .an-timeline {--ticks:38px;--lane:38px;--clip:54px;gap:6px;padding:2px 7px 10px;}
-  .an-work .an-timeline .an-legend {width:114px;}
-  .an-work .an-timeline .an-legend>span {gap:1px;padding-left:0;}
+  .an-work .an-timeline .an-legend {width:144px;}
+  .an-work .an-timeline .an-legend>:is(span,.an-lane-title) {gap:1px;padding-left:0;}
   .an-work .an-timeline .an-legend em {display:none;}
-  .an-work .an-timeline .an-legend :is(button,.an-lane-lock,.an-monitors button) {width:31px;min-width:31px;height:36px;min-height:36px;}
+  .an-work .an-timeline .an-legend :is(.vs-timeline-zoom button,.an-lane-lock,.an-monitors button) {width:31px;min-width:31px;height:36px;min-height:36px;}
   .an-work .an-timeline .vs-timeline-zoom button:nth-child(2) {padding-inline:0;}
   .an-work .an-clip-slot [data-grip] {min-width:20px;}
   .an-work .an-strip {overscroll-behavior-x:contain;scrollbar-width:thin;}

@@ -2,6 +2,88 @@
 
 对应 `compose.prod.yaml` + `.env.production.example`。本地开发继续用 `compose.yaml`，两套编排文件互不影响。
 
+## 已有生产站点的日常更新
+
+在 GitHub Actions 的镜像发布流程全部成功后，使用以下命令更新已运行的站点。示例目录为 `/www/modelshot`。使用固定 SHA 时，先把应用和配套镜像一起切到本次发布的标签。
+
+```sh
+cd /www/modelshot && sh scripts/deploy-update.sh
+```
+
+| 场景 | 在部署目录运行 |
+| --- | --- |
+| 日常拉取和更新 | `sh scripts/deploy-update.sh` |
+| 图像工具也需要更新，或修改了工具服务配置 | `sh scripts/deploy-update.sh --tools` |
+| 已提前拉齐全部目标镜像，使用本机现有标签 | `sh scripts/deploy-update.sh --local` |
+| 本机镜像已拉齐，同时更新工具服务 | `sh scripts/deploy-update.sh --local --tools` |
+
+### 首次切换到新版脚本
+
+1. 保留服务器原有的项目名、环境变量、镜像仓库和数据卷。备份部署文件及数据库，记录上一次成功发布的完整提交 SHA。确认没有需要长时间运行的生成或渲染任务。
+2. 将 `scripts/deploy-update.sh`、`compose.prod.yaml` 同步到原目录，保留服务器已有的定制配置。同机渲染还要同步 `docker/animation-render/seccomp.json` 和 `docker/animation-render/LICENSE.seccomp`。新版编排带有渲染沙箱版本标签，首次更新会让 Compose 重新应用规则。独立渲染机按[视频验收说明](./video-studio-acceptance.md)单独处理。
+3. 保留现有 `.env.production`。确认 `MODELSHOT_IMAGE` 指向发布仓库，启用专用导出时 `CREATION_EXPORT_IMAGE` 必须来自同一次发布。用 `docker compose --env-file .env.production -f compose.prod.yaml config -q` 检查配置。请使用支持 `config --environment`、`ps --format`、`run --pull never` 与 `up --wait` 的 Compose 版本。
+4. 运行日常更新命令。第一次退出的仍是旧版 Worker，语言 Worker 最多可能等 210 秒。后续更新才使用新的清理流程。不要同时运行两次更新，也不要附加整站 `--force-recreate`。
+
+脚本检查 PostgreSQL、Redis 和对象存储是否健康。它只拉取一次共享应用镜像，再按配置拉取专用导出和同机渲染镜像。仅配置远程渲染地址时跳过同机渲染。已运行且复用应用镜像的导入 Worker 仍会跟随更新。独立部署导出 Worker 时，请在独立主机配置专用导出镜像，主站留空。
+
+镜像缺失、拉取失败、专用导出镜像与 Web 的 `NEXT_DEPLOYMENT_ID` 缺失或不一致时，脚本在迁移前停止。迁移失败时不替换容器。迁移成功后先更新 Worker 与选中的服务，最后切换 Web。更新依赖新旧版本短时兼容的数据库迁移。脚本不重新创建数据库、Redis、对象存储或初始化存储桶。只有镜像或配置变化的服务才需要替换。
+
+### 视频制作的用户扣费
+
+在「模型配置 → 动画模型（SVG / HTML）」按每百万 Token 填写未缓存输入、缓存输入、输出的**美元单价**。升级后旧配置的三个数值保留并按美元解释，缺省结算汇率为每美元 7 元，缺省扣费倍率为 1。上线前逐个核对旧配置的单位及余额门槛。Web 和生成 Worker 应使用同一版计费代码。此次单位调整无需数据库迁移或额外环境变量。
+
+单次模型调用按实际 Token 计算美元金额，乘以结算汇率、每元 10 积分和扣费倍率，最后向上取整。以单价 8、4、40 为例，输入 2 万（含命中缓存 1 万）、输出 1 千合计 0.16 美元。汇率设为 7 时，倍率 1 扣 12 积分，倍率 0.1 扣 2 积分。倍率 0 时模型免费。配音、素材和 MP4 导出按各自配置计费。
+
+历史扣费和已产生的待结算结果保留原价。升级前同意的旧报价或汇率、倍率变更会触发重新确认，确认后才按新价继续调用。下方 New API 配置仅用于核算平台成本。
+
+### 管理台视频成本
+
+「视频生成记录 → 查看明细」按本次生成的版本展示人民币成本。只在管理员打开或刷新明细时核对 New API 消费日志。无需改动 New API，也不会重新调用生成模型、调整用户积分或查询用户的对话内容。
+
+首次部署同步新版 `compose.prod.yaml`，在服务器已有的 `.env.production` 中加入以下设置。把示例值换成当前 New API 实例的配置。访问令牌只交给 Web 服务，不要放到前端、仓库或聊天中。
+
+```dotenv
+NEW_API_BILLING_URL=https://gateway.example.com
+NEW_API_BILLING_USER_ID=
+NEW_API_BILLING_ACCESS_TOKEN=
+NEW_API_BILLING_TOKEN_NAME=
+NEW_API_BILLING_CNY_PER_USD=
+```
+
+- 前三项用于读取日志。地址填 HTTPS 站点根地址，不带 `/v1`。管理员数字 ID 和个人访问令牌必须属于同一个 New API 管理员，具备读取 `GET /api/log/` 的权限。模型调用用的 `sk-...` 无法代替管理访问令牌。优先使用专门账号，通过反向代理仅开放所需的只读接口。
+- `NEW_API_BILLING_TOKEN_NAME` 填视频专用模型令牌在 New API 中的**名称**。填入后只查该名称下的消费。需要核对旧视频时使用当时的名称，并确认没有重名令牌。留空时仅按请求 ID 核对。
+- 换算方式为 `quota ÷ quota_per_unit × usd_exchange_rate`，两个换算参数来自 `GET /api/status`。若按自己的实际购入价折算，填写 `NEW_API_BILLING_CNY_PER_USD` 覆盖每美元对应的人民币金额。明细反映网关对该令牌记录的消费，无法由此得知网关背后的采购折扣。
+- 执行日常更新脚本时迁移会给 `VideoOperation` 增加两个可空字段。首次按网关请求 ID 精确匹配后保存当笔额度和核对时的换算参数，不会随以后汇率变化重新定价。旧版缺少网关 ID 的记录仅在令牌名称、模型、响应时间前后 12 秒及输入输出用量唯一匹配时显示估算，不回写金额。
+- 语音按本次生成的字符数计算。豆包合成 3.0 采用 29.4 元 / 20 万字，合成 2.0 及复刻 2.0 采用 28 元 / 10 万字。独立试听、复用片段、继承素材和本地 MP4 渲染不计入本版模型成本。部分缺失时显示已知小计和覆盖笔数。
+
+上线后选一个已完成版本，将网关请求 ID、用量和成本与 New API 的消费日志核对。模型日志需在保留期内。网关未配置、响应超时或没有唯一匹配时，页面仍显示已保存的金额和配音估算。
+
+### 视频调度和诊断
+
+日常更新脚本先执行迁移再更新服务。迁移 `20261219120000_video_agent_trace` 给 `VideoOperation` 添加可空的 `agentTrace` 字段。Web 和语言 Worker 需使用同一版本的 Prisma Client 和应用代码。旧记录的调度详情显示“未记录”，不会回填推测数据。无需新增环境变量。
+
+在管理台「视频生成记录 → 查看明细 → 制作步骤及导出」展开「调度与工具」，可看到调度来源、距上次更新的间隔、重试次数、目标镜头、工具调用和校验分类。间隔包含主动等待、退避和排队，不能直接认定为后台离线。诊断字段不保存提示词、草稿、工具参数或原始上游错误。
+
+工作台的「项目全程」包含从创建起的审核、暂停和跨版本等待，「本版耗时」按当前版本的制作记录计算。暂停后选择「继续制作」可在原版断点重新授权后台制作。选择「仅本页制作」时，隐藏页面后不再派发新步骤。
+
+### 检查耗时和回退
+
+脚本打印预检、镜像、迁移、Worker 与 Web 各阶段的耗时和累计秒数。可在更新前另开终端跟踪旧容器的日志，容器替换后旧日志可能不再可查。
+
+```sh
+cd /www/modelshot && docker compose --env-file .env.production -f compose.prod.yaml --profile office-import logs --tail=30 -f worker creation-worker creation-language creation-export
+```
+
+`*_DRAINING` 的 `waiting` 列出尚未结束的阶段，`*_DRAINED` 的 `elapsedMs` 记录单阶段用时，`*_STOPPED` 的 `durationMs` 记录总耗时。出现 `*_STOP_FAILED` 请检查对应阶段。导出 Worker 给在途任务 45 秒收尾，在 60 秒容器宽限期内预留 15 秒处理中止。语言 Worker 保留原来的 210 秒上限，避免为了提速立即打断付费调用。
+
+更新完成后检查下方的 `/api/ready` 和各 Worker 心跳。没有容器健康检查的 Worker 还需确认出现 `*_READY`。如果必须回退，先核实数据库迁移向后兼容，再将 `.env.production` 中应用、专用导出、同机渲染、工具镜像的标签分别改为同一成功发布的 `sha-<完整提交SHA>`、`export-sha-<完整提交SHA>`、`animation-render-sha-<完整提交SHA>`、`tools-sha-<完整提交SHA>`，仅修改实际启用的项。恢复匹配的编排和沙箱配置，重新执行更新命令，涉及工具时加 `--tools`。脚本不会逆向执行数据库迁移。迁移不兼容时需要单独制定数据库恢复方案。
+
+### 镜像构建与发布
+
+应用的两个架构在不同 CI 运行器上并行构建，Next.js 编译缓存按架构、依赖锁文件和配置隔离。专用导出镜像独立缓存 Chromium、字体和 Skia，从本次 amd64 应用镜像取得代码、公开素材及 Prisma Client，并检查版本。工具、渲染及语音复核镜像在主分支推送时按构建输入和 UTC 周次查找可复用的镜像。工具镜像额外检查双架构和工作流签名。手动发布及版本标签会走构建流程，仍可利用普通构建层缓存。
+
+主分支和版本发布会等所有配套构建及已启用的静态资源上传成功，再按摘要发布配套标签，最后发布应用标签。镜像仓库更新多个标签存在时间差，请等工作流整体成功后再部署。单独修改文档或测试不会触发主分支镜像发布。
+
 ## 图片请求超时与结果核对
 
 同步生图、扩图和局部编辑的 Worker 等待上限为 600 秒，OpenAI 图片 SDK 和兼容网关传输层采用相同上限，禁用付费请求的自动重试。语言请求仍保留 150 秒 SDK 上限。原先任务调度层会把 Studio 的等待上限覆盖成 150 秒，慢速图片请求会提前中断；更新时需同时更新 Web 与 Worker 镜像。上游网关仍可能有自己的更短超时，上调本站上限无法修复对方的 504 或断连。
@@ -97,7 +179,7 @@ export COMPOSE_FILE=compose.prod.yaml COMPOSE_ENV_FILES=.env.production
 
 启动顺序由依赖条件保证：`migrate` 等待 PostgreSQL 健康后应用迁移，`storage-init` 等待存储健康后建 bucket；`web` 和 `worker` 等待这两个一次性任务成功及 Redis 健康后启动。`tools` 只需容器启动，模型加载与 Web/Worker 并行进行；本地工具仍需能力接口就绪后才能使用，云端任务不因本地模型冷启动而被阻塞。`migrate` 不会在每个 Web 副本里自动运行，也不会用 `db push` 顶替正式迁移。包含多模型通道和 Studio 工具计费的版本会自动执行 `202609270001_provider_channels` 与 `202609270002_studio_pricing`，无需手工改表。
 
-GitHub Action 会在同一个 Docker Hub 仓库发布两组标签：应用镜像使用 `latest`，图像工具镜像使用 `tools-latest`。例如：
+主分支的 GitHub Actions 会在同一 Docker Hub 仓库发布多组标签。应用镜像使用 `latest`，图像工具使用 `tools-latest`，专用导出使用 `export-latest`，同机渲染使用 `animation-render-latest`。下面是基础配置示例。
 
 ```ini
 MODELSHOT_IMAGE=jx009/modelshot:latest
@@ -119,11 +201,29 @@ docker compose --env-file .env.production -f compose.prod.yaml ps
 
 画布及对话使用私有 WebP 预览（`/api/assets/:id?preview=1280` 或 `320`），下载、导出和模型输入仍使用原始图片。排查等待时间时，分割接口的 `Server-Timing` 区分准备、模型调用及存储；图片预览接口区分鉴权及预览生成；任务结果的 `timings.modelMs`、`timings.persistMs` 区分工具执行与结果存储。
 
-日常应用更新优先用 `sh scripts/deploy-update.sh`；仅在工具镜像也更新时加 `--tools`。修改 Compose 后应同步服务器的 `compose.prod.yaml`，单独 `pull` 镜像不会更新编排文件。持续 unhealthy 时查看 tools 日志和健康检查输出，不应把真实加载失败当成冷启动延迟。
+修改 Compose 后应同步服务器的 `compose.prod.yaml`，单独 `pull` 镜像不会更新编排文件。持续 unhealthy 时查看 tools 日志和健康检查输出，不应把真实加载失败当成冷启动延迟。
 
 创作功能还需要常驻 `creation-worker`（调度）和 `creation-language`（语言模型调用）。它们已加入生产编排，并由更新脚本与 `web`、`worker` 同步更新；四个服务必须使用同版本应用镜像。仅启动普通 `worker` 不会消费创作队列，root 也会看到灰色入口。更新旧部署时，先同步新的 `compose.prod.yaml` 和 `scripts/deploy-update.sh`，再执行更新脚本。
 
 启动后用 `docker compose logs --tail=100 creation-worker creation-language` 检查 `CREATION_WORKER_READY` 和 `CREATION_LANGUAGE_WORKER_READY`，同时检查是否出现心跳、数据库或 Redis 错误。页面能力接口要求 90 秒内的新鲜心跳及匹配的流水线版本，Worker 每 30 秒更新一次。管理员还须配置可用的语言/规划模型及 API 密钥；仅有生图模型不足以启用海报、演示文稿等创作。服务正常后刷新首页。
+
+#### 视频关页续跑与自动重试
+
+Web 和 `creation-language` 使用相同版本，保持 `ANIMATION_BACKGROUND_DISABLED=false`。新建视频默认勾选关页后继续制作并计费。后台按版本读取 `AnimationRun`，一次只推进一步。心跳 `animation-language-v1` 暂时中断时仍保留排队权限，打开的页面可以接管，关页后等待 Worker 恢复。旧项目保留原授权，暂停后可在本轮制作设置中更改。审稿、主动暂停、积分暂停线和待结算都会阻止后续调用。
+
+导演请求持续返回数据时没有固定总时长限制。连续 5 分钟无进展才中断该次请求。网络中断、上游暂时不可用、限流或配音通道繁忙时，同一步最多再试三次，分别至少等待 5、15、30 秒。重试进度保存在现有 `tokenUsage` 中。鉴权失败、余额不足、报价变化或返回结果缺少用量时暂停处理。同一步只结算一次用户积分，上游已接收但回包丢失的请求仍可能产生供应商成本。
+
+在预发布环境确认审稿后关闭所有项目页，检查 `creation-language` 日志中的 `ANIMATION_STEP_CLAIMED` 带有 `source=worker` 且步数递增。模拟断线后核对 `ANIMATION_RETRY_SCHEDULED` 保留相同步数，等待期间其他项目仍能推进。检查手动暂停后不会自动发起下一步，重新打开工程时保留已保存的分镜和录音。
+
+#### 视频 MP4 导出
+
+视频工作台的 MP4 需要同一版本的 Web、`creation-export` 和 `animation-render` 镜像。先更新渲染器与导出 Worker，再更新 Web。旧版导出 Worker 不能与新版共同领取任务。确认管理台的视频就绪检查中队列在线，心跳为 `animation-mp4-worker-v6`。仅部署渲染器时无法提交 MP4。若同机尚未启用导出 Worker，可把 `CREATION_EXPORT_IMAGE` 设为与 `MODELSHOT_IMAGE` 相同的值，只启用影片导出时无需开启办公渲染开关。使用独立 Worker 时在该主机更新。此次 MP4 计费使用现有表，无需手工改库。
+
+管理员在「工具配置」的「视频导出 MP4」中设置单价和启用状态，默认每次 1 积分，0 为免费。用户提交时核价并检查余额，文件成功入库时按确认价结算。排队期间不冻结积分，若此时余额不足则不发布、也不扣费。失败和取消不计费。相同版本的成功文件保留 7 天，可重复下载。管理员主动补偿重试仍由平台承担费用。其他导出格式均免费。
+
+同机 `ANIMATION_RENDER_CPUS` 默认 1.0，独立节点默认 2.0，单位是 CPU 核数。降低上限会增加渲染时间，需在预发布环境确认长片仍能在时限内完成。渲染日志中的 `ANIMATION_MIX_MISMATCH` 包含失败类型和毫秒时间，逐镜人声还带镜号。私网代理需透传 `X-Film-Shot`。
+
+PDF 解析依赖随镜像构建安装。`npm run build` 自动复制对应版本的 PDF.js Worker、许可与中文字符映射到 `public/pdfjs/`。使用独立静态资源代理时，保留同源 `/pdfjs/` 路径，让 `.mjs` 以 JavaScript 类型返回。无需部署文档转换服务。
 
 演示文稿与海报导出（PPTX、PDF、PNG/JPEG）由 `creation-export` 服务完成，它需要 GitHub Action 发布的专用导出镜像 `export-latest`（以同一版本的应用镜像为基础，加入 Chromium、Skia 与 Noto 中文字体）。单机部署时在 `.env.production` 中设置 `CREATION_EXPORT_IMAGE`、三个 `CREATION_EXPORT_*_RUNTIME=true` 与对应的 `CREATION_*_EXPORT_ENABLED=true`，然后执行 `sh scripts/deploy-update.sh`，脚本会把导出服务和应用一起更新。没有这个服务时导出按钮显示“当前暂不接受此格式的新导出”。
 
@@ -207,7 +307,7 @@ docker compose --profile tools run --rm ops ops recover     # Redis 丢失或 Wo
 docker compose --profile tools run --rm ops ops cleanup     # 清理已标记删除且过期的对象
 ```
 
-升级：拉新代码后 `up -d --build`，迁移会自动重新执行。发布版本建议固定镜像 digest，不要用浮动 tag。
+已有生产环境使用[日常更新脚本](#已有生产站点的日常更新)。需要可复现发布时固定成套镜像的提交 SHA 或摘要。
 
 备份：`postgres-data`、`storage-data` 两个卷必须作为一套可恢复资源一起备份，并单独保管 `.env.production` 里的 `NEXTAUTH_SECRET` 和 `ENCRYPTION_KEY` —— 密钥丢了，已加密的供应商凭据无法还原。
 

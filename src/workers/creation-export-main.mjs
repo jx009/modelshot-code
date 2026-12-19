@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { installShutdown, waitForIdle } from "./shutdown.mjs";
 import { Worker } from "bullmq";
 import { prisma } from "../lib/prisma.js";
 import { queueConnection, CREATION_EXPORT_QUEUE_NAME } from "../lib/infra/queue/index.js";
@@ -53,16 +54,21 @@ async function tick() {
   } catch { console.error(JSON.stringify({ code: "CREATION_EXPORT_RECOVERY_FAILED" })); }
   finally { recovering = false; }
 }
-await tick();
 const timer = setInterval(tick, 30000);
-console.log(JSON.stringify({ code: "CREATION_EXPORT_WORKER_READY", queue: CREATION_EXPORT_QUEUE_NAME }));
-async function shutdown() {
-  if (stopping) return;
-  stopping = true; clearInterval(timer); abort.abort();
-  await worker.close();
-  await stopFilmExports?.();
-  while (recovering) await new Promise(resolve => setTimeout(resolve, 100));
-  await connection.quit(); await prisma.$disconnect();
-}
-process.on("SIGTERM", () => void shutdown().catch(() => process.exitCode = 1));
-process.on("SIGINT", () => void shutdown().catch(() => process.exitCode = 1));
+installShutdown({
+  name: "CREATION_EXPORT_WORKER", connection, prisma,
+  stop() {
+    stopping = true;
+    clearInterval(timer);
+    // Let short exports finish. Reserve 15s of the 60s grace period for
+    // abort handling, requeueing an interrupted film and closing clients.
+    setTimeout(() => abort.abort(), 45000).unref();
+  },
+  drain: {
+    office: () => worker.close(),
+    film: () => stopFilmExports?.(),
+    recovery: () => waitForIdle(() => recovering),
+  },
+});
+await tick();
+if (!stopping) console.log(JSON.stringify({ code: "CREATION_EXPORT_WORKER_READY", queue: CREATION_EXPORT_QUEUE_NAME }));

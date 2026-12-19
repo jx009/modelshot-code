@@ -1,6 +1,8 @@
 "use client";
 
-import {videoTrace,dispatchLabel} from "@/lib/video/operation-trace";
+import {videoTrace,dispatchLabel,productionStats} from "@/lib/video/operation-trace";
+import {elapsedText} from "@/components/animation/production-time";
+import {videoCostCalls,videoCostReport} from "@/lib/domain/studio/video-costs";
 import {useEffect,useMemo,useState} from "react";
 import {api,requestKey} from "@/lib/client-api";
 import Modal from "@/components/ui/Modal";
@@ -69,10 +71,134 @@ function Trace({data}) {
     {total>1 && <div><button className={button} disabled={current<=1} onClick={()=>turn(current-1)}>上一页</button> {current} / {total} <button className={button} disabled={current>=total} onClick={()=>turn(current+1)}>下一页</button></div>}
   </details>;
 }
+const yuan=micros=>micros==null?"—":`¥${(micros/1e6).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:6})}`;
+const costNotes={
+  loading:"正在核对 New API 消费记录…",
+  disabled:"尚未配置 New API 日志查询。请在服务端配置网关地址、管理员 ID 和访问令牌。",
+  invalidRate:"New API 未提供有效的额度单位或人民币换算率。",
+  unavailable:"本次未能读取 New API 账单，已保留可用的本地记录。",
+  legacyToken:"历史调用缺少网关请求 ID。可配置专用令牌名称，按模型、时间和用量核对。",
+  limited:"网关日志超过单次查询范围，仅显示已核对金额。可配置专用令牌名称缩小范围。",
+  failed:"暂时无法刷新成本，以下只包含本地明细。",
+};
+function useVideoCosts(data) {
+  const [result,setResult]=useState(null);
+  useEffect(()=>{
+    if (!data) return;
+    const controller=new AbortController();
+    api("/api/admin/video-records/costs",{method:"POST",body:{id:data.item.id},signal:controller.signal,timeoutMs:12000})
+      .then(report=>{if (!controller.signal.aborted) setResult({data,report});})
+      .catch(()=>{if (!controller.signal.aborted) setResult({data,failed:true});});
+    return ()=>controller.abort();
+  },[data]);
+  return useMemo(()=>{
+    if (!data) return null;
+    if (result?.data===data && result.report) return result.report;
+    const status=result?.data===data && result.failed?"failed":"loading";
+    return videoCostReport(videoCostCalls(data.events,data.charges,data.jobs),{status},data.truncated);
+  },[data,result]);
+}
+function CostAmount({entry,costs}) {
+  const cost=costs.rows[entry.id];
+  if (!cost) return "—";
+  if (cost.source==="pending") return "进行中";
+  if (cost.source==="unknown") return costs.status==="loading"?"核对中":"待核对";
+  const label={gateway:"New API 消费",legacy:"历史匹配估算",recorded:"原记录",speech:"资源包估算"}[cost.source];
+  return <div className="tabular-nums">
+    <strong>{cost.micros==null?`US$ ${cost.usd}`:yuan(cost.micros)}</strong>
+    <div className="text-secondary-text">{label}</div>
+    {cost.source==="speech"?<div className="text-secondary-text">{cost.perTenThousand.toFixed(2)} 元 / 万字</div>:
+      cost.rate?<div className="text-secondary-text">US$ {Number(cost.usd.toFixed(8))} × {cost.rate}</div>:<div>缺少换算率</div>}
+  </div>;
+}
+function CostSummary({costs,refresh}) {
+  const unknown=costs.total-costs.known-costs.pending;
+  const partial=costs.truncated || costs.known<costs.total || ["loading","failed"].includes(costs.status);
+  return <section className="rounded-xl border border-divider bg-bg-page p-4 space-y-3 text-xs leading-5" aria-label="视频成本">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div aria-live="polite">
+        <span className="text-secondary-text">{partial?"本版已知成本小计":"本版模型与配音成本合计"}</span>
+        <div className="text-xl font-semibold tabular-nums">{yuan(costs.micros)}</div>
+      </div>
+      <div className="flex items-center gap-3 flex-wrap">
+        <span>已计入 {costs.known} / {costs.total} 笔{costs.pending>0 && ` · 进行中 ${costs.pending} 笔`}{unknown>0 && ` · 待核对 ${unknown} 笔`}</span>
+        <button type="button" className={button} onClick={refresh} disabled={costs.status==="loading"}>刷新明细</button>
+      </div>
+    </div>
+    {costs.groups.length>0 && <ul className="divide-y divide-divider border-y border-divider">
+      {costs.groups.map((g,i)=><li key={i} className="flex items-center justify-between gap-3 py-2">
+        <div className="min-w-0 break-all"><b>{g.model || g.provider || "未记录模型"}</b>
+          <div className="text-secondary-text">{g.model && g.provider && `${g.provider} · `}{g.known}/{g.count} 笔{g.characters>0 && ` · ${g.characters} 字`}</div>
+        </div>
+        <span className="shrink-0 font-medium tabular-nums">{g.known?yuan(g.micros):"—"}</span>
+      </li>)}
+    </ul>}
+    <div className="text-secondary-text">
+      <p>模型按 New API 消费额度折算人民币，配音按基础资源包字数估算。复用试听、本地导出和用户积分不计入。</p>
+      {costs.legacy>0 && <p>含 {costs.legacy} 笔历史估算，按专用令牌、模型、时间和输入输出量唯一匹配，未写回账单。</p>}
+      {costs.truncated && <p>记录较多，当前只统计了部分调用。</p>}
+      {costNotes[costs.status] && <p role="status">{costNotes[costs.status]}</p>}
+      {unknown>0 && costs.status==="ready" && <p>未匹配到消费记录的调用不计入合计，可稍后刷新核对。</p>}
+    </div>
+  </section>;
+}
+function Usage({entry:e,costs}) {
+  const t=costs.rows[e.id]?.tokens;
+  if (t) return <>{t.inputTokens+t.cachedInputTokens+t.outputTokens} tokens<div className="text-secondary-text">输入 {t.inputTokens} · 缓存 {t.cachedInputTokens} · 输出 {t.outputTokens}</div></>;
+  if (e.stage==="export") return "MP4";
+  if (e.stage==="reuse") return "复用";
+  return <>{e.units!=null && `${e.units} ${e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
+    {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
+}
+const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿"};
+const traceIssues={
+  no_drawing:"模型未提交画面",
+  arguments:"工具参数无效",truncated:"输出被截断",patch:"草稿片段未匹配",timing:"动作超出镜头时长",overlap:"动效重叠",
+  duplicate_id:"画面 ID 重复",target:"动画目标无效",motion:"运动轨迹不合规",duplicate_scene:"与已有画面重复",
+  label:"缺少可见标注",palette:"配色不符",audio:"配乐校验失败",art:"缺少有效插图",scope:"超出分镜范围或顺序错误",
+  continuity:"背景或角色衔接失败",markup:"画面结构或样式无效",script:"脚本校验失败",validation:"内容未通过检查",
+};
+function ProductionStats({events,truncated}) {
+  const stats=useMemo(()=>productionStats(events),[events]);
+  if (!stats) return null;
+  return <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-secondary-text tabular-nums">
+    <span>{truncated?"已加载":"本版已记录"} {stats.requests} 次请求</span>
+    {!!stats.visual && <span>画面请求 {stats.visual} 次，{stats.saved} 次有保存</span>}
+    {!!stats.recorded && <span>有调度记录 {stats.recorded} 次，自动重试 {stats.retries} 次，检查异常 {stats.checks} 次</span>}
+    {stats.gap?.ms>=1000 && <span title={`${date(stats.gap.from)} – ${date(stats.gap.to)}，含审核、暂停和排队`}>
+      最长请求间隔 {elapsedText(stats.gap.ms,true)}
+    </span>}
+  </div>;
+}
+function AgentTrace({trace}) {
+  if (!trace) return missing;
+  const source=({worker:"后台",fallback:"页面接管",page:"仅本页"})[trace.source];
+  const calls=trace.calls || [];
+  const headline=[source,trace.retry?`第 ${trace.retry} 次重试`:null,strategies[trace.strategy]].filter(Boolean).join(" · ");
+  return <details className="min-w-40 max-w-72 whitespace-normal leading-5">
+    <summary className="cursor-pointer">
+      {headline}
+      {trace.issue && <span className="block text-danger">{traceIssues[trace.issue]}</span>}
+      {trace.next && <span className="block text-secondary-text">下一步 · {strategies[trace.next]}</span>}
+    </summary>
+    <div className="text-secondary-text">
+      距上次更新 {(trace.waitMs/1000).toFixed(1)} 秒
+      {!!trace.targets?.length && <div>目标镜头 {trace.targets.join("、")}</div>}
+      {trace.context && <div>已读取衔接参考</div>}
+      {!!trace.stalled && <div>连续无进展 {trace.stalled} 轮</div>}
+    </div>
+    <ol>{calls.map((call,i)=><li key={i}>
+      <code>{call.name}</code>{call.shot?` · 镜 ${call.shot}`:""}
+      {call.skipped?" · 跳过":call.issue?` · ${traceIssues[call.issue]}`:""}
+    </li>)}</ol>
+  </details>;
+}
+
 function RecordDetails({id,close,project,changed,lookupSample}) {
   const [ask,dialog]=useDecision(true);
   const [reason,setReason]=useState(""),[working,setWorking]=useState(false),[result,notify]=useState("");
   const [data,loading,refresh]=useRecords(recordsUrl({detail:id}));
+  const costs=useVideoCosts(data);
   const r=data?.item;
   async function act(action,entry) {
     if (working || !reason.trim() || !data?.canManage) return;
@@ -91,9 +217,10 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
     {dialog}
     <header className="flex items-center justify-between"><h2 className="font-bold">制作明细</h2><button className={button} onClick={close}>关闭</button></header>
     {!r?loading:<>
-      <p className="text-xs break-all leading-6">任务 {r.id} · 账号 {r.owner}<br/>项目 {r.project??missing} {r.version && `· V${r.version}`}　{r.project && <button className="text-primary" onClick={()=>project(r.project)}>查看本项目全部记录</button>}<br/>
-        <Progress record={r}/> · 已扣 {r.credits??missing} · 待结算 {r.pending||0} · 预留 {r.heldCredits||0} · 已记录供应商成本 USD {r.cost??r.recordedCost??missing}</p>
-      {r.kind!=="video" && <p className="text-xs">本版有提交时间记录的模型请求 {dispatchLabel(r)??missing} · 结算步骤 {r.calls} · 导出记录 {r.exports}{r.origin && !r.credits?" · 此版净扣费为零，不代表没有继承素材或执行过操作。":""}</p>}
+      <CostSummary costs={costs} refresh={refresh}/>
+      <div className="text-xs break-all leading-6">任务 {r.id} · 账号 {r.owner}<br/>项目 {r.project??missing} {r.version && `· V${r.version}`}　{r.project && <button className="text-primary" onClick={()=>project(r.project)}>查看本项目全部记录</button>}<br/>
+        <Progress record={r}/><div>用户积分 · 已扣 {r.credits??missing} · 待结算 {r.pending||0} · 预留 {r.heldCredits||0}</div></div>
+      {r.kind!=="video" && <p className="text-xs">本版有提交时间记录的模型请求 {dispatchLabel(r)??missing} · 结算步骤 {r.calls} · 导出记录 {r.exports} · MP4 已扣 {r.exportCredits || 0} 积分{r.origin && !r.credits?" · 此版净扣费为零，不代表没有继承素材或执行过操作。":""}</p>}
       <Trace key={r.id} data={data}/>
       {data.truncated && <p role="alert">明细较多，仅展示部分记录，请勿按可见行推算总费用。</p>}
       {data.canManage && r.kind!=="video" && <details className="border border-divider rounded-xl p-3 text-xs space-y-2">
@@ -104,9 +231,18 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
       </details>}
       {result && <p role="status">{result}</p>}
       <h3>制作步骤及导出</h3>
-      <Table columns={["时间","阶段","镜头","通道 / 模型","音色","状态","保存","用量","积分","成本 USD","耗时","失败原因","本地调用 ID","上游 ID","复用试听 ID"]} rows={data.events.map(e=>[date(e.createdAt),phases[e.stage]||e.stage,e.shots?.length?e.shots.join("、"):e.shot,e.provider && `${e.provider} / ${e.model||missing}`,e.voice,statuses[e.status]||e.status,e.saved?"是":"否",e.units==null?(e.audioMs==null?null:`${e.audioMs/1000}s`):`${e.units} ${e.stage==="voice"?"字":"tokens"}${e.audioMs==null?"":` · ${e.audioMs/1000}s`}${e.billingRate==null?"":` · ${e.billingRate}/${e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}`}`,e.credits,e.costUsd,elapsed(e.submittedAt || e.createdAt,e.respondedAt || e.endedAt),e.errorCode||"—",e.id,e.requestId,e.auditionId?<button key="audition" type="button" className="text-primary" onClick={()=>lookupSample(e.auditionId)}>{e.auditionId} · 查原流水</button>:"—"])}/>
+      <ProductionStats events={data.events} truncated={data.truncated}/>
+      <Table columns={["阶段","镜头","成本（元）","用量","模型 / 通道","状态","耗时","调度与工具","时间","音色","保存","用户积分","失败原因","本地调用 ID","网关请求 ID","上游 ID","复用试听 ID"]} rows={data.events.map(e=>[
+        phases[e.stage]||e.stage,e.shots?.length?e.shots.join("、"):e.shot,
+        <CostAmount key="cost" entry={e} costs={costs}/>,<Usage key="usage" entry={e} costs={costs}/>,
+        <div key="model">{e.model || missing}<div className="text-secondary-text">{e.provider}</div></div>,
+        statuses[e.status]||e.status,elapsed(e.submittedAt || e.createdAt,e.respondedAt || e.endedAt),<AgentTrace key="agent" trace={e.agentTrace}/>,date(e.createdAt),e.voice,
+        e.saved?"是":"否",e.credits,e.errorCode||"—",e.id,e.gatewayRequestId,e.requestId,
+        e.auditionId?<button key="audition" type="button" className="text-primary" onClick={()=>lookupSample(e.auditionId)}>{e.auditionId} · 查原流水</button>:"—"])}/>
       <h3>视频及关联素材任务</h3>
-      <Table columns={["创建","类型","任务 ID / 原任务","通道","状态","预留或权益","错误","成本 USD"]} rows={data.jobs.map(j=>[date(j.createTime),phases[j.tool]||j.tool,[j.id,j.retryOfId].filter(Boolean).join(" / "),j.provider,statuses[j.status]||j.status,j.holdState?`${j.holdAmount} · ${j.holdChannel} · ${j.holdState}`:missing,j.errorCode||"—",j.costUsd])}/>
+      <Table columns={["类型","成本（元）","模型","通道","状态","创建","任务 ID / 原任务","预留或权益","错误"]} rows={data.jobs.map(j=>[
+        phases[j.tool]||j.tool,<CostAmount key="cost" entry={j} costs={costs}/>,j.model,j.provider,statuses[j.status]||j.status,
+        date(j.createTime),[j.id,j.retryOfId].filter(Boolean).join(" / "),j.holdState?`${j.holdAmount} · ${j.holdChannel} · ${j.holdState}`:missing,j.errorCode||"—"])}/>
       <Table columns={["尝试时间","任务 ID","通道","请求 ID","状态","耗时","错误"]} rows={data.attempts.map(a=>[date(a.startedAt),a.tryOnId,a.provider,a.requestId,a.state,elapsed(a.startedAt,a.endedAt),a.errorCode||"—"])}/>
       <h3>动画调用结算</h3>
       <Table columns={["时间","通道","输入","缓存","输出","扣费积分","结算键","冲正"]} rows={data.charges.map(c=>[date(c.createdAt),c.channelName,c.inputTokens,c.cachedInputTokens,c.outputTokens,c.creditsCharged,c.idempotencyKey,c.refundedAt?`已退回 · ${date(c.refundedAt)}`:c.reversible && data.canManage && r.status!=="running"?<button type="button" key="refund" className={button} disabled={!eligible} onClick={()=>act("refund",c)}>退回本笔</button>:"—"])}/>

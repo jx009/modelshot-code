@@ -25,7 +25,7 @@ const clock = seconds => {
 
 export function productionPhase(run, scenes, session, zh) {
   const t = (a, b) => zh ? a : b;
-  if (run.usage.retryAt && run.usage.voicePending && run.status==="running") return t("配音通道繁忙，等待空位（本段未发出）","Waiting for voice capacity. Clip not submitted yet.");
+  if (run.status==="running" && run.usage.retryAt>run.serverAt) return t("进度已保存，稍后自动重试","Progress saved. Retrying shortly.");
   if (run.usage.researchPending) return t("查找资料与出处", "Researching sources");
   if (run.usage.voiceLead) {
     const index=scenes.findIndex(scene=>scene.narration && !scene.voiceId);
@@ -33,6 +33,7 @@ export function productionPhase(run, scenes, session, zh) {
   }
   if (run.usage.voicePending) return t("正在录制解说词", "Recording narration");
   if (run.usage.reviewPending) return t("检查关键帧与文字排版", "Reviewing frames and type");
+  if (run.usage.repairingShot) return t(`正在修正第 ${run.usage.repairingShot} 镜画面`,`Correcting shot ${run.usage.repairingShot}`);
   if (session.messages.at(-1)?.problem) return t("调整未通过检查的内容", "Refining flagged details");
   if (session.kind === "svg") return t("绘制图形与运动路径", "Drawing and choreographing");
   if (!scenes.length) return t("编写脚本与设计镜头", "Writing the storyboard");

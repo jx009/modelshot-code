@@ -22,6 +22,7 @@ import { cleanScore } from "../../video/animation-score.js";
 import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
+import { patchDrawing, rejectedDrawing } from "./animation-visual-turn.js";
 import {intactManuscript} from "../../video/manuscript.js";
 import {bindManuscript,attachManuscript} from "./manuscript-plan.js";
 
@@ -197,6 +198,14 @@ function checkMusic(session,files) {
   }
 }
 
+function checkVisualDelivery(session,files) {
+  if (!session.partialFill) checkProject(session,files);
+  if (session.version===1 && projectMode(session,files)==="scenes") {
+    const plan=readPlan(files);
+    if (plan.manuscript?.mode==="exact") requireValue(intactManuscript(plan.manuscript,plan.scenes),"Verbatim narration differs from the original manuscript.");
+  }
+}
+
 // Count consecutive calls without a new result, not the lifetime of a project.
 // Alternating rewrites of the same files must not keep a paid loop alive.
 export const STALL_THRESHOLD = 4;
@@ -205,7 +214,7 @@ export function productionProgress(previous,outcome,stage) {
   const count=paths.size;
   for (const key of outcome.changes.keys()) paths.add(key);
   const advanced=!!outcome.planned || paths.size>count || outcome.status!=="running" || stage==="research" || stage==="review";
-  const stalled=advanced ? 0 : (previous.stalled || 0)+1;
+  const stalled=advanced ? 0 : (previous.stalled || 0)+(outcome.contextOnly?0:1);
   return {producedPaths:[...paths],stalled};
 }
 
@@ -224,14 +233,27 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
     return out;
   }
   const current = new Map(files);
+  const turn=session.visualTurn;
   const write = (key, value) => { current.set(key, value); out.changes.set(key, value); };
   const remaining=()=>Array.isArray(onlyScene) ? onlyScene.filter(i=>!session.revised?.includes(i) && !out.changes.has(scenePath(i))) : [];
   let error = false;
   for (const call of calls) {
-    const name = call.function?.name, args = parseArgs(call.function?.arguments);
+    const requested = call.function?.name;
+    const name=requested==="repair_scene"?"write_scene":requested;
+    let args = parseArgs(call.function?.arguments);
     const reply = result => out.results.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+    if (turn && error) {
+      reply({ok:false,skipped:true});
+      continue;
+    }
     out.names.push(name || "unknown");
+    const expected=turn?.indices.find(index=>!out.changes.has(scenePath(index)));
     try {
+      if (turn) {
+        requireValue(turn.tools.includes(requested),"Use the selected visual tools only");
+        if (name==="write_scene") requireValue(expected && args?.index===expected,"Write the next selected shot in order");
+      }
+      if (requested==="repair_scene") args=patchDrawing(turn?.draft,args);
       if (name === "search_photos" && photos?.callId === call.id) {
         reply(photos.items ? { ok: true, items: photos.items } : { ok: false, error: "Photo search unavailable. Continue without photos." });
         continue;
@@ -298,7 +320,10 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         requireValue(scene, "Use a 1-based index in the approved script");
         requireValue(!scene.locked || name === "read_scene", "This shot is locked");
         const key = scenePath(scene.index);
-        if (name === "read_scene") { reply({ ok: true, content: current.get(key) || "" }); continue; }
+        if (name === "read_scene") {
+          if (turn && current.get(key) && args.index<expected) out.readContext=true;
+          reply({ ok: true, content: current.get(key) || "" }); continue;
+        }
         requireValue(!onlyScene || (Array.isArray(onlyScene) ? onlyScene.includes(args.index) : args.index === onlyScene), `Only scene ${onlyScene} can be changed`);
         const existing = current.get(key) && JSON.parse(current.get(key));
         if (name === "write_score") requireValue(existing, "Write the scene first");
@@ -497,13 +522,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       } else if (name === "report_error") {
         out.status = "failed"; out.errorCode = "ANIMATION_AGENT_REPORTED"; out.note = line(args.error, 500);
       } else if (name === "complete" || name === "contract_check") {
-        if (!session.partialFill) checkProject(session, current);
-        if (mode==="scenes") {
-          const plan=readPlan(current);
-          if (plan.manuscript?.mode==="exact" && session.version===1) {
-            requireValue(intactManuscript(plan.manuscript,plan.scenes),"Verbatim narration differs from the original manuscript.");
-          }
-        }
+        checkVisualDelivery(session,current);
         if (name === "complete") {
           if (!session.partialFill) checkMusic(session,current);
           const missing=remaining();
@@ -516,6 +535,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       if (out.status !== "running") break;
     } catch (failure) {
       error = true;
+      if (expected && name==="write_scene" && args?.index===expected) out.rejected=rejectedDrawing(args);
       const problem = line(failure.message, 300);
       out.problem = problem;
       reply({ ok: false, error: problem });
@@ -529,11 +549,12 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
     out.errorCode=null;
     delete out.question;
     out.names=out.names.filter(name=>name!=="complete");
-  } else if ((session.fillOnly || session.frameRef) && out.status==="running" && !error && out.changes.size && !remaining().length) {
+  } else if ((session.fillOnly || session.frameRef || (turn?.final && turn.indices.every(i=>out.changes.has(scenePath(i))))) &&
+      out.status==="running" && !error && out.changes.size && !remaining().length) {
     // A lone, valid visual write needs no second paid call just to say complete;
     // a configured frame review still runs in the normal settlement pipeline.
     try {
-      checkProject(session,current);
+      checkVisualDelivery(session,current);
       checkMusic(session,current);
       out.status="completed";
     } catch (failure) {
@@ -568,6 +589,7 @@ export function publicUsage(usage = {}) {
   const recording=selected?.mode==="library"?{id:selected.id,provider:selected.provider,cost:selected.cost,meter:selected.meter,speed:selected.speed || 1}:null;
   const ref=usage?.frameRef;
   return {...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
+    ...(usage?.visualRecovery?.draft?{repairingShot:usage.visualRecovery.index}:{}),
     ...(typeof usage?.style==="string"?{style:usage.style}:{}),design:usage?.design,heard:usage?.heard || [],fullNarration:fullNarration(usage),speech:Boolean(usage?.nativeVoice || fullNarration(usage)), reviewed:usage?.reviewed || 0, inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voiceLead, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources: cleanSources(sources), researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
 }
 

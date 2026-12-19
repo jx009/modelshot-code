@@ -1,9 +1,9 @@
-// Accumulate provider deltas in memory only. Never execute a partial tool call;
-// a transport interruption or missing final usage must not cause an automatic replay.
-export async function collectAnimationStream(stream) {
+// Discard an interrupted response in full. A retry starts from saved state.
+export async function collectAnimationStream(stream, progress) {
   const calls = new Map();
   let completionId, content = "", finish = null, usage, size = 0, count = 0;
   for await (const chunk of stream) {
+    progress?.();
     if (++count > 150000) throw new Error("Too many model events");
     if (!completionId && chunk.id) completionId=chunk.id;
     if (chunk.usage) usage = chunk.usage;

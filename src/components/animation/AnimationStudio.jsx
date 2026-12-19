@@ -7,8 +7,8 @@ import {usePageVisible} from "@/components/ui/LocalNavigation";
 import {speechWarnings} from "@/lib/video/clip-sources";
 import ReviewTakes from "./ReviewTakes";
 import DesignLock from "./DesignLock";
-import AnimationStatement from "./AnimationStatement";
-import { BillingPermission, BillingReview, confirmProduction, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
+import AnimationStatement, { ProductionSpend, useProductionCredits } from "./AnimationStatement";
+import { BillingPermission, BillingReview, confirmProduction, confirmResume, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
 import ProjectDraft,{DraftMenu} from "./ProjectDraft";
 import Modal from "@/components/ui/Modal";
 import VideoShareDialog from "@/components/video/VideoShare";
@@ -38,8 +38,10 @@ import { downloadBlob, recordingType } from "@/lib/video/export";
 import { registerNavigationGuard } from "@/lib/navigation-guard";
 import { api, requestKey } from "@/lib/client-api";
 import { watchAnimationRun, workerOwnsRun } from "./animation-watch";
+import { serverProduction } from "../video/animation-creation";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { standaloneDocument } from "@/lib/domain/studio/animation-templates";
+import {projectPreviews} from "@/lib/video/project-preview-cache";
 import { prepareAnimation, sceneRequest } from "@/lib/video/animation-media";
 import AnimationMixer, { AnimationSource, mixerSection } from "./AnimationMixer";
 import VectorEditor from "./VectorEditor";
@@ -80,6 +82,7 @@ const TOOL_LABELS = {
 const MAX_AUTO_RETRIES = 3;
 // 请求中断（网络错误、网关超时）或提示占用时，服务端可能仍在执行这一步：等它结束再继续，不立刻重发。
 const transient = failure => failure.code === "ANIMATION_RUN_BUSY" || !failure.status || failure.status === 504;
+const reconnectable = failure => transient(failure) || failure.retryable || [408,429,502,503].includes(failure.status);
 const snapshotUrl = sessionId => `/api/animation/agent?sessionId=${encodeURIComponent(sessionId)}`;
 
 const MentionThumbnail=memo(function MentionThumbnail({src}) {
@@ -271,16 +274,24 @@ export default function AnimationStudio({ sessionId }) {
   const [view, setView] = useState(null);
   const player = useRef(null);
   const mixerRef = useRef(null);
+  // The mixer is mounted lazily. Keep the first slider release until its
+  // history is ready, without opening the side panel over the timeline.
+  const pendingLevel=useRef(null);
+  const attachMixer=useCallback(mixer=>{
+    mixerRef.current=mixer;
+    if (!mixer || !pendingLevel.current) return;
+    const {id,lane,value}=pendingLevel.current;
+    pendingLevel.current=null;
+    if (id===mixer.id) mixer.setLevel(lane,value);
+  },[]);
   const [recovery,recover]=useState(null);
   const [mixState, setMixState] = useState(null);
   const [reviewHost,setReviewHost]=useState(null);
   const [mixOpen, setMixOpen] = useState(null);
-  const [background, setBackground] = useState(false);
+  const [preferServer, setBackground] = useState(true);
+  const background=serverProduction(catalog,preferServer);
   const [shareTarget, setShareTarget] = useState(null);
-  const [streaming, setRendering] = useState(false);
   const exportQueue=useFilmExports(sessionId);
-  const renderController = useRef(null);
-  useEffect(() => () => renderController.current?.abort(), []);
   // Only one surface can be open. mixOpen identifies the mounted draft, not its visibility.
   const [tab, setTab] = useState("preview"), [mobilePreview, setMobilePreview] = useState(false);
   const closePanel=useCallback(()=>setTab("preview"),[setTab]);
@@ -333,7 +344,9 @@ export default function AnimationStudio({ sessionId }) {
   const [mixIndex, setMixIndex] = useState(0);
   const [mixTarget, setMixTarget] = useState(null);
   const session = snapshot?.session, run = snapshot?.run, fileId = snapshot?.fileId;
-  const historyLog = useMemo(() => productionHistory(session?.messages || [], run), [session?.messages, run]);
+  const exportRevision = exportQueue.jobs.filter(job => job.credits > 0).map(job => job.id).join(",");
+  const creditSummary = useProductionCredits(snapshotUrl(sessionId), run, exportRevision, pageVisible && session?.id === sessionId);
+  const historyLog = useMemo(() => productionHistory(session?.messages || [], run, creditSummary), [session?.messages, run, creditSummary]);
   const runId = run?.id, paused = run?.status === "paused", completed = run?.status === "completed";
   useEffect(() => {
     if (catalog?.account && runId) invalidateProjectLists(catalog.account);
@@ -358,10 +371,12 @@ export default function AnimationStudio({ sessionId }) {
     chooseModel({runId,id});
   }
   const activeExport=exportQueue.jobs.find(j=>j.runId===runId && ["queued","running"].includes(j.status));
-  const rendering=streaming || !!activeExport || exportQueue.submitting;
+  const rendering=!!activeExport || exportQueue.submitting;
+  const savedExport=exportQueue.jobs.find(j=>j.runId===runId && j.status==="succeeded");
+  const mp4Price=exportQueue.price>0?t(`${exportQueue.price} 积分`,`${exportQueue.price} credits`):t("免费","Free");
   const candidate=run?.status==="candidate";
   const pendingCost = run?.usage?.pendingCost || 0;
-  const savedFile=loaded?.runId===runId && loaded?.id===fileId && (!completed || loaded.finished);
+  const savedFile=!loaded?.preparing && loaded?.runId===runId && loaded?.id===fileId && (!completed || loaded.finished);
   const file=savedFile?loaded:null;
   // A newer file can take seconds to decode. Keep the current player mounted
   // during this gap, but never enable a stale version's export/edit actions.
@@ -399,10 +414,17 @@ export default function AnimationStudio({ sessionId }) {
   }, [dirty, unsavedShots, mediaBusy, recording, zh, ask,workingDraft]);
   const running = run?.status === "running", steps = run?.steps, messageCount = session?.messages.length;
 
+  const opening=useRef(null);
   useEffect(() => {
     const controller = new AbortController();
-    api(snapshotUrl(sessionId), { signal: controller.signal })
-      .then(next=>{if (!controller.signal.aborted) setSnapshot(next);})
+    const hint=projectPreviews.hint(sessionId);
+    const url=snapshotUrl(sessionId)+"&open=1"+(hint?"&cached="+encodeURIComponent(hint):"");
+    api(url, { signal: controller.signal })
+      .then(({project,...next})=>{
+        if (controller.signal.aborted) return;
+        opening.current={snapshot:next,project};
+        setSnapshot(next);
+      })
       .catch(failure => { if (!controller.signal.aborted) setLoadError(failure.code || "REQUEST_FAILED"); });
     return () => controller.abort();
   }, [sessionId]);
@@ -413,13 +435,29 @@ export default function AnimationStudio({ sessionId }) {
   useEffect(() => {
     if (!fileId) return;
     const controller = new AbortController();
-    api(`/api/animation/files?sessionId=${encodeURIComponent(sessionId)}&fileId=${encodeURIComponent(fileId)}`, { signal: controller.signal })
-      .then(next => prepareAnimation(next, { width, height, duration }, controller.signal).catch(error => {
-        if (controller.signal.aborted) throw error;
-        return { ...next, content: null, mediaLocations:error.locations, mediaError: error.code || "ANIMATION_MEDIA_MISSING" };
+    const initial=opening.current;
+    const same=!reload && completed && initial?.snapshot.session.id===sessionId &&
+      initial.snapshot.run?.id===runId && initial.snapshot.fileId===fileId;
+    const cached=same && projectPreviews.get(initial.snapshot);
+    const {signal}=controller;
+    let visual;
+    function showVisuals(next) {
+      if (signal.aborted) return;
+      visual=next;
+      setFile({...next,runId,initialTime:player.current?.time() ?? 0});
+    }
+    const input=same && initial.project ? Promise.resolve(initial.project) :
+      cached ? Promise.resolve(cached) :
+      api(`/api/animation/files?compact=1&sessionId=${encodeURIComponent(sessionId)}&fileId=${encodeURIComponent(fileId)}`,{signal});
+    input.then(next=>cached || prepareAnimation(next,{width,height,duration},signal,completed?showVisuals:null).catch(error=>{
+        signal.throwIfAborted();
+        return {...(visual || next),preparing:false,tracks:[],downloadable:false,content:null,mediaLocations:error.locations,
+          mediaError:error.code || "ANIMATION_MEDIA_MISSING"};
       }))
-      .then(next => {
-        if (controller.signal.aborted) return;
+      .then(next=>{
+        if (signal.aborted) return;
+        if (same && !cached) projectPreviews.put(initial.snapshot,next);
+        if (initial) initial.project=null;
         const time=player.current?.time();
         setFile({...next,runId,finished:completed,initialTime:time ?? 0});setFileError(null);
       })
@@ -471,17 +509,17 @@ export default function AnimationStudio({ sessionId }) {
     const controller=new AbortController();
     const timer=setTimeout(()=>{
       if (document.hidden || navigator.onLine===false || inFlight.current) return;
-      api("/api/animation/agent?action=step",{method:"POST",timeoutMs:245000,body:{sessionId,runId,steps},signal:controller.signal})
+      api("/api/animation/agent?action=step",{method:"POST",timeoutMs:0,body:{sessionId,runId,steps},signal:controller.signal})
         .then(next=>{if (!controller.signal.aborted) {setSnapshot(next);setRetries(0);}})
         .catch(failure=>{
           if (controller.signal.aborted) return;
-          const wait=transient(failure) && retries<MAX_AUTO_RETRIES;
+          const wait=reconnectable(failure) && retries<MAX_AUTO_RETRIES;
           if (wait) setRetries(count=>count+1);
           setHold({code:failure.code || "REQUEST_FAILED",wait});
         });
-    },Math.max(0,Math.min(9000,(run?.usage.retryAt || 0)-Date.now()+100)));
+    },Math.max(0,Math.min(31000,(run?.usage.retryAt || 0)-(run?.serverAt || Date.now())+100)));
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[managed,interactive,observed,running,runId,steps,hold,retries,sessionId,sending,conflict,run?.usage.retryAt,run?.revision,run?.busy]);
+  },[managed,interactive,observed,running,runId,steps,hold,retries,sessionId,sending,conflict,run?.usage.retryAt,run?.serverAt,run?.revision,run?.busy]);
   useEffect(()=>{
     if (managed && !hold?.wait) return;
     if (!interactive || sending || conflict || (hold && !hold.wait) || (!hold?.wait && !((paused || running) && run?.busy))) return;
@@ -494,10 +532,15 @@ export default function AnimationStudio({ sessionId }) {
             setConflict(next);setHold({code:"ANIMATION_EDIT_CONFLICT",wait:false});return;
           }
           setSnapshot(next);observe(next.run?.id);if (next.run?.steps!==steps) setRetries(0);
-          setHold(next.run?.busy && !workerOwnsRun(next.run)?{...hold,wait:true}:null);
+          setHold(next.run?.busy && !workerOwnsRun(next.run)?{...hold,wait:true,reads:0}:null);
         })
-        .catch(failure=>{if (!controller.signal.aborted) setHold({code:failure.code || "REQUEST_FAILED",wait:false,refresh:true,checkEdits:hold?.checkEdits});});
-    },3000);
+        .catch(failure=>{
+          if (controller.signal.aborted) return;
+          const reads=(hold?.reads || 0)+1;
+          const wait=reconnectable(failure) && reads<=MAX_AUTO_RETRIES;
+          setHold({code:failure.code || "REQUEST_FAILED",wait,reads:wait?reads:0,refresh:true,checkEdits:hold?.checkEdits});
+        });
+    },Math.min(15000,3000*2**(hold?.reads || 0)));
     return ()=>{clearTimeout(timer);controller.abort();};
   },[managed,interactive,hold,sessionId,paused,running,run?.busy,runId,run?.revision,sending,steps,conflict]);
 
@@ -518,22 +561,15 @@ export default function AnimationStudio({ sessionId }) {
     const observer=new ResizeObserver(bottom);
     observer.observe(node);
     return ()=>observer.disconnect();
-  }, [messageCount,mobilePreview]);
+  }, [messageCount,mobilePreview,creditSummary]);
 
   async function command(action, args = {}) {
     if (sending || inFlight.current || !run || conflict) return;
     if (action==="arrange" && args.rows && planProblem(args.rows,true)) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
-    if (action==="resume" && ["ANIMATION_INTERRUPTED","ANIMATION_MODEL_TIMEOUT","ANIMATION_MODEL_FAILED","VOICE_PROVIDER_REJECTED"].includes(run.errorCode) && !args.skipVoice && !args.skipReview && !args.skipResearch) {
-      if (!await ask(t("上一次请求的结果可能尚未确认。继续会发起一次新的服务请求并按实际用量收费，已经保存的片段不会重复生成。","The previous result may be unknown. Continuing makes a new billable request without regenerating saved clips."),t("确认重新请求","Confirm retry"))) return;
-    }
+    const firstRevision=action==="resume" && run.usage.operation==="productionEdit" && !run.steps;
     const skipFrameReview=action==="resume" && args.skipReview && run.usage.frameRef && run.usage.reviewPending;
-    if (action==="resume" && !skipFrameReview && ["ANIMATION_PLAN_REVIEW","ANIMATION_ART_REVIEW","ANIMATION_NO_PROGRESS"].includes(run.errorCode)) {
-      if (!director || director.id!==run.channel) return setHold({code:"ANIMATION_NOT_CONFIGURED"});
-      if (!await ask(<BillingReview zh={zh} model={director} price={t("继续将发起新的请求，按实际用量计费。","Resume with a new request at the current usage rates.")}/>,t("确认重试","Confirm retry"))) return;
-      args={...args,terms:director.terms};
-    }
     if (action==="stageEdit" && !args.redraw && workingDraft?.runId!==runId) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
-    if (action==="resume" && run.usage.operation==="productionEdit" && !run.steps) {
+    if (firstRevision) {
       if (!director || director.id!==run.channel || !file) return setHold({code:!director || director.id!==run.channel?"ANIMATION_NOT_CONFIGURED":"ANIMATION_MEDIA_MISSING"});
       const lines=args.skipVoice?[]:file.scenes.filter(s=>s.narration && !s.voiceId && run.usage.voicePending);
       const voice=run.usage.recording;
@@ -544,8 +580,10 @@ export default function AnimationStudio({ sessionId }) {
       const speakerLabel=catalog?.voices?.find(p=>p.provider===voice?.provider)?.voices.find(v=>v.id===voice?.id)?.label;
       const label=speakerLabel && speakerLabel!==voice?.id?speakerLabel:t("旁白","Narration");
       const recording=!lines.length?"":t(`${label} · ${lines.length} 段旁白，最多 ${speechTotal(voice,lines)} 积分。`,`${label} · ${lines.length} clips, up to ${speechTotal(voice,lines)} credits.`);
-      if (!await ask(<BillingReview zh={zh} model={director} price={price} notes={[recording]}/>,t("按新修订继续制作并计费？","Resume billing for the revised shots?"))) return;
-      args={...args,revisionApproved:true,terms:director.terms,...(voice?{amount:speechTotal(voice,lines)}:{})};
+      const permission=await confirmProduction(ask,{zh,model:director,price,notes:[recording],ready:serverProduction(catalog),
+        title:t("按新修订继续制作并计费？","Resume billing for the revised shots?"),accept:t("继续制作","Resume")});
+      if (!permission) return;
+      args={...args,...permission,revisionApproved:true,terms:director.terms,...(voice?{amount:speechTotal(voice,lines)}:{})};
     }
     if (action==="mix" && unsavedShots && !pendingScript) {
       if (planProblem(history.rows,true)) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
@@ -570,8 +608,10 @@ export default function AnimationStudio({ sessionId }) {
         const left=fill.shots.length-targets.length;
         const rest=left?t(`还有 ${left} 镜未选，本次完成后会暂停。`,`${left} other shots will stay pending.`):"";
         const price=t(`新增画面预计 ${estimate.join("–")} 积分，按实际用量结算，非上限。`,`Estimated ${estimate.join("–")} credits for new visual work. Billed by usage, not a cap.`);
-        if (!await ask(<BillingReview zh={zh} model={director} price={price} notes={[scope,rest]}/>,t("确认补生成画面","Confirm visual generation"),t("开始补生成","Generate"))) return;
-        args={...args,revision:run.revision,model:director.id,terms:director.terms,zh};
+        const permission=await confirmProduction(ask,{zh,model:director,price,notes:[scope,rest],ready:serverProduction(catalog),
+          title:t("确认补生成画面","Confirm visual generation"),accept:t("开始补生成","Generate")});
+        if (!permission) return;
+        args={...args,...permission,revision:run.revision,model:director.id,terms:director.terms,zh};
       }
       if (action === "message" && run.status !== "waiting_input" && !args.restore) {
         if (!director) throw Object.assign(new Error(),{code:"ANIMATION_NOT_CONFIGURED"});
@@ -586,17 +626,21 @@ export default function AnimationStudio({ sessionId }) {
         const image=args.imageFrom?`\n${imageMention(args.imageFrom,args.imageSlot,zh)} · ${t("替换本镜主配图并绘制候选版，不修改源图。","Replace the shot’s main image and draw a candidate. Source unchanged.")}`:"";
         const permission = await confirmProduction(ask, { zh, model:director, price, notes:[impact,reference,review,image],
           title:t("确认修改范围和费用","Review changes and pricing"), accept:t("制作新版","Create version"),
-          ready:session.kind==="html" && catalog?.backgroundReady, background:args.background });
+          ready:background, background:args.background });
         if (!permission) return;
         args = {...args, ...permission, model:director.id,terms:director.terms};
       }
       if (["resume", "cancel", "settle"].includes(action)) args = { ...args, revision: run.revision };
-      if (action === "resume" && !skipFrameReview && (!args.skipVoice || run.usage.voiceLead) && !args.revisionApproved && ["ANIMATION_TERMS_CHANGED","ANIMATION_STEP_LIMIT","ANIMATION_VOICE_LIMIT"].includes(run.errorCode)) {
-        const { models } = await api("/api/animation/agent?catalog=1");
-        const model = run.channel ? models.find(item => item.id === run.channel) : models[0];
-        if (!model) throw Object.assign(new Error(), { status: 503, code: "ANIMATION_NOT_CONFIGURED" });
-        if (!await ask(<BillingReview zh={zh} model={model} capabilities/>,t("确认继续计费？", "Resume billing?"))) return;
-        args = { ...args, terms: model.terms };
+      if (action==="resume" && !skipFrameReview && (!args.skipVoice || run.usage.voiceLead) && !args.revisionApproved) {
+        const refresh=["ANIMATION_TERMS_CHANGED","ANIMATION_STEP_LIMIT","ANIMATION_VOICE_LIMIT"].includes(run.errorCode);
+        const review=["ANIMATION_PLAN_REVIEW","ANIMATION_ART_REVIEW","ANIMATION_NO_PROGRESS"].includes(run.errorCode);
+        const options=refresh || !catalog ? await api("/api/animation/agent?catalog=1") : catalog;
+        const model=run.channel?options.models.find(item=>item.id===run.channel):options.models[0];
+        if ((refresh || review) && !model) throw Object.assign(new Error(),{code:"ANIMATION_NOT_CONFIGURED"});
+        const permission=await confirmResume(ask,{zh,ready:serverProduction(options),
+          model:refresh || review?model:null,capabilities:refresh});
+        if (!permission) return;
+        args={...args,...permission,...(refresh || review?{terms:model.terms}:{})};
       }
       if (["vectorCopy","legacyCopy"].includes(action)) {
         const body={sessionId,runId,steps,revision:run.revision,...(action==="vectorCopy"?{narration:voiceCopy.trim()}:{}),zh};
@@ -660,7 +704,7 @@ export default function AnimationStudio({ sessionId }) {
         setView({id:next.run.id,fileId:next.fileId,board:false,time:args.frameRef.time});
         follow.current=true;
       }
-      if (action === "message") { setStyleDraft(null);rememberMention(null);setSelection([]); setMulti(false); if (!args.approve && !args.restore && !args.restyle) setInput(current => current === input ? "" : current); setEditIndex(null); setBackground(false); setTab("preview"); }
+      if (action === "message") { setStyleDraft(null);rememberMention(null);setSelection([]); setMulti(false); if (!args.approve && !args.restore && !args.restyle) setInput(current => current === input ? "" : current); setEditIndex(null); setTab("preview"); }
       return true;
     } catch (failure) {
       if (action === "feedback" && args.share !== undefined) throw failure;
@@ -758,10 +802,14 @@ export default function AnimationStudio({ sessionId }) {
   }
 
   async function renderVideo() {
-    if (renderController.current) { renderController.current.abort(); return; }
     if (activeExport) return exportQueue.cancel(activeExport.id);
     if (exportQueue.submitting) return;
-    if (!exportQueue.checked) {
+    if (savedExport) {
+      const link=document.createElement("a");
+      link.href=`/api/animation/export?download=${encodeURIComponent(savedExport.id)}`;
+      link.download="";link.click();return;
+    }
+    if (!exportQueue.checked || !exportQueue.enabled || !exportQueue.online) {
       exportQueue.refresh();
       return;
     }
@@ -770,34 +818,18 @@ export default function AnimationStudio({ sessionId }) {
     const audio=[kinds.has("speech")?t("整轨旁白","Full narration"):kinds.has("voice")?t("逐镜配音","Shot voices"):t("无人声","No narration"),
       kinds.has("music") && t("自选配乐","Selected music"),kinds.has("score") && t("原创配乐","Original score"),kinds.has("effects") && t("音效","Effects")].filter(Boolean).join(" · ");
     const captions=file.captions!=="off" && file.scenes?.some(s=>s.narration || s.subtitles?.length) ? t("含字幕","Captions") : t("无字幕","No captions");
-    const mode=exportQueue.online?t("云端排队，关页后继续，文件保留 7 天。","Cloud queue. Continues after leaving. Download within 7 days."):t("同步渲染，请保持页面打开。","Direct render. Keep this page open.");
+    const mode=t("成片含「来塔绘梦」水印。关页后继续导出，7 天内可免费下载。","Includes the LetaiDraw watermark. Export continues in the cloud. Download free for 7 days.");
+    const fee=exportQueue.price?t(`保存成功后扣 ${mp4Price}，失败或取消不扣费。`,`${mp4Price} on success. No charge on failure or cancellation.`):mp4Price;
     const warning=dirty || unsavedShots ? t("此次导出不包含草稿修改。","This export excludes draft edits."):"";
-    if (!await ask(`${info}\n${audio} · ${captions}\n${mode} ${warning}`,t("确认导出版本","Confirm export version"),t("开始导出","Export"))) return;
-    if (exportQueue.online) {setHold(null);return exportQueue.request(run);}
-    const controller = new AbortController();
-    renderController.current = controller; setRendering(true); setHold(null);
-    const timer = setTimeout(() => controller.abort(new Error("REQUEST_TIMEOUT")), 660000);
-    try {
-      const result = await fetch("/api/animation/export", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, runId, steps }), signal: controller.signal });
-      if (!result.ok) {
-        const body=await result.json().catch(()=>({}));
-        throw Object.assign(new Error(),{code:body.code || "ANIMATION_RENDER_UNAVAILABLE"});
-      }
-      if (!result.headers.get("content-type")?.startsWith("video/mp4")) throw new Error();
-      const blob = await result.blob();
-      const length = Number(result.headers.get("content-length"));
-      if (!blob.size || length && blob.size !== length) throw new Error("INCOMPLETE_VIDEO");
-      controller.signal.throwIfAborted();
-      downloadBlob(blob, `${session.name}.mp4`);
-    } catch (failure) {
-      if (!controller.signal.aborted || controller.signal.reason?.message === "REQUEST_TIMEOUT") setHold({ code: failure.code || "ANIMATION_RENDER_UNAVAILABLE" });
-    } finally { clearTimeout(timer); renderController.current = null; setRendering(false); }
+    if (!await ask(`${info}\n${audio} · ${captions}\n${fee}\n${mode} ${warning}`,t("确认导出版本","Confirm export version"),t("开始导出","Export"))) return;
+    setHold(null);
+    return exportQueue.request(run);
   }
 
   function download() {
-    if (!file?.content || !session || !completed || deliveryState(run,file)!=="ready") return;
-    downloadBlob(new Blob([file.content], { type: `${file.mimeType};charset=utf-8` }), `${session.name || "animation"}.${session.kind}`);
+    if (!session || !completed || deliveryState(run,file)!=="ready") return;
+    const content=file.content || standaloneDocument(file.preview,width,height,file.tracks,file.notices);
+    downloadBlob(new Blob([content], { type: `${file.mimeType};charset=utf-8` }), `${session.name || "animation"}.${session.kind}`);
   }
 
   if (loadError) return <main className="mx-auto max-w-prose px-4 py-10 space-y-3" role="alert"><p className="text-sm text-primary-text">{animationMessage(loadError, zh)}</p><Link href="/video" className="text-sm text-primary">{t("返回视频工作台", "Back to video workspace")}</Link></main>;
@@ -951,6 +983,13 @@ export default function AnimationStudio({ sessionId }) {
     if (conflict) {setHold({code:conflict});return;}
     setHold(null);
     setCutReview({...edit,cursor:{sessionId,runId,steps,revision:run.revision}});
+  }
+  function changeTrackLevel(lane,value) {
+    if (!canMix || sending || recording || mediaBusy || file.locks?.includes(lane)) return;
+    if (mixerRef.current?.id===file.id) return mixerRef.current.setLevel(lane,value);
+    pendingLevel.current={id:file.id,lane,value};
+    setMixTarget({lane,fromRail:true});
+    setMixOpen(file.id);
   }
   const openMixer = (index, lane, target) => {
     if (!canMix || recording) return;
@@ -1117,7 +1156,7 @@ export default function AnimationStudio({ sessionId }) {
         }}/>
       </div>}
       {canMix && mixOpen===file.id && <div className="vs-mix" hidden={!mixing}>
-        <AnimationMixer ref={mixerRef} library={catalog?.voices} refreshVoices={()=>refreshCatalog(v=>v+1)} onListen={()=>player.current?.pause()}
+        <AnimationMixer ref={attachMixer} library={catalog?.voices} refreshVoices={()=>refreshCatalog(v=>v+1)} onListen={()=>player.current?.pause()}
           openVoices={(index,initialVoice)=>showVoices({index,initialVoice,at:frame?.index===index?frame.time:undefined,scope:selection.length>1?"selection":"shot"})} combined={unsavedShots} height={height} locate={use=>{
           selectShot(use.index+1);
           const scene=file.scenes[use.index];
@@ -1133,7 +1172,7 @@ export default function AnimationStudio({ sessionId }) {
           setHold(null);setCutReview({mix:rows?{...mix,rows}:mix,start,note:rows?t("分镜与混剪一起预览","Combined board and mix"):file.scenes[index].title,cursor:{sessionId,runId,steps,revision:run.revision}});
         }} width={width} seek={(i,time)=>{ selectShot(i+1); setMobilePreview(true); setView({id:runId,board:false,fileId:file.id,time:file.scenes[i].start+time}); setTab("preview"); player.current?.seek(file.scenes[i].start+time); }} targetLane={mixTarget} index={Math.min(mixIndex, file.scenes.length - 1)} setIndex={i=>{selectShot(i+1); player.current?.seek(file.scenes[i].start);}} key={recovery?.id===file.id?recovery.key:file.id} sessionId={sessionId} runId={runId} usage={run.usage} file={file} zh={zh} save={mix => command("mix", {...mix,revision:run.revision})} disabled={sending} onState={setMixState} active={mixing} />
       </div>}
-      {showingUsage && pageVisible && <AnimationStatement key={run.id} url={snapshotUrl(sessionId)} run={run} zh={zh}/>}
+      {showingUsage && pageVisible && <AnimationStatement exportRevision={exportRevision} key={run.id} url={snapshotUrl(sessionId)} run={run} zh={zh}/>}
       <div hidden={tab!=="settings"} className="vs-settings">
         <section className="vs-setting-group">
           <h3>{t("导演模型", "Director model")}</h3>
@@ -1160,9 +1199,9 @@ export default function AnimationStudio({ sessionId }) {
         </section>}
         {!running && !paused && run?.status !== "waiting_input" && <section className="vs-setting-group">
           <h3>{t("制作授权", "Production permissions")}</h3>
-          <BillingPermission zh={zh} ready={catalog?.backgroundReady} checked={background} change={setBackground} next disabled={sending || recording}/>
+          <BillingPermission zh={zh} ready={serverProduction(catalog)} checked={background} change={setBackground} next disabled={sending || recording}/>
         </section>}
-        {(paused || run?.status==="waiting_input") && !run.busy && !pendingCost && !run.pendingEdit && !run.usage.timing && <ProductionLimits key={`${run.id}:${run.revision}`} run={run} zh={zh} busy={sending} ready={catalog?.backgroundReady} save={args=>command("limits",args)}/>}
+        {(paused || run?.status==="waiting_input") && !run.busy && !pendingCost && !run.pendingEdit && !run.usage.timing && <ProductionLimits key={`${run.id}:${run.revision}`} run={run} zh={zh} busy={sending} ready={serverProduction(catalog)} save={args=>command("limits",args)}/>}
       </div>
     </Inspector>
     <section className="an-chat" aria-label={t("创作对话","Creative chat")}>
@@ -1190,6 +1229,8 @@ export default function AnimationStudio({ sessionId }) {
           }}
           pause={()=>command("pause")} resume={()=>command("resume")} retry={()=>setReload(n=>n+1)} changeVoice={()=>showVoices(true)}
           voices={catalog?.voices}/>}
+        {run && <ProductionSpend run={run} summary={creditSummary} zh={zh} active={showingUsage}
+          open={()=>setTab(showingUsage?"preview":"usage")}/>}
         {run?.pendingEdit && <PendingRevision {...{run,file,zh}} busy={sending} resolve={apply=>command("resolveEdit",{nonce:run.pendingEdit.nonce,revision:run.revision,apply})}/>}
         {!run?.pendingEdit && run?.status === "waiting_input" && last?.kind === "script" && <ScriptApproval {...{catalog,refreshCatalog}} onPicks={setApprovalPicks} openBoard={()=>{switchView(true);setMobilePreview(true);}} panel={activeTool} openPanel={openTool} host={reviewHost} summaryRef={approvalSummary} key={last.id} {...{sessionId,run}} question={{...last,plan:{...last.plan,scenes}}} revision={run.revision} intent={directBrief(session.messages[0]?.text)} channel={run.channel} narration={narration} send={send} sending={sending} zh={zh} />}
         {canMix && !run.usage.speech && missing > 0 && <div className="an-script-note">
@@ -1222,7 +1263,7 @@ export default function AnimationStudio({ sessionId }) {
         {paused && !pendingCost && !run.busy && !run.pendingEdit && !run.usage.timing && run.usage.voicePending && !["revoice","nativeBackfill"].includes(run.usage.operation) && <button type="button" className="text-xs text-primary" disabled={sending} onClick={async () => {if(await ask(t("保留已录音频，明确放弃剩余人声？这不会补录缺段。","Keep existing clips and explicitly waive the missing narration?")))command("resume", { skipVoice: true });}}>{run.usage.voiceLead ? t("跳过人声，继续制作画面并计费", "Skip speech and resume billed visuals") : t("保留已有声音，跳过剩余旁白并完成", "Keep existing audio and finish without remaining narration")}</button>}
         {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.researchPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipResearch: true })}>{t("跳过联网调研，继续制作", "Skip research and continue")}</button>}
         {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.reviewPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipReview: true })}>{run.usage.frameRef?t("跳过自查，查看候选版 · 不新增费用","Skip review and see the candidate · no new charge"):t("跳过自查，继续生成并计费", "Skip visual review and resume billing")}</button>}
-        {background && !running && !paused && run?.status!=="waiting_input" && <button type="button" className="vs-review-link" onClick={()=>openTool("settings")}>{t("下一版已授权后台计费 · 修改","Background billing enabled · Edit")}</button>}
+        {background && !running && !paused && run?.status!=="waiting_input" && <button type="button" className="vs-review-link" onClick={()=>openTool("settings")}>{t("下一版默认后台制作 · 修改","Background by default next time · Edit")}</button>}
         {paused && pendingCost > 0 && <div className="space-y-2 rounded-lg bg-primary-muted p-3 text-xs text-primary-text">
           <p>{t("模型已返回，结果暂存。充值后按原价结算本步，不会再次调用模型或自动开始下一步。", "The result is on hold. Top up and settle at the original rate, without repeating the request or starting the next step.")}</p>
           <button type="button" className="rounded-lg bg-primary px-3 py-2 text-primary-btn-text" disabled={sending} onClick={() => command("settle")}>{t(`结算并取回结果 · ${pendingCost} 积分`, `Release result · ${pendingCost} credits`)}</button>
@@ -1334,6 +1375,7 @@ export default function AnimationStudio({ sessionId }) {
             [t("裁剪起点","Trim start"),"Alt + ← / →"],
             [t("裁剪终点","Trim end"),"Shift + ← / →"],
             [t("音效吸附","FX snapping"),t("按住 Alt 暂停吸附","Hold Alt to bypass")],
+            [t("分轨音量","Track volume"),t("点轨道左侧的音量，调整后保存新版","Click a track level, adjust and save a new version")],
             [t("仅预览","Preview only"),t("M 静音，S 独听","M mute, S solo")],
           ].map(([label,action])=><div key={label}><dt>{label}</dt><dd>{action}</dd></div>)}
         </dl>
@@ -1347,12 +1389,19 @@ export default function AnimationStudio({ sessionId }) {
           <Film size={16}/><div><strong>{t(`将导出 V${run.version}`,`Export V${run.version}`)}</strong><p>{t("不包含草稿修改","Excludes draft edits")}</p></div>
           <button type="button" data-dismiss disabled={draftBusy} onClick={returnToDraft}>{t("继续编辑","Edit draft")}</button>
         </div>}
-        {snapshot.serverExport && completed && file && file.mode !== "legacy" && <button type="button" data-dismiss disabled={recording || sending} onClick={renderVideo} className="whitespace-nowrap rounded-lg bg-primary px-3 py-2 text-xs text-primary-btn-text">{rendering ? t("取消导出", "Cancel export") : t("导出 MP4", "Export MP4")}</button>}
+        {completed && file && file.mode !== "legacy" && (savedExport || snapshot.serverExport || activeExport) && <>
+          <button type="button" data-dismiss disabled={recording || sending || exportQueue.submitting} onClick={renderVideo} className="rounded-lg bg-primary px-3 py-2 text-xs text-primary-btn-text">
+            {activeExport?t("取消导出","Cancel export"):savedExport?t("下载 MP4 · 免费","Download MP4 · Free"):
+              !exportQueue.checked?t("刷新 MP4 报价","Refresh MP4 price"):!exportQueue.enabled?t("MP4 已停用 · 刷新","MP4 disabled · Refresh"):
+              !exportQueue.online?t("MP4 节点离线 · 刷新","MP4 offline · Refresh"):t(`导出 MP4 · ${mp4Price}`,`Export MP4 · ${mp4Price}`)}
+          </button>
+          <p>{t("其他格式免费，MP4 仅在首次导出或文件过期后重新生成成功时计费。","Other formats are free. Only new and expired MP4 renders are billed on success.")}</p>
+        </>}
         {recordType ? <>
           <button type="button" data-dismiss disabled={recording || rendering} onClick={() => {
             if (board || tab !== "preview") { setView({ id:runId, board:false }); setTab("preview"); return; }
             player.current?.record();
-          }}>{board || tab !== "preview" ? t("切到预览后录制", "Switch to preview to record") : t("本机录制", "Record locally")} {recordType.includes("mp4") ? "MP4" : "WebM"}</button>
+          }}>{board || tab !== "preview" ? t("切到预览后录制", "Switch to preview to record") : t("本机录制", "Record locally")} WebM</button>
           {duration<=15 && !board && tab==="preview" && <button type="button" data-dismiss disabled={recording || rendering} onClick={()=>player.current?.record(true)}>{t("录制静音 GIF","Record silent GIF")}</button>}
           <p>{t("本机录制需共享当前标签页并保持画面无遮挡，保留工程音轨。静音 GIF 最长 15 秒、长边 480px。", "Share this tab and keep it clear. Project audio is included. Silent GIFs: 15s max, 480px long edge.")}</p>
         </> : !snapshot.serverExport && <p>{t("未启用云端 MP4，当前浏览器无法录制此预览。", "Cloud MP4 unavailable. This preview cannot be recorded here.")}</p>}
@@ -1362,12 +1411,12 @@ export default function AnimationStudio({ sessionId }) {
           <button type="button" onClick={() => downloadBlob(new Blob([subtitleFile(file.scenes,width)], { type:"application/x-subrip;charset=utf-8" }), `${session.name}.srt`)}>{t("下载字幕 SRT", "Download SRT")}</button>
           <button type="button" onClick={() => downloadBlob(new Blob([file.scenes.map(scene => scene.narration).filter(Boolean).join(file.manuscriptMode==="exact"?"":"\n\n")], { type:"text/plain;charset=utf-8" }), `${session.name}.txt`)}>{t("下载逐字稿 TXT", "Download transcript")}</button>
         </>}
-        <button type="button" onClick={download} disabled={!completed || !file?.content} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-divider px-3 text-xs text-primary-text disabled:opacity-40"><Download size={14} />{session.kind === "html" ? t("下载 HTML", "Download HTML") : t("下载 SVG（无声）", "Download SVG (silent)")}</button>
+        <button type="button" onClick={download} disabled={!completed || !(file?.content || file?.downloadable)} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-divider px-3 text-xs text-primary-text disabled:opacity-40"><Download size={14} />{session.kind === "html" ? t("下载 HTML", "Download HTML") : t("下载 SVG（无声）", "Download SVG (silent)")}</button>
         </Flyout>}
       </div>
-      <ExportPanel exports={exportQueue} run={run} zh={zh} onShare={sending || recording || conflict ? null : setShareTarget} retry={deliverable && !rendering && snapshot.serverExport ? renderVideo:null}/>
+      <ExportPanel exports={exportQueue} run={run} zh={zh} onShare={sending || recording || conflict ? null : setShareTarget} retry={deliverable && !rendering && !savedExport && snapshot.serverExport && exportQueue.enabled && exportQueue.online ? renderVideo:null}/>
       {hold && !hold.wait && !running && <p role="alert" className="vs-output-alert text-xs text-primary">{animationMessage(hold.code,zh)} <button type="button" onClick={()=>setHold(null)}>{t("关闭","Dismiss")}</button></p>}
-      {!file && stageFile && <p role="status" className="text-xs text-secondary-text">{t("新片段载入中，当前仍在预览上一个保存点。","Loading the new cut. Preview shows the previous checkpoint.")}</p>}
+      {!file && stageFile && <p role="status" className="text-xs text-secondary-text">{stageFile.preparing?t("画面已载入，正在准备音轨…","Preparing audio…"):t("新片段载入中，当前仍在预览上一个保存点。","Loading the new cut. Preview shows the previous checkpoint.")}</p>}
       {file?.mediaError && <MediaFailure {...{file,zh}} disabled={sending || mediaBusy || recording} retry={()=>setReload(value=>value+1)} open={canMix?issue=>{
         const index=issue.index || 1;
         setMobilePreview(true);selectShot(index);
@@ -1375,7 +1424,9 @@ export default function AnimationStudio({ sessionId }) {
       }:null}/>}
       <div className="an-desk">
       {fileError?.id === fileId && fileId ? <p role="alert" className="m-auto text-sm text-secondary-text">{animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>
-        : !board ? <AnimationPreview onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null} tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={previewScenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
+        : !board ? <AnimationPreview loadingAudio={!!stageFile.preparing} onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null}
+            savedMix={stageFile} draftMix={dirty ? mixState.draft : null} onLevel={canMix ? changeTrackLevel : null} levelBusy={sending || mediaBusy}
+            tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={previewScenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
         : <DirectorBoard chatShot={canMix?pickReference:null} multi={multi} fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={(running || paused || completed && file?.manuscriptMode && !dirty && !unsavedShots && !sending) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
             const original={title:scene.title,narration:scene.narration || "",transition:scene.transition || "cut",composition:scene.composition || "auto"};
             const spoken=run.usage.recordingEnabled;

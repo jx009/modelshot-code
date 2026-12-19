@@ -34,7 +34,7 @@ export function DraftMenu({zh,version,disabled,edit,save,blocked,status="local",
   const Icon=failed?CloudOff:status==="synced"?CloudCheck:status==="local"?FilePenLine:CloudUpload;
   const label=failed?t("草稿未同步","Sync failed"):status==="synced"?t("草稿已同步","Draft synced"):
     status==="local"?t("编辑草稿","Edit draft"):t("草稿同步中","Syncing draft");
-  const message=version?t(`预览和导出仍使用 V${version}，不含本次修改。`,`Preview and export use V${version} without these edits.`):null;
+  const message=version?t(`分轨音量可实时试听。导出仍使用 V${version}，请先保存新版以包含草稿修改。`,`Track levels can be auditioned live. Export still uses V${version}. Save a new version to include your edits.`):null;
   const icon=<>{version && <small>{t(`成片 V${version}`,`Video V${version}`)}</small>}<Icon size={16}/></>;
   return <Flyout className={`vs-draft-menu${failed?" is-offline":""}`} align="left" label={label} hint={message} icon={icon}>
     <div className="vs-draft-summary">

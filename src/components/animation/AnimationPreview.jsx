@@ -5,11 +5,12 @@ import {MAX_FILM_SECONDS,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {shotCaptions} from "@/lib/video/animation-director";
 import { Choice } from "./DirectorControls";
 
-import { useCallback, useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useImperativeHandle, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { downloadBlob, recordStage, recordingType } from "@/lib/video/export";
 import { Flyout } from "./AnimationWorkspace";
 import AnimationTimeline from "./AnimationTimeline";
 import { soundtrack } from "@/lib/video/animation-media";
+import { trackVolumes } from "@/lib/video/track-volume";
 import { Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine, LoaderCircle } from "lucide-react";
 
 const clock = seconds => frameClock(seconds).slice(1);
@@ -21,7 +22,7 @@ const post = (frame, message) => frame.current?.contentWindow?.postMessage(messa
  * preview 是服务端拼好运行时脚本的完整文档，放进只允许脚本、不带 allow-same-origin 的沙箱 iframe；
  * 时间以 iframe 回报的为准，父页面不自己计时。更换文件时由父组件用 key 重建本组件。
  */
-export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, watch = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false }) {
+export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, watch = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false, savedMix, draftMix, onLevel, levelBusy }) {
   const t = (cn, en) => zh ? cn : en;
   const frame = useRef(null), stage = useRef(null);
   const sequence=useRef(0), requested=useRef(null), scrubbing=useRef(false);
@@ -33,6 +34,21 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
   const [expanded, setExpanded] = useState(false);
   const [audioError, setAudioError] = useState(false);
   const [monitor,setMonitor]=useState({mutes:[],solo:null});
+  const [audition,setAudition]=useState({});
+  const [dragLevel,setDragLevel]=useState(null);
+  const overrides=onLevel ? dragLevel : audition;
+  const mix=useMemo(()=>trackVolumes(savedMix,draftMix,overrides),[savedMix,draftMix,overrides]);
+  const saved=useMemo(()=>trackVolumes(savedMix).levels,[savedMix]);
+  function changeLevel(lane,value,finished) {
+    if (!onLevel) {
+      setAudition(old=>({...old,[lane]:value}));
+    } else if (!finished) {
+      setDragLevel({[lane]:value});
+    } else {
+      setDragLevel(null);
+      if (!levelBusy && !locks?.includes(lane) && value!=null) onLevel(lane,value);
+    }
+  }
   const [muted, setMuted] = useState(demo);
   const [speed, setSpeed] = useState(1);
   const [loop, setLoop] = useState(Boolean(svg) && !watch), [background, setBackground] = useState("white");
@@ -98,11 +114,11 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
     const bus=audio.current ??= soundtrack(tracks,audioFailed);
     post(frame,{type:"audio-clock",enabled:true});
     bus.mute(silent);
-    bus.listen(monitor.mutes,monitor.solo);
+    bus.listen(monitor.mutes,monitor.solo,mix.ratios);
     return bus;
   }
   async function startPlayback(start) {
-    if (capture.current || document.hidden || obscured) return;
+    if (loadingAudio || capture.current || document.hidden || obscured) return;
     cancelStartup();
     requested.current=null;scrubbing.current=false;onFrame?.(null);
     setAudioError(false);
@@ -149,7 +165,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
       } catch {audioFailed();}
     }
   }
-  useEffect(()=>{audio.current?.listen(monitor.mutes,monitor.solo);},[monitor]);
+  useEffect(()=>{audio.current?.listen(monitor.mutes,monitor.solo,mix.ratios);},[monitor,mix]);
   useEffect(() => () => {
     cancelStartup();
     capture.current?.abort();
@@ -336,10 +352,10 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
   });
   const played=useRef(null);
   useEffect(()=>{
-    if (playRequest && played.current!==playRequest && !obscured && state.controllable) {
+    if (playRequest && played.current!==playRequest && !loadingAudio && !obscured && state.controllable) {
       played.current=playRequest; startRequested(playRequest); onPlayed?.(null);
     }
-  },[playRequest,obscured,state.controllable,onPlayed]);
+  },[playRequest,loadingAudio,obscured,state.controllable,onPlayed]);
   function position(message,reference,focus=false) {
     cancelStartup();
     const request=reference && onFrame && state.controllable && !capture.current ? ++sequence.current : null;
@@ -394,7 +410,7 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
     if (type && exportName && state.controllable && !recording && !obscured && (!gif || total<=15)) void record(gif?"image/gif":type);
   } }));
   const partial=playableWindow(scenes,time);
-  const disabled = recording || !state.controllable || partial?.end===0;
+  const disabled = loadingAudio || recording || !state.controllable || partial?.end===0;
   const jumpShot=delta=>{
     const next=scenes[(active?.index || 1)-1+delta];
     if (next?.ready) {seek(next.start,!!onFrame);if (!onFrame) onSelectScene?.(next.index);}
@@ -492,7 +508,11 @@ export default function AnimationPreview({ ref,onFrame,autoPlay=true,onVectorPic
         if (!["ArrowDown","ArrowUp"].includes(e.key)) return;
         e.preventDefault();setTrackHeight(Math.max(84,Math.min(window.innerHeight*.48,timelineBox.current.offsetHeight+(e.key==="ArrowUp"?24:-24))));
       }}/>}
-    <div ref={timelineBox} hidden={!timelineSize} className="an-timeline-wrap" data-size={trackHeight>300?2:1} style={trackHeight?{height:trackHeight,maxHeight:"min(48dvh,var(--vs-track-limit,48dvh))"}:undefined}><AnimationTimeline {...{ monitor,setMonitor,locks,scenes, total, time, active, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, onSelectScene, svg }} onLane={full || expanded || recording ? null : onLane} editTimeline={full || expanded || recording ? null : editTimeline} disabled={disabled} onMix={full || expanded || recording ? null : onMix} /></div>
+    <div ref={timelineBox} hidden={!timelineSize} className="an-timeline-wrap" data-size={trackHeight>300?2:1} style={trackHeight?{height:trackHeight,maxHeight:"min(48dvh,var(--vs-track-limit,48dvh))"}:undefined}>
+      <AnimationTimeline {...{ monitor,setMonitor,locks,scenes, total, time, active, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, onSelectScene, svg }}
+        volume={{saved,levels:mix.levels,change:changeLevel,editable:!!onLevel,busy:levelBusy || recording || loadingAudio}}
+        onLane={full || expanded || recording ? null : onLane} editTimeline={full || expanded || recording ? null : editTimeline} disabled={disabled} onMix={full || expanded || recording ? null : onMix} />
+    </div>
     {audioError && <p role="alert" className="text-xs text-secondary-text">{soundIssue}</p>}
     {captureError && <p role="alert" className="text-xs text-secondary-text">{t("录制不完整，未保存。请共享当前标签页、保持画面可见并核对声音，或用云端导出。", "Incomplete capture was discarded. Share this tab, keep it visible and check audio, or export on the server.")}</p>}
     {state.overlap?.length>0 && !demo && <div role="status" className="flex flex-wrap gap-2 text-xs text-secondary-text">

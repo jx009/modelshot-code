@@ -4,6 +4,7 @@ import {playbackTracks,offlineGain} from "../../video/audio-plan.js";
 import {playbackPieces} from "../../video/film-splice.js";
 import { cameraLayout } from "../../video/reframe.js";
 import { shotCaptions } from "../../video/animation-director.js";
+import { filmWatermark, filmWatermarkStyle } from "../../video/film-watermark.js";
 /**
  * 动画工程的起始文件与预览文档。
  *
@@ -510,14 +511,18 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
     playback[0].guide={ink,paper,accent,points,offset:scenes[0].guideStart-scenes[0].start || 0};
   }
   const json = JSON.stringify(playback).replaceAll("<", "\\u003c");
-  return `<!doctype html><html><head><meta charset="utf-8">${licensed ? `<!-- Microsoft Fluent Emoji. ${FLUENT_NOTICE} -->` : ""}<style>body{margin:0;font-family:system-ui;overflow:hidden;${paper}background:var(--film-paper,white)}section{position:absolute;inset:0;width:${width}px;height:${height}px;overflow:hidden}</style></head><body><script>(()=>{const data=${json},total=${seconds},captions=${JSON.stringify(captions).replaceAll("<", "\\u003c")},pictures=${JSON.stringify(images).replaceAll("<", "\\u003c")};${SCENE_RUNTIME}${layoutEditor?LAYOUT_RUNTIME:""}})()</script></body></html>`;
+  const markStyle = filmWatermarkStyle(playback, color);
+  return `<!doctype html><html><head><meta charset="utf-8">${licensed ? `<!-- Microsoft Fluent Emoji. ${FLUENT_NOTICE} -->` : ""}<style>body{margin:0;font-family:system-ui;overflow:hidden;${paper}${markStyle}background:var(--film-paper,white)}section{position:absolute;inset:0;width:${width}px;height:${height}px;overflow:hidden}</style></head><body><script>(()=>{const data=${json},total=${seconds},captions=${JSON.stringify(captions).replaceAll("<", "\\u003c")},pictures=${JSON.stringify(images).replaceAll("<", "\\u003c")};${SCENE_RUNTIME}${layoutEditor?LAYOUT_RUNTIME:""}})()</script></body></html>`;
 }
 
-export function previewDocument(kind, content, legacy = false, engine = "", duration = 8, stillTime = null) {
+export function previewDocument(kind, content, legacy = false, engine = "", duration = 8, stillTime = null, { review = false } = {}) {
+  // Posters, editing references and internal review frames are source material.
+  // Only the playable document gets the mark, including the MP4 renderer input.
+  const mark = review || Number.isFinite(stillTime) ? "" : filmWatermark;
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'${legacy && !engine ? ` ${GSAP_URL}` : ""}; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">`;
   if (kind === "svg") {
     const svg = content.replace(/^\s*<\?xml[^>]*\?>/, "");
-    return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}svg{display:block;width:100%;height:100%}</style></head><body>${svg}<script>const total=${Number(duration)};${SVG_RUNTIME}${Number.isFinite(stillTime)?`window.mainTimeline.pause(${stillTime});`:HTML_RUNTIME}</script></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}svg{display:block;width:100%;height:100%}</style></head><body>${svg}<script>const total=${Number(duration)};${SVG_RUNTIME}${Number.isFinite(stillTime)?`window.mainTimeline.pause(${stillTime});`:HTML_RUNTIME}</script>${mark}</body></html>`;
   }
   // A poster has a single paused scene and no postMessage listener or polling loop.
   const tag = Number.isFinite(stillTime) ? `<script>window.mainTimeline.pause(${stillTime})</script>` : `<script>${HTML_RUNTIME}</script>`;
@@ -526,7 +531,7 @@ export function previewDocument(kind, content, legacy = false, engine = "", dura
   const head = `<meta charset="utf-8">${policy}${library}`;
   const doc = !legacy && source.includes("<head>") ? source.replace("<head>", () => `<head>${head}`)
     : `<!doctype html>${head}` + source.replace(/^\s*<!doctype html>/i, "");
-  return /<\/body>/i.test(doc) ? doc.replace(/<\/body>(?![\s\S]*<\/body>)/i, () => `${tag}</body>`) : doc + tag;
+  return /<\/body>/i.test(doc) ? doc.replace(/<\/body>(?![\s\S]*<\/body>)/i, () => `${tag}${mark}</body>`) : doc + tag + mark;
 }
 
 // 分享与离线文件共用同一套播放器。外层只读取经过筛选的时钟，不执行作品代码。

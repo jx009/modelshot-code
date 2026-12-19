@@ -1,6 +1,7 @@
 import { AGENT_PIPELINE_VERSION, AGENT_SCHEDULER_HEARTBEAT } from "../lib/creation/contracts/agent.js";
 import { HTML_PIPELINE_VERSION, HTML_SCHEDULER_HEARTBEAT } from "../lib/creation/contracts/html-runtime.js";
 import "dotenv/config";
+import { installShutdown, waitForIdle } from "./shutdown.mjs";
 import { Worker } from "bullmq";
 import { prisma } from "../lib/prisma.js";
 import { queueConnection, CREATION_QUEUE_NAME } from "../lib/infra/queue/index.js";
@@ -37,7 +38,6 @@ async function recover() {
   } catch { console.error(JSON.stringify({ code: "CREATION_RECOVERY_FAILED" })); }
   finally { recovering = false; }
 }
-await recover();
 const timer = setInterval(recover, 30_000);
 // Independent from recovery/heartbeats. Bounded, serial storage cleanup never
 // holds a database transaction or consumes a model/payment queue slot.
@@ -53,20 +53,18 @@ async function maintain() {
   finally { maintaining = false; }
 }
 const maintenanceTimer = setInterval(maintain, 60000);
-console.log(JSON.stringify({ code: "CREATION_WORKER_READY", queue: CREATION_QUEUE_NAME }));
-async function shutdown() {
-  if (stopping) return;
-  stopping = true;
-  clearInterval(timer);
-  clearInterval(maintenanceTimer);
-  const force = setTimeout(() => { void worker.close(true); }, 20_000);
-  force.unref();
-  try {
-    await worker.close();
-    while (recovering || maintaining) await new Promise(resolve => setTimeout(resolve, 100));
-    await connection.quit();
-    await prisma.$disconnect();
-  } finally { clearTimeout(force); }
-}
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+installShutdown({
+  name: "CREATION_WORKER", connection, prisma,
+  stop() {
+    stopping = true;
+    clearInterval(timer);
+    clearInterval(maintenanceTimer);
+  },
+  drain: {
+    scheduler: () => worker.close(),
+    recovery: () => waitForIdle(() => recovering),
+    cleanup: () => waitForIdle(() => maintaining),
+  },
+});
+await recover();
+if (!stopping) console.log(JSON.stringify({ code: "CREATION_WORKER_READY", queue: CREATION_QUEUE_NAME }));

@@ -154,7 +154,7 @@ it('V10/V12: the same version has only one active export; no foreign cancellatio
   vi.stubEnv('ANIMATION_RENDER_KEY','test'.repeat(10));
   const heartbeat=await db.serviceHeartbeat.createMany({data:[{id:queueHeartbeat,details:{mix:3,review:2}}],skipDuplicates:true});
   try {
-    const [a,b]=await Promise.all([enqueueExport(userId,cursor,key),enqueueExport(userId,cursor,second)]);
+    const [a,b]=await Promise.all([enqueueExport(userId,{...cursor,price:1},key),enqueueExport(userId,{...cursor,price:1},second)]);
     expect(a.id).toBe(b.id);
     expect(a).toMatchObject({status:'queued',version:1,sessionId:cursor.sessionId});
     expect(await exportHistory(other,cursor.sessionId)).toEqual([]);
@@ -163,7 +163,7 @@ it('V10/V12: the same version has only one active export; no foreign cancellatio
     await cancelExport(userId,a.id);
     // Reuse the key of the actual winner, not the key of the coalesced tab.
     const expected=createHash('sha256').update(JSON.stringify(['video-mp4',userId,key])).digest('hex').slice(0,32);
-    expect((await enqueueExport(userId,cursor,expected===a.id?key:second)).status).toBe('cancelled');
+    expect((await enqueueExport(userId,{...cursor,price:1},expected===a.id?key:second)).status).toBe('cancelled');
     const next=await db.animationRun.create({data:{sessionId:cursor.sessionId,userId,version:2,status:'completed',tokenUsage:{},
       files:{create:{path:MANIFEST,mimeType:'application/json',content:JSON.stringify(filmSpec({...plan,speechAsset:'unreviewed',speechReview:true,speechDuration:2}))}}}});
     await db.animationSession.update({where:{id:cursor.sessionId},data:{currentVersion:2}});

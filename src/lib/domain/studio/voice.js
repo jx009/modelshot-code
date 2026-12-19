@@ -1,4 +1,4 @@
-import {validSlot} from "./personal-voice-provider.js";
+import {validSlot,customSpeaker} from "./personal-voice-provider.js";
 import { isDoubaoChannel } from "../../studio/doubao-speech.js";
 import { randomUUID, sign } from "node:crypto";
 import { AppError, readBytes } from "../../http.js";
@@ -7,6 +7,16 @@ import { validVoiceOptions } from "../../studio/model-channels.js";
 export const VOICE_MAX_BYTES = 8 * 1024 * 1024;
 export const VOICE_TEXT_MAX = 400;
 const rejected = () => new AppError("VOICE_PROVIDER_REJECTED",502);
+function httpRejection(status) {
+  const temporary=[408,425,429].includes(status) || (status>=500 && status<600);
+  return new AppError("VOICE_PROVIDER_REJECTED",status>=400 && status<600 ? status : 502,temporary);
+}
+function speechTransportError(error,signal) {
+  if (signal?.aborted || error instanceof TypeError || ["ECONNRESET","ETIMEDOUT","EAI_AGAIN"].includes(error.code)) {
+    return new AppError("SPEECH_NETWORK_ERROR",503,true);
+  }
+  return error;
+}
 const invalid = () => new AppError("VOICE_RESULT_INVALID",502);
 const unconfigured = () => new AppError("VOICE_NOT_CONFIGURED",503);
 
@@ -35,7 +45,7 @@ async function googleToken(secret,signal,fetcher) {
     assertion=`${data}.${sign("RSA-SHA256",Buffer.from(data),private_key).toString("base64url")}`;
   } catch { throw unconfigured(); }
   const response=await fetcher(url,{method:"POST",redirect:"error",signal,body:new URLSearchParams({grant_type:"urn:ietf:params:oauth:grant-type:jwt-bearer",assertion})});
-  if (!response.ok) throw rejected();
+  if (!response.ok) throw httpRejection(response.status);
   const result=await response.json();
   if (!result.access_token) throw rejected();
   return result.access_token;
@@ -122,7 +132,7 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
   // A private binding is produced server-side after account and quote checks.
   const personal=channel.personalVoice;
   if (personal) {
-    if (!isDoubaoChannel(channel) || personal.id!==voice || !validSlot(personal.speaker)) throw unconfigured();
+    if (!isDoubaoChannel(channel) || personal.id!==voice || (!validSlot(personal.speaker) && !customSpeaker(personal.speaker))) throw unconfigured();
     voice=personal.speaker;
   }
   if ((!personal && !opts.voices.some(item=>item.id===voice)) || !Number.isFinite(speed) || speed<.75 || speed>1.25 || (speed!==1 && !opts.speed)) throw new AppError("VOICE_UNSUPPORTED",422);
@@ -130,7 +140,8 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
   let body,url;
   if (opts.protocol==="google") {
     if (!/^https:\/\/(?:(?:us|eu|[a-z0-9-]+)-)?texttospeech\.googleapis\.com$/.test(base)) throw unconfigured();
-    headers.Authorization=`Bearer ${await googleToken(channel.apiKey,signal,fetcher)}`;
+    try { headers.Authorization=`Bearer ${await googleToken(channel.apiKey,signal,fetcher)}`; }
+    catch (error) { throw speechTransportError(error,signal); }
     url=`${base}/v1/text:synthesize`;
     body={input:{text:input},voice:{languageCode:opts.language || "cmn-CN",name:voice},audioConfig:{audioEncoding:"MP3",...(speed!==1?{speakingRate:speed}:{})}};
   } else if (opts.protocol==="volc3") {
@@ -139,7 +150,8 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
     headers["X-Api-Key"]=channel.apiKey;
     headers["X-Request-Id"]=randomUUID();
     body={text:input,model_id:channel.model,enable_inline_tag:false,enable_subtitle:true,
-      output_format:{format:"mp3",sample_rate:24000,bit_rate:160000},voice_settings:{speed,fidelity_boost:true}};
+      output_format:{format:"mp3",sample_rate:24000,bit_rate:160000},
+      voice_settings:{speed,fidelity_boost:true,...(personal?{similarity_boost:true}:{})}};
   } else if (opts.protocol==="volc") {
     if (!isDoubaoChannel(channel)) throw unconfigured();
     url=`${base}/api/v3/tts/unidirectional`;
@@ -155,17 +167,22 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
     url=`${base}/v1/audio/speech`;
     body={model:channel.model,input,voice,response_format:"mp3",...(speed!==1?{speed}:{})};
   } else throw unconfigured();
-  const response=await fetcher(url,{method:"POST",redirect:"manual",signal,headers,body:JSON.stringify(body)});
+  let response;
+  try {
+    response=await fetcher(url,{method:"POST",redirect:"manual",signal,headers,body:JSON.stringify(body)});
+  } catch (error) {
+    throw speechTransportError(error,signal);
+  }
   const upstream=response.headers.get("x-request-id") || response.headers.get("x-tt-logid") || headers["X-Request-Id"] || headers["X-Api-Request-Id"];
   if (upstream && /^[a-zA-Z0-9_.:-]{1,160}$/.test(upstream)) onReceipt?.(upstream);
-  if (!response.ok) throw new AppError("VOICE_PROVIDER_REJECTED",response.status>=400 && response.status<600 ? response.status : 502);
+  if (!response.ok) throw httpRejection(response.status);
   const doubao=opts.protocol==="volc" || opts.protocol==="volc3";
   const encoded=doubao || opts.protocol==="google";
   const limit=encoded?VOICE_MAX_BYTES*1.6:VOICE_MAX_BYTES;
   if (Number(response.headers.get("content-length"))>limit) throw new AppError("VOICE_RESULT_TOO_LARGE",502);
   let bytes;
   try {
-    const data=await readBytes(response,limit);
+    const data=await readBytes(response,limit).catch(error=>{throw speechTransportError(error,signal);});
     bytes=opts.protocol==="google" ? decode(JSON.parse(data.toString()).audioContent) : doubao ? volcAudio(data.toString(),opts.protocol==="volc3",input,onMarks) : data;
   } catch(error) {
     if (error.code==="PAYLOAD_TOO_LARGE") throw new AppError("VOICE_RESULT_TOO_LARGE",502);

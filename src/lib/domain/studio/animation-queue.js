@@ -1,13 +1,21 @@
 // AnimationRun is the durable queue. Always reselect the oldest eligible run
 // after a settlement, so another project or a pause can take precedence.
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../prisma.js";
 import { getCreationEnv, assertCreationAccess } from "../../creation/access.js";
 import { stepAnimationSession } from "./animation-agent.js";
+import { temporaryConnectionIssue } from "./animation-recovery.js";
 
 export async function advanceAnimationQueue() {
   const run = await prisma.animationRun.findFirst({
     where: { status: "running",
-      tokenUsage: { path: ["background"], equals: true }, OR: [{ lockedUntil: null }, { lockedUntil: { lt: new Date() } }] },
+      tokenUsage: { path: ["background"], equals: true }, OR: [{ lockedUntil: null }, { lockedUntil: { lt: new Date() } }],
+      // Keep other projects moving while an older run backs off. The key
+      // can be absent or explicitly null on older runs.
+      AND: [{OR:[
+        {tokenUsage:{path:["retryAt"],equals:Prisma.AnyNull}},
+        {tokenUsage:{path:["retryAt"],lte:Date.now()}},
+      ]}] },
     orderBy: { updatedAt: "asc" }, select: { id: true, userId: true, sessionId: true, eventSequence: true, version: true, updatedAt: true, lockedUntil: true, session: { select: { currentVersion: true } } },
   });
   if (!run) return;
@@ -26,6 +34,9 @@ export async function advanceAnimationQueue() {
     return await stepAnimationSession(run.userId, { sessionId: run.sessionId, runId: run.id, steps: run.eventSequence,workerRevision:run.updatedAt.getTime() });
   } catch (error) {
     if (error.code === "ANIMATION_RUN_BUSY") return;
+    // A connection failure during access checks must never grant access or
+    // turn a temporary DB outage into a permanent user-visible pause.
+    if (temporaryConnectionIssue(error)) throw error;
     console.error("[ANIMATION_BACKGROUND_FAILED]", { runId: run.id, code: error.code });
     await prisma.animationRun.updateMany({
       where: observed,

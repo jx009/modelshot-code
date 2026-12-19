@@ -1,6 +1,6 @@
 "use client";
 import StudioAudio from "./StudioAudio";
-import { RunTime } from "./ProductionTime";
+import { ProjectTime, RunTime } from "./ProductionTime";
 import { elapsedText } from "./production-time";
 
 import {Poster} from "./ShotPoster";
@@ -15,7 +15,7 @@ export function deliveryState(run,file) {
   if (run.usage.pendingCost) return "held";
   if (run.status!=="completed") return run.status;
   if (!file) return "loading";
-  if (file.mediaError || !file.preview || !file.content) return "unavailable";
+  if (file.mediaError || !file.preview || !(file.content || file.downloadable)) return "unavailable";
   if (file.mode==="scenes" && narrationMissing(file,{nativeVoice:run.usage.speech,...run.usage})) return "voice";
   if (speechWarnings(file,run.usage).length) return "listen";
   return "ready";
@@ -54,13 +54,16 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
   const partial=paused && !fit && run.usage.voicePending && !run.busy;
   const targets=fill?.selected.length?fill.selected:fill?.shots;
   const legacyStop=state==="failed" && run.errorCode==="ANIMATION_STEP_LIMIT";
+  const canResume=(paused || (legacyStop && file && !fill)) && !fill?.selected.length &&
+    !run.usage.awaitingShots && !fit && !run.busy && !run.pendingEdit;
   if (finished) {
     const narration=narrationLabel(scenes,voices,file.speechAsset,zh);
     const meta=[`V${run.version}`,`${session.duration}s`,scenes.length?t(`${scenes.length} 镜`,`${scenes.length} shots`):session.kind.toUpperCase(),narration].filter(Boolean);
     const elapsed = timing && `${t("本版耗时","Production time")} ${elapsedText(timing.elapsed, zh)}`;
-    return <button className="vs-delivery" type="button" disabled={disabled} onClick={()=>preview(0)} aria-label={[t("播放成片","Play film"), session.name, elapsed].filter(Boolean).join(" · ")}>
+    const total=timing?.projectElapsed!=null && t(`项目全程 ${elapsedText(timing.projectElapsed,true)}`,`Project total ${elapsedText(timing.projectElapsed,false)}`);
+    return <button className="vs-delivery" type="button" disabled={disabled} onClick={()=>preview(0)} aria-label={[t("播放成片","Play film"), session.name, total, elapsed].filter(Boolean).join(" · ")}>
       <span className="vs-cover">{source && <Poster large {...{source}} scene={first} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/>}<i><Play size={13} fill="currentColor"/></i></span>
-      <span><small className="vs-ready-time">{t("成片已就绪","Ready to play")}{elapsed && <span>{elapsed}</span>}</small><strong>{file.title || session.name}</strong><small>{meta.join(" · ")}</small></span>
+      <span><small className="vs-ready-time">{t("成片已就绪","Ready to play")}<ProjectTime {...{timing,zh}}/>{elapsed && <span>{elapsed}</span>}</small><strong>{file.title || session.name}</strong><small>{meta.join(" · ")}</small></span>
     </button>;
   }
   const title=fit?t(`第 ${fit.index} 镜 · 旁白已录好，需调整时长`,`Shot ${fit.index} · Timing adjustment needed`):partial && gaps.length ? t(`还差 ${gaps.length} 段旁白`,`${gaps.length} missing voice clips`) :
@@ -94,6 +97,10 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
     {partial && <p>{status} {t("只补缺段，不重做已保存内容。","Only missing takes will be recorded.")}</p>}
     {fill && <p>{t("只生成所选画面，保留已有画面和配音。","Only selected visuals will be generated. Other artwork and recordings stay intact.")}</p>}
     <div className="an-shot-tools">
+      {canResume && <button type="button" disabled={disabled} onClick={resume}>
+        {partial?t("补录剩余段落","Retry missing clips"):run.usage.repairingShot?
+          t(`从第 ${run.usage.repairingShot} 镜继续修正`,`Resume corrections at shot ${run.usage.repairingShot}`):t("继续制作","Resume")}
+      </button>}
       {fill && <button type="button" disabled={disabled || fill.disabled} onClick={()=>startFill(targets)}>
         {targets.length===1?t(`只补第 ${targets[0].index} 镜画面`,`Fill shot ${targets[0].index} only`):fill.selected.length?t(`补生成已选 ${targets.length} 镜`,`Fill ${targets.length} selected shots`):t(`补齐缺少的 ${targets.length} 镜`,`Fill all ${targets.length} missing shots`)}
       </button>}
@@ -101,7 +108,6 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
       {file?.preview && !file.mediaError && (!scenes.length || ready===scenes.length) && <button type="button" disabled={disabled} onClick={()=>preview(0)}>{t("预览已完成部分","Preview saved work")}</button>}
       {waiting && !run.pendingEdit && <button type="button" disabled={disabled} onClick={review}>{t("查看分镜","Review shots")}</button>}
       {running && <button type="button" disabled={disabled} onClick={pause}>{t("暂停制作","Pause")}</button>}
-      {(paused || (legacyStop && file && !fill)) && !fill?.selected.length && !run.usage.awaitingShots && !fit && !run.busy && !run.pendingEdit && <button type="button" disabled={disabled} onClick={resume}>{partial?t("补录剩余段落","Retry missing clips"):t("继续制作","Resume")}</button>}
       {!run.pendingEdit && (partial || state==="voice") && file && <button type="button" disabled={disabled} onClick={changeVoice}>{t("选择音色","Choose voice")}</button>}
       {state==="unavailable" && <button type="button" onClick={retry}>{t("重新加载素材","Reload media")}</button>}
     </div>

@@ -9,12 +9,177 @@ import LoopPicker from '../../src/components/animation/LoopPicker.jsx';
 import ShelfAudio from '../../src/components/animation/ShelfAudio.jsx';
 import ReviewTakes from '../../src/components/animation/ReviewTakes.jsx';
 import {speechWarnings} from '../../src/lib/video/clip-sources.js';
+import AnimationPreview from '../../src/components/animation/AnimationPreview.jsx';
+import AnimationMixer from '../../src/components/animation/AnimationMixer.jsx';
+import {soundtrack} from '../../src/lib/video/animation-media.js';
+import {trackVolumes} from '../../src/lib/video/track-volume.js';
+import {defaultBed,mixPlan} from '../../src/lib/video/audio-plan.js';
+import VoiceLibrary from '../../src/app/[locale]/admin/voice-library/page.js';
 
-vi.mock('../../src/lib/client-api.js',()=>({api:vi.fn()}));
+vi.mock('../../src/lib/client-api.js',()=>({api:vi.fn(),requestKey:()=>"mock-admin-request-key"}));
+vi.mock("next-intl",()=>({useLocale:()=>"zh"}));
+vi.mock('../../src/components/ui/NavigationLink',()=>({default:"a"}));
 beforeEach(()=>{
   vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
 });
-afterEach(()=>{cleanup();vi.useRealTimers();});
+afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
+
+const saved={id:"cut",voiceVolume:.8,scoreVolume:.5,volume:.18,fxVolume:.6,bed:defaultBed,
+  music:"song",originalMusic:true,hasScore:true,effects:true,captions:"off",
+  scenes:[{index:1,shotId:"a",title:"Intro",duration:3,start:0,ready:true}]};
+const rows=["speech","voice","score","music","effects"].map((kind,i)=>({
+  kind,start:0,duration:3,volume:[.8,.4,.5,.18,.3][i],src:"mock-"+i,
+}));
+function stubSizing() {
+  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
+  vi.stubGlobal("matchMedia",()=>({matches:false,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+}
+function preview(props={}) {
+  stubSizing();
+  return render(<AnimationPreview savedMix={saved} tracks={rows} scenes={saved.scenes} preview="" width={800} height={450}
+    zh duration={3} autoPlay={false} {...props}/>);
+}
+const slider=(view,lane)=>view.container.querySelector(`.an-lane-title[data-kind="${lane}"] input[type=range]`);
+
+const voicePage={
+  enabled:true,channels:[{id:"db",name:"旁白通道",protocol:"volc3",selected:true,revision:"r1",ready:true,rollout:100,voices:[]}],
+  cloning:{mode:"off",limit:1,revision:"clone-1",prepaid:0},
+};
+it("requires admin consent for automatic allocation and saves without IDs, provider names or API keys",async()=>{
+  api.mockClear();
+  api.mockResolvedValueOnce(voicePage).mockResolvedValueOnce({ok:true})
+    .mockResolvedValueOnce({...voicePage,cloning:{...voicePage.cloning,mode:"postpaid",total:3,free:3}});
+  render(<VoiceLibrary/>);
+  fireEvent.click(await screen.findByText("音色复刻"));
+  fireEvent.change(screen.getByLabelText("分配方式"),{target:{value:"postpaid"}});
+  const save=screen.getByText("保存复刻设置");
+  expect(save.disabled).toBe(true);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.change(screen.getByRole("spinbutton"),{target:{value:"3"}});
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(save);
+  await screen.findByText(/剩余 3 \/ 3/);
+  expect(api.mock.calls[1]).toEqual(["/api/admin/voice-library",{method:"PATCH",key:"mock-admin-request-key",body:{
+    id:"db",channelRevision:"r1",revision:"clone-1",mode:"postpaid",limit:3,confirmCharges:true,slots:[],reason:expect.any(String),
+  }}]);
+});
+
+it("allows prepaid admins to paste dedicated IDs and rejects malformed input",async()=>{
+  api.mockClear();
+  api.mockResolvedValueOnce(voicePage).mockResolvedValueOnce({ok:true}).mockResolvedValueOnce(voicePage);
+  render(<VoiceLibrary/>);
+  fireEvent.click(await screen.findByText("音色复刻"));
+  fireEvent.change(screen.getByLabelText("分配方式"),{target:{value:"prepaid"}});
+  const save=screen.getByText("保存复刻设置"),box=screen.getByRole("textbox");
+  fireEvent.change(box,{target:{value:"wrong"}});
+  expect(save.disabled).toBe(true);
+  fireEvent.change(box,{target:{value:"S_one，S_two\nS_one"}});
+  fireEvent.click(save);
+  await screen.findByText(/复刻设置已保存/);
+  expect(api.mock.calls[1][1].body).toMatchObject({mode:"prepaid",slots:["S_one","S_two"],confirmCharges:false});
+});
+
+it("updates separate timeline levels in preview and resets one without clearing solo",()=>{
+  const view=preview();
+  const voice=slider(view,"voice"),music=slider(view,"music"),score=slider(view,"score");
+  expect([voice.value,score.value,music.value,slider(view,"effects").value]).toEqual(["80","50","18","60"]);
+  const solo=screen.getByLabelText("自选配乐 · 仅预览独听");
+  fireEvent.click(solo);
+  fireEvent.change(music,{target:{value:"33"}});
+  fireEvent.change(voice,{target:{value:"0"}});
+  expect([voice.value,score.value,music.value]).toEqual(["0","50","33"]);
+  fireEvent.click(music.closest("details").querySelector("button"));
+  expect([voice.value,music.value,solo.getAttribute("aria-pressed")]).toEqual(["0","18","true"]);
+  expect(saved.volume).toBe(.18);
+});
+
+it("auditions a drag immediately, commits once on release and respects cancellation and track locks",()=>{
+  const onLevel=vi.fn();
+  const view=preview({onLevel,locks:["score"],draftMix:{volume:.27}});
+  const music=slider(view,"music");
+  expect(music.value).toBe("27");
+  expect(slider(view,"score").disabled).toBe(true);
+  expect(slider(view,"voice").min).toBe("1");
+  music.setPointerCapture=vi.fn();
+  const pointer=type=>fireEvent(music,Object.assign(new MouseEvent(type,{bubbles:true}),{isPrimary:true,pointerId:8}));
+  pointer("pointerdown");
+  fireEvent.change(music,{target:{value:"50"}});
+  fireEvent.change(music,{target:{value:"62"}});
+  expect(music.value).toBe("62");
+  expect(onLevel).not.toHaveBeenCalled();
+  pointer("pointercancel");
+  expect(music.value).toBe("27");
+  expect(onLevel).not.toHaveBeenCalled();
+  pointer("pointerdown");
+  fireEvent.change(music,{target:{value:"37"}});
+  pointer("pointerup");
+  pointer("lostpointercapture");
+  expect(onLevel).toHaveBeenCalledTimes(1);
+  expect(onLevel).toHaveBeenCalledWith("music",.37);
+  fireEvent.change(slider(view,"effects"),{target:{value:"0"}});
+  expect(onLevel).toHaveBeenLastCalledWith("effects",0);
+});
+
+it("keeps the saved recording gain intact and scales whole narration, clips, music and FX only once",()=>{
+  const gains=[],ramp=vi.fn();
+  vi.stubGlobal("AudioContext",class {
+    state="running";
+    currentTime=2;
+    createMediaStreamDestination(){return {stream:{}};}
+    createMediaElementSource(){return {connect:vi.fn()};}
+    createGain(){
+      const node={connect:vi.fn(),gain:{value:1,cancelScheduledValues:vi.fn(),setTargetAtTime(value,time,smoothing){
+        this.value=value;ramp(value,time,smoothing);
+      }}};
+      gains.push(node);return node;
+    }
+  });
+  vi.stubGlobal("Audio",class {});
+  const bus=soundtrack(rows);
+  const {ratios}=trackVolumes(saved,{voiceVolume:.4,scoreVolume:0,volume:.36,fxVolume:1});
+  const audible=()=>rows.map((_,i)=>gains[i*2+1].gain.value*gains[i*2+2].gain.value);
+  bus.listen([],null,ratios);
+  expect(ramp).toHaveBeenCalledWith(.5,2,.006);
+  expect(audible()).toEqual([.4,.2,0,.36,.5]);
+  bus.listen(["voice"],null,ratios);
+  expect(audible()).toEqual([0,0,0,.36,.5]);
+  bus.listen([],"music",ratios);
+  expect(audible()).toEqual([0,0,0,.36,0]);
+  expect(rows.map((_,i)=>gains[i*2+1].gain.value)).toEqual(rows.map(row=>row.volume));
+  expect(trackVolumes({volume:0},{volume:.5}).ratios.music).toBe(0);
+});
+
+it("edits the existing draft, supports undo and saves the same levels the renderer uses",()=>{
+  stubSizing();
+  const ref={current:null},save=vi.fn(),onState=vi.fn();
+  const file={...saved,locks:["score"]};
+  api.mockClear();
+  render(<AnimationMixer {...{ref,file,save,onState}} active={false} width={800} height={450}
+    index={0} usage={{}} targetLane={{lane:"music"}} playhead={()=>0} zh/>);
+  act(()=>ref.current.setLevel("voice",.45));
+  act(()=>ref.current.setLevel("music",.32));
+  act(()=>ref.current.setLevel("score",.12));
+  act(()=>ref.current.setLevel("voice",0));
+  act(()=>ref.current.setLevel("effects",.26));
+  fireEvent.click(screen.getByLabelText("撤销"));
+  expect(onState.mock.calls.at(-1)[0].draft).toMatchObject({voiceVolume:.45,scoreVolume:.5,volume:.32,fxVolume:.6});
+  fireEvent.click(screen.getByLabelText("重做"));
+  act(()=>{ref.current.save();});
+  const mix=save.mock.calls[0][0];
+  expect(mix).toMatchObject({voiceVolume:.45,scoreVolume:.5,volume:.32,fxVolume:.26});
+  const tracks=mixPlan({...mix,speechAsset:"talk"},[],[{sound:"pad",start:0,duration:1},{sound:"tick",start:0,duration:1}],3);
+  expect(Object.fromEntries(tracks.map(track=>[track.kind,track.volume]))).toEqual({speech:.45,score:.5,music:.32,effects:.26});
+  act(()=>ref.current.setLevel("music",saved.volume));
+  expect(onState.mock.calls.at(-1)[0].draft).toMatchObject({voiceVolume:.45,volume:.18});
+  act(()=>ref.current.setLevel("voice",saved.voiceVolume));
+  act(()=>ref.current.setLevel("effects",saved.fxVolume));
+  expect(onState.mock.calls.at(-1)[0]).toMatchObject({dirty:false,draft:null});
+  fireEvent.click(screen.getByLabelText("撤销"));
+  expect(onState.mock.calls.at(-1)[0].draft.fxVolume).toBe(.26);
+  expect(api).not.toHaveBeenCalled();
+});
 
 it('keeps recommendations separate from applied music until the user applies one',()=>{
   const choose=vi.fn(),songs=[{id:"track",name:"Piano",duration:20,bpm:96}];
@@ -64,7 +229,7 @@ it('discards late sample lookup responses after a voice offer changes',async()=>
 });
 it('keeps invalid music loops local and requires apply before committing a window',()=>{
   const apply=vi.fn();render(<LoopPicker duration={8} zh={false} src="/audio" apply={apply}/>);
-  fireEvent.click(screen.getByText(/Select a repeating excerpt/));
+  fireEvent.click(screen.getByText(/Loop excerpt/,{selector:"summary"}));
   const end=screen.getByLabelText('Source out');
   fireEvent.change(end,{target:{value:'0.4'}});
   expect(screen.getByText('Use excerpt').disabled).toBe(true);
@@ -75,7 +240,7 @@ it('seeks an inspected waveform without automatically playing or re-uploading',(
   const play=vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined);
   render(<ShelfAudio item={{id:'owned',title:'Test',duration:2,peaks:Array(96).fill(20)}} zh={false}/>);
   fireEvent.change(screen.getByRole('slider'),{target:{value:'1.25'}});
-  expect(screen.getByLabelText('Test').currentTime).toBe(1.25);
+  expect(screen.getByLabelText('Test',{selector:"audio"}).currentTime).toBe(1.25);
   expect(play).not.toHaveBeenCalled();
 });
 it('does not allow skipping to the end to confirm uploaded narration',()=>{

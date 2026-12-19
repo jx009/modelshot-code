@@ -185,7 +185,7 @@ export default function PersonalVoices(props) {
   return <div className="pv-panel">
     <button className="pv-toggle" type="button" aria-expanded={open} onClick={()=>toggle(!open)}>
       <Mic size={15}/><strong>{props.zh?"我的音色":"My voices"}</strong>
-      <small>{props.zh?"录制与管理":"Record & manage"}</small><ChevronDown size={14}/>
+      <small>{props.zh?"录制与复刻":"Record & clone"}</small><ChevronDown size={14}/>
     </button>
     {open && <Manager {...props} onPick={choice=>{props.onPick(choice);toggle(false);}}/>}
   </div>;

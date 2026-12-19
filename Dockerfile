@@ -10,24 +10,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 
 FROM base AS build
 COPY package.json package-lock.json .npmrc ./
-RUN --mount=type=cache,target=/root/.npm NODE_OPTIONS=--use-env-proxy npm ci
+RUN --mount=type=cache,target=/root/.npm NODE_OPTIONS=--use-env-proxy npm ci --no-audit --no-fund
 COPY . .
 ARG NEXT_DEPLOYMENT_ID
 ENV NEXT_DEPLOYMENT_ID=$NEXT_DEPLOYMENT_ID
 ARG NEXT_STATIC_ASSET_NAMESPACE
 ENV NEXT_STATIC_ASSET_NAMESPACE=$NEXT_STATIC_ASSET_NAMESPACE
 # Building never needs a live database or deployment credentials.
-RUN npm run build && NODE_OPTIONS=--use-env-proxy npm prune --omit=dev && rm -rf .next/cache
+RUN --mount=type=cache,target=/app/.next/cache,sharing=locked \
+    npm run build && NODE_OPTIONS=--use-env-proxy npm prune --omit=dev --no-audit --no-fund
 
 FROM base AS runtime
-ARG NEXT_DEPLOYMENT_ID
-ENV NEXT_DEPLOYMENT_ID=$NEXT_DEPLOYMENT_ID
-ARG NEXT_STATIC_ASSET_NAMESPACE
-ENV NEXT_STATIC_ASSET_NAMESPACE=$NEXT_STATIC_ASSET_NAMESPACE
 ENV NODE_ENV=production PORT=3000 C2PA_ENABLED=0
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json /app/next.config.js /app/prisma.config.ts ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/demo-assets ./demo-assets
 COPY --from=build --chown=node:node /app/src ./src
@@ -36,6 +32,11 @@ COPY --from=build --chown=node:node /app/prisma ./prisma
 COPY --from=build --chown=node:node /app/scripts/ops.mjs /app/scripts/make-admin.js /app/scripts/seed-demo-assets.mjs /app/scripts/demo-assets-lib.mjs /app/scripts/demo-assets.manifest.json /app/scripts/generate-demo-models.mjs ./scripts/
 COPY --from=build --chown=node:node /app/docker/create-bucket.mjs ./docker/create-bucket.mjs
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/modelshot
+COPY --from=build --chown=node:node /app/.next ./.next
+ARG NEXT_DEPLOYMENT_ID
+ENV NEXT_DEPLOYMENT_ID=$NEXT_DEPLOYMENT_ID
+ARG NEXT_STATIC_ASSET_NAMESPACE
+ENV NEXT_STATIC_ASSET_NAMESPACE=$NEXT_STATIC_ASSET_NAMESPACE
 USER node
 EXPOSE 3000
 ENTRYPOINT ["modelshot"]

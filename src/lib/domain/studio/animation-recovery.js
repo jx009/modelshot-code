@@ -1,0 +1,65 @@
+// Persist the next eligible time on the run. A worker restart, a page refresh
+// or a switch between dispatchers must not reset a step's retry budget.
+const delays = [5000, 15000, 30000];
+export function retryUsage(usage, now = Date.now()) {
+  const failures = usage.retryAttempts ?? usage.busyAttempts ?? 0;
+  if (!Number.isInteger(failures) || failures < 0 || failures >= delays.length) return null;
+  return { ...usage, retryAttempts: failures + 1, retryAt: now + delays[failures] };
+}
+
+export function clearRetries(usage) {
+  const next = {...usage};
+  delete next.retryAttempts;
+  delete next.retryAt;
+  delete next.busyAttempts;
+  return next;
+}
+
+export function temporaryConnectionIssue(error) {
+  return ["P1001","P1002","P1008","P1017","P2024","ECONNRESET","ETIMEDOUT","EAI_AGAIN"].includes(error?.code);
+}
+
+export function transientGenerationFailure(error, speech) {
+  if (speech) {
+    if (error.code === "VOICE_PROVIDER_REJECTED") return error.retryable === true;
+    return ["SPEECH_BUSY","SPEECH_NETWORK_ERROR"].includes(error.code);
+  }
+  return ["ANIMATION_MODEL_TIMEOUT","ANIMATION_MODEL_FAILED","ANIMATION_MODEL_LIMITED","EMPTY_PROVIDER_RESULT"].includes(error.code);
+}
+
+export const DIRECTOR_IDLE_MS = 5 * 60 * 1000;
+
+// Long streams can outlive many leases. Only a silent connection expires.
+// Await the last renewal before settling under the latest lease token.
+export function directorWatch(renew,onGatewayId) {
+  const controller = new AbortController();
+  const idle = setTimeout(() => controller.abort(), DIRECTOR_IDLE_MS);
+  let pending, finished=false;
+  const progress=()=>{ if (!finished && !controller.signal.aborted) idle.refresh(); };
+  const heartbeat = setInterval(() => {
+    if (pending || controller.signal.aborted) return;
+    pending = renew().catch(() => controller.abort()).finally(() => { pending = null; });
+  }, 60000);
+  return {
+    signal: controller.signal,
+    progress,
+    // The SDK buffers a normal JSON response before returning it. Count
+    // bytes during that read too. For SSE count parsed events, not pings.
+    async fetch(url, options) {
+      const response=await fetch(url,options);
+      // A body can disconnect after a successful, metered request.
+      onGatewayId?.(response.headers.get("x-oneapi-request-id"));
+      progress();
+      if (!response.ok || !response.body || response.headers.get("content-type")?.includes("text/event-stream")) return response;
+      return new Response(response.body.pipeThrough(new TransformStream({
+        transform(chunk,stream) { progress(); stream.enqueue(chunk); },
+      })),response);
+    },
+    async finish() {
+      finished=true;
+      clearInterval(heartbeat);
+      clearTimeout(idle);
+      await pending;
+    },
+  };
+}

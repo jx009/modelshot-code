@@ -3,6 +3,7 @@ import {eligibleSpeech} from "./speech-capacity.js";
 import OpenAI, { toFile } from "openai";
 import sharp from "sharp";
 import { animationChannelReady } from "../../studio/animation-channels.js";
+import { publicAnimationPricing } from "../../video/animation-styles.js";
 import { imageEditStrategy } from "../../studio/edit-strategy.js";
 import { imageSizeError, resolveImageSize } from "../../studio/image-size.js";
 import { imageBillingResolutions, imageCreditCost } from "../../studio/image-pricing.js";
@@ -148,7 +149,7 @@ export async function capabilities(db = prisma, config, channelName, { imageOnly
     .map(({ row, parsed }) => ({
       id: row.name,
       label: row.displayName,
-      pricing: parsed.animationPricing,
+      pricing: publicAnimationPricing(parsed),
       maxOutputTokens: parsed.animationMaxOutputTokens || 16000,
       supportsVision: parsed.animationSupportsVision !== false,
       supportsPromptCache: parsed.animationSupportsPromptCache || false,
@@ -185,9 +186,9 @@ export async function toolService(config, tool, image, params = {}, signal, file
   return bytes;
 }
 
-export function imageClient(config, { imageRequest = false } = {}) {
+export function imageClient(config, { imageRequest = false, fetcher } = {}) {
   return new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL?.replace(/\/images\/(generations|edits)\/?$/, ""), maxRetries: 0,
-    timeout: imageRequest ? IMAGE_REQUEST_TIMEOUT_MS : 150000, ...(imageRequest ? { fetch: imageFetch } : {}) });
+    timeout: imageRequest ? IMAGE_REQUEST_TIMEOUT_MS : 150000, ...(imageRequest || fetcher ? { fetch: imageRequest ? imageFetch : fetcher } : {}) });
 }
 export async function generateImage(config, { image, references = [], mask, prompt, size, sizeSource, signal, onResponse }) {
   if (!config.apiKey) throw new AppError("PROVIDER_UNAVAILABLE", 503);

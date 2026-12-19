@@ -1078,15 +1078,11 @@
 			}
 		},
 		{
+			"comment": "Modelshot: Chromium drops filesystem access with chroot in its child user namespace. Keep cap_drop ALL on the container and let the kernel check namespace privileges.",
 			"names": [
 				"chroot"
 			],
-			"action": "SCMP_ACT_ALLOW",
-			"includes": {
-				"caps": [
-					"CAP_SYS_CHROOT"
-				]
-			}
+			"action": "SCMP_ACT_ALLOW"
 		},
 		{
 			"names": [

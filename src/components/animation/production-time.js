@@ -10,20 +10,45 @@ export function elapsedText(ms, zh) {
   ].filter(Boolean).join(zh ? "" : " ");
 }
 
+// The summary is loaded on entry, version/status changes and new paid exports.
+// While running, the cursor already carries each newly settled charge. Exclude
+// pending quotes and apply the live delta to the net amount, even after refunds.
+export function productionTotals(run, summary) {
+  if (!run || !summary || summary.version !== run.version || summary.versionSteps > run.steps) return null;
+  let delta = 0;
+  if (summary.versionSteps < run.steps) {
+    if (run.status !== "running") return null;
+    delta = run.usage.credits - summary.versionGross;
+    if (!Number.isSafeInteger(delta) || delta < 0) return null;
+  }
+  return { versionCredits: summary.versionCredits + delta, projectCredits: summary.projectCredits + delta };
+}
+
 // Each settled step appends one assistant message. Count backwards to isolate
 // this version even for old chats without a version marker or a revoice prompt.
-export function productionHistory(messages, run) {
+export function productionHistory(messages, run, summary) {
   let first = messages.length, remaining = run?.steps || 0;
   while (first > 0 && remaining > 0) {
     if (messages[--first].role === "assistant") remaining--;
   }
   const groups = [];
+  // With a truncated chat we cannot tell which step was omitted. Keep
+  // the project total but never assign a different step's debit to a log.
+  const settled = !remaining && summary?.version === run?.version ? summary?.steps : null;
+  const prior = settled ? settled.length - summary.versionSteps : 0;
+  // Copies and templates may begin with a free welcome message. Align from
+  // the end of the prior versions, without shifting the current run.
+  let cursor = prior - messages.slice(0, first).filter(m => m.role === "assistant").length;
+  const priorComplete = cursor >= -1 && cursor <= 0;
   let elapsed = 0, known = !remaining && timestamp(run?.createdAt);
   for (const [i, m] of messages.entries()) {
     if (m.role !== "assistant") {
       groups.push(m);
       continue;
     }
+    const step = cursor++;
+    const amount = settled && (i >= first || priorComplete) && step >= 0 && step < settled.length
+      ? settled[step] : i >= first && run?.status === "running" ? m.stepCredits : null;
     // Starting at the preceding message includes the first request and queue
     // time. A user reply starts a fresh interval, excluding script review.
     const start = m.startedAt ?? (i === first ? run?.createdAt : null) ?? messages[i - 1]?.at;
@@ -42,10 +67,11 @@ export function productionHistory(messages, run) {
       continue;
     }
     if (!groups.at(-1)?.events || m.startedAt || i === first) {
-      groups.push({ id: `log-${m.id}`, events: [], start, elapsed: 0 });
+      groups.push({ id: `log-${m.id}`, events: [], start, elapsed: 0, credits: 0 });
     }
     const group = groups.at(-1);
     group.events.push(m);
+    group.credits = group.credits != null && Number.isSafeInteger(amount) ? group.credits + amount : null;
     group.end = m.at;
     group.elapsed = valid && group.elapsed != null ? group.elapsed + ms : null;
     if (script) groups.push(m);
@@ -60,5 +86,12 @@ export function productionHistory(messages, run) {
     // Template copies and manual saves have no generation duration.
     known = false;
   }
-  return { groups, timing: known ? { start: run.createdAt, elapsed, live } : null };
+  const timing=known?{start:run.createdAt,elapsed,live}:null;
+  // Wall time covers all versions, approval waits and interruptions. Freeze
+  // it at the delivery timestamp, never at the time of a later page visit.
+  const end=live?run.serverAt:run?.completedAt ?? run?.pausedAt ?? messages.at(-1)?.at;
+  if (timing && timestamp(run.projectStartedAt) && timestamp(end) && end>=run.projectStartedAt) {
+    timing.projectElapsed=end-run.projectStartedAt;
+  }
+  return {groups,timing};
 }

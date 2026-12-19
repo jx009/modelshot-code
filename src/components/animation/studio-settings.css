@@ -55,7 +55,7 @@
 /* Rate labels and values are shared by project settings and paid-action dialogs. */
 .vs-rates {display:grid; gap:10px; padding:12px; border-radius:11px; background:var(--bg-page); font-size:13px; font-variant-numeric:tabular-nums;}
 .vs-rate-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(62px,100%),1fr)); gap:8px;}
-.vs-rate-grid dd {font-weight:600; margin-top:3px; font-size:15px; line-height:1.4;}
+.vs-rate-grid dd {font-weight:600; margin-top:3px; font-size:15px; line-height:1.4; overflow-wrap:anywhere;}
 .vs-facts {display:grid; gap:7px; min-width:0; font-size:12px;}
 .vs-facts>div {display:flex; align-items:baseline; justify-content:space-between; gap:12px;}
 .vs-facts dt {flex:0 1 auto;}

@@ -74,7 +74,7 @@ export default function MediaShelf({upload,locate,setScenes,zh,scenes,original,i
   }
   async function assign(item,lane) {
     if (disabled || !item.duration || locks.includes(lane)) return;
-    const question=lane==="music"?t("选为全片配乐，按当前配乐策略处理原乐谱？","Use this as the music bed with the current score setting?"):
+    const question=lane==="music"?t("替换全片配乐，保留旁白和音效？","Replace music and keep narration and effects?"):
       lane==="voice"?t("将整轨旁白替换为这段录音？逐镜人声将从本次混剪中移除，原版保留。","Use as full narration? Per-shot voices will be removed from this mix only."):
       t(`将音效放在第 ${current+1} 镜的播放头？超出镜尾的音效将被裁短。`,`Place an effect at the playhead in shot ${current+1}? Trim to the end of this shot.`);
     if (await ask(question)) audioUse(item,lane);

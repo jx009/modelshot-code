@@ -1,5 +1,6 @@
 "use client";
 import StudioAudio from "./StudioAudio";
+import PersonalVoices from "./PersonalVoices";
 import {voiceOptions} from "./VoicePicker";
 
 import {voiceSuggestion} from "@/lib/video/film-remix";
@@ -175,6 +176,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
     <div className="an-voice-columns" ref={panel} onPlayCapture={e=>{for(const a of panel.current.querySelectorAll("audio")) if(a!==e.target)a.pause();}}>
       <section>
         {file.voiceSuggestion && !userSelected && <p role="status">{suggestion?t(`模板建议：${suggestion.label}。按当前报价确认后才录制。`,`Suggested voice: ${suggestion.label}. Recording requires confirmation at the current price.`):t("原建议音色已不可用，请重新试听选择。","The suggested voice has changed. Please choose a replacement.")}</p>}
+        <PersonalVoices onListen={()=>panel.current.querySelectorAll("audio").forEach(a=>{if(!a.closest(".pv-panel"))a.pause();})} {...{zh,refresh}} library={catalog?.voices} onPick={v=>{pickSpeaker(v);search("");setFilter("all");refine({language:"",trait:"",scene:""});}}/>
         <AuditionHistory onRedeem={refreshMatches} zh={zh} disabled={disabled}/>
         <input type="search" aria-label={t("查找音色","Search voices")} placeholder={t("语言、场景或音色","Language, scene or voice")} value={query} onChange={e=>search(e.target.value)}/>
         <div className="an-shot-tools">{[["all","全部","All"],["saved","收藏","Saved"],["recent","最近","Recent"]].map(([id,cn,en])=><button type="button" key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{t(cn,en)}</button>)}</div>
@@ -192,7 +194,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
         <div className="an-voice-list">{visible.map(v=><article key={v.key} data-active={v===speaker}>
           <button type="button" aria-pressed={v===speaker} disabled={disabled} onClick={()=>pickSpeaker(v)}><b>{v.label}</b><span>{v.p.language} · {rateLabel(v.p,zh)}</span><small>{[v.traits,v.p.scenarios].filter(Boolean).join(" · ")}</small></button>
           <button type="button" className="an-voice-star" aria-label={t("收藏","Save")} aria-pressed={saved.includes(v.key)} onClick={()=>favorite(v.key,saved.includes(v.key))}><Bookmark size={15} fill={saved.includes(v.key)?"currentColor":"none"}/></button>
-          {badSamples.includes(v.sample)?<small role="status">{t("样音暂不可用，请刷新后重试","Sample unavailable. Refresh to retry.")}</small>:<StudioAudio zh={zh} src={v.sample} onError={()=>unavailable(old=>old.includes(v.sample)?old:[...old,v.sample])} label={`${v.label} · ${t("免费样音","Free sample")}`}/>}
+          {badSamples.includes(v.sample)?<small role="status">{t("样音暂不可用，请刷新后重试","Sample unavailable. Refresh to retry.")}</small>:<StudioAudio zh={zh} src={v.sample} onError={()=>{if (!v.personal) unavailable(old=>old.includes(v.sample)?old:[...old,v.sample]);}} label={`${v.label} · ${t("免费样音","Free sample")}`}/>}
         </article>)}</div>
         {!visible.length && <p>{t("没有匹配的已验证音色。","No matching verified voices.")}</p>}
         <button type="button" className="text-primary" disabled={disabled} onClick={()=>{unavailable([]);refresh();}}>{t("刷新音色和价格","Refresh offers")}</button>

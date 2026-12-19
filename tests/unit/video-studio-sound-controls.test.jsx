@@ -3,6 +3,8 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
 import {api} from '../../src/lib/client-api.js';
 import {useAuditions,AuditionChoices} from '../../src/components/animation/AuditionChoices.jsx';
+import MusicBrowser from '../../src/components/animation/MusicBrowser.jsx';
+import PersonalVoices from '../../src/components/animation/PersonalVoices.jsx';
 import LoopPicker from '../../src/components/animation/LoopPicker.jsx';
 import ShelfAudio from '../../src/components/animation/ShelfAudio.jsx';
 import ReviewTakes from '../../src/components/animation/ReviewTakes.jsx';
@@ -13,6 +15,23 @@ beforeEach(()=>{
   vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
 });
 afterEach(()=>{cleanup();vi.useRealTimers();});
+
+it('keeps recommendations separate from applied music until the user applies one',()=>{
+  const choose=vi.fn(),songs=[{id:"track",name:"Piano",duration:20,bpm:96}];
+  render(<MusicBrowser expanded zh={false} songs={songs} context={{duration:15}} choose={choose}/>);
+  expect(screen.queryByLabelText("In mix")).toBeNull();
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Use track"));
+  expect(choose).toHaveBeenCalledWith("track",0,undefined);
+});
+
+it('does not present a record button before the voice service is enabled',async()=>{
+  api.mockResolvedValueOnce({voices:[],reason:"disabled"});
+  render(<PersonalVoices zh={false} library={[]} refresh={vi.fn()} onPick={vi.fn()}/>);
+  fireEvent.click(screen.getByText("My voices"));
+  await screen.findByText(/Voice cloning is not enabled/);
+  expect(screen.queryByText("Record")).toBeNull();
+});
 
 const run={id:'r',steps:2,revision:100};
 const targets=[{shotId:'s',duration:3,narration:'A sentence.'}];

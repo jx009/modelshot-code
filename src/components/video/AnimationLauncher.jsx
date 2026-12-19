@@ -99,8 +99,8 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
         <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={palette?t(palette.zh,palette.en):direction?t("自定义风格","Custom"):t("自动风格","Style")}>
           {close=><AnimationStyles compact zh={zh} value={palette?.id ?? (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
         </FilmParameter>
-        <FilmParameter disabled={busy} icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):t("已选旁白","Voice")}>
-          {close=><LauncherVoices {...{zh,account}} library={loading ? null : catalog === false ? false : library} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();settings();}}/>}
+        <FilmParameter disabled={busy} icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):library.find(p=>p.provider===sound.voice.provider)?.voices.find(v=>v.id===sound.voice.id)?.label || t("已选旁白","Voice")}>
+          {close=><LauncherVoices refresh={()=>setRevision(n=>n+1)} {...{zh,account}} library={loading ? null : catalog === false ? false : library} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();settings();}}/>}
         </FilmParameter>
       </>}
       {!prompt && <button type="button" className="vx-try" title={t("使用示例提示词", "Use example prompt")} aria-label={t("使用示例提示词", "Use example prompt")} onClick={() => {

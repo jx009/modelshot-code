@@ -210,7 +210,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       {!svg && <div hidden={!["voice","music","effects","captions"].includes(panel)} className="vs-fields">
         {panel==="voice" && voiceUnavailable && <p role="alert">{t("暂无匹配的可用旁白。可重新选择、上传 MP3，或明确选择无人声。文稿已保留。","Choose a voice, upload an MP3 or select No speech. Your draft is safe.")}</p>}
         {panel==="voice" && guest && <button type="button" onClick={()=>auth.open()}>{t("登录后可试听已审核的音色 →","Sign in to preview voices →")}</button>}
-          <DirectorSound panel={panel || "closed"} prompt={prompt} duration={seconds} extend={duration=>update({duration,manualDuration:true})} automatic={preferredSound.voice.mode==="auto"} intent={intent} model={selected} {...{ zh,library,sound,guest }} disabled={busy} onBusy={setProcessing} patch={patch => update({ audio:{ ...audio, ...patch } })}/>
+          <DirectorSound refresh={()=>refresh(n=>n+1)} panel={panel || "closed"} prompt={prompt} duration={seconds} extend={duration=>update({duration,manualDuration:true})} automatic={preferredSound.voice.mode==="auto"} intent={intent} model={selected} {...{ zh,library,sound,guest }} disabled={busy} onBusy={setProcessing} patch={patch => update({ audio:{ ...audio, ...patch } })}/>
         {panel==="voice" && !guest && <button type="button" className="text-primary" disabled={busy || processing} onClick={()=>refresh(n=>n+1)}>{t("刷新音色和价格","Refresh voices & prices")}</button>}
       </div>}
       <div hidden={panel!=="settings"} className="vs-settings">

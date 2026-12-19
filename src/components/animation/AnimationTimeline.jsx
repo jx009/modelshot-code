@@ -90,13 +90,25 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
   },[]);
   const t = (cn, en) => zh ? cn : en;
   const channels=(tracks || []).map((track,index)=>({...track,index,kind:track.kind==="speech"?"voice":track.kind || (track.loop?"music":"voice")}));
+  // Keep the real keys for locking, monitoring and trim operations. A second
+  // row is only useful for a layered mix or to unlock an inactive stem.
+  const scoreRow=channels.some(c=>c.kind==="score") || locks.includes("score");
+  const musicRow=channels.some(c=>c.kind==="music") || locks.includes("music");
+  const visibleLane=key=>{
+    if (channels.some(c=>c.kind===key)) return true;
+    if (svg) return false;
+    if (key==="text" && captions!=="off" && scenes.some(s=>s.narration || s.subtitles?.length)) return true;
+    if (!onMix) return false;
+    if (key==="score") return scoreRow;
+    return key!=="music" || !scoreRow || musicRow;
+  };
   const lanes=[
     ["text", Captions, t("字幕","Captions")],
     ["voice", Mic, t("旁白","Voice")],
-    ["score", AudioLines,t("原声","Score")],
-    ["music", Music,t("配乐","Music")],
+    ["score", Music,musicRow?t("原创配乐","Score"):t("配乐","Music")],
+    ["music", Music,scoreRow?t("自选配乐","Track"):t("配乐","Music")],
     ["effects", AudioLines,t("音效","Effects")],
-  ].filter(([key])=>channels.some(c=>c.kind===key) || (!svg && ((onMix && key!=="score") || (key==="text" && captions!=="off" && scenes.some(s=>s.narration || s.subtitles?.length)))));
+  ].filter(([key])=>visibleLane(key));
   function action(shot,key,start,slot) {
     seek(start);
     if (shot) onSelectScene?.(shot);
@@ -117,7 +129,7 @@ export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor,
         return <LaneClip key={i} lane={key} source={key==="effects" && cell.shot?sources?.[`scenes/${cell.shot}.json`]:null} {...{cell,scenes,time,total,title}}
           disabled={disabled || (cell.empty && !onMix)} change={locks.includes(key)?null:onLane}
           click={()=>action(cell.shot,key,cell.empty && !cell.shot ? time:cell.start,cell.event)}>
-          {cell.empty?<Plus size={12}/>:cell.text?<span className="vs-cue-label">{cell.text}</span>:<Bars peaks={peaks[cell.index]} label={label}/>}
+          {cell.empty?<Plus size={12}/>:cell.text?<span className="vs-cue-label">{cell.text}</span>:<Bars peaks={peaks[cell.index]} label={key==="score"?t("原创配乐","Original score"):label}/>}
         </LaneClip>;
       })}
     </div>;

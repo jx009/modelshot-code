@@ -79,10 +79,10 @@ export default function MusicBrowser({expanded,songs,selected,zh,choose,context,
           const hint=match?.theme?t("题材匹配","Topic match"):match?.pace?t("适合讲解","Speech-friendly"):match?.full?t("覆盖全片","Full length"):match?.region?t("有循环点","Loop points"):song.mood;
           const audible=playing===song.id && active;
           const action=audible?t("暂停","Pause"):t("试听","Preview");
-          return <button type="button" key={song.id} aria-pressed={active} onClick={()=>preview(song)} title={action}>
+          return <button type="button" key={song.id} aria-pressed={audible} data-applied={song.id===selected} onClick={()=>preview(song)} title={action}>
             <i aria-label={action} role="img">{audible?<Pause size={12} fill="currentColor"/>:<Play size={12} fill="currentColor"/>}</i>
             <span><strong>{songTitle(song)}</strong><small>{[song.author,hint,song.bpm && `${song.bpm} BPM`].filter(Boolean).join(" · ")}</small></span>
-            {song.id===selected && <Check size={15} aria-label={t("已选用","In mix")}/>}
+            {song.id===selected?<Check size={15} aria-label={t("已选用","In mix")}/>:audible && <small>{t("试听中","Preview")}</small>}
             <time>{song.duration.toFixed(1)}s</time>
           </button>;
         })}</div>
@@ -94,7 +94,7 @@ export default function MusicBrowser({expanded,songs,selected,zh,choose,context,
             onError={()=>{fail(true);markPlaying(null);}} duration={track.duration} peaks={track.peaks} src={musicURL(track.id)}/>
           {issue && <p role="alert">{t("未能开始试听，配乐没有改变。","Could not start playback. Your music hasn't changed.")}</p>}
           <div className="vt-actions">
-            <button type="button" className="vt-accent" onClick={()=>apply()}>{t("使用整曲","Use track")}</button>
+            <button type="button" className="vt-accent" onClick={()=>apply()}>{current===selected?t("从头使用","Use from start"):t("使用这首","Use track")}</button>
             {allowOffset && <button type="button" onClick={()=>apply(Math.min(Math.floor(audio.current.currentTime*100)/100,Math.max(0,track.duration-.1)))}>{t("从试听点开始","Use from here")}</button>}
             {track.preview>0 && <button type="button" onClick={()=>listen(0)}>{t("从头试听","Play from start")}</button>}
           </div>

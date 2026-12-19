@@ -1,3 +1,4 @@
+import {validSlot} from "./personal-voice-provider.js";
 import { isDoubaoChannel } from "../../studio/doubao-speech.js";
 import { randomUUID, sign } from "node:crypto";
 import { AppError, readBytes } from "../../http.js";
@@ -118,7 +119,13 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
   if (!channel?.apiKey || !channel.model || !channel.baseURL || !validVoiceOptions(channel.voiceOptions)) throw unconfigured();
   const input=String(text || "").trim(), opts=channel.voiceOptions;
   if (!input || Array.from(input).length>Math.min(opts.textLimit || VOICE_TEXT_MAX,VOICE_TEXT_MAX)) throw new AppError("VOICEOVER_TEXT_REQUIRED",422);
-  if (!opts.voices.some(item=>item.id===voice) || !Number.isFinite(speed) || speed<.75 || speed>1.25 || (speed!==1 && !opts.speed)) throw new AppError("VOICE_UNSUPPORTED",422);
+  // A private binding is produced server-side after account and quote checks.
+  const personal=channel.personalVoice;
+  if (personal) {
+    if (!isDoubaoChannel(channel) || personal.id!==voice || !validSlot(personal.speaker)) throw unconfigured();
+    voice=personal.speaker;
+  }
+  if ((!personal && !opts.voices.some(item=>item.id===voice)) || !Number.isFinite(speed) || speed<.75 || speed>1.25 || (speed!==1 && !opts.speed)) throw new AppError("VOICE_UNSUPPORTED",422);
   const base=voiceBase(channel.baseURL), headers={"Content-Type":"application/json"};
   let body,url;
   if (opts.protocol==="google") {
@@ -140,9 +147,9 @@ export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onRece
       headers["X-Api-App-Id"]=opts.appId;
       headers["X-Api-Access-Key"]=channel.apiKey;
     } else headers["X-Api-Key"]=channel.apiKey;
-    headers["X-Api-Resource-Id"]=channel.model;
+    headers["X-Api-Resource-Id"]=personal?"seed-icl-2.0":channel.model;
     headers["X-Api-Request-Id"]=randomUUID();
-    body={user:{uid:"film-studio"},req_params:{text:input,speaker:voice,audio_params:{format:"mp3",sample_rate:24000,enable_subtitle:true,...(speed!==1?{speech_rate:Math.round((speed-1)*100)}:{})}}};
+    body={user:{uid:"film-studio"},req_params:{text:input,speaker:voice,...(personal?{model:"seed-tts-2.0-standard"}:{}),audio_params:{format:"mp3",sample_rate:24000,enable_subtitle:true,...(speed!==1?{speech_rate:Math.round((speed-1)*100)}:{})}}};
   } else if (!opts.protocol || opts.protocol==="compatible") {
     headers.Authorization=`Bearer ${channel.apiKey}`;
     url=`${base}/v1/audio/speech`;

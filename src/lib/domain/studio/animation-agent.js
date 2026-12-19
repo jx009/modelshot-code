@@ -29,7 +29,7 @@ import {spliceProject} from "./animation-splice.js";
 import {Prisma} from "@prisma/client";
 import {sceneLabels,editLabels} from "./animation-labels.js";
 import {bundledMusic} from "../../video/audio-library.js";
-import {mixPlan,sourceKey,borrowSilence,recordingWindow,mixProblem,speechFit,defaultBed} from "../../video/audio-plan.js";
+import {mixPlan,sourceKey,borrowSilence,recordingWindow,mixProblem,speechFit,defaultBed,isEffect} from "../../video/audio-plan.js";
 import {inspectMediaBytes} from "./media-inspect.js";
 import { reframePlan } from "../../video/reframe.js";
 import {endPoses} from "./animation-stage.js";
@@ -2494,9 +2494,12 @@ async function projectView(session,run,latest,files,version) {
   const scenes = timeline(files), [width, height] = canvasSize(session.promptRatio);
   if (mode==="scenes") files=playbackFiles(files,scenes);
   const plan = readPlan(files);
+  let hasScore=false;
   if (run.status==="completed" && !version && mode==="scenes") for (const scene of scenes) {
     if (!scene.ready) continue;
     const part=JSON.parse(files.get(scenePath(scene.index)));
+    // Muted legacy scores remain in the authored parts, outside projectScore().
+    hasScore ||= !!part.score?.some(c=>!isEffect(c));
     scene.labels=sceneLabels(part);
     scene.slots=["art","icon"].filter(slot=>scene.film && part.html?.includes(`data-film="${slot}"`));
   }
@@ -2510,7 +2513,7 @@ async function projectView(session,run,latest,files,version) {
     sources[MANIFEST]=JSON.stringify(filmSpec(previewPlan));
     delete sources[OLD_TIMELINE];
   }
-  const result = { id: latest.id,notices,arrangement:plan?.arrangement,manualScore:!!plan?.manualScore,templatePacing:!!(run.tokenUsage?.template && plan?.autoDuration && plan.arrangement),voiceSuggestion:plan?.voiceSuggestion,directionTone:plan?.directionTone,locks:plan?.locks || [],bed:plan?.bed,fxVolume:plan?.fxVolume ?? 1,voiceVolume:plan?.voiceVolume ?? 1,
+  const result = { id: latest.id,notices,hasScore,arrangement:plan?.arrangement,manualScore:!!plan?.manualScore,templatePacing:!!(run.tokenUsage?.template && plan?.autoDuration && plan.arrangement),voiceSuggestion:plan?.voiceSuggestion,directionTone:plan?.directionTone,locks:plan?.locks || [],bed:plan?.bed,fxVolume:plan?.fxVolume ?? 1,voiceVolume:plan?.voiceVolume ?? 1,
     speechReview:!!plan?.speechReview,speechFade:plan?.speechFade,speechStart:plan?.speechStart,speechDuration:plan?.speechDuration,speechSourceOffset:plan?.speechSourceOffset,speechTempo:plan?.speechTempo,musicDuration:plan?.musicDuration, ...(version ? {version,width,height,duration:session.promptDuration,ratio:session.promptRatio,
     createdAt:run.createdAt,operation:run.tokenUsage?.operation,channel:run.tokenUsage?.channel,credits:run.tokenUsage?.credits} : {}), scenes, mode, score: projectScore(files, session.promptDuration), scoreVolume: plan?.scoreVolume ?? 1, title: plan?.title, style: plan?.style, captions: captionMode(plan), music: plan?.music || null, musicAsset:plan?.musicAsset || null, speechAsset:plan?.speechAsset || null, effects:plan?.effects !== false, originalMusic:plan?.originalMusic !== false, volume: plan?.volume ?? 0.18,
     sources };

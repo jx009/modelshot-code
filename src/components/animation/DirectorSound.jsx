@@ -1,6 +1,7 @@
 "use client";
 import StudioAudio from "./StudioAudio";
 import {audioNameHeader} from "@/lib/video/audio-profile";
+import PersonalVoices from "./PersonalVoices";
 import {SpeakerList} from "../video/LauncherVoices";
 import AuditionHistory from "./AuditionHistory";
 import LoopPicker from "./LoopPicker";
@@ -19,7 +20,7 @@ import { animationMessage } from "./messages";
 
 const assetUrl = id => `/api/assets/${encodeURIComponent(id)}`;
 
-export default function DirectorSound({ panel, prompt,intent,onAudition,duration,extend,automatic,sampleText,sound, patch, zh, disabled, model, library:offers = [], plan, guest, onBusy, clipCount }) {
+export default function DirectorSound({ refresh,panel, prompt,intent,onAudition,duration,extend,automatic,sampleText,sound, patch, zh, disabled, model, library:offers = [], plan, guest, onBusy, clipCount }) {
   const [ask,decision] = useDecision(zh);
   const t = (cn,en) => zh ? cn : en;
   const [tracks,setTracks] = useState([]), [busy,setBusy] = useState(false), [error,setError] = useState("");
@@ -36,7 +37,7 @@ export default function DirectorSound({ panel, prompt,intent,onAudition,duration
     {...v,label:t(`音色 ${i+1}`,`Voice ${i+1}`)})}));
   const options = [
     { label:t("默认旁白", "Default voice"), value:{ mode:"auto" } },
-    ...library.flatMap(p=>p.voices.map(item=>({label:item.label,value:{mode:"library",provider:p.provider,id:item.id,...offerTerms(p)}}))),
+    ...library.flatMap(p=>p.voices.map(item=>({label:item.personal?t("我的 · ","My · ")+item.label:item.label,value:{mode:"library",provider:p.provider,id:item.id,...offerTerms(p)}}))),
     { label:t("无人声", "No speech"), value:{ mode:"off" } },
   ];
   const index = automatic ? 0 : options.findIndex(({ value }) => voice.mode === value.mode && value.id === voice.id && value.provider === voice.provider && value.quote === voice.quote);
@@ -125,6 +126,8 @@ export default function DirectorSound({ panel, prompt,intent,onAudition,duration
         <Choice zh={zh} value={sound.captions} onChange={e => patch({ captions:e.target.value })}>{[["outline","白字描边","Outline"],["panel","半透明底","Panel"],["top","顶部字幕","Top"],["off","不显示","Off"]].map(([id,cn,en]) => <option key={id} value={id}>{t(cn,en)}</option>)}</Choice>
       </label>}
     </div>
+    {showVoice && !guest && <PersonalVoices {...{zh,library,refresh}} onListen={()=>container.current.querySelectorAll("audio").forEach(node=>{if(!node.closest(".pv-panel"))node.pause();})}
+      onPick={v=>patch({voice:{mode:"library",provider:v.p.provider,id:v.id,...offerTerms(v.p)}})}/>}
     {showVoice && speaker && <div className="space-y-2 vs-audition">
       <div className="vt-section-title"><strong>{speaker.label}</strong><small>{automatic?t("自动推荐","Recommended"):provider.tier==="premium"?t("高品质","Premium"):t("标准","Standard")}</small></div>
       <p>{[provider.language,provider.scenarios,provider.region].filter(Boolean).join(" · ")}</p>

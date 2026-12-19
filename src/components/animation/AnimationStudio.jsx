@@ -159,7 +159,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     {panel==="voice" && library && clips>1 && <Choice zh={zh} aria-label={zh?"选择试听文稿":"Sample script"} value={auditionShot?.shotId || ""} onChange={e=>read(e.target.value)}>
       {rows.map((row,i)=>row.narration.trim() && <option key={row.shotId} value={row.shotId}>{i+1} · {row.title}</option>)}
     </Choice>}
-    <DirectorSound panel={panel || "closed"} onAudition={lookup.refreshMatches} duration={planSeconds(question.plan.scenes)} {...{ zh,sound,model,intent }} clipCount={clips} library={catalog?.voices} disabled={sending} plan={question.plan} sampleText={auditionShot?.narration} automatic={preferredSound.voice.mode==="auto"} patch={changes => setSound(prev => ({ ...prev,...changes }))} onBusy={setProcessing}/>
+    <DirectorSound refresh={()=>refreshCatalog(n=>n+1)} panel={panel || "closed"} onAudition={lookup.refreshMatches} duration={planSeconds(question.plan.scenes)} {...{ zh,sound,model,intent }} clipCount={clips} library={catalog?.voices} disabled={sending} plan={question.plan} sampleText={auditionShot?.narration} automatic={preferredSound.voice.mode==="auto"} patch={changes => setSound(prev => ({ ...prev,...changes }))} onBusy={setProcessing}/>
     {panel==="voice" && library && <AuditionChoices {...lookup} zh={zh} disabled={sending || processing}/>}
       </div>
     </>,host)}
@@ -764,7 +764,7 @@ export default function AnimationStudio({ sessionId }) {
     const info=`V${run.version} · ${session.ratio} · ${width} × ${height} · ${duration}s · MP4 · 24 fps`;
     const kinds=new Set(file.tracks?.filter(track=>track.volume>0).map(track=>track.kind));
     const audio=[kinds.has("speech")?t("整轨旁白","Full narration"):kinds.has("voice")?t("逐镜配音","Shot voices"):t("无人声","No narration"),
-      kinds.has("music") && t("背景音乐","Music"),kinds.has("score") && t("原创乐谱","Score"),kinds.has("effects") && t("音效","Effects")].filter(Boolean).join(" · ");
+      kinds.has("music") && t("自选配乐","Selected music"),kinds.has("score") && t("原创配乐","Original score"),kinds.has("effects") && t("音效","Effects")].filter(Boolean).join(" · ");
     const captions=file.captions!=="off" && file.scenes?.some(s=>s.narration || s.subtitles?.length) ? t("含字幕","Captions") : t("无字幕","No captions");
     const mode=exportQueue.online?t("云端排队，关页后继续，文件保留 7 天。","Cloud queue. Continues after leaving. Download within 7 days."):t("同步渲染，请保持页面打开。","Direct render. Keep this page open.");
     const warning=dirty || unsavedShots ? t("此次导出不包含草稿修改。","This export excludes draft edits."):"";
@@ -1319,14 +1319,19 @@ export default function AnimationStudio({ sessionId }) {
         }}>{t(`恢复第 ${version} 版`,`Restore v${version}`)}<ChevronRight size={14}/></button>)}
       </details>}
       {snapshot.shared?.map(item=><button type="button" key={item.runId} disabled={sending} data-dismiss aria-haspopup="dialog" onClick={()=>setShareTarget(item)}>
-        <Share2 size={16}/>{t("管理分享链接","Manage share link")}<small>V{item.version}</small><ChevronRight size={14}/>
+        <Share2 size={16}/>{t("管理分享链接","Manage share link")}<small>V{item.version}</small>
       </button>)}
       {canMix && !board && <details className="vs-cut-help"><summary><Keyboard size={16}/>{t("剪辑快捷操作", "Timeline shortcuts")}<ChevronDown size={14}/></summary>
         <dl>
-          <div><dt>{t("分镜", "Shots")}</dt><dd>{t("拖动排序，拖边调整相邻时长。按住 Shift 多选。", "Drag to reorder or drag an edge to roll a cut. Shift selects a range.")}</dd></div>
-          <div><dt>{t("声音与字幕", "Audio & text")}</dt><dd>{t("拖动或用方向键移动，拖边裁剪。移动音效时默认吸附重音，按 Alt 暂停吸附。", "Drag or use arrow keys to move. Drag edges to trim. Effects snap by accent; hold Alt to bypass.")}</dd></div>
-          <div><dt>{t("键盘裁剪", "Trim keys")}</dt><dd>{t("Alt + 方向键调左边，Shift + 方向键调右边。", "Alt + arrow trims the start. Shift + arrow trims the end.")}</dd></div>
-          <div><dt>{t("试听", "Monitor")}</dt><dd>{t("M 静音，S 独听，不影响导出。", "M mutes, S solos. Export is unchanged.")}</dd></div>
+          {[
+            [t("分镜排序","Reorder"),t("拖动分镜，按住 Shift 多选","Drag clips, Shift to select more")],
+            [t("调整时长","Roll cut"),t("拖动两镜交界处","Drag the cut between shots")],
+            [t("声音与字幕","Audio & text"),t("拖动或按 ← → 移动，拖边裁剪","Drag or press ← → to move, drag edges to trim")],
+            [t("裁剪起点","Trim start"),"Alt + ← / →"],
+            [t("裁剪终点","Trim end"),"Shift + ← / →"],
+            [t("音效吸附","FX snapping"),t("按住 Alt 暂停吸附","Hold Alt to bypass")],
+            [t("仅预览","Preview only"),t("M 静音，S 独听","M mute, S solo")],
+          ].map(([label,action])=><div key={label}><dt>{label}</dt><dd>{action}</dd></div>)}
         </dl>
       </details>}
       {completed && file && <div className="vs-rating" role="group" aria-label={t("本版评分","Rate version")}>

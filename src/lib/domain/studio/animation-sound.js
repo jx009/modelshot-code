@@ -1,3 +1,4 @@
+import {personalPool,includePersonalVoices,bindPersonal} from "./personal-voices.js";
 import {selectedSpeech} from "../../studio/doubao-speech.js";
 import {inspectMediaBytes} from "./media-inspect.js";
 import {validLoop} from "../../video/music-region.js";
@@ -49,7 +50,22 @@ export async function animationVoiceLibrary(userId) {
     const options=JSON.parse(rows.find(row=>row.name===offer.provider).config).voiceOptions;
     return (!options.dailyRequests || used.requests<options.dailyRequests) && (!options.dailyCharacters || used.characters<options.dailyCharacters);
   });
+  for (const offer of offers) {
+    const row=rows.find(item=>item.name===offer.provider);
+    await includePersonalVoices(offer,userId,JSON.parse(row.config).voiceOptions);
+  }
   return offers;
+}
+
+export async function personalChannel(userId) {
+  const name=process.env.PERSONAL_VOICE_PROVIDER?.trim();
+  if (!name || !userId) return null;
+  const [tool,row]=await prisma.$transaction([
+    prisma.studioToolConfig.findUnique({where:{toolId:"tts"}}),
+    prisma.modelProvider.findFirst({where:{name,isActive:true}}),
+  ]);
+  if (tool?.isEnabled===false || !row || !voiceOffer(row,userId) || !personalPool(name,JSON.parse(row.config).voiceOptions).length) return null;
+  return resolveStudioConfig([row],tool?[tool]:[],name,"voice","tts",{pinned:true}).voiceChannel;
 }
 
 async function libraryChannel(voice,userId,inspectSample=false) {
@@ -60,11 +76,16 @@ async function libraryChannel(voice,userId,inspectSample=false) {
     prisma.modelProvider.findFirst({ where:{ name:voice.provider, isActive:true } }),
   ], { isolationLevel:"RepeatableRead" });
   const offered = row && tool?.isEnabled !== false && voiceOffer(row,userId);
-  if (!offered || offered.meter?.unit!==voice.meter?.unit || offered.meter?.rate!==voice.meter?.rate || offered.cost !== voice.cost || offered.quote !== voice.quote || !offered.voices.some(item => item.id === voice.id)) {
+  const personal=voice.id?.startsWith("pv:");
+  if (!offered || offered.meter?.unit!==voice.meter?.unit || offered.meter?.rate!==voice.meter?.rate || offered.cost !== voice.cost || offered.quote !== voice.quote || (!personal && !offered.voices.some(item => item.id === voice.id))) {
     throw new AppError("ANIMATION_LIBRARY_CHANGED", 409);
   }
   const { voiceChannel } = resolveStudioConfig([row],tool ? [tool] : [],voice.provider,"voice","tts",{ pinned:true });
   if (!voiceChannel || voiceChannel.name !== voice.provider || voiceChannel.creditCost !== offered.cost) throw new AppError("ANIMATION_LIBRARY_CHANGED", 409);
+  if (personal) {
+    const channel=await bindPersonal(voiceChannel,userId,voice.id);
+    return inspectSample?{channel,hashed:false}:channel;
+  }
   if (inspectSample) {
     const config=JSON.parse(row.config);
     const sample=currentProofs(row.kind,config).find(p=>p.approved && p.voice===voice.id);
@@ -142,6 +163,7 @@ export async function validateSound(userId, sound, duration,scenes) {
 export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
   if (voice?.mode!=="library") throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   const provider=await libraryChannel(voice,userId);
+  const model=provider.personalVoice && provider.voiceOptions.protocol==="volc"?"seed-icl-2.0":provider.model;
   let requestId=null,marks,timing;
   const bytes=await withSpeechSlot(provider,scene.narration,()=>synthesizeSpeech(provider,{
     onMarks:value=>{marks=value;},onReceipt:id=>{requestId=id;},text:scene.narration,voice:voice.id,speed:voice.speed ?? 1,
@@ -150,10 +172,10 @@ export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
     // Admission can queue: verify the selected channel and signed quote again
     // before recording a paid dispatch. No retry on a second model.
     await libraryChannel(voice,userId);
-    await beforeSubmit?.(provider.name,provider.model);
+    await beforeSubmit?.(provider.name,model);
   });
   const duration=await validateNarration(bytes,scene.duration+allowance,undefined,info=>{timing=sentenceTiming(scene.narration,info.duration,marks,info.pauses);});
   const costUsd=supplierCost(provider.voiceOptions,scene.narration,duration);
-  return {bytes,duration,timing,requestId,model:provider.model,speechProvider:provider.name,costUsd,
+  return {bytes,duration,timing,requestId,model,speechProvider:provider.name,costUsd,
     fixedCost:speechCredits(voice,scene.narration,duration),tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}};
 }

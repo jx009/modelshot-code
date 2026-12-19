@@ -1,0 +1,192 @@
+"use client";
+
+import {useEffect,useRef,useState} from "react";
+import {ChevronDown,Mic,RefreshCw,Square,Trash2} from "lucide-react";
+import {api,requestKey} from "@/lib/client-api";
+import {voiceWave,asBase64} from "./record-voice";
+import "./personal-voices.css";
+
+const endpoint="/api/animation/personal-voices";
+const pending=v=>v.state==="submitting" || v.state==="training";
+
+function release(session) {
+  if (!session) return;
+  clearInterval(session.timer);
+  if (session.recorder?.state==="recording") session.recorder.stop();
+  session.stream?.getTracks().forEach(track=>track.stop());
+}
+
+function Recorder({zh,save,busy,onListen}) {
+  const t=(cn,en)=>zh?cn:en;
+  const current=useRef(null);
+  const [status,setStatus]=useState("idle"),[elapsed,time]=useState(0),[clip,preview]=useState(null);
+  const [label,name]=useState(""),[consent,agree]=useState(false),[error,fail]=useState("");
+  useEffect(()=>{
+    function cancel() {
+      const session=current.current;
+      current.current=null;
+      if (session) release(session);
+    }
+    function hide() {
+      if (document.hidden && current.current?.recorder?.state==="recording") release(current.current);
+    }
+    document.addEventListener("visibilitychange",hide);
+    window.addEventListener("pagehide",cancel);
+    return ()=>{cancel();window.removeEventListener("pagehide",cancel);document.removeEventListener("visibilitychange",hide);};
+  },[]);
+  useEffect(()=>()=>{if (clip) URL.revokeObjectURL(clip.url);},[clip]);
+  async function record() {
+    if (busy || current.current) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.OfflineAudioContext) {
+      fail(t("请用支持麦克风录制的浏览器，通过 HTTPS 打开。","Open over HTTPS in a browser with microphone recording."));
+      return;
+    }
+    fail("");preview(null);agree(false);time(0);setStatus("waiting");onListen?.();
+    const session={};
+    current.current=session;
+    try {
+      session.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+      if (current.current!==session || document.hidden) {release(session);throw new Error("hidden");}
+      const recorder=session.recorder=new MediaRecorder(session.stream);
+      const parts=[];
+      recorder.ondataavailable=event=>{if(event.data.size)parts.push(event.data);};
+      recorder.onstop=async()=>{
+        release(session);
+        if (current.current!==session) return;
+        setStatus("processing");
+        try {
+          const blob=await voiceWave(new Blob(parts,{type:recorder.mimeType}));
+          if (current.current===session) preview({blob,url:URL.createObjectURL(blob),key:requestKey()});
+        } catch {
+          fail(t("请连续录满 10 秒，再停止录音。若仍失败，请更换浏览器。","Record at least 10 seconds. Try another browser if decoding fails."));
+        } finally {
+          if (current.current===session) {current.current=null;setStatus("idle");}
+        }
+      };
+      recorder.start();
+      const start=performance.now();
+      setStatus("recording");
+      session.timer=setInterval(()=>{
+        const seconds=Math.floor((performance.now()-start)/1000);
+        time(Math.min(seconds,20));
+        if (seconds>=20) release(session);
+      },200);
+    } catch {
+      release(session);
+      if (current.current===session) {
+        current.current=null;setStatus("idle");
+        fail(t("未能使用麦克风，请检查浏览器权限及输入设备。","Check microphone permissions and your input device."));
+      }
+    }
+  }
+  return <div className="pv-record">
+    {!clip && <><p>{t("找个安静的地方，自然读 10–20 秒，不要加音乐。","Read naturally for 10–20 seconds in a quiet room without music.")}</p>
+      <blockquote>{t("清晨，我沿着河边的小路慢慢走。阳光穿过树叶，落在水面上。你听，远处传来了几声鸟鸣，新的一天开始了。","This morning, I took the long way home along the river. Sunshine slipped through the trees and danced across the water. Can you hear the birds in the distance? A new day is just beginning.")}</blockquote></>}
+    {status==="recording"?<>
+      <progress aria-label={t("录音时长","Recording time")} max="20" value={elapsed}/>
+      <button type="button" className="pv-stop" onClick={()=>release(current.current)}><Square size={12} fill="currentColor"/>{t("停止录音","Stop")} · {elapsed} / 20 s</button>
+    </>:status!=="idle"?<span role="status">{status==="waiting"?t("等待麦克风权限…","Waiting for access…"):t("正在处理录音…","Preparing audio…")}</span>:<>
+      {clip && <><audio controls preload="metadata" src={clip.url} onPlay={onListen} aria-label={t("本机回听","Local preview")}/>
+        <input type="text" aria-label={t("音色名称","Voice name")} maxLength={28} placeholder={t("音色名称，如「我的讲解声」","Name your voice")} value={label} onChange={e=>name(e.target.value)}/>
+        <label className="pv-consent"><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>
+          {t("我确认录音是本人声音，同意将录音提交给火山引擎，创建仅供我账号使用的合成音色。","This is my own voice. I agree to send the recording to Volcengine to create a synthetic voice for my account.")}</label></>}
+      <div className="pv-buttons">
+        <button type="button" disabled={busy} onClick={record}><Mic size={14}/>{clip?t("重录","Retake"):t("开始录音","Record")}</button>
+        {clip && <button className="pv-save" type="button" disabled={!consent || !label.trim() || busy}
+          onClick={()=>save(clip,label.trim())}>{busy?t("提交中…","Sending…"):t("保存音色","Save voice")}</button>}
+      </div>
+    </>}
+    {error && <span role="alert">{error}</span>}
+  </div>;
+}
+
+function Manager({zh,refresh,library,onPick,onListen}) {
+  const t=(cn,en)=>zh?cn:en;
+  const [data,show]=useState(null),[busy,wait]=useState(false),[error,fail]=useState("");
+  const [removing,confirm]=useState(null),[revision,reset]=useState(0);
+  const lock=useRef(false),attempts=useRef(0);
+  const ready=(library || []).flatMap(p=>p.voices.filter(v=>v.personal).map(v=>({...v,p,key:p.provider+":"+v.id})));
+  const training=data?.voices.find(pending);
+  const loaded=useRef(false);
+  useEffect(()=>{
+    if (!data || loaded.current || !library) return;
+    loaded.current=true;
+    if (data.voices.some(v=>v.state==="ready" && !ready.some(r=>r.id===v.id))) refresh?.();
+  },[data,library,ready,refresh]);
+  async function update(action) {
+    if (lock.current) return;
+    lock.current=true;wait(true);fail("");
+    try {
+      const result=action?await api(endpoint,{method:"POST",body:action,timeoutMs:80000}):null;
+      const list=result?.voices?result:await api(endpoint);
+      show(list);confirm(null);
+      if (action?.action==="enroll") {reset(n=>n+1);attempts.current=0;}
+      if (action?.action==="remove" || list.voices.some(v=>v.state==="ready" && !ready.some(r=>r.id===v.id))) refresh?.();
+    } catch (e) {
+      const messages={
+        PERSONAL_VOICE_PROVIDER:t("暂时无法连接音色服务，请稍后刷新。","The voice service is unavailable. Try again later."),
+        PERSONAL_VOICE_AUDIO:t("录音太轻、过载或时长不合适，请重新录制。","Audio is quiet, clipped or too short. Record again."),
+        PERSONAL_VOICE_FULL:t("暂无可用音色名额，请联系管理员。","No voice slots available."),
+        PERSONAL_VOICE_DISABLED:t("当前未开通音色复刻。","Voice cloning is unavailable."),
+        PERSONAL_VOICE_BUSY:t("已有音色在处理中，请刷新查看。","A voice is processing. Refresh for details."),
+        RATE_LIMITED:t("操作次数已达上限，请稍后再试。","Limit reached. Try again later."),
+      };
+      fail(messages[e.code] || t("暂时无法确认状态，请刷新后查看。","Could not confirm status. Refresh to check."));
+    } finally {lock.current=false;wait(false);}
+  }
+  useEffect(()=>{
+    const controller=new AbortController();
+    api(endpoint,{signal:controller.signal}).then(list=>{
+      if (!controller.signal.aborted) show(list);
+    }).catch(()=>{
+      if (!controller.signal.aborted) fail(zh?"音色加载失败，请重试。":"Could not load voices.");
+    });
+    return ()=>controller.abort();
+  },[zh]);
+  useEffect(()=>{
+    if (!training || busy || error || removing || attempts.current>=20) return;
+    const timer=setInterval(()=>{
+      if (!document.hidden) {attempts.current++;void update({action:"check",id:training.id});}
+    },6000);
+    return ()=>clearInterval(timer);
+  });
+  const labels={ready:t("可使用","Ready"),failed:t("创建失败","Failed"),inactive:t("通道不可用","Unavailable")};
+  const notes={disabled:t("尚未开通音色复刻，请联系管理员。仍可上传现成的旁白。","Voice cloning is not enabled. You can still upload narration."),
+    full:t("暂无空闲音色名额，已创建的音色仍可使用。","All slots are taken. Existing voices are still available."),
+    busy:t("音色正在生成，可以先关闭，稍后再来查看。","Your voice is processing. You can return later.")};
+  return <div className="pv-body">
+    {data?.voices.map(v=>{
+      const choice=ready.find(r=>r.id===v.id);
+      return <div className="pv-entry" key={v.id}>
+        <div className="pv-row"><span><strong>{v.label}</strong><small>{v.state==="ready" && !choice?t("暂不可选，请刷新音色库","Refresh to check availability"):labels[v.state] || t("处理中","Processing")}</small></span>
+          {choice && v.state==="ready" && <button type="button" disabled={busy} onClick={()=>onPick(choice)}>{t("选择","Select")}</button>}
+          <button type="button" disabled={busy} aria-label={t("移除","Remove")+" "+v.label} onClick={()=>confirm(v.id)}><Trash2 size={14}/></button>
+        </div>
+        {removing===v.id && <><p>{t("从我的账号移除？已合成的旁白会保留。此操作不删除服务商端的数据。","Remove from this account? Generated narration and provider data will remain.")}</p>
+          <div className="pv-buttons"><button type="button" disabled={busy} onClick={()=>confirm(null)}>{t("取消","Cancel")}</button>
+            <button type="button" disabled={busy} onClick={()=>update({action:"remove",id:v.id})}>{t("确认移除","Remove")}</button></div></>}
+      </div>;
+    })}
+    {data?.voices.some(v=>v.state==="failed") && <p>{t("创建失败的音色无法用于配音。请在安静环境重新录制，名额不足时请联系管理员。","Failed voices cannot be used. Record in a quiet place or contact the administrator if no slots are left.")}</p>}
+    {data?.reason && <p role="status">{notes[data.reason]}</p>}
+    {data && !data.reason && <Recorder key={revision} {...{zh,busy,onListen}} save={async(clip,label)=>{
+      try {await update({action:"enroll",label,consent:"self-v1",language:zh?0:1,key:clip.key,audio:await asBase64(clip.blob)});}
+      catch {fail(t("无法读取录音，请重新录制。","Please record again."));}
+    }}/>}
+    {!data && !error && <small role="status">{t("正在读取音色…","Loading…")}</small>}
+    {error && <span role="alert">{error}</span>}
+    {(error || training || data?.voices.length>0) && <button type="button" className="pv-refresh" disabled={busy}
+      onClick={()=>{attempts.current=0;void update(training?{action:"check",id:training.id}:null);}}><RefreshCw size={13}/>{t("刷新状态","Refresh")}</button>}
+  </div>;
+}
+
+export default function PersonalVoices(props) {
+  const [open,toggle]=useState(false);
+  return <div className="pv-panel">
+    <button className="pv-toggle" type="button" aria-expanded={open} onClick={()=>toggle(!open)}>
+      <Mic size={15}/><strong>{props.zh?"我的音色":"My voices"}</strong>
+      <small>{props.zh?"录制与管理":"Record & manage"}</small><ChevronDown size={14}/>
+    </button>
+    {open && <Manager {...props} onPick={choice=>{props.onPick(choice);toggle(false);}}/>}
+  </div>;
+}

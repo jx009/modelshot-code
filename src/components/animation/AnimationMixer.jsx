@@ -19,13 +19,13 @@ import MediaShelf from "./MediaShelf";
 import {TextLayers, ImageLayout,defaultBox} from "./SceneLayers";
 import {Level,BedEditor,EffectsEditor,OffsetEditor,VoiceFades} from "./AudioEdits";
 import {defaultBed,isEffect,mixProblem} from "@/lib/video/audio-plan";
-import {musicChoices} from "@/lib/video/audio-library";
+import {musicChoices,musicURL} from "@/lib/video/audio-library";
 import CaptionEditor from "./CaptionEditor";
 import { validCaptions } from "@/lib/video/animation-director";
 import { Choice, useDecision } from "./DirectorControls";
 
 import { useEffect, useImperativeHandle, useRef, useState, useReducer } from "react";
-import { Undo2, Redo2, Upload, ChevronDown, FileText, Eye, Save, Ban, Trash2, Blend } from "lucide-react";
+import { Music, Undo2, Redo2, Upload, ChevronDown, FileText, Eye, Save, Ban, Trash2, Blend } from "lucide-react";
 import { api, requestKey, terminalStatus } from "@/lib/client-api";
 import { uploadImage } from "@/lib/upload-image";
 import { animationMessage } from "./messages";
@@ -91,13 +91,18 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   }, [active,section]);
   useEffect(() => {
     if (!active || !targetLane || (targetLane.index && targetLane.index!==index+1)) return;
+    if (section==="music") {
+      panel.current.scrollTop=0;
+      if (!targetLane.fromRail) panel.current.querySelector(".vt-soundtrack")?.focus({preventScroll:true});
+      return;
+    }
     const key=targetLane.lane==="text" && targetLane.slot!=null?`caption-${targetLane.slot || 0}`:targetLane.lane==="layer"?`layer-${targetLane.layerId}`:targetLane.lane==="label"?`label-${targetLane.slot || 0}`:targetLane.lane;
     const control = panel.current?.querySelector(`[data-lane="${key}"]`);
     if (targetLane.lane==="references" && control) control.closest("details").open=true;
     if (targetLane.fromRail) return;
     control?.focus({ preventScroll: true });
     if (control) panel.current.scrollTop = control.getBoundingClientRect().top - panel.current.getBoundingClientRect().top + panel.current.scrollTop - 36;
-  }, [active, targetLane,index]);
+  }, [active, targetLane,index,section]);
   const options = models.flatMap(model => model.voices.map((item,i) => ({ provider:model.id,voiceRevision:model.revision,voice:item.id,label: `${model.label} · ${item.label && item.label!==item.id?item.label:t(`音色 ${i+1}`,`Voice ${i+1}`)}`, cost: model.cost })));
   const selected = options[voice], scene = scenes[index];
   const songs=musicChoices(zh,library);
@@ -106,24 +111,32 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   const musicLocked=file.locks?.includes("music"),scoreLocked=file.locks?.includes("score");
   const {recompose}=history.present;
   const canCompose=!!file.arrangement && !file.manualScore;
-  const hasScore=canCompose || file.score?.some(c=>!isEffect(c));
+  const locked=musicLocked || scoreLocked;
+  const blockedScore=locked || file.scenes.some(s=>s.locked);
+  const authoredScore=file.hasScore || file.score?.some(c=>!isEffect(c));
+  const hasScore=authoredScore || canCompose && !blockedScore && !file.originalMusic;
+  const scoreOn=!!(originalMusic && (hasScore || recompose)), songOn=!!(music || musicAsset);
   const chosenStyle=recompose?.style || file.arrangement?.style || "";
-  const blockedScore=scoreLocked || file.scenes.some(s=>s.locked);
-  function newScore(style) {
-    if (blockedScore || !style) return;
-    change("recompose")({style,take:(recompose?.take || 0)%1000000+1});
+
+  function chooseMusic(id,offset=0,region,upload) {
+    if (locked) return;
+    // The reducer groups these changes into one undo step. Never touch FX or speech.
+    setOriginalMusic(false);
+    change("recompose")(undefined);
+    setMusic(id);setMusicAsset(upload?.id || null);setMusicDuration(upload?.duration || null);
+    if ((id || upload) && volume===0) setVolume(.18);
+    editBed({...defaultBed,duck:bed.duck,offset,...(region?{region}:{})});
+  }
+  function restoreScore() {
+    if (locked || !hasScore) return;
+    if (songOn) chooseMusic(null);
     setOriginalMusic(true);
     if (scoreVolume===0) setScoreVolume(1);
-    if (!musicLocked && !layerScore && (music || musicAsset)) chooseMusic(null);
   }
-  const [layerScore,setLayerScore]=useState(()=>!!(file.music || file.musicAsset) && !!file.originalMusic);
-  function chooseMusic(id,offset=0,region,upload) {
-    if (musicLocked) return;
-    // Synchronous changes share one undo group. Replacing music must not
-    // silence the independent Foley stem or erase the source score.
-    if ((id || upload) && hasScore && !scoreLocked) setOriginalMusic(layerScore);
-    setMusic(id);setMusicAsset(upload?.id || null);setMusicDuration(upload?.duration || null);
-    editBed({...defaultBed,duck:bed.duck,offset,...(region?{region}:{})});
+  function newScore(style) {
+    if (blockedScore || !style) return;
+    restoreScore();
+    change("recompose")({style,take:(recompose?.take || 0)%1000000+1});
   }
   const clip={...file.scenes[index],...scene};
   // Sliced shots can be two halves of one continuous camera move.
@@ -290,7 +303,9 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   useImperativeHandle(ref,()=>({save(){if (dirty && !blocked) return saveChanges();}}));
   const fixCaption=invalidCue>=0 && (section!=="captions" || index!==invalidCue);
   const fixTake=unfit>=0 && (section!=="voice" || index!==unfit);
-  const musicTitle=musicAsset?assetLabel(sounds,musicAsset,t("上传的配乐","Uploaded music")):track?songTitle(track):t("背景音乐","Music");
+  const musicTitle=musicAsset?sounds.find(a=>a.id===musicAsset)?.name || t("上传的配乐","Uploaded music"):track?songTitle(track):t("曲库配乐","Library track");
+  const scoreTitle=scoreLabel(chosenStyle,zh) || (file.manualScore?t("手动编曲","Custom score"):t("原版乐谱","Original score"));
+  const musicEdited=["music","musicAsset","volume","originalMusic","scoreVolume","bed","recompose"].some(k=>history.present[k]!==history.base[k]);
   return <div className="vt-mixer-shell">
   <div onPlayCapture={e=>{for (const node of panel.current.querySelectorAll("audio")) if (node!==e.target) node.pause();}} ref={panel} data-section={section} className="an-mixer min-h-0 flex-1 overflow-y-auto text-xs text-secondary-text">
     {decision}
@@ -330,7 +345,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
       <div className="space-y-3" hidden={section!=="assets"}>
       <MediaShelf upload={file=>addMedia(null,file)} locate={locate} setScenes={setScenes} protectedIds={new Set([...history.past,...history.future].flatMap(referencedIds))} onRemoved={id=>{
         setImages(items=>items.filter(a=>a.id!==id));setSounds(items=>items.filter(a=>a.id!==id));
-      }} original={file.scenes} {...{zh,scenes,images,sounds,patch,speechAsset,musicAsset,audioUse,loadMore}} locks={file.locks} disabled={disabled || busy} current={index} locked={!!file.scenes[index].locked} more={!!after}/>
+      }} original={file.scenes} {...{zh,scenes,images,sounds,patch,speechAsset,musicAsset,audioUse,loadMore}} locks={scoreLocked?[...file.locks,"music"]:file.locks} disabled={disabled || busy} current={index} locked={!!file.scenes[index].locked} more={!!after}/>
       <LayerStack key={`${index}-${targetLane?.layerId || ""}`} scene={clip} {...{zh,images,patch,file,width,height,captions}} target={targetLane?.index===index+1 ? targetLane:null}/>
       <MotionEditor key={`motion-${index}`} source={file.sources?.[`scenes/${index+1}.json`]} scene={clip} edits={scene.motions} {...{patch,zh}}/>
       <TextLayers scene={file.scenes[index]} edits={scene.labels} {...{patch,zh}}/>
@@ -409,40 +424,55 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
         {speechAsset!==file.speechAsset && <RecordingFit whole seconds={lengthOf(speechAsset)} slot={duration} total={duration} locked={file.locks?.length || file.scenes.at(-1).locked || file.scenes.at(-1).captionsLocked} value={speechFit} change={setSpeechFit} zh={zh}/>}<button type="button" className={button} disabled={voiceLocked} onClick={() => {setSpeechAsset(null);setSpeechFit(undefined);setSpeechFade(undefined);}}>{t("移除整片旁白后可逐镜配音", "Remove full voice track for per-shot speech")}</button></div>}
       </div>
       <div className="vt-stack" hidden={section!=="music"}>
-        {hasScore && <section className="vt-section">
-          <label className="vt-toggle">{t("原创配乐","Original score")}<input type="checkbox" checked={originalMusic} disabled={scoreLocked} onChange={e=>{setOriginalMusic(e.target.checked);setLayerScore(e.target.checked);}}/></label>
-          {canCompose && <>
-            <div className="vt-field">
-              <span>{t("编曲风格","Arrangement")}</span>
+        <section className="vt-current vt-soundtrack" tabIndex={-1} aria-label={t("当前配乐","Current music")}>
+          <div className="vt-section-title">
+            <span><Music size={14}/>{musicEdited?t("草稿配乐","Draft music"):t("当前配乐","Current music")}</span>
+            {(scoreOn || songOn) && <button type="button" className="vt-remove" disabled={locked} onClick={()=>chooseMusic(null)}><Trash2 size={14}/>{t("移除配乐","Remove music")}</button>}
+          </div>
+          <div className="vt-stack" aria-live="polite">
+            {!scoreOn && !songOn && <strong>{t("无背景音乐","No background music")}</strong>}
+            {scoreOn && <div className="vt-now">
+              <strong>{scoreTitle}</strong>
+              <small>{[t("原创配乐 · 随片编曲","Original score · Composed for this video"),recompose?t(`第 ${recompose.take} 版`,`Take ${recompose.take}`):file.arrangement?.bpm && `${file.arrangement.bpm} BPM`,`${duration}s`,scoreVolume===0 && t("已静音","Muted")].filter(Boolean).join(" · ")}</small>
+            </div>}
+            {songOn && <div className="vt-now">
+              <strong>{musicTitle}</strong>
+              <small>{[musicAsset?t("我的上传","Upload"):t("配乐库","Library"),track?.author,track?.bpm && `${track.bpm} BPM`,`${Number(((bed.end ?? duration)-bed.start).toFixed(2))}s`,volume===0 && t("已静音","Muted")].filter(Boolean).join(" · ")}</small>
+            </div>}
+          </div>
+          {scoreOn && songOn && <p>{t("两首配乐正在叠加，换曲将替换两首。","Two tracks are layered. Choosing new music replaces both.")}</p>}
+          {scoreOn && <Level lane="score" disabled={locked} label={songOn?t("原创配乐音量","Score volume"):t("配乐音量","Music volume")} value={scoreVolume} change={setScoreVolume}/>}
+          {songOn && <Level disabled={locked} label={scoreOn?t("自选配乐音量","Track volume"):t("配乐音量","Music volume")} value={volume??.18} change={setVolume}/>}
+          {musicEdited && <small>{t("用「预览草稿」试听混音，保存为新版后生效。","Preview the mix, then save a new version.")}</small>}
+        </section>
+        {locked && <p role="status">{t("配乐已锁定，请先在时间轴解锁。","Unlock music in the timeline to edit.")}</p>}
+        <fieldset disabled={locked} className="vt-stack">
+          <div className="vt-replace">
+            <label className="vt-upload"><Upload size={15}/>{t("上传配乐 MP3","Upload music MP3")}<input className="sr-only" type="file" accept="audio/mpeg,.mp3" onChange={e=>{
+              uploadAudio(e.target.files?.[0],a=>chooseMusic(null,0,null,a));e.target.value="";
+            }}/></label>
+            {hasScore && (!scoreOn || songOn) && <button type="button" className={button} onClick={restoreScore}>{authoredScore?t("恢复原创配乐","Restore score"):t("生成原创配乐","Create score")}</button>}
+            {canCompose && scoreOn && !songOn && <button type="button" className={button} disabled={blockedScore || !chosenStyle} onClick={()=>newScore(chosenStyle)}>{t("换一版","New variation")}</button>}
+          </div>
+          {songOn && <details className="vt-arrange">
+            <summary className="vt-fold"><span>{t("曲目试听与剪辑","Preview & trim track")}</span><ChevronDown size={15}/></summary>
+            <div className="vt-stack">
+              {(musicAsset || track) && <StudioAudio zh={zh} label={musicTitle} src={musicAsset?assetUrl(musicAsset):musicURL(track.id)} duration={musicDuration || track?.duration}/>}
+            <BedEditor value={bed} change={editBed} duration={duration} sourceDuration={track?.duration || musicDuration} zh={zh}/>
+            {musicAsset && musicDuration>=.5 && <LoopPicker key={musicAsset} src={assetUrl(musicAsset)} duration={musicDuration} initial={bed.region} zh={zh} apply={region=>editBed({...bed,region:region || undefined,loop:true,offset:region?.from || 0})}/>}
+            </div>
+          </details>}
+          {canCompose && scoreOn && <details className="vt-arrange">
+            <summary className="vt-fold"><span>{t("编曲风格","Arrangement")}</span><small>{scoreTitle}</small><ChevronDown size={15}/></summary>
+            <div className="vt-stack">
               <Choice zh={zh} disabled={blockedScore} aria-label={t("编曲风格","Arrangement")} value={chosenStyle} onChange={e=>newScore(e.target.value)}>
                 {!file.arrangement.style && <option value="" disabled>{t("旧版合成配乐","Legacy score")}</option>}
                 {scoreStyleIds.map(id=><option key={id} value={id}>{scoreLabel(id,zh)}</option>)}
               </Choice>
+              {!recompose && file.arrangement.peakPhrase && <p>{t("音乐重音","Musical accent")} · {file.arrangement.peakPhrase}</p>}
+              {blockedScore && <p>{t("解锁全部分镜后可重新编曲。","Unlock all shots to recompose.")}</p>}
             </div>
-            <div className="vt-section-title">
-              <span>{recompose ? t(`草稿 · 第 ${recompose.take} 版`,`Draft · Take ${recompose.take}`) : `${file.arrangement.bpm} BPM`}</span>
-              <button type="button" className={button} disabled={blockedScore || !chosenStyle} onClick={()=>newScore(chosenStyle)}>{t("换一版","New variation")}</button>
-            </div>
-            {file.arrangement.peakPhrase && <p>{t("音乐重音","Musical accent")} · {file.arrangement.peakPhrase}</p>}
-            <p>{blockedScore?t("解锁原创配乐和全部分镜后可重新编曲。","Unlock the score and all shots to recompose."):
-              t("用「预览草稿」试听。重新编曲保留画面、配音和音效。","Listen with Preview. Recomposing keeps visuals, voice and effects.")}</p>
-          </>}
-          {file.manualScore && <p>{t("这条乐谱已手动编辑，保留现有编排。","This score has manual edits and will be preserved.")}</p>}
-          {scoreLocked && <p role="status">{t("原创乐谱已锁定，选择新曲目不会关闭原轨。","The locked score keeps its current state.")}</p>}
-          <Level lane="score" disabled={scoreLocked} label={t("原创配乐音量","Score volume")} value={scoreVolume} change={setScoreVolume}/>
-        </section>}
-        {musicLocked && <p role="status">{t("配乐轨已锁定，请先在时间轴解锁。","Unlock the music lane in the timeline to edit.")}</p>}
-        <fieldset disabled={musicLocked} className="vt-stack">
-          {(music || musicAsset) && <section className="vt-current">
-            <div className="vt-section-title"><span>{t("当前配乐","In the mix")}</span>
-              <button type="button" className="vt-remove" onClick={()=>chooseMusic(null)}><Trash2 size={14}/>{t("移除","Remove")}</button>
-            </div>
-            <strong>{musicTitle}</strong>
-            {musicAsset && <StudioAudio zh={zh} label={musicTitle} src={assetUrl(musicAsset)} duration={musicDuration}/>}
-            <Level label={t("配乐音量","Music volume")} value={volume??.18} change={setVolume}/>
-            <BedEditor value={bed} change={editBed} duration={duration} sourceDuration={track?.duration || musicDuration} zh={zh}/>
-            {musicAsset && musicDuration>=.5 && <LoopPicker key={musicAsset} src={assetUrl(musicAsset)} duration={musicDuration} initial={bed.region} zh={zh} apply={region=>editBed({...bed,region:region || undefined,loop:true,offset:region?.from || 0})}/>}
-          </section>}
+          </details>}
           <div className="vt-field"><span>{t("配乐与音效","Music & FX")}</span>
             <div className="vt-scope" role="group" aria-label={t("配乐与音效","Music & FX")}>
               <button type="button" aria-pressed={!bed.duck} title={t("不随旁白调低音量","Keep levels steady during narration")}
@@ -451,15 +481,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
                 onClick={()=>{if(!bed.duck) editBed({...bed,duck:true});}}>{t("旁白优先","Voice first")}</button>
             </div>
           </div>
-          {hasScore && !scoreLocked && <div className="vt-field"><span>{t("选新配乐时","When selecting music")}</span>
-            <Choice zh={zh} aria-label={t("选新配乐时","When selecting music")} value={layerScore?"layer":"replace"} onChange={e=>setLayerScore(e.target.value==="layer")}>
-              <option value="replace">{t("替换原创配乐，保留音效","Replace score, keep effects")}</option>
-              <option value="layer">{t("与原创配乐叠加","Layer with score")}</option>
-            </Choice></div>}
-          {hasScore && originalMusic && (music || musicAsset) && <p>{t("两轨配乐同时播放，请试听音量。","Both tracks are active. Check levels in preview.")}</p>}
-          <label className="vt-upload"><Upload size={15}/>{t("上传配乐 MP3","Upload music MP3")}<input className="sr-only" type="file" accept="audio/mpeg,.mp3" onChange={e=>{
-            uploadAudio(e.target.files?.[0],a=>chooseMusic(null,0,null,a));e.target.value="";
-          }}/></label>
+          <p>{t("上传或使用曲库音乐会替换当前配乐，保留旁白和音效。","Uploading or applying a track replaces the music and keeps narration and effects.")}</p>
           <MusicBrowser expanded {...{songs,zh}} selected={music} allowOffset context={{duration,prompt:[file.title,...file.scenes.map(s=>s.title)].join(" "),tone:file.directionTone,spoken:!!speechAsset || scenes.some(s=>s.voiceId)}} choose={chooseMusic}/>
         </fieldset>
       </div>

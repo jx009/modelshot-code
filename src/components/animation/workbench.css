@@ -79,7 +79,7 @@
 .vs-prose-rows dd {white-space:normal;}
 .vs-cut-help dt {font-weight:600;margin:11px 0 3px;}
 .vs-cut-help summary {min-height:34px;line-height:34px;}
-.an-work .an-toolbar>.vs-more>.an-pop {width:min(280px,calc(100vw - 16px));max-width:calc(100vw - 16px);grid-template-columns:minmax(0,1fr);gap:2px;}
+.an-work .an-toolbar>.vs-more>.an-pop {width:min(310px,calc(100vw - 16px));max-width:calc(100vw - 16px);grid-template-columns:minmax(0,1fr);gap:2px;scrollbar-width:thin;}
 .an-work[data-creating=false] .vs-more .an-pop>details {padding:0;}
 .an-work .vs-more .an-pop :is(summary,button:not(.vs-rating button)) {display:flex;align-items:center;gap:10px;min-height:39px;line-height:1.45;width:100%;padding:7px 10px;border-radius:8px;list-style:none;cursor:pointer;font-size:13px;white-space:normal;text-align:start;}
 .an-work .vs-more .an-pop :is(summary,button:not(:disabled)):hover {background:var(--bg-card-hover);}
@@ -87,7 +87,17 @@
 .an-work .an-toolbar .vs-more .an-pop summary svg:last-child {display:block;}
 .vs-more .an-pop details[open] summary svg:last-child {transform:rotate(180deg);}
 .an-work .vs-more .an-pop details button {padding-inline-start:36px;font-size:12px;}
-.vs-more .vs-cut-help dl {padding:0 12px 12px;white-space:normal;}
+.an-work .an-toolbar .vs-more>.an-pop :is(summary,button:not(.vs-rating button)) {justify-content:flex-start;min-width:0;overflow-wrap:anywhere;}
+.an-work .an-toolbar .vs-more>.an-pop>button {display:grid;grid-template-columns:16px minmax(0,1fr) auto;justify-items:start;text-align:start;}
+.an-work .an-toolbar .vs-more>.an-pop>button small {justify-self:end;}
+.an-work .an-toolbar .vs-more>.an-pop details summary::-webkit-details-marker {display:none;}
+.an-work .an-toolbar .vs-more>.an-pop>button small {flex:none;margin-inline-start:auto;border:1px solid var(--divider);border-radius:5px;padding:1px 6px;font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;}
+.vs-more .an-pop svg {flex:none;}
+.vs-more .vs-cut-help dl {display:grid;gap:8px;margin:2px 4px 6px;padding:12px;background:var(--bg-page);border-radius:9px;white-space:normal;font-size:12px;line-height:1.55;}
+.vs-more .vs-cut-help dl div {display:grid;grid-template-columns:minmax(0,32%) minmax(0,1fr);gap:8px;}
+.vs-more .vs-cut-help dl dt {margin:0;font-weight:500;}
+.vs-more .vs-cut-help dd {margin:0;text-wrap:pretty;}
+.an-work .an-toolbar .vs-more .vs-rating button {padding:0;justify-content:center;}
 .vs-more .vs-rating {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:4px;border-top:1px solid var(--divider);color:var(--secondary-text);}
 .vs-rating span {display:flex;}
 .vs-rating button {display:grid;place-items:center;width:30px;min-height:32px;border-radius:6px;}

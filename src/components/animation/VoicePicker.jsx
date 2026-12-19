@@ -2,16 +2,17 @@
 
 import {useEffect,useRef,useState} from "react";
 import {Check, ChevronRight, Pause, Play, Search} from "lucide-react";
+import PersonalVoices from "./PersonalVoices";
 import {rateLabel} from "@/lib/video/speech-selection";
 
 export function voiceOptions(library,zh) {
   return (library || []).flatMap(p=>p.voices.map((v,i)=>({
-    ...v,p,key:`${p.provider}:${v.id}`,
+    ...v,p,traits:v.personal?(zh?"我的音色":"My voice"):v.traits,key:`${p.provider}:${v.id}`,
     label:v.label && v.label!==v.id?v.label:zh?`音色 ${i+1}`:`Voice ${i+1}`,
   })));
 }
 
-// The inspector only plays published samples. Custom auditions and synthesis
+// The inspector plays platform and account-owned samples. Custom auditions and synthesis
 // stay in VoiceCenter with its scope, quote and reuse checks.
 export default function VoicePicker({library,zh,speaker,refresh,review,reason,onListen,correction}) {
   const t=(cn,en)=>zh?cn:en;
@@ -39,6 +40,7 @@ export default function VoicePicker({library,zh,speaker,refresh,review,reason,on
   return <section className="vt-voice-picker" aria-label={t("选择音色","Choose voice")}>
     <audio ref={audio} preload="none" onPlaying={()=>play(listening.current)} onPause={e=>{if(e.currentTarget.paused)play(null);}} onEnded={()=>play(null)} onError={()=>{play(null);fail(true);}}/>
     <div className="vt-section-title"><strong>{t("选择音色","Choose voice")}</strong><small>{t("样音免费","Free samples")}</small></div>
+    <PersonalVoices {...{zh,library,refresh}} onListen={()=>{audio.current.pause();onListen();}} onPick={v=>{audio.current.pause();search("");choose(v.key);}}/>
     {!library?<p role="status">{t("正在读取音色库…","Loading voices…")}</p>:!options.length?<div className="vt-empty">
       {t("暂无可用音色","No voices available")}<button type="button" className="vt-link" onClick={refresh}>{t("重新加载","Reload")}</button>
     </div>:<>

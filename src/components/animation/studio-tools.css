@@ -106,8 +106,19 @@ details[open]>.vt-fold svg:last-child {transform:rotate(180deg);}
 .vt-songs small {font-size:11.5px;margin-top:2px;color:var(--secondary-text);}
 .vt-songs time {font-size:12px;font-variant-numeric:tabular-nums;}
 .vt-songs button:enabled:hover {background:var(--bg-card-hover);}
-.vt-songs button[aria-pressed=true] {background:var(--primary-muted);}
-.vt-songs [aria-pressed=true] strong,.vt-songs button>svg,.vt-songs [aria-pressed=true] i {color:var(--primary);}
+.vt-songs button[data-applied=true] {background:var(--primary-muted);}
+.vt-songs [data-applied=true] strong,.vt-songs button>svg,.vt-songs [aria-pressed=true] i {color:var(--primary);}
+.vt-songs button[aria-pressed=true] i {background:var(--primary);color:var(--primary-btn-text);}
+.vt-soundtrack {padding:12px;background:var(--bg-page);border-radius:12px;}
+.vt-soundtrack .vt-section-title>span {display:flex;align-items:center;gap:6px;color:var(--primary);font-weight:550;flex-wrap:wrap;}
+.vt-soundtrack .vt-now {min-width:0;display:grid;gap:2px;}
+.vt-soundtrack .vt-now strong {font-size:15px;overflow-wrap:anywhere;}
+.vt-soundtrack .vt-now small {font-size:12px;font-variant-numeric:tabular-nums;}
+.vt-soundtrack .vt-now + .vt-now {border-top:1px solid var(--divider);padding-top:8px;}
+.vt-replace {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px;}
+.vt-replace .vt-upload,.vt-replace button {margin:0;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;padding:8px;line-height:1.4;text-align:center;min-height:40px;}
+.vt-soundtrack .vt-level {margin-top:4px;}
+.vt-mixer-fields .vt-arrange[open]>.vt-stack {margin-top:8px;}
 .vt-listening {background:var(--bg-page);border-radius:13px;padding:12px;gap:8px;}
 .vt-listening .vt-section-title small {color:var(--primary);font-weight:540;}
 .vt-credit:empty,.vt-songs small:empty {display:none;}

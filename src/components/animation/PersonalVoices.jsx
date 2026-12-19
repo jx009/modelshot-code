@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useId,useRef,useState} from "react";
 import {ChevronDown,Mic,RefreshCw,Square,Trash2} from "lucide-react";
 import {api,requestKey} from "@/lib/client-api";
 import {voiceWave,asBase64} from "./record-voice";
@@ -19,8 +19,23 @@ function release(session) {
 function Recorder({zh,save,busy,onListen}) {
   const t=(cn,en)=>zh?cn:en;
   const current=useRef(null);
+  const nameInput=useRef(null),consentInput=useRef(null),fieldId=useId();
   const [status,setStatus]=useState("idle"),[elapsed,time]=useState(0),[clip,preview]=useState(null);
   const [label,name]=useState(""),[consent,agree]=useState(false),[error,fail]=useState("");
+  const [attempted,setAttempted]=useState(false);
+  const voiceName=label.trim();
+  const nameError=!voiceName ? t("请填写音色名称。","Enter a voice name.") :
+    /\p{C}/u.test(voiceName) ? t("音色名称含有不支持的字符，请重新输入。","Remove unsupported characters from the voice name.") : "";
+  const showNameError=attempted && !!nameError,showConsentError=attempted && !consent;
+  function saveRecording() {
+    if (busy || !clip) return;
+    if (nameError || !consent) {
+      setAttempted(true);
+      (nameError?nameInput:consentInput).current?.focus();
+      return;
+    }
+    save(clip,voiceName);
+  }
   useEffect(()=>{
     function cancel() {
       const session=current.current;
@@ -41,7 +56,7 @@ function Recorder({zh,save,busy,onListen}) {
       fail(t("请用支持麦克风录制的浏览器，通过 HTTPS 打开。","Open over HTTPS in a browser with microphone recording."));
       return;
     }
-    fail("");preview(null);agree(false);time(0);setStatus("waiting");onListen?.();
+    fail("");preview(null);agree(false);setAttempted(false);time(0);setStatus("waiting");onListen?.();
     const session={};
     current.current=session;
     try {
@@ -87,13 +102,19 @@ function Recorder({zh,save,busy,onListen}) {
       <button type="button" className="pv-stop" onClick={()=>release(current.current)}><Square size={12} fill="currentColor"/>{t("停止录音","Stop")} · {elapsed} / 20 s</button>
     </>:status!=="idle"?<span role="status">{status==="waiting"?t("等待麦克风权限…","Waiting for access…"):t("正在处理录音…","Preparing audio…")}</span>:<>
       {clip && <><audio controls preload="metadata" src={clip.url} onPlay={onListen} aria-label={t("本机回听","Local preview")}/>
-        <input type="text" aria-label={t("音色名称","Voice name")} maxLength={28} placeholder={t("音色名称，如「我的讲解声」","Name your voice")} value={label} onChange={e=>name(e.target.value)}/>
-        <label className="pv-consent"><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>
-          {t("我确认录音是本人声音，同意将录音提交给火山引擎，创建仅供我账号使用的合成音色。","This is my own voice. I agree to send the recording to Volcengine to create a synthetic voice for my account.")}</label></>}
+        <input ref={nameInput} type="text" aria-label={t("音色名称","Voice name")} maxLength={28}
+          aria-required="true" aria-invalid={showNameError} aria-describedby={showNameError?fieldId+"-name":undefined}
+          placeholder={t("音色名称（必填），如「我的讲解声」","Voice name (required)")} value={label} onChange={e=>name(e.target.value)}/>
+        {showNameError && <span id={fieldId+"-name"} className="pv-field-error" role="alert">{nameError}</span>}
+        <label className="pv-consent"><input ref={consentInput} type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}
+          aria-required="true" aria-invalid={showConsentError} aria-describedby={showConsentError?fieldId+"-consent":undefined}/>
+          {t("我确认录音是本人声音，同意将录音提交给火山引擎，创建仅供我账号使用的合成音色。","This is my own voice. I agree to send the recording to Volcengine to create a synthetic voice for my account.")}</label>
+        {showConsentError && <span id={fieldId+"-consent"} className="pv-field-error" role="alert">
+          {t("请勾选上方授权，确认使用本人录音。","Check the box above to consent to using your recording.")}</span>}</>}
       <div className="pv-buttons">
         <button type="button" disabled={busy} onClick={record}><Mic size={14}/>{clip?t("重录","Retake"):t("开始录音","Record")}</button>
-        {clip && <button className="pv-save" type="button" disabled={!consent || !label.trim() || busy}
-          onClick={()=>save(clip,label.trim())}>{busy?t("提交中…","Sending…"):t("保存音色","Save voice")}</button>}
+        {clip && <button className="pv-save" type="button" disabled={busy}
+          onClick={saveRecording}>{busy?t("提交中…","Sending…"):t("保存音色","Save voice")}</button>}
       </div>
     </>}
     {error && <span role="alert">{error}</span>}

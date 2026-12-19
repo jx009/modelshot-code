@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import CreativeProjects from "../../src/components/discover/CreativeProjects.jsx";
+import { VideoAccessProvider } from "../../src/components/video/VideoAccess.jsx";
 import { invalidateProjectLists } from "../../src/lib/studio/project-list.js";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), session: null, serial: 0 }));
@@ -18,6 +19,21 @@ beforeEach(() => {
   mocks.session = { status: "authenticated", data: { user: { id: `user-${++mocks.serial}` } } };
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+test("mixed project list renders studio videos without animation versions alongside canvas projects", async () => {
+  const studio = { source: "studio", version: 3, updatedAt: page.items[0].updatedAt };
+  const items = [...page.items,
+    { ...studio, id: "v", kind: "video", name: "历史单镜头", coverAssetId: "poster" },
+    { ...studio, id: "m", kind: "motion", name: "历史分镜", coverAssetId: null },
+  ];
+  mocks.api.mockImplementation(async url => url === "/api/creation/video-access" ? { visible: true } : { items, nextCursor: null });
+  render(<VideoAccessProvider path="/projects"><CreativeProjects /></VideoAccessProvider>);
+  expect(await screen.findByRole("link", { name: "历史单镜头" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "历史分镜" })).toBeTruthy();
+  expect(screen.getByText("上次的项目")).toBeTruthy();
+  expect(screen.getByText("分镜成片")).toBeTruthy();
+  expect(mocks.api.mock.calls.some(([url]) => url.startsWith("/api/animation/"))).toBe(false);
+});
 
 test("revisiting a fresh project page reuses it without another request", async () => {
   mocks.api.mockResolvedValueOnce(page);

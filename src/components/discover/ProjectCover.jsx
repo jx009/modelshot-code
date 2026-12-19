@@ -53,7 +53,8 @@ function VideoCover({ row, zh, sizes }) {
   const animation = isAnimationProject(row);
   const { project, active } = useVisibleProject(host, row, animation);
   const { id, currentVersion, status:state } = project;
-  const cover = still?.version === currentVersion ? still.cover : null;
+  // Studio videos have no currentVersion. Two missing values cannot identify a loaded cover.
+  const cover = still && still.version === currentVersion ? still.cover : null;
   const needsCover = !still || still.version !== currentVersion || still.state !== state || (!cover && !still.ready && project.ready > 0);
   const ready = project.ready > 0;
   useEffect(() => {

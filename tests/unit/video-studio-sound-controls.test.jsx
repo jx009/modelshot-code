@@ -5,6 +5,7 @@ import {api} from '../../src/lib/client-api.js';
 import {useAuditions,AuditionChoices} from '../../src/components/animation/AuditionChoices.jsx';
 import MusicBrowser from '../../src/components/animation/MusicBrowser.jsx';
 import PersonalVoices from '../../src/components/animation/PersonalVoices.jsx';
+import * as recording from '../../src/components/animation/record-voice.js';
 import LoopPicker from '../../src/components/animation/LoopPicker.jsx';
 import ShelfAudio from '../../src/components/animation/ShelfAudio.jsx';
 import ReviewTakes from '../../src/components/animation/ReviewTakes.jsx';
@@ -196,6 +197,71 @@ it('does not present a record button before the voice service is enabled',async(
   fireEvent.click(screen.getByText("My voices"));
   await screen.findByText(/Voice cloning is not enabled/);
   expect(screen.queryByText("Record")).toBeNull();
+});
+
+async function recordedVoice(zh=true) {
+  vi.stubGlobal("navigator",{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[]})}});
+  vi.stubGlobal("OfflineAudioContext",vi.fn());
+  vi.stubGlobal("MediaRecorder",class {
+    start() {this.state="recording";}
+    stop() {this.state="inactive";this.onstop();}
+  });
+  vi.stubGlobal("URL",class extends URL {
+    static createObjectURL() {return "blob:local-recording";}
+    static revokeObjectURL() {}
+  });
+  vi.spyOn(recording,"voiceWave").mockResolvedValue(new Blob(["mock recording"]));
+  vi.spyOn(recording,"asBase64").mockResolvedValue("mock-audio");
+  api.mockResolvedValueOnce({voices:[]});
+  render(<PersonalVoices zh={zh} library={[]} onPick={vi.fn()}/>);
+  fireEvent.click(screen.getByText(zh?"我的音色":"My voices"));
+  fireEvent.click(await screen.findByText(zh?"开始录音":"Record"));
+  fireEvent.click(await screen.findByText(zh?/停止录音/:/Stop/));
+  return screen.findByText(zh?"保存音色":"Save voice");
+}
+
+it("voice save validation shows each missing field, focuses the first and submits only after correction",async()=>{
+  const save=await recordedVoice();
+  const name=screen.getByRole("textbox"),consent=screen.getByRole("checkbox");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(save);
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  expect(document.activeElement).toBe(name);
+  expect(name.getAttribute("aria-describedby")).toBe(screen.getByText("请填写音色名称。").id);
+  fireEvent.click(consent);
+  fireEvent.change(name,{target:{value:"   "}});
+  fireEvent.click(save);
+  expect(screen.getByRole("alert").textContent).toContain("请填写音色名称");
+  fireEvent.change(name,{target:{value:"讲解\u200b声"}});
+  expect(screen.getByRole("alert").textContent).toContain("不支持的字符");
+  fireEvent.change(name,{target:{value:"  我的讲解声  "}});
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(consent);
+  fireEvent.click(save);
+  expect(document.activeElement).toBe(consent);
+  expect(consent.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+  expect(screen.getByRole("alert").textContent).toContain("请勾选");
+  expect(recording.asBase64).not.toHaveBeenCalled();
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.click(consent);
+  expect(screen.queryByRole("alert")).toBeNull();
+  api.mockResolvedValueOnce({voices:[]});
+  await act(async()=>{fireEvent.click(save);});
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(api.mock.calls[1][1].body).toMatchObject({action:"enroll",label:"我的讲解声",consent:"self-v1",audio:"mock-audio"});
+});
+
+it("voice save validation resets errors and consent on retake",async()=>{
+  const save=await recordedVoice(false);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(save);
+  expect(screen.getByRole("alert").textContent).toBe("Enter a voice name.");
+  fireEvent.click(screen.getByText("Retake"));
+  fireEvent.click(await screen.findByText(/Stop/));
+  await screen.findByText("Save voice");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("checkbox").checked).toBe(false);
+  expect(api).toHaveBeenCalledTimes(1);
 });
 
 const run={id:'r',steps:2,revision:100};

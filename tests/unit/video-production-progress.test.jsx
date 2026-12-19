@@ -131,6 +131,25 @@ it("keeps the board available after a preview failure and drops it when opening 
   expect(screen.queryByText("画面 · 8/8")).toBeNull();
 });
 
+it("loads only matching animation covers in a grid with unversioned studio videos", async () => {
+  const film = { id:"a", name:"动画", source:"animation", kind:"html", status:"completed", currentVersion:2 };
+  const cover = { id:"a", currentVersion:2, width:640, height:360, preview:"<p>Preview</p>" };
+  api.mockResolvedValue({ covers:[cover] });
+  const cards = row => <>
+    <ProjectCover row={{ id:"v", kind:"video", version:3 }} zh/>
+    <ProjectCover row={row} zh/>
+  </>;
+  const { rerender } = render(cards(film));
+  expect(screen.getByText("单镜头视频")).toBeTruthy();
+  expect(screen.queryByTitle("动画")).toBeNull();
+  await advance(50);
+  expect(screen.getByTitle("动画").getAttribute("srcdoc")).toBe(cover.preview);
+  rerender(cards({ ...film, currentVersion:3 }));
+  await advance(50);
+  expect(screen.queryByTitle("动画")).toBeNull();
+  expect(api.mock.calls.map(([url]) => url)).toEqual(["/api/animation/covers?id=a","/api/animation/covers?id=a"]);
+});
+
 it("batches visible cards, retains 6/8 across unchanged reads and stops after completion", async () => {
   const row = { source:"animation", kind:"html", currentVersion:2, status:"running", promptDuration:129 };
   const projects = ["a","b"].map(id => ({ ...row, id, ready:6, total:8, cursor:id+"-1", promptDuration:86.206 }));

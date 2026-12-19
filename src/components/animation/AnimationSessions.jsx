@@ -1,7 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { progressLabel, useVisibleProject } from "./project-progress";
 import { useLocale } from "next-intl";
 import { Pencil, ArrowLeft, Clapperboard, PenTool, Plus, Star, LoaderCircle } from "lucide-react";
 import Modal from "@/components/ui/Modal";
@@ -16,6 +17,11 @@ import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { animationMessage } from "./messages";
 
 const VersionViewer=dynamic(()=>import("./VersionViewer"));
+function HistoryItem({row, children}) {
+  const host=useRef(null);
+  const {project}=useVisibleProject(host,row,row.status==="running");
+  return <li ref={host}>{children(project)}</li>;
+}
 export default function AnimationSessions() {
   const locale = useLocale(), zh = locale.startsWith("zh"), t = (cn, en) => zh ? cn : en;
   const {status,data:account}=useSession(),auth=useAuth();
@@ -83,7 +89,7 @@ export default function AnimationSessions() {
     if (item.revisionPending) return t("修订待确认","Revision pending");
     if (item.status==="completed" && item.listenRequired) return t("人声待复听","Check narration");
     if (item.status==="paused" && item.voiceRequested && item.voiceReady!=null && Number(item.voiceReady)<Number(item.voiceRequested)) return t(`暂停 · 已录 ${item.voiceReady}/${item.voiceRequested}`,`Paused · ${item.voiceReady}/${item.voiceRequested} takes`);
-    return labels[item.status] || item.status;
+    return progressLabel(item,zh) || labels[item.status] || item.status;
   }
   return <main className="mp-library">
     <Link href="/projects" className="inline-flex items-center gap-2 text-xs text-secondary-text mb-5"><ArrowLeft size={14}/>{t("全部项目", "All projects")}</Link>
@@ -101,7 +107,7 @@ export default function AnimationSessions() {
       : state.loading || state.url!==url || state.userId!==userId ? <p role="status" className="flex items-center gap-2 text-sm text-secondary-text"><LoaderCircle size={14} className="animate-spin"/>{t("加载中…", "Loading…")}</p>
       : state.error ? <p role="alert" className="mp-empty">{animationMessage(state.error, zh)}<button type="button" className="text-primary" onClick={() => { setState({ loading: true, sessions: [], error: "" }); setRevision(n => n+1); }}>{t("重试", "Retry")}</button></p>
       : !rows.length ? <p className="mp-empty">{search?t("没有找到相符的工程。","No matching projects."):filter === "saved" ? t("还没有收藏的动画。", "No favorites yet.") : t("这里还没有动画项目。", "No animation projects here yet.")}</p>
-      : <ul className="mp-history">{rows.map(item => <li key={item.id}>
+      : <ul className="mp-history">{rows.map(row => <HistoryItem key={`${row.id}:${row.updatedAt}`} row={row}>{item => <>
         <Link href={`/animation/${item.id}`}>
           <span className="mp-format" data-kind={item.kind}>{item.kind === "html" ? <Clapperboard size={21}/> : <PenTool size={21}/>}</span>
           <span>
@@ -114,7 +120,7 @@ export default function AnimationSessions() {
           {item.lastPlayable && <button disabled={busy} type="button" className="px-2 text-primary" onClick={()=>versions(item)}>{t("查看版本","Versions")} · V{item.lastPlayable}</button>}
           {item.status==="completed" && <button type="button" disabled={busy} aria-pressed={item.favorite} onClick={()=>toggle(item)}>{item.favorite?t("取消收藏","Unsave"):t("收藏","Save")}</button>}
         <button type="button" className="px-3 text-secondary-text" aria-label={`${t("重命名","Rename")} ${item.name}`} onClick={()=>{fail("");rename({...item,userId});}}><Pencil size={15}/></button></div>
-      </li>)}</ul>}
+      </>}</HistoryItem>)}</ul>}
     {history && history.userId===userId && <VersionViewer {...history} zh={zh} close={()=>inspect(null)}/>}
     {issue && !editing && <p role="alert">{issue}</p>}
     {more && state.url===url && state.userId===userId && <button type="button" className="mp-more" disabled={busy} onClick={loadMore}>{t("加载更多项目","Load earlier projects")}</button>}

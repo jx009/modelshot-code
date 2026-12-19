@@ -269,7 +269,9 @@ export async function GET(request) {
       if (!id || id.length > 64 || !runId || runId.length > 64 || !Number.isSafeInteger(revision) || revision < 1) {
         throw new AppError("INVALID_INPUT", 422);
       }
-      const progress = await animationSnapshot(user.id, id, { runId, revision });
+      const operation = query.get("operation");
+      if (operation && operation.length > 64) throw new AppError("INVALID_INPUT", 422);
+      const progress = await animationSnapshot(user.id, id, { runId, revision, operation });
       return Response.json(progress, { headers: { "Cache-Control": "private, no-store" } });
     }
     if (query.has("before")) {
@@ -295,7 +297,7 @@ export async function GET(request) {
     if (after && after.length>64) throw new AppError("INVALID_INPUT",422);
     const filter=query.get("filter") || "all",search=(query.get("q") || "").trim();
     if (!["all","html","svg","saved","drafts","attention"].includes(filter) || search.length>100) throw new AppError("INVALID_INPUT",422);
-    const opening=query.get("open")==="1"?{cached:query.get("cached")}:null;
+    const opening=query.get("open")==="1"?{cached:query.get("cached"),progressOnly:query.get("progress")==="1"}:null;
     const body=id?await animationSnapshot(user.id,id,undefined,opening):{sessions:await listAnimationSessions(user.id,after,{filter,query:search})};
     return Response.json(body, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return errorResponse(error); }

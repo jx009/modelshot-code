@@ -35,19 +35,22 @@ export function narrationLabel(scenes,voices,fullTrack,zh) {
   return label && label!==speaker.id?label:t("旁白","Narration");
 }
 
-export default function ProductionCard({file,run,session,zh,status,preview,review,pause,resume,retry,changeVoice,voices,resolveTiming,disabled,fill,startFill,timing}) {
+export default function ProductionCard({file,run,session,zh,status,preview,review,pause,resume,retry,changeVoice,voices,resolveTiming,disabled,fill,startFill,timing,previewFailed}) {
   const t=(cn,en)=>zh?cn:en;
   const state=deliveryState(run,file);
-  const scenes=file?.scenes || [];
+  const progress=run.progress;
+  const scenes=progress?.shots || file?.scenes || [];
+  const fullTrack=progress?.fullTrack ?? !!file?.speechAsset;
+  const captions=progress?.captions ?? file?.captions;
+  const duration=progress?.duration ?? session.duration;
   const saved=s=>s.ready && !run.usage.pendingVisuals?.includes(s.index);
-  const ready=scenes.filter(saved).length;
-  const intervals=savedIntervals(scenes,run.usage.pendingVisuals);
-  const first=scenes.find(saved);
-  const source=first && file.sources?.[`scenes/${first.index}.json`];
-  const spoken=scenes.filter(s=>s.narration && s.voiceId).length;
+  const voiced=s=>s.voiced ?? !!s.voiceId;
+  const ready=progress?.ready ?? scenes.filter(saved).length;
+  const intervals=file?.preview && !file.mediaError ? savedIntervals(file.scenes || [],run.usage.pendingVisuals) : [];
+  const spoken=progress?.spoken ?? scenes.filter(s=>s.narration && voiced(s)).length;
 
-  const lines=scenes.filter(s=>s.narration).length;
-  const gaps=scenes.filter(s=>s.narration && !s.voiceId && (!run.usage.voiceTargets || run.usage.voiceTargets.includes(s.shotId)));
+  const lines=progress?.lines ?? scenes.filter(s=>s.narration).length;
+  const gaps=scenes.filter(s=>s.narration && !voiced(s) && (!run.usage.voiceTargets || run.usage.voiceTargets.includes(s.shotId)));
   const speech=run.usage.voicePending || run.usage.speech || spoken>0;
   const paused=state==="paused",waiting=state==="waiting_input",running=state==="running",finished=state==="ready";
   const fit=paused && run.usage.timing;
@@ -57,8 +60,10 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
   const canResume=(paused || (legacyStop && file && !fill)) && !fill?.selected.length &&
     !run.usage.awaitingShots && !fit && !run.busy && !run.pendingEdit;
   if (finished) {
-    const narration=narrationLabel(scenes,voices,file.speechAsset,zh);
-    const meta=[`V${run.version}`,`${session.duration}s`,scenes.length?t(`${scenes.length} 镜`,`${scenes.length} shots`):session.kind.toUpperCase(),narration].filter(Boolean);
+    const first=file.scenes?.find(saved);
+    const source=first && file.sources?.[`scenes/${first.index}.json`];
+    const narration=narrationLabel(file.scenes || [],voices,file.speechAsset,zh);
+    const meta=[`V${run.version}`,`${duration}s`,scenes.length?t(`${scenes.length} 镜`,`${scenes.length} shots`):session.kind.toUpperCase(),narration].filter(Boolean);
     const elapsed = timing && `${t("本版耗时","Production time")} ${elapsedText(timing.elapsed, zh)}`;
     const total=timing?.projectElapsed!=null && t(`项目全程 ${elapsedText(timing.projectElapsed,true)}`,`Project total ${elapsedText(timing.projectElapsed,false)}`);
     return <button className="vs-delivery" type="button" disabled={disabled} onClick={()=>preview(0)} aria-label={[t("播放成片","Play film"), session.name, total, elapsed].filter(Boolean).join(" · ")}>
@@ -68,16 +73,16 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
   }
   const title=fit?t(`第 ${fit.index} 镜 · 旁白已录好，需调整时长`,`Shot ${fit.index} · Timing adjustment needed`):partial && gaps.length ? t(`还差 ${gaps.length} 段旁白`,`${gaps.length} missing voice clips`) :
     state==="listen" ? t("请复听已标记的旁白","Review flagged narration") : state==="unavailable" ? t("素材尚未加载完整","Media unavailable") :
-    state==="loading" ? t("正在读取工程","Loading project") : state==="voice" ? t("缺少所选旁白","Missing narration") :
+    state==="loading" ? status || t("制作完成，正在加载预览","Production complete · loading preview") : state==="voice" ? t("缺少所选旁白","Missing narration") :
     state==="held" ? t("结果已保存，等待结算","Result held for settlement") :
     fill && (legacyStop || run.usage.awaitingShots) ? (fill.shots.length===1?t(`只差第 ${fill.shots[0].index} 镜画面`,`Only shot ${fill.shots[0].index} is missing`):t(`还有 ${fill.shots.length} 镜待生成`,`${fill.shots.length} visuals remaining`)) : status;
   return <div className="an-production an-state-card" data-state={state} role="status">
-    <div>{running?<LoaderCircle size={15} className="animate-spin"/>:<CircleAlert size={15}/>}<small>{session.kind.toUpperCase()} · V{run.version} · {session.ratio} · {session.duration}s</small></div>
+    <div>{running || (state==="loading" && !previewFailed)?<LoaderCircle size={15} className="animate-spin"/>:<CircleAlert size={15}/>}<small>{session.kind.toUpperCase()} · V{run.version} · {session.ratio} · {duration}s</small></div>
     <strong>{title}</strong>
     {timing && <RunTime key={run.serverAt} timing={timing} zh={zh}/>}
-    {!!scenes.length && <><p>{t("画面","Visuals")} {ready}/{scenes.length}　{file.speechAsset?t("整轨旁白","Full narration"):speech && `${t("人声","Speech")} ${spoken}/${lines}`}　{file.captions!=="off" && t("字幕","Captions")}</p>
-      <div className="an-state-bars" role="progressbar" aria-label={t("画面进度","Shot progress")} aria-valuemin={0} aria-valuemax={scenes.length} aria-valuenow={ready}>{scenes.map(s=><i key={s.shotId||s.index} data-state={saved(s) && (file.speechAsset || !speech || !s.narration || s.voiceId)?"ready":s.ready || s.voiceId?"part":"pending"}/>)}</div></>}
-    {!file?.mediaError && ready>0 && ready<scenes.length && <div className="an-saved-intervals">
+    {!!scenes.length && <><p>{t("画面","Visuals")} {ready}/{scenes.length}　{fullTrack?t("整轨旁白","Full narration"):speech && lines>0 && `${t("人声","Speech")} ${spoken}/${lines}`}　{captions && captions!=="off" && t("字幕","Captions")}</p>
+      <div className="an-state-bars" role="progressbar" aria-label={t("画面进度","Shot progress")} aria-valuemin={0} aria-valuemax={scenes.length} aria-valuenow={ready}>{scenes.map(s=><i key={s.shotId||s.index} data-state={saved(s) && (fullTrack || !speech || !s.narration || voiced(s))?"ready":saved(s) || voiced(s)?"part":"pending"}/>)}</div></>}
+    {intervals.length>0 && ready>0 && ready<scenes.length && <div className="an-saved-intervals">
       <small>{t("可预览范围","Ready to preview")}</small>
       {intervals.map(r=><button type="button" key={r.first} disabled={disabled} onClick={()=>preview(r.start)}>
         {t("镜头","Shots")} {r.first}{r.first!==r.last?`–${r.last}`:""} · {Number(r.start.toFixed(2))}–{Number(r.end.toFixed(2))}s

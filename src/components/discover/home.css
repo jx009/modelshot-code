@@ -364,6 +364,85 @@
   .cr-shell.ls .lh-hero .cr-home-composer.lh-composer:is([data-kind="video"],[data-kind="image"]) { margin-top: 26px; }
 }
 
+/* Share the spare space equally above and below the video composer.
+   The title uses only its share, even when the header or the quote wraps. */
+.cr-shell.ls .lh-hero:has(.lh-composer .vx-launch) {
+  --lh-inset: clamp(12px, 2dvh, 24px);
+  height: calc(100dvh - var(--site-announcement-height, 0px));
+  min-height: 0;
+  padding-block: calc(var(--ls-top) * var(--ls-zoom, 1) + var(--lh-inset)) var(--lh-inset);
+  overflow-anchor: none;
+}
+.cr-shell.ls .lh-hero:has(.vx-launch) :is(.lh-eyebrow, .lh-subtitle, .lh-scroll-hint) { display: none; }
+.cr-shell.ls .lh-hero-inner:has(.vx-launch) { flex: 1; min-height: 0; }
+.cr-shell.ls .lh-hero-inner:has(.vx-launch)::after { content: ""; flex: 1; }
+.cr-shell.ls .lh-hero:has(.lh-composer .vx-launch) .lh-title {
+  container: video-title / size; flex: 1; min-height: 0; width: 100%;
+  flex-direction: row; flex-wrap: nowrap; justify-content: center;
+}
+@container video-title (height < 48px) {
+  .cr-shell.ls .lh-title > :is(span, em) { display: none; }
+}
+@container video-title (height >= 48px) {
+  .cr-shell.ls .lh-title > * { font-size: min(7.5cqw, 54cqh, 64px); white-space: nowrap; letter-spacing: -.045em; }
+}
+.cr-shell.ls .lh-hero-inner .lh-compose-slot:has(.vx-launch) { display: flex; flex-direction: column; min-height: 0; }
+.cr-shell.ls .lh-hero .cr-home-composer.lh-composer:has(.vx-launch) {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(var(--lh-editor-min, 64px), 1fr) auto auto;
+  width: 100%; margin-top: 0; padding-inline: 12px; transform: none;
+  overflow-y: auto; scrollbar-width: thin;
+}
+.cr-shell.ls .lh-composer:has(.ms-editor) { --lh-editor-min: min(124px, 21dvh); }
+.cr-shell.ls .lh-composer:has(.vx-launch) :is(.lh-surface, .vx-launch) { display: contents; }
+.cr-shell.ls .lh-composer .vx-launch-info { max-height: 23dvh; overflow-y: auto; scrollbar-width: thin; }
+.cr-shell.ls .lh-composer .vx-launch textarea.lh-prompt { max-height: 100%; }
+.cr-shell.ls .lh-composer .ms-editor {
+  min-height: 0; overflow-y: auto; scrollbar-width: thin;
+  grid-auto-rows: max-content; scroll-padding-block: 6px;
+}
+.cr-shell.ls .lh-composer .ms-editor textarea.ms-text { min-height: 80px; height: clamp(90px, 16dvh, 210px); }
+@media (max-width: 450px) {
+  .cr-shell.ls .lh-composer:has(.ms-editor) .lh-kinds button { padding-inline: 8px; }
+  .cr-shell.ls .lh-composer:has(.ms-editor) .vx-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cr-shell.ls .lh-composer:has(.ms-editor) .vx-tools button:is(.vx-param, .vx-open) {
+    width: 100%; min-width: 0; justify-content: center; padding-inline: 4px; white-space: nowrap;
+  }
+}
+@media (max-width: 360px) {
+  .cr-shell.ls .lh-composer:has(.ms-editor) .vx-tools .vx-param svg { display: none; }
+}
+@media (max-height: 680px) {
+  .cr-shell.ls .lh-composer .ms-editor { gap: 4px; margin-block: 4px 6px; }
+  .cr-shell.ls .lh-composer .ms-editor .ms-formats { order: 1; }
+  .cr-shell.ls .lh-composer .vx-launch-info { line-height: 1.4; gap: 4px 8px; padding-block: 2px; }
+}
+/* A shallow landscape viewport has space for both selectors on one row. */
+@media (min-width: 520px) and (max-height: 520px) {
+  .cr-shell.ls .lh-hero .cr-home-composer.lh-composer:has(.vx-launch) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto minmax(68px, 1fr) auto auto;
+  }
+  .cr-shell.ls .lh-composer:has(.vx-launch) .lh-kinds { flex-wrap: nowrap; overflow-x: auto; align-items: center; border: 0; margin: 0; padding: 0; }
+  .cr-shell.ls .lh-composer:has(.vx-launch) .lh-kinds button { padding-inline: 8px; }
+  .cr-shell.ls .lh-composer .vx-modes { padding-block: 0; }
+  .cr-shell.ls .lh-composer .vx-options > button { flex-direction: row; justify-content: center; }
+  .cr-shell.ls .lh-composer:has(.vx-launch) :is(.vx-art, .vx-options small, .vx-param svg:last-child, .lh-kinds svg) { display: none; }
+  .cr-shell.ls .lh-composer .vx-tools { min-width: 0; flex-wrap: nowrap; gap: 4px; }
+  .cr-shell.ls .lh-composer .vx-tools button:is(.vx-param, .vx-open, .vx-try) { min-width: 0; padding-inline: 6px; white-space: nowrap; }
+  .cr-shell.ls .lh-composer .vx-launch > :not(.vx-modes) { grid-column: 1 / -1; }
+  .cr-shell.ls .lh-composer .vx-launch textarea.lh-prompt { height: 68px; padding-block: 8px; }
+  .cr-shell.ls .lh-composer .ms-editor { grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; }
+  .cr-shell.ls .lh-composer .ms-editor > * { grid-column: 1 / -1; }
+  .cr-shell.ls .lh-composer .ms-editor .ms-line:first-child { display: contents; }
+  .cr-shell.ls .lh-composer .ms-editor .ms-line:first-child span { grid-column: 1 / -1; }
+  .cr-shell.ls .lh-composer .ms-editor .ms-line select { grid-area: 1 / 2; }
+  .cr-shell.ls .lh-composer .ms-editor .ms-line button { grid-area: 1 / 3; }
+  .cr-shell.ls .lh-composer .ms-editor textarea.ms-text { grid-area: 1 / 1; min-height: 44px; height: 16dvh; }
+}
+@media (max-width: 640px) and (max-height: 520px) {
+  .cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param svg { display: none; }
+}
+
 /* Keep the video wall legible at the edges without washing out the composer.
    The extra gap makes the two copies exactly half a column apart. */
 .cr-shell.ls .lh-wall[data-films] {

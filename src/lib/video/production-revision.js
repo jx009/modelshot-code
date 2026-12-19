@@ -65,6 +65,11 @@ export function applyRevision(plan,impact,edit) {
 }
 
 export function pendingVisuals(usage) {
+  // Frame edits and legacy single-shot requests copy the old drawing into
+  // the new run before the first write. It is not the requested revision.
+  if (Number.isSafeInteger(usage?.onlyScene) && usage.onlyScene > 0 && usage.operation === "shot") {
+    return usage.written || usage.revised?.includes(usage.onlyScene) ? [] : [usage.onlyScene];
+  }
   if (!Array.isArray(usage?.onlyScene)) return [];
   return [...usage.onlyScene.filter(i=>!usage.revised?.includes(i)),...(usage.deferredVisuals || [])];
 }

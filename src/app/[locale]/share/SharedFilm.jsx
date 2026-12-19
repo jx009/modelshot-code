@@ -8,29 +8,35 @@ import { ArrowUpRight, Clapperboard, Link2Off, LoaderCircle, RefreshCw, Sparkles
 import BrandLogo from "@/components/BrandLogo";
 import { useAuth } from "@/components/auth/AuthProvider";
 import VideoPlayer from "@/components/ui/VideoPlayer";
+import { FILM_STREAM, readFilmStream } from "@/lib/video/film-stream";
 import styles from "./share.module.css";
 
-const AnimationPreview = dynamic(() => import("@/components/animation/AnimationPreview"), {
+const SharePlayer = dynamic(() => import("./SharePlayer"), {
   loading: () => <div className={styles.placeholder}><LoaderCircle className="animate-spin" aria-hidden="true"/></div>,
 });
 
-async function openFilm(link, signal) {
+async function openFilm(link, signal, allowStream) {
   const mp4 = /^mp4\.([a-zA-Z0-9_-]{1,128})\.([a-f0-9]{64})$/.exec(link);
   if (!mp4 && !/^[a-zA-Z0-9_-]{1,64}\.[a-f0-9]{64}$/.test(link)) return { error: "invalid" };
   const response = await fetch(mp4 ? `/api/video/share/${mp4[1]}` : "/api/animation/share", {
     method: "POST", signal, cache: "no-store", credentials: "same-origin",
-    headers: mp4 ? { "Content-Type": "application/json" } : { Accept: "application/json", "X-Film-Score": "1" },
+    headers: mp4 ? { "Content-Type": "application/json" } : {
+      Accept: "application/json", "X-Film-Score": "1",
+      ...(allowStream && typeof ReadableStream !== "undefined" && typeof TextDecoder !== "undefined" && "body" in Response.prototype ? { "X-Film-Stream": "1" } : {}),
+    },
     body: mp4 ? JSON.stringify({ token: mp4[2] }) : new URLSearchParams({ link }),
   });
   if (!response.ok) return { error: response.status === 404 ? "unavailable" : response.status === 429 ? "busy" : "network" };
-  const film = await response.json();
+  const streamed = response.headers?.get("content-type")?.split(";")[0] === FILM_STREAM;
+  const film = streamed ? await readFilmStream(response, signal) : await response.json();
   if (mp4) return { film };
   const { audio, tracks, ...screen } = film;
   const sources = [];
   const mix = tracks.map(({ input, type, length, ...track }) => {
-    if (Array.isArray(audio[input]?.cues)) return {...track,duration:length,cues:audio[input].cues};
+    if (Array.isArray(audio[input]?.cues)) return {...track,input,duration:length,cues:audio[input].cues};
+    if (streamed) return { ...track, input, duration: length, bytes: audio[input] };
     sources[input] ??= `data:${type};base64,${audio[input]}`;
-    return { ...track, duration: length, src: sources[input] };
+    return { ...track, input, duration: length, src: sources[input] };
   });
   return { film: { ...screen, tracks: mix } };
 }
@@ -39,12 +45,16 @@ export default function SharedFilm({ locale, canCreate = true }) {
   const zh = locale === "zh", t = (cn, en) => zh ? cn : en;
   const router = useRouter(), auth = useAuth(), { data: session, status } = useSession();
   const player = useRef(null), movie = useRef(null);
+  const restart = useRef(null);
   const [{ film, error }, setView] = useState({});
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let controller;
     async function load() {
       controller?.abort();
+      const hash = window.location.hash;
+      if (restart.current?.hash !== hash) restart.current = null;
+      const retry = restart.current;
       const request = new AbortController();
       controller = request;
       const { signal } = request;
@@ -53,8 +63,11 @@ export default function SharedFilm({ locale, canCreate = true }) {
         if (!signal.aborted) { request.abort(); setView({ error: "network" }); }
       }, 60000);
       try {
-        const result = await openFilm(window.location.hash.slice(1), signal);
-        if (!signal.aborted) setView(result);
+        const result = await openFilm(hash.slice(1), signal, !retry);
+        if (!signal.aborted) {
+          if (result.film && retry) result.film.initialTime = retry.time;
+          setView(result);
+        }
       } catch { if (!signal.aborted) setView({ error: "network" }); }
       finally { clearTimeout(timeout); }
     }
@@ -62,6 +75,13 @@ export default function SharedFilm({ locale, canCreate = true }) {
     window.addEventListener("hashchange", load);
     return () => { controller?.abort(); window.removeEventListener("hashchange", load); };
   }, [revision]);
+
+  // Retry via the original JSON format in case a proxy cut the stream.
+  // Restore the frame only for this link, and wait for a fresh tap for audio.
+  function reload(time) {
+    restart.current = { hash: window.location.hash, time };
+    setRevision(n => n + 1);
+  }
 
   function create() {
     player.current?.pause(); movie.current?.pause();
@@ -92,10 +112,11 @@ export default function SharedFilm({ locale, canCreate = true }) {
             if (video.videoWidth && video.videoHeight) setView({ film: { ...film, width: video.videoWidth, height: video.videoHeight } });
           }}>
           <VideoPlayer src={film.src} zh={zh}/>
-        </div> : <AnimationPreview watch ref={player} zh={zh} preview={film.preview} tracks={film.tracks} width={film.width} height={film.height} duration={film.duration} svg={film.kind === "svg"}/>}
+        </div> : <SharePlayer ref={player} zh={zh} preview={film.preview} tracks={film.tracks} width={film.width} height={film.height}
+          duration={film.duration} initialTime={film.initialTime} reload={reload}/>}
       </section> : <section className={styles.placeholder} role={error ? "alert" : "status"}>
         {error ? <><Link2Off size={28}/><p>{errors[error]}</p>
-          {error !== "invalid" && <button type="button" onClick={() => setRevision(n => n + 1)}><RefreshCw size={15}/>{t("重新加载", "Reload")}</button>}</>
+          {error !== "invalid" && <button type="button" onClick={() => reload(restart.current?.time || 0)}><RefreshCw size={15}/>{t("重新加载", "Reload")}</button>}</>
           : <><LoaderCircle size={25} className="animate-spin"/><p>{t("正在加载视频…", "Loading film…")}</p></>}
       </section>}
       {canCreate && <section className={styles.invite}>

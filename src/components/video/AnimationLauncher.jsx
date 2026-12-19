@@ -7,7 +7,7 @@ import { api } from "@/lib/client-api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { animationMessage } from "@/components/animation/messages";
 import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "./animation-creation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Palette, Mic, ArrowUpRight, LoaderCircle, WandSparkles } from "lucide-react";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import FrameParameters,{FilmParameter, SoundParameter} from "./FrameParameters";
@@ -28,7 +28,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const background=serverProduction(catalog,preferServer);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
-  const [consent, setConsent] = useState(null);
+  const [shareSources, setShareSources] = useState(true);
   useEffect(() => {
     if (!account || !visible) return;
     const controller = new AbortController();
@@ -50,11 +50,16 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const problem = catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
     : animationDraftError(brief, zh) || (voiceUnavailable ? t("当前旁白不可用，请换一个音色或选择无人声。", "Choose another voice or select No voice.") : "");
   const {manuscript}=brief;
+  const writingMode = manuscript?.mode || mode;
+  const previousMode = useRef(writingMode);
+  useLayoutEffect(() => {
+    // Only real switches (including long pastes) should realign the home hero.
+    if (visible && previousMode.current !== writingMode) window.scrollTo({ top: 0, behavior: "instant" });
+    previousMode.current = writingMode;
+  }, [visible, writingMode]);
   const quote = model && brief.prompt.trim() && !problem ? animationQuote(brief) : null;
   const { material, reference, upload } = draft;
   const sources = [manuscript && (manuscript.name || t("视频原稿","Manuscript")), material?.name, reference?.name, upload?.name].filter(Boolean).join("、");
-  const shareSources = !!consent && consent.model === model && consent.material === material && consent.manuscript === manuscript &&
-    consent.reference === reference && consent.upload === upload;
   const [reading,setReading]=useState(false);
   const blocked = busy || reading || loading || !!problem || (!!model && !!(manuscript || material || reference || upload) && !shareSources);
   function settings() {
@@ -79,7 +84,6 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     try {
       const source = svg && upload ? await readAnimationSvg(upload) : undefined;
       const sessionId = await startAnimation(brief, request, account, { svg: source, shareSources, background });
-      setConsent(null);
       drafts.clear(mode);
       router.push(`/animation/${sessionId}`);
     } catch (failure) {
@@ -120,8 +124,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     </div>
     <div className="vx-launch-info">
       {model && (manuscript || material || reference || upload) && <label>
-        <input type="checkbox" checked={shareSources} disabled={busy}
-          onChange={event => setConsent(event.target.checked ? { model, manuscript, material, reference, upload } : null)} />
+        <input type="checkbox" checked={shareSources} disabled={busy} onChange={event => setShareSources(event.target.checked)} />
         {t(`同意将「${sources}」发送给 ${model.label} 用于本次创作，按用量计费。参考图仅发送缩略图。`,
           `Share ${sources} with ${model.label} for this project. Usage charges apply. Only thumbnails of reference images are sent.`)}
       </label>}

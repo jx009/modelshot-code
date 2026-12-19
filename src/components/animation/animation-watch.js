@@ -6,12 +6,17 @@ export function workerOwnsRun(run) {
 
 // One outstanding GET at a time. Leaving the page cancels only observation.
 // A changed snapshot causes React to subscribe again using the new revision.
-export function watchAnimationRun({ sessionId, runId, revision, immediate, update, connection }) {
+export function watchAnimationRun({ sessionId, runId, revision, operation, immediate, update, connection, syncing }) {
   const query = new URLSearchParams({ sessionId, watch: runId, revision: String(revision) });
+  // An empty operation explicitly watches the gap between claim and dispatch.
+  if (operation != null) query.set("operation", operation);
   const controller = new AbortController();
   const { signal } = controller;
   let delay = 3000;
-  let timer = setTimeout(read, immediate ? 0 : delay);
+  let timer = setTimeout(() => {
+    if (immediate) syncing?.();
+    read();
+  }, immediate ? 0 : delay);
   async function read() {
     try {
       const next = await api(`/api/animation/agent?${query}`, { signal });

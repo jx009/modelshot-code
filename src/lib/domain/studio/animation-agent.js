@@ -55,6 +55,7 @@ import { searchPhotos } from "./animation-stock.js";
 import { animationTools, photoSearch, repairSceneTool } from "./animation-tools.js";
 import { visualTurn, visualInstructions, visualCheckpoint } from "./animation-visual-turn.js";
 import { dispatchTrace, resultTrace } from "./animation-agent-trace.js";
+import { currentOperation, readStudioProgress } from "./animation-progress.js";
 import { assertCreationAccess, getCreationEnv } from "../../creation/access.js";
 import { animationEngine, sharedDocument, renderProject, rendererEnabled } from "./animation-render.js";
 import { objectStorage } from "../../infra/storage/s3.js";
@@ -2223,7 +2224,7 @@ export async function stepAnimationSession(userId, data) {
     const live = await prisma.animationRun.findFirst({ where: { ...fence, status: "running", AND: { lockedUntil: { gt: new Date(Date.now() + DISPATCH_RESERVE_MS) } } }, select: { id: true } });
     if (!live) return await pause(lease.getTime() - Date.now() <= DISPATCH_RESERVE_MS ? "ANIMATION_INTERRUPTED" : null);
     const shots=timeline(files), speaker=previous.voicePending && previous.sound?.voice;
-    const shot=previous.voicePending ? shots.find(s=>s.narration && !s.voiceId)?.index : Array.isArray(previous.onlyScene) ? previous.onlyScene.find(i=>!previous.revised?.includes(i)) || null : previous.onlyScene || null;
+    const shot=previous.voicePending ? voiceGaps({scenes:shots},previous)[0]?.index : Array.isArray(previous.onlyScene) ? previous.onlyScene.find(i=>!previous.revised?.includes(i)) || null : previous.onlyScene || null;
     const stage=previous.voicePending ? "voice" : previous.researchPending ? "research" : samples.length ? "review" : mode==="plan" ? "script" : "visual";
     const op=await prisma.videoOperation.create({data:{runId:run.id,step:run.eventSequence,stage,status:"running",shot:shot ?? project.visualTurn?.indices[0],agentTrace:dispatch,
       provider:speaker?.provider || channel.name,model:speaker?.provider ? null : channel.model,voice:speaker?.id || null}});
@@ -2476,15 +2477,18 @@ export async function animationSnapshot(userId, sessionId, watch, opening) {
     const current = await prisma.animationRun.findFirst({
       where: { id: watch.runId, sessionId, userId, status: "running",
         tokenUsage: { path: ["background"], equals: true } },
-      select: { updatedAt: true, version: true, session: { select: { currentVersion: true } } },
+      select: { id:true, status:true, lockedUntil:true, eventSequence:true, updatedAt: true, version: true, session: { select: { currentVersion: true } } },
     });
     if (current && current.version === current.session.currentVersion &&
         current.updatedAt.getTime() === watch.revision) {
       workerReady = await backgroundReady();
-      if (workerReady) return { unchanged: true };
+      // The worker claims its lease before it creates the operation. That
+      // insert does not change run.updatedAt. Observe both cursors.
+      if (workerReady && (watch.operation == null ||
+          watch.operation === ((await currentOperation(prisma,current,true))?.id || ""))) return { unchanged: true };
     }
   }
-  const { session, run, versions, shared, file, sources } = await readSnapshot(async db => {
+  const { session, run, versions, shared, file, sources, progress } = await readSnapshot(async db => {
     const { session, run } = await loadSession(db, userId, sessionId, "snapshot");
     const where = { sessionId, userId, status: "completed" };
     const versions = await db.animationRun.findMany({ where, orderBy: { version: "desc" }, take: 50, select: { version: true } });
@@ -2495,9 +2499,10 @@ export async function animationSnapshot(userId, sessionId, watch, opening) {
       const refunded=await db.animationCharge.aggregate({where:{userId,runId:run.id,refundedAt:{not:null}},_sum:{creditsCharged:true}});
       if (refunded._sum.creditsCharged) run.tokenUsage={...run.tokenUsage,credits:Math.max(0,(run.tokenUsage?.credits || 0)-refunded._sum.creditsCharged)};
     }
-    const sources=opening && file && run.status==="completed" && opening.cached!==file.id
+    const sources=opening && !opening.progressOnly && file && run.status==="completed" && opening.cached!==file.id
       ? await projectFiles(run.id,db,true) : null;
-    return { session, run, versions, shared, file, sources };
+    const progress=run && await readStudioProgress(db,session,run,file,sources);
+    return { session, run, versions, shared, file, sources, progress };
   });
   const [width, height] = canvasSize(session.promptRatio);
   return {
@@ -2506,7 +2511,7 @@ export async function animationSnapshot(userId, sessionId, watch, opening) {
     serverExport: rendererEnabled(),
     session: { id: session.id,revision:session.updatedAt.getTime(), kind: session.kind, name: session.name, ratio: session.promptRatio, duration: session.promptDuration, width, height, messages: asArray(session.messages).map(publicAnimationMessage) },
     run: run ? { id: run.id,pendingEdit:run.pendingEdit || null, version: run.version, status: run.status, errorCode: run.errorCode, steps: run.eventSequence, revision: run.updatedAt.getTime(),
-      projectStartedAt:session.createdAt?.getTime(),completedAt:run.completedAt?.getTime(),
+      progress,projectStartedAt:session.createdAt?.getTime(),completedAt:run.completedAt?.getTime(),
       createdAt: run.createdAt?.getTime(), pausedAt: run.pausedAt?.getTime(), serverAt: Date.now(), stepPausedMs: run.tokenUsage?.stepPausedMs || 0,
       busy: Boolean(run.lockedUntil && run.lockedUntil > new Date()), usage: publicUsage(run.tokenUsage), channel: run.tokenUsage?.channel,
       ...(run.status === "running" && run.tokenUsage?.background ? { workerReady: workerReady ?? await backgroundReady() } : {}) } : null,

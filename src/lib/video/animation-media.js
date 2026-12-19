@@ -1,10 +1,9 @@
-import {musicPosition} from "./music-region.js";
+export { soundtrack, playedWindow } from "./preview-audio.js";
 import {usedStickers} from "./stickers.js";
 import {locateFailure} from "./media-locations.js";
 import {readMention,mentionedImage} from "./image-references.js";
 import {visualSources} from "./clip-sources.js";
-import {mixPlan,mixGain,publicTrack,playbackTracks} from "./audio-plan.js";
-import {audioLane} from "./track-volume.js";
+import {mixPlan,publicTrack} from "./audio-plan.js";
 import { filmImage } from "./film-templates.js";
 import { renderScore } from "./animation-score.js";
 import { ANIMATION_MEDIA_BYTES, previewDocument, sceneDocument, standaloneDocument } from "../domain/studio/animation-templates.js";
@@ -192,144 +191,6 @@ export async function prepareAnimation(file, session, signal, onVisuals) {
   return {...file,preview,pictures,tracks,content:file.content?standaloneDocument(preview,width,height,tracks,file.notices):undefined};
 }
 
-// Having the bytes (usually a data URL) doesn't mean the element has decoded
-// them. Seek once, after metadata, and wait for playable data at *that* point.
-// Never play a sacrificial sample: it would also count towards recorded().
-function cueTrack(node,time,speed,signal) {
-  const {audio,start,tempo=1}=node;
-  return new Promise((resolve,reject)=>{
-    let positioned=false;
-    function check() {
-      if (audio.error) return reject(audio.error);
-      if (audio.readyState<1) return;
-      if (!positioned) {
-        positioned=true;
-        const target=musicPosition(node,Math.max(0,time-start)*tempo,audio.duration);
-        if (!node.loop && target>=audio.duration) return resolve();
-        try {
-          if (audio.playbackRate!==speed*tempo) audio.playbackRate=speed*tempo;
-          if (Math.abs(audio.currentTime-target)>.001) audio.currentTime=target;
-        } catch (error) { reject(error);return; }
-      }
-      if (!audio.seeking && audio.readyState>=3) {
-        node.cued=audio.currentTime;
-        resolve();
-      }
-    }
-    for (const name of ["loadedmetadata","seeked","canplay","error"]) audio.addEventListener(name,check,{signal});
-    audio.preload="auto";
-    check();
-  });
-}
-
-// A private Web Audio bus records only project audio, never tab or microphone audio.
-export function soundtrack(tracks, onFailure) {
-  const context = new AudioContext(), output = context.createMediaStreamDestination();
-  // Muting the monitor must never strip the recorded soundtrack.
-  const monitor = context.createGain();
-  monitor.connect(context.destination);
-  const nodes = playbackTracks(tracks).map(track => {
-    const local = track.cues ? URL.createObjectURL(new Blob([renderScore(track.cues, track.duration)], { type: "audio/wav" })) : null;
-    const audio = new Audio(local || track.src);
-    audio.loop = track.loop && !track.region;
-    const source = context.createMediaElementSource(audio), gain = context.createGain();
-    gain.gain.value = track.volume;
-    const listening=context.createGain();
-    source.connect(gain); gain.connect(output); gain.connect(listening); listening.connect(monitor);
-    return { ...track, lane:audioLane(track), audio, local, gain, listening, listenLevel:1 };
-  });
-  return {
-    stream: output.stream,
-    recorded() {
-      if (context.state!=="running" || !output.stream.getAudioTracks().some(t=>t.readyState==="live" && !t.muted)) return false;
-      return nodes.every(track=>!track.volume || playedWindow(track,track.audio.played));
-    },
-    unlock() { return context.resume(); },
-    async prepare(time,speed,{signal,end=Infinity,recording=false}) {
-      signal.throwIfAborted();
-      const events=new AbortController();
-      let timer;
-      try {
-        // Resume within the click. Don't advance the film while the audio
-        // device is waking up, but don't wait on dialogue many shots away.
-        const resumed=context.resume();
-        const limit=Math.min(end,time+.35*speed);
-        const opening=nodes.filter(n=>n.volume && (recording || n.listenLevel) &&
-          n.start<limit && n.start+n.duration>time);
-        const interrupted=new Promise((_,reject)=>{
-          signal.addEventListener("abort",()=>reject(signal.reason),{signal:events.signal});
-          timer=setTimeout(()=>reject(new Error("AUDIO_START_TIMEOUT")),8000);
-        });
-        await Promise.race([interrupted,Promise.all([resumed,...opening.map(n=>cueTrack(n,time,speed,events.signal))])]);
-      } finally {
-        clearTimeout(timer);
-        events.abort();
-      }
-    },
-    mute(value) { monitor.gain.value = value ? 0 : 1; },
-    listen(mutes=[],solo=null,ratios={}) {
-      for (const node of nodes) {
-        const {lane,listening}=node;
-        const audible=solo ? lane===solo : !mutes.includes(lane);
-        const level=audible ? ratios[lane] ?? 1 : 0;
-        if (level===node.listenLevel) continue;
-        node.listenLevel=level;
-        // Smooth live fader moves without changing the capture branch or
-        // re-seeking decoders. At startup use the requested mix immediately.
-        const param=listening.gain;
-        if (context.state==="running") {
-          param.cancelScheduledValues(context.currentTime);
-          param.setTargetAtTime(level,context.currentTime,.006);
-        } else {
-          param.value=level;
-        }
-      }
-    },
-    sync(time, playing, speed = 1) {
-      for (const node of nodes) {
-        const { audio,start,duration,loop,gain }=node;
-        if (!playing || !node.volume || time < start || time >= start + duration) {
-          node.starting=null;
-          if (!audio.paused) audio.pause();
-          continue;
-        }
-        const tempo=node.tempo || 1;
-        if (audio.playbackRate !== speed*tempo) audio.playbackRate = speed*tempo;
-        const position=musicPosition(node,(time-start)*tempo,audio.duration);
-        const level=mixGain(node,time);
-        gain.gain.cancelScheduledValues(context.currentTime);
-        gain.gain.setValueAtTime(level,context.currentTime);
-        const lookAhead=Math.min(.025*speed,start+duration-time);
-        gain.gain.linearRampToValueAtTime(mixGain(node,time+lookAhead-.00001),context.currentTime+lookAhead/speed);
-        if (!loop && position >= audio.duration) { node.starting=null;audio.pause();continue; }
-        // Don't keep seeking a decoder whose first play() is still pending.
-        if (node.starting) continue;
-        // Assigning currentTime even at zero can invalidate the buffer we just
-        // prepared. Allow one paint of clock jitter on the first report.
-        const tolerance=audio.paused ? (node.cued===audio.currentTime ? .025*speed*tempo : .001) : .2;
-        if ((node.region && audio.currentTime>=node.region.to) || Math.abs(position - audio.currentTime)>tolerance) audio.currentTime=position;
-        if (audio.paused) {
-          node.cued=undefined;
-          const starting=node.starting=audio.play();
-          starting.catch(error=>{
-            if (node.starting===starting && error.name!=="AbortError" && context.state!=="closed") onFailure?.();
-          }).finally(()=>{if (node.starting===starting) node.starting=null;});
-        }
-      }
-    },
-    close() {
-      for (const node of nodes) {
-        const {audio,local}=node;
-        node.starting=null;
-        audio.pause(); audio.removeAttribute("src"); audio.load();
-        if (local) URL.revokeObjectURL(local);
-      }
-      for (const track of output.stream.getTracks()) track.stop();
-      void context.close();
-    },
-  };
-}
-
 // The scene address is resolved against the current project, never against an asset ID.
 export function sceneRequest(text, scenes, selected) {
   const match = text.trim().match(/^@(?:分镜|scene)\s*(\d+)\s*[:：,，]?\s*/i);
@@ -364,15 +225,4 @@ export function waveform(samples, sampleRate, duration, loop, bins = 72, offset=
   });
   const max = Math.max(0.001, ...peaks);
   return peaks.map(peak => Math.round(peak / max * 14));
-}
-
-// A local capture cannot prove the encoded contents the way the server can.
-// Reject known gaps before offering the file, including a silent/missing take.
-export function playedWindow(track,ranges) {
-  if (!ranges?.length) return false;
-  if (track.kind!=="voice" && track.kind!=="speech") return true;
-  const from=track.offset || 0,length=track.duration*(track.tempo || 1),end=from+length;
-  let covered=0;
-  for (let i=0;i<ranges.length;i++) covered+=Math.max(0,Math.min(ranges.end(i),end)-Math.max(ranges.start(i),from));
-  return covered>0 && length-covered<=Math.min(.12,length*.12);
 }

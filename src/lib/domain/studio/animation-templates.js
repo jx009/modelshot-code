@@ -14,7 +14,7 @@ import { filmWatermark, filmWatermarkStyle } from "../../video/film-watermark.js
 
 const CANVAS = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080], "4:3": [1280, 960] };
 
-export const ANIMATION_MEDIA_BYTES = 16000000;
+export { ANIMATION_MEDIA_BYTES } from "../../video/film-capacity.mjs";
 export const ANIMATION_RATIOS = Object.keys(CANVAS);
 export const ANIMATION_MAIN_FILE = { html: "index.html", svg: "animation.svg" };
 export const GSAP_URL = "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js";
@@ -169,7 +169,8 @@ function makeGuide(guide) {
   document.body.append(bar);
   return t=>{
     const now=t+offset;
-    const active=points.findLastIndex(point=>now>=point.time);
+    let active=points.length-1;
+    while (active>=0 && now<points[active].time) active--;
     const from=points[active]?.time || 0,to=points[active+1]?.time;
     const u=active<0 || !to?0:Math.min(1,(now-from)/Math.max(.001,to-from));
     fill.style.transform='scaleX('+Math.max(0,(active+u)/(points.length-1))+')';

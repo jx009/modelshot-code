@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Clapperboard, Film, FolderOpen, PenTool } from "lucide-react";
 import Image from "@/components/studio/AssetImage";
-import { usePageVisible } from "@/components/ui/LocalNavigation";
+import { progressLabel, useVisibleProject } from "@/components/animation/project-progress";
 import { api } from "@/lib/client-api";
 import { isAnimationProject, isVideoProject } from "@/lib/creation/project-links";
 import { previewUrl } from "@/lib/studio/image-url";
@@ -48,25 +48,24 @@ async function flush() {
 }
 
 function VideoCover({ row, zh, sizes }) {
-  const host = useRef(null), visible = usePageVisible();
-  const [near, setNear] = useState(false), [cover, setCover] = useState(), [failed, setFailed] = useState(false);
+  const host = useRef(null);
+  const [still, setStill] = useState(), [failed, setFailed] = useState(false);
   const animation = isAnimationProject(row);
+  const { project, active } = useVisibleProject(host, row, animation);
+  const { id, currentVersion, status:state } = project;
+  const cover = still?.version === currentVersion ? still.cover : null;
+  const needsCover = !still || still.version !== currentVersion || still.state !== state || (!cover && !still.ready && project.ready > 0);
+  const ready = project.ready > 0;
   useEffect(() => {
-    if (!visible || !animation) return;
-    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: "160px" });
-    observer.observe(host.current);
-    return () => observer.disconnect();
-  }, [visible, animation]);
-  useEffect(() => {
-    if (visible && near && animation && cover === undefined) return enqueue(row, setCover);
-  }, [visible, near, animation, row, cover]);
+    if (active && needsCover) return enqueue({ id, currentVersion }, value => setStill({ version:currentVersion, state, ready, cover:value }));
+  }, [active, needsCover, id, currentVersion, state, ready]);
   const image = row.coverAssetId || cover?.coverAssetId;
   const Icon = row.kind === "svg" ? PenTool : animation ? Clapperboard : Film;
-  const status = states[row.status]?.[zh ? 0 : 1];
-  const length = Math.round(row.promptDuration || 0);
+  const status = progressLabel(project, zh) || states[state]?.[zh ? 0 : 1];
+  const length = Math.round(project.promptDuration || 0);
   return <span ref={host} className="mp-film" data-kind={row.kind}>
     {image && !failed ? <Image unoptimized src={previewUrl(image, 640)} alt="" fill sizes={sizes} onError={() => setFailed(true)}/>
-      : cover?.preview && near && visible ? <svg className="mp-still" aria-hidden="true" viewBox={`0 0 ${cover.width} ${cover.height}`} preserveAspectRatio="xMidYMid meet">
+      : cover?.preview && active ? <svg className="mp-still" aria-hidden="true" viewBox={`0 0 ${cover.width} ${cover.height}`} preserveAspectRatio="xMidYMid meet">
         <foreignObject width={cover.width} height={cover.height}>
           <iframe sandbox="allow-scripts" referrerPolicy="no-referrer" tabIndex={-1} title={row.name} width={cover.width} height={cover.height} srcDoc={cover.preview}/>
         </foreignObject>

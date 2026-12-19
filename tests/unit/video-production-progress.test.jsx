@@ -1,0 +1,156 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import AnimationStudio from "../../src/components/animation/AnimationStudio";
+import { productionPhase } from "../../src/components/animation/DirectorBoard";
+import { PageVisibilityContext } from "../../src/components/ui/LocalNavigation";
+import ProjectCover from "../../src/components/discover/ProjectCover";
+import { api } from "../../src/lib/client-api.js";
+
+vi.mock("../../src/lib/client-api.js", () => ({ api:vi.fn(), requestKey:() => "key" }));
+vi.mock("next-intl", () => ({ useLocale:() => "zh" }));
+vi.mock("../../src/components/ui/NavigationLink", () => ({ default:() => null }));
+vi.mock("../../src/components/video/VideoProjectManager", () => ({ default:() => null, useVideoProjects:() => ({ open:false }) }));
+vi.mock("../../src/i18n/navigation", () => ({ Link:() => null }));
+vi.mock("../../src/hooks/useNavigationRouter", () => ({ useNavigationRouter:() => ({}) }));
+vi.mock("../../src/components/animation/AnimationWorkspace", () => ({ default:({children}) => children, Flyout:() => null }));
+vi.mock("../../src/components/animation/Inspector", () => ({ Inspector:() => null, ToolRail:() => null }));
+vi.mock("../../src/components/animation/AnimationStatement", () => ({ default:() => null, ProductionSpend:() => null, useProductionCredits:() => null }));
+vi.mock("../../src/components/animation/ExportPanel", () => ({ default:() => null, useFilmExports:() => ({ jobs:[] }) }));
+vi.mock("../../src/components/animation/StudioComposer", () => ({ default:() => null, ComposerParameters:() => null, DirectorChoice:() => null }));
+vi.mock("../../src/components/animation/ShotSketch", () => ({ default:() => null }));
+vi.mock("../../src/components/animation/AnimationTimeline", () => ({ Poster:() => null }));
+vi.mock("../../src/components/studio/AssetImage", () => ({ default:() => null }));
+
+const shots = Array.from({ length:8 }, (_,i) => ({
+  shotId:`s${i+1}`, index:i+1, ready:i<6, voiced:true, narration:"旁白", title:`朝代 ${i+1}`,
+  duration:i === 7 ? 16.206 : 10, description:"地图",
+}));
+const initial = { account:"owner", fileId:"f", versions:[], shared:[], session:{
+  id:"s", kind:"html", name:"历史", ratio:"16:9", width:1280, height:720, duration:86.206,
+  messages:[{ id:"u", role:"user", text:"中国朝代" }, { id:"plan", role:"assistant", kind:"script",
+    plan:{ scenes:shots.map(({title}) => ({ title, duration:16.155 })) } }],
+}, run:{ id:"r", status:"running", workerReady:true, revision:123, steps:14, version:2, busy:true,
+  usage:{ background:true, speech:true, pendingVisuals:[] },
+  progress:{ phase:"visual", operation:"drawing", targets:[7], ready:6, total:8, spoken:8, lines:8, duration:86.206, shots } } };
+const done = { ...initial, fileId:"final", run:{ ...initial.run, busy:false, status:"completed", revision:456,
+  progress:{ ...initial.run.progress, operation:"", phase:"completed", targets:[], ready:8, shots:shots.map(s => ({ ...s, ready:true })) } } };
+const advance = ms => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const watches = () => api.mock.calls.filter(([url]) => url.includes("watch="));
+let watch;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback) { this.callback=callback; }
+    observe() { this.callback([{ isIntersecting:true }]); }
+    disconnect() {}
+  });
+  watch = vi.fn().mockResolvedValue({ unchanged:true });
+  api.mockImplementation(async url => {
+    if (url.includes("open=1")) return initial;
+    if (url.includes("watch=")) return watch();
+    if (url.includes("/files?")) return new Promise(() => {});
+    if (url.includes("catalog=1")) return { models:[], voices:[] };
+    throw new Error(url);
+  });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("renders the current shot on first open while files are still pending, with no preview or edit actions", async () => {
+  const { container } = render(<AnimationStudio sessionId="s"/>);
+  await advance(1);
+  expect(api.mock.calls.some(([url]) => url.includes("/files?"))).toBe(true);
+  expect(screen.getAllByText("绘制第 7 镜 · 朝代 7")).toHaveLength(2);
+  expect(screen.getByText("画面 · 6/8")).toBeTruthy();
+  expect(screen.getByText("人声 · 8/8")).toBeTruthy();
+  expect(screen.getByText("规划时长 129.24 秒")).toBeTruthy();
+  expect(container.querySelector(".an-state-card").textContent).toMatch(/86.206s.*画面 6\/8.*人声 8\/8/);
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("6");
+  expect(screen.getAllByText("画面已保存")).toHaveLength(6);
+  expect(container.querySelector(".an-frames [data-active=true] h3").textContent).toBe("朝代 7");
+  expect(screen.queryByText(/绘制第 1 镜|可预览范围|定位预览|修订本镜/)).toBeNull();
+});
+
+it("observes a same-revision batch, keeps watching and separates completion from preview loading", async () => {
+  const batch = { ...initial, run:{ ...initial.run, progress:{ ...initial.run.progress, operation:"batch", targets:[7,8] } } };
+  watch.mockResolvedValueOnce(batch).mockResolvedValueOnce(done);
+  const { container } = render(<AnimationStudio sessionId="s"/>);
+  await advance(1);
+  await advance(3001);
+  expect(screen.getAllByText("正在制作画面")).toHaveLength(2);
+  expect(screen.getAllByText("绘制第 7、8 镜")).toHaveLength(2);
+  await advance(3001);
+  expect(watches().map(([url]) => new URL(url, "https://local.invalid").searchParams.get("operation"))).toEqual(["drawing","batch"]);
+  expect(container.querySelector(".an-state-card").textContent).toContain("制作完成，正在加载预览");
+  expect(screen.queryByText("成片已就绪")).toBeNull();
+  expect(screen.getByText("画面 · 8/8")).toBeTruthy();
+  expect(api.mock.calls.filter(([,options]) => options?.method === "POST")).toHaveLength(0);
+});
+
+it("stops hidden polling, refreshes immediately on return and keeps confirmed counts during reconnect", async () => {
+  const studio = visible => <PageVisibilityContext.Provider value={visible}><AnimationStudio sessionId="s"/></PageVisibilityContext.Provider>;
+  const { rerender } = render(studio(true));
+  await advance(1);
+  await advance(1);
+  rerender(studio(false));
+  const before = watches().length;
+  await advance(10000);
+  expect(watches()).toHaveLength(before);
+  watch.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(done);
+  rerender(studio(true));
+  await advance(1);
+  expect(watches()).toHaveLength(before+1);
+  expect(screen.getAllByText(/正在重连，显示上次同步的进度/)).toHaveLength(2);
+  expect(screen.getByText("画面 · 6/8")).toBeTruthy();
+  await advance(6000);
+  expect(screen.getByText("画面 · 8/8")).toBeTruthy();
+});
+
+it("does not infer a shot from the draft, missing targets, or a pending redraw", () => {
+  const phase = progress => productionPhase({ usage:{ pendingVisuals:[1] }, progress }, initial.session, true);
+  expect(phase(null)).toBe("正在同步制作进度");
+  expect(phase({ phase:"visual", targets:[] })).toBe("正在绘制画面");
+  expect(phase({ phase:"voice", targets:[5] })).toBe("正在为第 5 镜配音");
+});
+
+it("keeps the board available after a preview failure and drops it when opening a different project", async () => {
+  api.mockImplementation(async url => {
+    if (url.includes("sessionId=other")) return new Promise(() => {});
+    if (url.includes("open=1")) return done;
+    if (url.includes("/files?")) throw Object.assign(new Error("missing"), { code:"ANIMATION_MEDIA_MISSING" });
+    return { models:[], voices:[] };
+  });
+  const { rerender } = render(<AnimationStudio sessionId="s"/>);
+  await advance(1);
+  expect(screen.getByText("画面 · 8/8")).toBeTruthy();
+  expect(screen.getAllByText("制作完成，预览加载失败")).toHaveLength(2);
+  expect(screen.getByRole("button",{name:"重试"})).toBeTruthy();
+  expect(screen.queryByText("成片已就绪")).toBeNull();
+  rerender(<AnimationStudio sessionId="other"/>);
+  expect(screen.queryByText("画面 · 8/8")).toBeNull();
+});
+
+it("batches visible cards, retains 6/8 across unchanged reads and stops after completion", async () => {
+  const row = { source:"animation", kind:"html", currentVersion:2, status:"running", promptDuration:129 };
+  const projects = ["a","b"].map(id => ({ ...row, id, ready:6, total:8, cursor:id+"-1", promptDuration:86.206 }));
+  const responses = [projects, [], projects.map(entry => ({ ...entry, status:"completed" }))];
+  const requests = [];
+  api.mockImplementation(async url => {
+    if (!url.includes("progress=1")) return { covers:[] };
+    requests.push(new URL(url, "https://local.invalid").searchParams);
+    return { projects:responses.shift() };
+  });
+  render(<>{projects.map(({id}) => <ProjectCover key={id} row={{ ...row, id }} zh/>)}</>);
+  await advance(50);
+  expect(requests[0].getAll("id")).toEqual(["a","b"]);
+  expect(screen.getAllByText("制作中 · 6/8 镜")).toHaveLength(2);
+  expect(screen.getAllByText("1:26")).toHaveLength(2);
+  await advance(3050);
+  expect(requests[1].getAll("cursor")).toEqual(["a-1","b-1"]);
+  expect(screen.getAllByText("制作中 · 6/8 镜")).toHaveLength(2);
+  await advance(3050);
+  expect(screen.queryByText(/制作中/)).toBeNull();
+  await advance(10000);
+  expect(requests).toHaveLength(3);
+});

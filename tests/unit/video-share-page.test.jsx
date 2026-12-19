@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import SharedFilm from "../../src/app/[locale]/share/SharedFilm";
+import SharePlayer from "../../src/app/[locale]/share/SharePlayer";
+import { FILM_STREAM, streamFilm } from "../../src/lib/video/film-stream.js";
 
 const mocks = vi.hoisted(() => ({ open: vi.fn(), push: vi.fn(), signedIn: false, load: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock("next-auth/react", () => ({ useSession: () => mocks.signedIn
   ? { data: { user: { id: "visitor" } }, status: "authenticated" } : { status: "unauthenticated" } }));
 vi.mock("../../src/components/auth/AuthProvider", () => ({ useAuth: () => ({ open: mocks.open }) }));
-vi.mock("next/dynamic", () => ({ default: () => function Player({ tracks }) {
-  return <div data-testid="shared-animation">{tracks[0]?.src}</div>;
+vi.mock("next/dynamic", () => ({ default: () => function Player({ tracks, initialTime, reload }) {
+  return <div data-testid="shared-animation" data-time={initialTime} onClick={() => reload(1.5)}>{tracks[0]?.bytes ? "stream" : tracks[0]?.src}</div>;
 } }));
 
 const token = "a".repeat(64);
@@ -57,4 +59,94 @@ it("does not mount a player or login wall for an expired or revoked link", async
   expect((await screen.findByRole("alert")).textContent).toContain("已过期");
   expect(screen.queryByTestId("shared-animation")).toBeNull();
   expect(mocks.open).not.toHaveBeenCalled();
+});
+
+it("shows the streamed player before the first audio response and cancels pending delivery on navigation", async () => {
+  let cancelled = false;
+  mocks.load.mockImplementationOnce(async (_, { signal }) => new Response(streamFilm({
+    kind: "html", width: 640, height: 360, duration: 2, preview: "film", audio: [null],
+    tracks: [{ input: 0, length: 2, volume: 1 }],
+  }, [cancel => new Promise(resolve => cancel.addEventListener("abort", () => {
+    cancelled = true;
+    resolve(new Uint8Array(2));
+  }))], signal), { headers: { "Content-Type": FILM_STREAM } }));
+  const { unmount } = render(<SharedFilm locale="zh"/>);
+  expect((await screen.findByTestId("shared-animation")).textContent).toBe("stream");
+  expect(mocks.load.mock.calls[0][1].headers["X-Film-Stream"]).toBe("1");
+  unmount();
+  expect(cancelled).toBe(true);
+});
+
+it("recovers via legacy JSON at the interrupted position without carrying it to another share", async () => {
+  render(<SharedFilm locale="zh"/>);
+  fireEvent.click(await screen.findByTestId("shared-animation"));
+  expect((await screen.findByTestId("shared-animation")).dataset.time).toBe("1.5");
+  expect(mocks.load.mock.calls[1][1].headers["X-Film-Stream"]).toBeUndefined();
+  history.replaceState(null, "", "/zh/share#other." + token);
+  act(() => window.dispatchEvent(new Event("hashchange")));
+  expect((await screen.findByTestId("shared-animation")).dataset.time).toBeUndefined();
+  expect(mocks.load.mock.calls[2][1].headers["X-Film-Stream"]).toBe("1");
+});
+
+function viewer(bytes, resume = vi.fn(async () => {}), initialTime = 0) {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const close = vi.fn(async () => {});
+  vi.stubGlobal("AudioContext", class {
+    resume = resume;
+    state = "running";
+    currentTime = 0;
+    close = close;
+    decodeAudioData = vi.fn(async () => ({duration: 3}));
+  });
+  const reload = vi.fn();
+  const {container, unmount} = render(<SharePlayer zh width={640} height={360} duration={3} preview="<main/>"
+    tracks={[{input:0,bytes,volume:1,start:0,duration:3}]} initialTime={initialTime} reload={reload}/>);
+  const source = container.querySelector("iframe").contentWindow;
+  const post = vi.spyOn(source, "postMessage");
+  const report = (data, target = source) => act(() => {
+    window.dispatchEvent(new MessageEvent("message",{source:target,data:{source:"animation-preview",...data}}));
+  });
+  report({type:"ready",controllable:true}, window);
+  expect(screen.getByText("正在准备画面…")).toBeTruthy();
+  act(() => window.dispatchEvent(new Event("pagehide")));
+  expect(post).not.toHaveBeenCalledWith(expect.objectContaining({type:"seek"}),"*");
+  report({type:"ready",controllable:true});
+  const toggle = () => fireEvent.click(container.querySelector(".film-screen button"));
+  return {toggle,post,report,unmount,resume,close,reload};
+}
+
+it("unlocks audio on the tap and never restarts a pending take after pagehide or seek", async () => {
+  let finish;
+  const { toggle, resume, post, report, unmount, close } = viewer(new Promise(resolve => { finish = resolve; }));
+  expect(resume).not.toHaveBeenCalled();
+  toggle();
+  expect(resume).toHaveBeenCalledOnce();
+  await act(async () => {});
+  expect(screen.getByText("正在缓冲声音…")).toBeTruthy();
+  act(() => window.dispatchEvent(new Event("pagehide")));
+  fireEvent.change(screen.getByRole("slider"),{target:{value:"1.5"}});
+  report({type:"time", request:1});
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({type:"seek",time:1.5}),"*");
+  await act(async () => { finish(new Uint8Array(4)); });
+  expect(screen.getAllByLabelText("播放")).toHaveLength(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+  unmount();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("offers reload for an interrupted clip and a silent path if the device refuses audio", async () => {
+  const {toggle,reload,unmount,post} = viewer(Promise.resolve(null),undefined,1.25);
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({type:"seek",time:1.25}),"*");
+  await act(async () => toggle());
+  fireEvent.click(screen.getByText("重新加载"));
+  expect(reload).toHaveBeenCalledWith(1.25);
+  unmount();
+  const refused = viewer(Promise.resolve(null), async () => { throw new Error("blocked"); });
+  await act(async () => refused.toggle());
+  expect(screen.getByRole("alert").textContent).toContain("点播放重试");
+  fireEvent.click(screen.getByLabelText("静音"));
+  refused.toggle();
+  expect(screen.getAllByLabelText("暂停")).toHaveLength(2);
+  expect(screen.queryByRole("alert")).toBeNull();
 });

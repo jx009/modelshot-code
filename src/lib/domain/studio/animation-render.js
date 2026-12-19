@@ -19,6 +19,7 @@ import { activeTrack } from "./music-library.js";
 import {frameScene,frameWindow,sourcePosition} from "../../video/frame-reference.js";
 import { ANIMATION_MEDIA_BYTES, canvasSize, previewDocument, sceneDocument, standaloneDocument } from "./animation-templates.js";
 import { playbackScore,renderScore } from "../../video/animation-score.js";
+import { streamFilm } from "../../video/film-stream.js";
 import { projectScore, checkProject, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
 
 let gsapSource;
@@ -32,7 +33,7 @@ export function animationEngine() {
 export const rendererEnabled = () => Boolean(process.env.ANIMATION_RENDER_URL && process.env.ANIMATION_RENDER_KEY?.length >= 32);
 
 // Only validated declarative scenes / SMIL are eligible for offline rendering. Never accept HTML from the request.
-async function renderInputs(userId, session, files, times,signal,compact=true) {
+async function renderInputs(userId, session, files, times,signal,compact=true, deferred=null) {
   const mode = projectMode(session, files);
   if (!["scenes", "svg"].includes(mode)) throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503);
   try { checkProject(session, files); } catch { throw new AppError("ANIMATION_INVALID_FILE", 422); }
@@ -48,11 +49,12 @@ async function renderInputs(userId, session, files, times,signal,compact=true) {
     scenes=frameWindow(scenes,shot.index,transition);
   }
   let remaining = ANIMATION_MEDIA_BYTES;
-  function encode(bytes) {
+  function count(bytes) {
     remaining -= bytes.length;
     if (remaining < 0) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
-    return bytes.toString("base64");
+    return bytes;
   }
+  const encode=bytes=>count(bytes).toString("base64");
   for (const scene of scenes.flatMap(visualSources)) {
     const { imageId } = scene;
     if (scene.film) for (const slot of ["art","icon"]) {
@@ -73,7 +75,10 @@ async function renderInputs(userId, session, files, times,signal,compact=true) {
     pictures[key]=`data:image/png;base64,${encode(image)}`;
   }
   const sources=new Map();
-  if (!times) for (const spec of playbackTracks(mixPlan(plan || {},scenes,projectScore(files,duration),duration))) {
+  const specs=times?[]:playbackTracks(mixPlan(plan || {},scenes,projectScore(files,duration),duration));
+  if (deferred) specs.sort((a,b)=>a.start-b.start);
+  for (const spec of specs) {
+    if (deferred && !spec.volume) continue;
     const key=sourceKey(spec);
     const {duration:length,...track}=publicTrack(spec);
     if (key && sources.has(key)) {
@@ -87,13 +92,23 @@ async function renderInputs(userId, session, files, times,signal,compact=true) {
       // and isolated worker synthesize the exact same 24 kHz master.
       audio.push(compact ? playbackScore(spec.cues,spec.duration) :
         Buffer.from(renderScore(spec.cues,spec.duration).buffer).toString("base64"));
-    } else if (spec.builtin) {
-      type="audio/mpeg";
-      audio.push(encode(await readFile(join(process.cwd(),"public",spec.builtin.src))));
     } else {
-      const asset=spec.library?(await activeTrack(spec.library)).asset:await ownedAsset(userId,spec.asset);
-      type=asset.contentType;
-      audio.push(encode(await verifiedFilmAudio(asset,objectStorage(),remaining,signal)));
+      // Streaming readers only need the bytes. Preserve the MIME type for
+      // legacy data URLs, standalone documents and the isolated renderer.
+      const read=async cancel=>{
+        if (spec.builtin) {
+          type="audio/mpeg";
+          return readFile(join(process.cwd(),"public",spec.builtin.src),{signal:cancel});
+        }
+        const asset=spec.library?(await activeTrack(spec.library)).asset:await ownedAsset(userId,spec.asset);
+        type=asset.contentType;
+        return verifiedFilmAudio(asset,objectStorage(),remaining,cancel);
+      };
+      if (deferred) {
+        type=undefined;
+        audio.push(null);
+        deferred.push(async cancel=>count(await read(cancel)));
+      } else audio.push(encode(await read(signal)));
     }
     if (key) sources.set(key,{input,type});
     tracks.push({...track,type,length,input});
@@ -104,10 +119,14 @@ async function renderInputs(userId, session, files, times,signal,compact=true) {
   return { notices, preview, width, height, duration, times, audio, tracks };
 }
 
-export async function sharedDocument(userId, session, files, { playback = false, compact = playback, signal } = {}) {
-  const { preview, width, height, duration, tracks, audio, notices } = await renderInputs(userId, session, files, null, signal,playback && compact);
+export async function sharedDocument(userId, session, files, { playback = false, compact = playback, stream = false, signal } = {}) {
+  const inputs=playback && stream ? [] : null;
+  const { preview, width, height, duration, tracks, audio, notices } = await renderInputs(userId, session, files, null, signal,playback && (compact || stream),inputs);
   // Only the compiled sandbox document and the public mix. Reused audio is sent once.
-  if (playback) return { kind: session.kind, preview, width, height, duration, tracks, audio, notices };
+  if (playback) {
+    const film={ kind: session.kind, preview, width, height, duration, tracks, audio, notices };
+    return inputs ? streamFilm(film,inputs,signal) : film;
+  }
   return standaloneDocument(preview, width, height, tracks.map(({ type, length,input, ...track }) => ({
     ...track,src: `data:${type};base64,${audio[input]}`,duration:length,
   })),notices);

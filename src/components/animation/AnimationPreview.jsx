@@ -9,7 +9,7 @@ import { useCallback, useImperativeHandle, useEffect, useEffectEvent, useMemo, u
 import { downloadBlob, recordStage, recordingType } from "@/lib/video/export";
 import { Flyout } from "./AnimationWorkspace";
 import AnimationTimeline from "./AnimationTimeline";
-import { soundtrack } from "@/lib/video/animation-media";
+import { soundtrack } from "@/lib/video/preview-audio";
 import { trackVolumes } from "@/lib/video/track-volume";
 import { Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine, LoaderCircle } from "lucide-react";
 
@@ -22,7 +22,7 @@ const post = (frame, message) => frame.current?.contentWindow?.postMessage(messa
  * preview 是服务端拼好运行时脚本的完整文档，放进只允许脚本、不带 allow-same-origin 的沙箱 iframe；
  * 时间以 iframe 回报的为准，父页面不自己计时。更换文件时由父组件用 key 重建本组件。
  */
-export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, watch = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false, savedMix, draftMix, onLevel, levelBusy }) {
+export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false, savedMix, draftMix, onLevel, levelBusy }) {
   const t = (cn, en) => zh ? cn : en;
   const frame = useRef(null), stage = useRef(null);
   const sequence=useRef(0), requested=useRef(null), scrubbing=useRef(false);
@@ -51,7 +51,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
   }
   const [muted, setMuted] = useState(demo);
   const [speed, setSpeed] = useState(1);
-  const [loop, setLoop] = useState(Boolean(svg) && !watch), [background, setBackground] = useState("white");
+  const [loop, setLoop] = useState(Boolean(svg)), [background, setBackground] = useState("white");
   const [recording, setRecording] = useState(false), [captureError, setCaptureError] = useState(false);
   const [fitScale, setScale] = useState(1);
   const [magnification,zoom]=useState(1),[guides,showGuides]=useState(safeArea);
@@ -73,7 +73,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     const observer=new ResizeObserver(measure);
     observer.observe(root);observer.observe(transport);measure();
     return ()=>observer.disconnect();
-  },[watch]);
+  },[]);
   const [enterTime,setEnterTime]=useState(false);
   const fit=()=>{
     zoom(1);
@@ -144,7 +144,8 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
           setPreparing(false);
         }
       }
-      if (controller.signal.aborted || document.hidden) return;
+      if (controller.signal.aborted) return;
+      if (document.hidden) { audio.current?.sync(0,false); return; }
     }
     post(frame,{type:"play",time:start});
   }
@@ -284,7 +285,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
   });
   useEffect(() => {
     const timer = setTimeout(() => setState(current => current.ready ? current : { ...current, ready: true }), 10000);
-    let autoplay = autoPlay && !watch && !jump.current && (demo || (svg && !tracks?.length)) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let autoplay = autoPlay && !jump.current && (demo || (svg && !tracks?.length)) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const onMessage = event => {
       const data = event.data;
       if (event.source !== frame.current?.contentWindow || data?.source !== "animation-preview") return;
@@ -318,7 +319,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     window.addEventListener("message", onMessage);
     post(frame, { type: "probe" });
     return () => { clearTimeout(timer); window.removeEventListener("message", onMessage); };
-  }, [svg, demo, tracks, watch, autoPlay]);
+  }, [svg, demo, tracks, autoPlay]);
 
   useEffect(() => {
     const node = stage.current;
@@ -415,29 +416,10 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     const next=scenes[(active?.index || 1)-1+delta];
     if (next?.ready) {seek(next.start,!!onFrame);if (!onFrame) onSelectScene?.(next.index);}
   };
-  const artwork = <iframe ref={frame} title={watch ? t("视频作品", "Shared film") : t("动画预览", "Animation preview")} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview} width={width} height={height} style={{ width, height, maxWidth: "none", maxHeight:"none", display:"block", pointerEvents: "none", border: 0, position: "absolute", top: 0, left: 0, transform: `scale(${scale})`, transformOrigin: "top left" }} />;
-  // The public viewer uses the same sandbox, audio clock, seek and fullscreen
-  // behavior, without loading a project into the timeline or editor controls.
+  const artwork = <iframe ref={frame} title={t("动画预览", "Animation preview")} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview} width={width} height={height} style={{ width, height, maxWidth: "none", maxHeight:"none", display:"block", pointerEvents: "none", border: 0, position: "absolute", top: 0, left: 0, transform: `scale(${scale})`, transformOrigin: "top left" }} />;
   const playLabel = preparing ? t("正在准备声音，点击取消","Preparing audio. Click to cancel.") : state.playing ? t("暂停", "Pause") : time >= total ? t("重播", "Replay") : t("播放", "Play");
   const playIcon = size => preparing ? <LoaderCircle className="animate-spin" size={size}/> : state.playing ? <Pause size={size} fill="currentColor"/> : <Play size={size} fill="currentColor"/>;
   const soundIssue=t("声音未能启动，请重新播放，或静音预览。","Audio could not start. Try playing again or mute the preview.");
-  if (watch) {
-    return <div ref={player} className="film-watch" data-expanded={expanded}>
-      <div ref={stage} className="film-screen">
-        <div style={{ width: width * scale, height: height * scale }}>{artwork}</div>
-        {disabled ? <span role="status">{state.ready ? t("播放器未就绪，请刷新重试", "Player unavailable. Refresh to retry.") : t("正在准备画面…", "Preparing film…")}</span>
-          : <button type="button" aria-label={playLabel} onClick={toggle}>{!state.playing && <span>{!preparing && time >= total ? <RotateCcw size={26}/> : playIcon(26)}</span>}</button>}
-      </div>
-      <div className="film-controls">
-        <button type="button" disabled={disabled} onClick={toggle} aria-label={playLabel} title={playLabel}>{playIcon(17)}</button>
-        <time>{clock(time)} / {clock(total)}</time>
-        <input aria-label={t("播放进度", "Seek")} type="range" min="0" max={total} step="0.01" value={time} disabled={disabled} onChange={event => seek(Number(event.target.value))}/>
-        {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启声音", "Unmute") : t("静音", "Mute")} disabled={disabled} onClick={toggleMute}>{muted ? <VolumeX size={17}/> : <Volume2 size={17}/>}</button>}
-        <button type="button" aria-label={full || expanded ? t("退出全屏", "Exit fullscreen") : t("全屏", "Fullscreen")} onClick={toggleFull}>{full || expanded ? <Minimize size={17}/> : <Maximize size={17}/>}</button>
-      </div>
-      {audioError && <p role="alert">{soundIssue}</p>}
-    </div>;
-  }
   return <div ref={player} className="an-player" data-expanded={expanded}>
     <div ref={stage} className="an-stage" data-pan={!recording && magnification>1}>
       <div ref={canvas} style={{ flex:"none", minWidth:0, minHeight:0, width: width * scale, height: height * scale, background: background === "grid" ? "repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 / 20px 20px" : background }} className="relative overflow-hidden shadow-lg">

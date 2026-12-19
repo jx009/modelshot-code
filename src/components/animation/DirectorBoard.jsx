@@ -23,23 +23,25 @@ const clock = seconds => {
   return pad(Math.floor(n/600))+":"+pad(Math.floor(n/10)%60)+(n%10?"."+n%10:"");
 };
 
-export function productionPhase(run, scenes, session, zh) {
+export function productionPhase(run, session, zh) {
   const t = (a, b) => zh ? a : b;
-  if (run.status==="running" && run.usage.retryAt>run.serverAt) return t("进度已保存，稍后自动重试","Progress saved. Retrying shortly.");
-  if (run.usage.researchPending) return t("查找资料与出处", "Researching sources");
-  if (run.usage.voiceLead) {
-    const index=scenes.findIndex(scene=>scene.narration && !scene.voiceId);
-    return index<0 ? t("正在对齐旁白", "Aligning narration") : t(`正在为第 ${index+1} 镜配音`, `Recording shot ${index+1}`);
+  const { phase, targets = [], shots } = run.progress || {};
+  const numbers = targets.join(zh ? "、" : ", ");
+  if (phase==="retry") return t("进度已保存，稍后自动重试","Progress saved. Retrying shortly.");
+  if (phase==="research") return t("查找资料与出处", "Researching sources");
+  if (phase==="voice") return numbers ? t(`正在为第 ${numbers} 镜配音`, `Recording shot ${numbers}`) : t("正在录制解说词", "Recording narration");
+  if (phase==="review") return t("检查关键帧与文字排版", "Reviewing frames and type");
+  if (phase==="script") return t("编写脚本与设计镜头", "Writing the storyboard");
+  if (phase==="check") return t("核对画面与时间轴", "Checking timeline");
+  if (phase==="repair") return numbers ? t(`正在修正第 ${numbers} 镜画面`,`Correcting shot ${numbers}`) : t("正在修正画面","Correcting visuals");
+  if (phase==="visual") {
+    if (session.kind === "svg") return t("绘制图形与运动路径", "Drawing and choreographing");
+    if (!numbers) return t("正在绘制画面","Drawing visuals");
+    const title = targets.length === 1 && shots?.[targets[0]-1]?.title;
+    return t(`绘制第 ${numbers} 镜`, `Rendering ${numbers}`) + (title ? ` · ${title}` : "");
   }
-  if (run.usage.voicePending) return t("正在录制解说词", "Recording narration");
-  if (run.usage.reviewPending) return t("检查关键帧与文字排版", "Reviewing frames and type");
-  if (run.usage.repairingShot) return t(`正在修正第 ${run.usage.repairingShot} 镜画面`,`Correcting shot ${run.usage.repairingShot}`);
-  if (session.messages.at(-1)?.problem) return t("调整未通过检查的内容", "Refining flagged details");
-  if (session.kind === "svg") return t("绘制图形与运动路径", "Drawing and choreographing");
-  if (!scenes.length) return t("编写脚本与设计镜头", "Writing the storyboard");
-  const next = run.usage.pendingVisuals?.length?run.usage.pendingVisuals[0]-1:scenes.findIndex(scene => !scene.ready);
-  if (next < 0 || !scenes[next]) return t("核对画面与时间轴", "Checking timeline");
-  return t(`绘制第 ${next+1} 镜 · ${scenes[next].title}`, `Rendering ${next+1} · ${scenes[next].title}`);
+  if (phase==="preparing") return t("正在准备下一步","Preparing the next step");
+  return t("正在同步制作进度","Syncing production progress");
 }
 
 function CopyLine({ scene, i, editCopy, t }) {
@@ -115,16 +117,17 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   const style = file?.style || plan?.style || "";
   const colors = direction?.colors ? [direction.colors.background,direction.colors.text,direction.colors.accent] : style.match(/#[a-f0-9]{6}\b/gi);
   const palette = colors?.length >= 3 ? colors : history ? ["#ecdfc6", "#233b39", "#bd4931"] : ["#20263a", "#d1daef", "#ff864c"];
-  const ready = scenes.filter(scene => scene.ready && !run.usage.pendingVisuals?.includes(scene.index)).length;
-  const voices = scenes.filter(scene => scene.voiceId).length;
-  const total = scenes.filter(scene => scene.narration).length;
+  const progress = edits ? null : run.progress;
+  const saved = scene => scene.ready && !run.usage.pendingVisuals?.includes(scene.index);
+  const ready = progress?.ready ?? scenes.filter(saved).length;
+  const voices = progress?.spoken ?? scenes.filter(scene => scene.narration && scene.voiceId).length;
+  const total = progress?.lines ?? scenes.filter(scene => scene.narration).length;
   const count = scenes.reduce((n,scene) => n + Array.from(scene.narration || "").length,0);
-  const drawing=running && !run.usage.voicePending && !run.usage.researchPending && !run.usage.reviewPending;
-  const next=drawing?(run.usage.pendingVisuals?.length?run.usage.pendingVisuals[0]-1:scenes.findIndex(scene=>!scene.ready)):-1;
-  const recording=running && run.usage.voicePending?scenes.findIndex(s=>s.narration && !s.voiceId && (!run.usage.voiceTargets || run.usage.voiceTargets.includes(s.shotId))):-1;
+  const active = new Set(running ? progress?.targets : []);
+  const recording = progress?.phase==="voice";
   const start = scenes.reduce((list, scene) => [...list, list.at(-1) + scene.duration], [0]);
   return <div className="an-board">
-    <header><div className="an-kicker"><Clapperboard size={15}/>{t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{session.duration}s</span></div>
+    <header><div className="an-kicker"><Clapperboard size={15}/>{t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{progress?.duration ?? session.duration}s</span></div>
       <h2>{file?.title || plan?.title || session.name}</h2>
       {brief?.premise && <p className="an-premise">{brief.premise}</p>}
       {source && <ManuscriptReview plan={brief} {...{scenes,edits,zh}}/>}
@@ -150,18 +153,18 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
           <strong>{t("验收清单","Acceptance checklist")}</strong>
           <ul className="list-disc pl-4">{brief.acceptanceChecklist.map((item,i)=><li key={i}>{item}</li>)}</ul>
         </div>}
-        <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={downloadSpec}>{t("下载","Download")} spec.json</button>
+        {(file || edits) && <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={downloadSpec}>{t("下载","Download")} spec.json</button>}
       </details>}
       {style && <details className="an-board-style"><summary>{t("美术方向", "Art direction")}{brief?.audience && ` · ${brief.audience}`}</summary>{style}</details>}
       {scenes.length > 0 && <div className="an-milestones">
         {run.usage.sources?.length > 0 && <span>{run.usage.sources.length} {t("条来源", "sources")}</span>}
         <span>{t("脚本", "Script")} · {count} {t("字", "chars")}</span>
         <span>{t("画面", "Visuals")} · {ready}/{scenes.length}</span>
-        {file?.speechAsset ? <span>{t("整片人声", "Full narration")}</span> : (run.usage.speech || voices > 0) && <span>{t("人声", "Voice")} · {voices}/{total}</span>}
+        {file?.speechAsset || progress?.fullTrack ? <span>{t("整片人声", "Full narration")}</span> : total>0 && (run.usage.speech || run.usage.voicePending || voices > 0) && <span>{t("人声", "Voice")} · {voices}/{total}</span>}
         {run.usage.reviewed > 0 && <span>{t("复核", "Checked")} · {run.usage.reviewed} {t("帧", "frames")}</span>}
       </div>}
       <div className="an-kicker"><Sparkles size={14}/>{status}</div>
-      <div className="an-sequence" aria-hidden>{scenes.map((scene, i) => <i key={i} style={{ flexGrow: scene.duration }} data-ready={!!scene.ready} data-active={running && next === i}/>)}</div>
+      <div className="an-sequence" aria-hidden>{scenes.map((scene, i) => <i key={i} style={{ flexGrow: scene.duration }} data-ready={!!saved(scene)} data-active={active.has(i+1)}/>)}</div>
       {scenes.length > 0 && <div className="an-board-tabs">
         <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}><Clapperboard size={14}/>{t("分镜卡", "Shots")}</button>
         <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}><FileText size={14}/>{t("逐字稿", "Transcript")}</button>
@@ -183,7 +186,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       {scenes.map((scene,i) => <article key={scene.shotId || i}>
         <div><time>{clock(start[i])}</time><h3>{scene.title}</h3></div>
         <div><CopyLine {...{scene,i,t}} editCopy={lockCopy(scene)?null:editCopy}/>
-          {(scene.voiceId || file?.speechAsset) && <TakePlayer scene={{...scene,start:start[i]}} file={file} zh={zh}/>}
+          {file && (scene.voiceId || file.speechAsset) && <TakePlayer scene={{...scene,start:start[i]}} file={file} zh={zh}/>}
         </div>
       </article>)}
     </div> : <div className="an-frames">
@@ -193,10 +196,10 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         const fillable=fill?.shots.find(s=>s.shotId===scene.shotId);
         const locked=scene.locked || file?.scenes?.[i]?.locked;
         const action=edits?.dirty?t("先保存分镜","Save board first"):locked?t("画面已锁定","Visuals locked"):multi?t("多选","Select"):t("对话修改","Edit in chat");
-        return <article key={scene.shotId || i} data-fillable={!!fillable} data-active={i===next || i===recording || selectedIds.includes(scene.shotId)}>
+        return <article key={scene.shotId || i} data-fillable={!!fillable} data-active={active.has(i+1) || selectedIds.includes(scene.shotId)}>
           <div className="an-card-top"><b>{pad(i+1)}</b><time>{clock(start[i])} – {clock(start[i+1])}</time>
             {(fillable || source && selectReady) && selectShot && !edits?.dirty && <button type="button" aria-pressed={selectedIds.includes(scene.shotId)} onClick={e=>selectShot(i+1,e.shiftKey?"range":e.ctrlKey || e.metaKey?"toggle":"pick")}>{selectedIds.includes(scene.shotId)?t("已选","Selected"):t("选中","Select")}</button>}
-            {source && onJump ? <button type="button" onClick={() => onJump(start[i] + scene.duration * .35,i+1)}><Play size={12}/>{t("定位预览", "View shot")}</button> : source ? <Check size={15}/> : fillable ? t("待生成","Missing") : t("构图草案", "Layout draft")}</div>
+            {source && onJump ? <button type="button" onClick={() => onJump(start[i] + scene.duration * .35,i+1)}><Play size={12}/>{t("定位预览", "View shot")}</button> : source ? <Check size={15}/> : saved(scene) ? t("画面已保存","Visual saved") : fillable ? t("待生成","Missing") : t("构图草案", "Layout draft")}</div>
           <div className="an-frame-art" style={{aspectRatio:`${session.width}/${session.height}`}}>
             {source ? <Poster large source={source} scene={scene} width={session.width} height={session.height} captions={file.captions} pictures={file.pictures}/> : <Sketch {...{history,index:i,scene,palette}}/>}
             {source && chatShot && !fillable && <button type="button" className="vs-chat-shot" disabled={edits?.disabled || edits?.dirty || locked || file.scenes[i]?.shotId!==scene.shotId}
@@ -216,9 +219,9 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
           </button>}
           <ShotNotes story={brief?.story} scene={withNotes(scene)} {...{references,zh}}/>
           {source && run.usage.pendingVisuals?.includes(scene.index) && <small>{t("待重绘 · 当前为旧画面","Pending redraw · previous artwork")}</small>}
-          {running && (i===next || i===recording) && <strong className="text-xs text-primary">{i===recording?t("正在配音","Recording"):t("正在制作画面","Drawing")}</strong>}
+          {active.has(i+1) && <strong className="text-xs text-primary">{recording?t("正在配音","Recording"):t("正在制作画面","Drawing")}</strong>}
           {revise && scene.shotId && !scene.locked && <button type="button" className="text-xs text-primary" onClick={()=>revise(scene)}>{t("修订本镜","Revise shot")}</button>}
-            {(!edits || edits.finished) && scene.narration && <p>{scene.voiceId || file?.speechAsset ? <AudioLines size={15}/> : <Mic size={14}/>} {scene.narration}</p>}
+            {(!edits || edits.finished) && scene.narration && <p>{scene.voiced || scene.voiceId || file?.speechAsset || progress?.fullTrack ? <AudioLines size={15}/> : <Mic size={14}/>} {scene.narration}</p>}
             {(!edits || edits.finished) && (scene.narration ? <details><summary>{t("画面与运镜", "Visual direction")} · {scene.duration}s</summary>{scene.description}</details> : <p>{scene.description}</p>)}
           </div>
         </article>;
@@ -233,7 +236,7 @@ export function ProductionLog({ log, zh, labels }) {
   const tools = events.flatMap(event => event.tools || []);
   const shots = new Set(events.flatMap(event => event.shots || []));
   const voices = tools.filter(name => ["native_voice","library_voice"].includes(name)).length;
-  const summary = [shots.size && t(`${shots.size} 镜画面`, `${shots.size} shots`), tools.includes("review_frames") && t("关键帧复核", "Frames reviewed"), voices && t(`${voices} 段人声`, `${voices} voices`)].filter(Boolean);
+  const summary = [shots.size && t(`涉及 ${shots.size} 镜`, `${shots.size} shots touched`), tools.includes("review_frames") && t("关键帧复核", "Frames reviewed"), voices && t(`配音 ${voices} 次`, `${voices} recording calls`)].filter(Boolean);
   const names=[...new Set(tools)].filter(name=>Object.hasOwn(labels,name) && !name.startsWith("read_") && !["complete","contract_check"].includes(name));
   if (!summary.length && !names.length) return null;
   return <details className="an-process-history"><summary>

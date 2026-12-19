@@ -1,6 +1,7 @@
 import { sharedAnimation } from "@/lib/domain/studio/animation-agent";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
 import { readBytes, sameOrigin } from "@/lib/http";
+import { FILM_STREAM } from "@/lib/video/film-stream";
 
 const headers = {
   "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow",
@@ -14,13 +15,15 @@ export function GET() {
 
 export async function POST(request) {
   const playback = request.headers.get("accept") === "application/json";
+  const stream = playback && request.headers.get("x-film-stream") === "1";
   try {
     sameOrigin(request);
     const link = new URLSearchParams((await readBytes(request, 256)).toString("utf8")).get("link");
     if (!/^[a-zA-Z0-9_-]{1,64}[.][a-f0-9]{64}$/.test(link || "")) return new Response(null, { status: 404, headers });
     const [run, token] = link.split(".");
     await rateLimit("animation-share", run, 30, 600);
-    const result = await sharedAnimation(run, token, { playback, compact: request.headers.get("x-film-score")==="1", signal: request.signal });
+    const result = await sharedAnimation(run, token, { playback, stream, compact: request.headers.get("x-film-score")==="1", signal: request.signal });
+    if (stream) return new Response(result, { headers: { ...headers, "Content-Type": FILM_STREAM, "X-Accel-Buffering": "no" } });
     if (playback) return Response.json(result, { headers });
     return new Response(result, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; frame-src 'self' about:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",

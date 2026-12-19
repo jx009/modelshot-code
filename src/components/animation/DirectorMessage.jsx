@@ -118,7 +118,7 @@ export function ScriptOutline({plan,zh,onBoard,estimate,autoApproved,voiceSteps}
     </header>
     <h3>{plan.title || t("视频提纲","Film outline")}</h3>
     <div className="vs-outline-meta"><span>{t(`${scenes.length} 镜`,`${scenes.length} shots`)}</span>
-      <span>{t(`${duration} 秒`,`${duration}s`)}</span><span>{captions?t("同步字幕","Synced captions"):t("无字幕","No captions")}</span></div>
+      <span>{t(`规划时长 ${duration} 秒`,`Planned ${duration}s`)}</span><span>{captions?t("同步字幕","Synced captions"):t("无字幕","No captions")}</span></div>
     <details>
       <summary>{t("内容提纲","Outline")}<ChevronDown size={15}/></summary>
       <ol>{scenes.map((scene,i)=><li key={scene.shotId || i}>

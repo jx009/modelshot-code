@@ -228,10 +228,12 @@ export default function AnimationStudio({ sessionId }) {
   const pageVisible=usePageVisible();
   const [observed,observe]=useState(null);
   const [foreground,inFront]=useState(false);
+  const [connection, setConnection] = useState("online");
   useEffect(()=>{
     function update(){
       const active=!document.hidden && navigator.onLine!==false;
       if (!active) observe(null);
+      if (navigator.onLine===false) setConnection("offline");
       inFront(active);
     }
     const hide=()=>{observe(null);inFront(false);};
@@ -239,11 +241,11 @@ export default function AnimationStudio({ sessionId }) {
     document.addEventListener("visibilitychange",update);
     window.addEventListener("pageshow",update);
     window.addEventListener("pagehide",hide);
-    window.addEventListener("online",update);window.addEventListener("offline",hide);
+    window.addEventListener("online",update);window.addEventListener("offline",update);
     return ()=>{
       clearTimeout(timer);document.removeEventListener("visibilitychange",update);
       window.removeEventListener("pageshow",update);window.removeEventListener("pagehide",hide);
-      window.removeEventListener("online",update);window.removeEventListener("offline",hide);
+      window.removeEventListener("online",update);window.removeEventListener("offline",update);
     };
   },[]);
   const [catalog,setCatalog] = useState(null);
@@ -343,7 +345,8 @@ export default function AnimationStudio({ sessionId }) {
   const [recording, setRecording] = useState(false);
   const [mixIndex, setMixIndex] = useState(0);
   const [mixTarget, setMixTarget] = useState(null);
-  const session = snapshot?.session, run = snapshot?.run, fileId = snapshot?.fileId;
+  const session = snapshot?.session?.id===sessionId ? snapshot.session : null;
+  const run = session && snapshot.run, fileId = session && snapshot.fileId;
   const exportRevision = exportQueue.jobs.filter(job => job.credits > 0).map(job => job.id).join(",");
   const creditSummary = useProductionCredits(snapshotUrl(sessionId), run, exportRevision, pageVisible && session?.id === sessionId);
   const historyLog = useMemo(() => productionHistory(session?.messages || [], run, creditSummary), [session?.messages, run, creditSummary]);
@@ -415,14 +418,20 @@ export default function AnimationStudio({ sessionId }) {
   const running = run?.status === "running", steps = run?.steps, messageCount = session?.messages.length;
 
   const opening=useRef(null);
+  const watching=useRef(null);
   useEffect(() => {
     const controller = new AbortController();
     const hint=projectPreviews.hint(sessionId);
-    const url=snapshotUrl(sessionId)+"&open=1"+(hint?"&cached="+encodeURIComponent(hint):"");
+    const url=snapshotUrl(sessionId)+"&open=1&progress=1"+(hint?"&cached="+encodeURIComponent(hint):"");
     api(url, { signal: controller.signal })
       .then(({project,...next})=>{
         if (controller.signal.aborted) return;
         opening.current={snapshot:next,project};
+        setLoadError("");
+        if (workerOwnsRun(next.run) && !document.hidden) {
+          watching.current=next.run.id;
+          setConnection("online");
+        }
         setSnapshot(next);
       })
       .catch(failure => { if (!controller.signal.aborted) setLoadError(failure.code || "REQUEST_FAILED"); });
@@ -444,6 +453,7 @@ export default function AnimationStudio({ sessionId }) {
     function showVisuals(next) {
       if (signal.aborted) return;
       visual=next;
+      setFileError(null);
       setFile({...next,runId,initialTime:player.current?.time() ?? 0});
     }
     const input=same && initial.project ? Promise.resolve(initial.project) :
@@ -479,17 +489,20 @@ export default function AnimationStudio({ sessionId }) {
   // With consent the worker owns dispatch. The page only observes progress.
   const interactive=pageVisible && foreground;
   const managed=workerOwnsRun(run);
-  const [connected, setConnected] = useState(true);
   useEffect(()=>{
+    if (!interactive) watching.current=null;
     if (!interactive || !managed || sending || conflict || hold?.wait) return;
+    const immediate=watching.current!==runId;
+    watching.current=runId;
     return watchAnimationRun({
-      sessionId,runId,revision:run.revision,immediate:observed!==runId,
-      connection:setConnected,
+      sessionId,runId,revision:run.revision,operation:run.progress?.operation,immediate,
+      syncing:()=>setConnection("syncing"),
+      connection:online=>setConnection(online?"online":"offline"),
       update(next) {
         setSnapshot(next);observe(next.run?.id);setRetries(0);
       },
     });
-  },[interactive,managed,sending,conflict,hold?.wait,sessionId,runId,run?.revision,observed]);
+  },[interactive,managed,sending,conflict,hold?.wait,sessionId,runId,run]);
   // Foreground-only mode and worker outages still require a visible tab.
   // On resume always read the authoritative cursor before considering a POST.
   useEffect(()=>{
@@ -839,8 +852,11 @@ export default function AnimationStudio({ sessionId }) {
   const options = run?.status === "waiting_input" && last?.kind === "question" ? last.options || [] : [];
   const plan = session.messages.findLast(message => message.plan?.scenes)?.plan;
   const pendingScript = run?.status === "waiting_input" && last?.kind === "script";
-  const boardFile = pendingScript ? null : file || (loaded?.runId === runId ? loaded : null);
-  const persisted = boardFile?.scenes?.length ? boardFile.scenes : plan?.scenes || [];
+  // The player may retain a previous checkpoint while decoding, but it must
+  // never drive the current board, status, or an edit against a newer cut.
+  const boardFile = pendingScript ? null : file;
+  const persisted = pendingScript ? plan?.scenes || [] : boardFile?.scenes?.length ? boardFile.scenes :
+    run?.progress?.shots || (running ? [] : plan?.scenes || []);
   const editingId = pendingScript ? last.id : fileId;
   const editable = !run?.pendingEdit && (pendingScript || (completed && file?.mode === "scenes"));
   const history = scriptEdits && scriptEdits.id===editingId ? scriptEdits : {id:editingId,past:[],future:[],
@@ -867,17 +883,23 @@ export default function AnimationStudio({ sessionId }) {
       if (await ask(info,t("保存新的分镜顺序与时长","Save timeline changes"))) command("arrange",{rows:history.rows,revision:run.revision});
     }} : null;
   const missing = file?.speechAsset ? 0 : file?.scenes?.filter(scene => scene.narration && !scene.voiceId).length || 0;
-  const board = pendingScript || !stageFile?.preview || (session.kind === "svg" && running && !run.steps) || (session.kind === "html" && scenes.length > 0 && (view?.id === runId ? view.board : !completed && !candidate));
+  const previewFailed = !!fileId && fileError?.id === fileId;
+  const board = pendingScript || previewFailed || !stageFile?.preview || (session.kind === "svg" && running && !run.steps) || (session.kind === "html" && scenes.length > 0 && (view?.id === runId ? view.board : !completed && !candidate));
+  const loadingTracks = !previewFailed && stageFile?.id === fileId && !!stageFile?.preparing;
   const reviews=(completed || candidate) && file?speechWarnings(file,run.usage):[];
   const deliverable=deliveryState(run,file)==="ready";
   const recordType = deliverable && recordingType(Boolean(file.tracks?.length));
-  const status = !run ? "" : running ? (hold?.wait ? t("等待上一步完成…", "Waiting for the previous step…") : productionPhase(run, scenes, session, zh))
+  const showActivity = running && (!managed || connection==="online");
+  const status = !run ? "" : running ? (managed && connection==="offline" ? t("正在重连，显示上次同步的进度","Reconnecting · last confirmed progress") :
+    managed && connection==="syncing" ? t("正在同步制作进度","Syncing production progress") :
+    hold?.wait ? t("等待上一步完成…", "Waiting for the previous step…") : productionPhase(run, session, zh))
     : paused && run.usage.awaitingShots ? t("已保存所选画面，请选择下一镜","Selection saved. Choose the next shot.")
     : paused ? (run.errorCode ? animationMessage(run.errorCode, zh) : run.busy ? t("当前步骤结束后暂停", "Pausing after this step") : t("已暂停", "Paused"))
     : run.status === "waiting_input" ? t("等待你的回复", "Waiting for your reply")
     : candidate ? t("候选版待确认","Review candidate")
     : run.status === "completed" && reviews.length ? t("旁白待复听","Listen to flagged speech")
-    : run.status === "completed" ? (deliverable?t("可交付","Ready"):t("检查交付素材","Checking media")) : animationMessage(run.errorCode, zh);
+    : completed && !file ? (previewFailed ? t("制作完成，预览加载失败","Production complete · preview unavailable") : t("制作完成，正在加载预览","Production complete · loading preview"))
+    : completed ? (deliverable?t("可交付","Ready"):t("检查交付素材","Checking media")) : animationMessage(run.errorCode, zh);
 
 
   const canMix = completed && !run.pendingEdit && file?.mode === "scenes";
@@ -1001,9 +1023,9 @@ export default function AnimationStudio({ sessionId }) {
     setMixOpen(file.id); setTab("mix");
   };
   async function endProduction() {
-    const visual=scenes.filter(s=>s.ready).length;
-    const takes=scenes.filter(s=>s.voiceId).length;
-    const missing=run.usage.speech && !file?.speechAsset?scenes.filter(s=>s.narration && !s.voiceId && (!run.usage.voiceTargets || run.usage.voiceTargets.includes(s.shotId))).length:0;
+    const visual=run.progress?.ready ?? scenes.filter(s=>s.ready).length;
+    const takes=run.progress?.spoken ?? scenes.filter(s=>s.voiceId).length;
+    const missing=run.usage.speech && !file?.speechAsset && !run.progress?.fullTrack?scenes.filter(s=>s.narration && !s.voiceId && !s.voiced && (!run.usage.voiceTargets || run.usage.voiceTargets.includes(s.shotId))).length:0;
     const saved=session.kind==="svg"?t("已保存的矢量文件会保留。","Saved SVG files will be kept."):
       t(`保留已保存的 ${visual} 个画面和 ${takes} 段逐镜旁白。`,`Keep ${visual} saved visuals and ${takes} shot recordings.`);
     const remaining=missing?t(`剩余 ${missing} 段旁白不会继续录制。`,`The remaining ${missing} voice clips will not be recorded.`):"";
@@ -1205,7 +1227,7 @@ export default function AnimationStudio({ sessionId }) {
       </div>
     </Inspector>
     <section className="an-chat" aria-label={t("创作对话","Creative chat")}>
-      <h1 className="an-heading">{t("创作对话", "Creative chat")}<small>{session.ratio} · {duration}s</small></h1>
+      <h1 className="an-heading">{t("创作对话", "Creative chat")}<small>{session.ratio} · {run?.progress?.duration ?? duration}s</small></h1>
       <div className="an-messages" ref={messages} onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<64;}} aria-live="polite">
         {historyLog.groups.map(message => message.events ? <ProductionLog key={message.id} log={message} zh={zh} labels={TOOL_LABELS}/> : <article key={message.id} data-user={message.role === "user"}>
           {message.frameTime!=null && <time className="vs-frame-history"><ScanLine size={13}/>{frameClock(message.frameTime)}{message.scene && t(` · 第 ${message.scene} 镜`,` · Shot ${message.scene}`)}</time>}
@@ -1220,7 +1242,7 @@ export default function AnimationStudio({ sessionId }) {
 
         </article>)}
         {run?.usage.frameRef && <div className="vs-frame-receipt" role="status"><ScanLine size={14}/><span>{frameClock(run.usage.frameRef.time)} · {run.usage.frameRef.mode==="image"?t("已使用画面与源码","Still and source used"):run.usage.frameRef.mode==="source"?t("未传画面，使用时间与源码","No still sent; time and source used"):t("正在准备参考画面…","Preparing frame…")}</span></div>}
-        {run && !candidate && !(pendingScript && !run.pendingEdit) && <ProductionCard {...{file,run,session,zh,status,fill,startFill}} timing={historyLog.timing} disabled={sending || recording || rendering}
+        {run && !candidate && !(pendingScript && !run.pendingEdit) && <ProductionCard {...{file,run,session,zh,status,fill,startFill,previewFailed}} timing={historyLog.timing} disabled={sending || recording || rendering}
           preview={time=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:false,fileId:file.id,time});playNow({id:file.id,time});}}
           review={()=>{setMobilePreview(true);setTab("preview");setView({id:runId,board:true});}}
           resolveTiming={async choice=>{
@@ -1255,7 +1277,7 @@ export default function AnimationStudio({ sessionId }) {
       <footer className="an-footer vs-chat-footer">
         <div className="an-billing">
         {running && !run.usage.background && <p className="text-xs text-secondary-text">{t("仅在本页可见时继续。切到后台会停止发起新步骤，已发出的请求仍可能结算。","New steps start only while this page is visible. In-flight requests may still be billed.")}</p>}
-        {managed && <p role="status" className="text-xs text-secondary-text">{connected
+        {managed && <p role="status" className="text-xs text-secondary-text">{connection!=="offline"
           ? t("服务器正在制作，关页后继续生成并计费。", "Running on the server. Production and billing continue after leaving.")
           : t("正在重新连接进度，后台制作和计费可能仍在继续。", "Reconnecting to progress. Production and billing may continue.")}</p>}
         {running && run.usage.background && !managed && <p role="status" className="text-xs text-secondary-text">{t("后台暂不可用，请保持本页可见。服务恢复后会自动接手并继续计费。", "Keep this page visible. Background production and billing will resume when the worker reconnects.")}</p>}
@@ -1416,23 +1438,30 @@ export default function AnimationStudio({ sessionId }) {
       </div>
       <ExportPanel exports={exportQueue} run={run} zh={zh} onShare={sending || recording || conflict ? null : setShareTarget} retry={deliverable && !rendering && !savedExport && snapshot.serverExport && exportQueue.enabled && exportQueue.online ? renderVideo:null}/>
       {hold && !hold.wait && !running && <p role="alert" className="vs-output-alert text-xs text-primary">{animationMessage(hold.code,zh)} <button type="button" onClick={()=>setHold(null)}>{t("关闭","Dismiss")}</button></p>}
-      {!file && stageFile && <p role="status" className="text-xs text-secondary-text">{stageFile.preparing?t("画面已载入，正在准备音轨…","Preparing audio…"):t("新片段载入中，当前仍在预览上一个保存点。","Loading the new cut. Preview shows the previous checkpoint.")}</p>}
+      {!file && stageFile && !previewFailed && !loadingTracks && <p role="status" className="text-xs text-secondary-text">{t("新片段载入中，当前仍在预览上一个保存点。","Loading the new cut. Preview shows the previous checkpoint.")}</p>}
+      {loadingTracks && <div role="status" className="an-track-loading" data-board={!!board}>
+        <div className="an-track-notice">
+          <span className="an-track-wave" aria-hidden="true"><i/><i/><i/><i/><i/><i/><i/></span>
+          <strong>{t("正在加载音轨","Loading audio tracks")}</strong>
+          {!board && <span>{t("稍后即可播放和编辑视频","Playback and editing will be available shortly.")}</span>}
+        </div>
+      </div>}
       {file?.mediaError && <MediaFailure {...{file,zh}} disabled={sending || mediaBusy || recording} retry={()=>setReload(value=>value+1)} open={canMix?issue=>{
         const index=issue.index || 1;
         setMobilePreview(true);selectShot(index);
         openMixer(index,issue.panel?"references":issue.lane==="speech"?"voice":issue.lane,issue);
       }:null}/>}
-      <div className="an-desk">
-      {fileError?.id === fileId && fileId ? <p role="alert" className="m-auto text-sm text-secondary-text">{animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>
-        : !board ? <AnimationPreview loadingAudio={!!stageFile.preparing} onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null}
+      {previewFailed && <p role="alert" className="vs-output-alert text-xs text-secondary-text">{t("预览加载失败","Preview unavailable")} · {animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>}
+      <div className="an-desk" aria-busy={loadingTracks && !board}>
+      {!board ? <AnimationPreview loadingAudio={!!stageFile.preparing} onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null}
             savedMix={stageFile} draftMix={dirty ? mixState.draft : null} onLevel={canMix ? changeTrackLevel : null} levelBusy={sending || mediaBusy}
             tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={previewScenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
-        : <DirectorBoard chatShot={canMix?pickReference:null} multi={multi} fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={(running || paused || completed && file?.manuscriptMode && !dirty && !unsavedShots && !sending) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
+        : <DirectorBoard chatShot={canMix?pickReference:null} multi={multi} fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={file && (running || paused || completed && file.manuscriptMode && !dirty && !unsavedShots && !sending) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
             const original={title:scene.title,narration:scene.narration || "",transition:scene.transition || "cut",composition:scene.composition || "auto"};
             const spoken=run.usage.recordingEnabled;
             const canChangeLine=canReviseLine(scene,file,run.usage,true);
             setHold(null);stageDraft({...scene,...original,original,base:scene.description,spoken,canChangeLine,runId,nonce:requestKey()});
-          }:null} {...{ session, plan, scenes, status, running, zh, editCopy, run, edits }} file={boardFile} onJump={file?.preview && !pendingScript && !unsavedShots ? (time,index) => {
+          }:null} {...{ session, plan, scenes, status, zh, editCopy, run, edits }} running={showActivity} file={boardFile} onJump={file?.preview && !pendingScript && !unsavedShots ? (time,index) => {
             if ((canMix || canRetake) && !selection.includes(file.scenes[index-1]?.shotId)) selectShot(index);
             setView({ id:runId, board:false, fileId:file.id, time }); setTab("preview");
           } : null}/>}

@@ -2,7 +2,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Check,Play,Pause} from 'lucide-react';
 import {offerTerms,rateLabel} from '@/lib/video/speech-selection';
-import {api} from '@/lib/client-api';
 import '../ui/image-size-picker.css';
 import './video-modes.css';
 
@@ -37,14 +36,7 @@ export function SpeakerList({library,voice,select,zh}) {
     {failed && <p role="alert">{zh?'样音加载失败，请刷新音色库。':'Sample unavailable. Refresh the library.'}</p>}
   </div>;
 }
-export default function LauncherVoices({zh,voice,select,open,account}) {
-  const [library,set]=useState(null);
-  useEffect(()=>{
-    if(!account)return;
-    const controller=new AbortController();
-    api('/api/animation/agent?catalog=1',{signal:controller.signal}).then(data=>set(data.voices || [])).catch(()=>{if(!controller.signal.aborted)set(false);});
-    return ()=>controller.abort();
-  },[account]);
+export default function LauncherVoices({zh,voice,select,open,account,library}) {
   return <><div className="isp-resolutions">
     <button type="button" aria-pressed={voice.mode==='auto'} onClick={()=>select({mode:'auto'})}>{zh?'按语言推荐':'Auto'}</button>
     <button type="button" aria-pressed={voice.mode==='off'} onClick={()=>select({mode:'off'})}>{zh?'无人声':'No voice'}</button>

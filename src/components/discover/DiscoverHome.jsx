@@ -284,7 +284,7 @@ export default function DiscoverHome() {
         <div className="cr-composer-surface lh-surface">
           {commerceOpened && <div hidden={!commerce}><CommerceLauncher initialDescription={prompt} /></div>}
           {!commerce && creationType === "video" && videoMode && (isAnimationMode(videoMode)
-            ? <AnimationLauncher account={session?.user?.id} mode={videoMode} modes={videoModes} onMode={selectVideoMode} zh={zh} />
+            ? <AnimationLauncher account={session?.user?.id} mode={videoMode} modes={videoModes} onMode={selectVideoMode} {...{zh,visible,busy,setBusy}} />
             : <VideoLauncher key={`${session?.user?.id}:${videoMode}`} mode={videoMode} modes={videoModes} onMode={selectVideoMode} userId={session?.user?.id} zh={zh} visible={visible} initialDraft={creationDrafts[videoMode]} onDraft={draft => setCreationDrafts(current => ({ ...current, [videoMode]: draft }))} />)}
           {!commerce && creationType === "slides" && <CreationLauncher key={`${session?.user?.id}:slides`} userId={session?.user?.id} kind="slides" zh={zh} visible={visible} initialDraft={creationDrafts.slides} initialCaps={creationCaps} onDraft={draft => setCreationDrafts(current => ({ ...current, slides: draft }))} attachmentIds={attachments.map(item => item.assetId)} />}
           {!commerce && creationType === "image" && <>

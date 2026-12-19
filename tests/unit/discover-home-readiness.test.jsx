@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { VideoDraftProvider } from "../../src/components/video/VideoDrafts.jsx";
+import { VideoDraftProvider, useVideoDrafts } from "../../src/components/video/VideoDrafts.jsx";
 import { VideoAccessProvider } from "../../src/components/video/VideoAccess.jsx";
 import DiscoverHome from "../../src/components/discover/DiscoverHome.jsx";
 import CreativePages, { CreativePageContent } from "../../src/components/discover/CreativePages.jsx";
 import { PageVisibilityContext, useLocalNavigation } from "../../src/components/ui/LocalNavigation.jsx";
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), clear: vi.fn(), open: vi.fn(), api: vi.fn(), push: vi.fn() }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), clear: vi.fn(), open: vi.fn(), api: vi.fn(), push: vi.fn(), key: vi.fn() }));
 vi.mock("@/lib/studio/image-capabilities-client", () => ({ readImageCapabilities: mocks.read, clearImageCapabilities: mocks.clear }));
 vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => ({ open: mocks.open }) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ status: "authenticated", data: { user: { id: "user-a" } } }) }));
@@ -16,13 +16,15 @@ vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname 
 vi.mock("../../src/components/discover/CreativeShell", () => ({ default: ({ children }) => <main>{children}</main> }));
 vi.mock("../../src/components/discover/CreativeProjects", () => ({ default: () => <h1>项目页面</h1> }));
 vi.mock("@/hooks/useNavigationRouter", () => ({ useNavigationRouter: () => ({ push: mocks.push }) }));
-vi.mock("@/lib/client-api", () => ({ api: mocks.api, requestKey: () => "test-key" }));
+vi.mock("@/lib/client-api", () => ({ api: mocks.api, requestKey: mocks.key }));
 vi.mock("@/components/studio/AssetImage", () => ({ default: ({ alt }) => <span>{alt}</span> }));
 vi.mock("@/components/ui/NavigationLink", () => ({ default: ({ children, href }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/ui/ModelPicker", () => ({ default: ({ models, emptyLabel }) => <span>{models[0]?.label || emptyLabel}</span> }));
 vi.mock("@/components/ui/ImageSizePicker", async importOriginal => ({ ...await importOriginal(), default: () => null }));
 vi.mock("next/dynamic", () => ({ default: () => () => <div data-testid="gallery-shell" /> }));
 beforeEach(() => {
+  mocks.push.mockReset();
+  mocks.key.mockReset().mockReturnValue("test-key");
   mocks.read.mockReset(); mocks.clear.mockReset(); sessionStorage.clear();
   mocks.api.mockReset().mockResolvedValue({ poster: true, slides: true, document: true, sheet: true, web: true, languageUnitCost: 2 });
   window.history.replaceState(null, "", "/zh");
@@ -121,13 +123,38 @@ test("the video restriction overrides stale capabilities and hides the scene sho
   expect(screen.getByRole("tab", { name: "图片" })).toBeTruthy();
 });
 
-test("keeps HTML and SVG briefs when the video model shortcut is hidden and never sends a prompt in the URL", async () => {
+const catalogUrl = "/api/animation/agent?catalog=1";
+const createUrl = "/api/animation/agent?action=create";
+const videoCatalog = {
+  account: "user-a", backgroundReady: true,
+  models: [{ id: "director", label: "动画模型", terms: "terms-1", audioInspection: true, maxOutputTokens: 8000,
+    pricing: { inputTokensPer1M: 100, cachedInputTokensPer1M: 50, outputTokensPer1M: 300 } }],
+  voices: [{ managed: true, provider: "speech", defaultVoice: "zh-1", quote: "voice-1", cost: 3, voices: [{ id: "zh-1" }] }],
+};
+
+function AttachNotes() {
+  const drafts = useVideoDrafts();
+  return <button onClick={() => drafts.edit("html", { material: { text: "资料正文", name: "notes.txt" } })}>添加资料</button>;
+}
+
+async function openVideo(submit, extra) {
   mocks.read.mockImplementation(() => new Promise(() => {}));
-  mocks.api.mockResolvedValue({ visible: true, items: [], animation: true, video: true, launcherVisibility: { video: false, motion: false } });
-  render(<VideoAccessProvider path="/"><VideoDraftProvider userId="user-a"><DiscoverHome /></VideoDraftProvider></VideoAccessProvider>);
+  mocks.api.mockImplementation(async (url, options) => {
+    if (url === catalogUrl) return videoCatalog;
+    if (url === createUrl) return submit(options);
+    return { visible: true, items: [], animation: true, video: true, launcherVisibility: { video: false, motion: false } };
+  });
+  render(<VideoAccessProvider path="/"><VideoDraftProvider userId="user-a"><DiscoverHome />{extra}</VideoDraftProvider></VideoAccessProvider>);
   const tab = await screen.findByRole("tab", { name: "视频" });
   await waitFor(() => expect(tab.disabled).toBe(false));
   fireEvent.click(tab);
+  await waitFor(() => expect(screen.getByRole("button", { name: "开始创作" }).disabled).toBe(false));
+  return screen.getByRole("textbox", { name: "视频创意" });
+}
+
+test("keeps HTML and SVG briefs and opens the created SVG session without putting the prompt in the URL", async () => {
+  const submit = vi.fn().mockResolvedValue({ sessionId: "svg-session" });
+  await openVideo(submit);
   expect(screen.queryByRole("button", { name: /单镜头视频/ })).toBeNull();
   const editor = () => screen.getByRole("textbox", { name: "视频创意" });
   fireEvent.change(editor(), { target: { value: "private HTML script" } });
@@ -176,7 +203,77 @@ test("keeps HTML and SVG briefs when the video model shortcut is hidden and neve
   expect(screen.getByLabelText("画幅比例").textContent).toBe("9:16");
   expect(screen.getByLabelText("视频时长").textContent).toBe("120s");
   expect(screen.getByLabelText("声音设计").textContent).toBe("仅画面");
-  fireEvent.click(screen.getByRole("button", { name: "进入工作台" }));
-  expect(mocks.push).toHaveBeenCalledWith("/video?mode=svg");
-  expect(mocks.api.mock.calls.map(([path]) => path).sort()).toEqual(["/api/animation/templates", "/api/creation/capabilities", "/api/creation/video-access"]);
+  open("开始创作");
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/animation/svg-session"));
+  expect(mocks.push).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0][0]).toMatchObject({ method: "POST", key: "test-key", body: {
+    kind: "svg", prompt: "private SVG loop", ratio: "9:16", duration: 120, autoSound: false, storyPass: false,
+  } });
+  expect(editor().value).toBe("");
+  open("HTML 视频");
+  expect(editor().value).toBe("private HTML script");
+  expect(mocks.api.mock.calls.filter(([url]) => url === catalogUrl)).toHaveLength(1);
+});
+
+test("sends a single HTML brief directly from home, preserving the selected style, narration and script review", async () => {
+  let finish;
+  const submit = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const editor = await openVideo(submit);
+  const start = screen.getByRole("button", { name: "开始创作" });
+  fireEvent.change(editor, { target: { value: "  " } });
+  fireEvent.click(start);
+  expect(submit).not.toHaveBeenCalled();
+  expect(mocks.push).not.toHaveBeenCalled();
+  const prompt = "生成一段讲解中国王朝历史更替的知识讲解视频";
+  fireEvent.change(editor, { target: { value: `  ${prompt}  ` } });
+  fireEvent.click(screen.getByRole("button", { name: "视觉风格" }));
+  fireEvent.click(screen.getByRole("radio", { name: "水墨长卷" }));
+  fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(editor, { key: "Enter", isComposing: true });
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  fireEvent.click(start);
+  expect(start.disabled).toBe(true);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0][0].body).toMatchObject({
+    kind: "html", prompt, ratio: "16:9", flexible: true, style: "scroll", model: "director", terms: "terms-1",
+    storyPass: true, recommended: true, sound: { voice: { mode: "library", id: "zh-1", quote: "voice-1" } },
+    autoApprove: false, background: false, research: false,
+  });
+  expect(mocks.push).not.toHaveBeenCalled();
+  await act(async () => finish({ sessionId: "new-film" }));
+  expect(mocks.push.mock.calls).toEqual([["/animation/new-film"]]);
+  expect(editor.value).toBe("");
+});
+
+test("preserves the prompt and reuses the request key after a lost creation response", async () => {
+  const submit = vi.fn().mockRejectedValueOnce(new Error("REQUEST_TIMEOUT")).mockResolvedValue({ sessionId: "recovered" });
+  const editor = await openVideo(submit);
+  fireEvent.change(editor, { target: { value: "星空，无旁白" } });
+  const start = screen.getByRole("button", { name: "开始创作" });
+  fireEvent.click(start);
+  expect((await screen.findByRole("alert")).textContent).toContain("请求超时");
+  expect(editor.value).toBe("星空，无旁白");
+  expect(mocks.push).not.toHaveBeenCalled();
+  fireEvent.click(start);
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/animation/recovered"));
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(mocks.key).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[1][0].body.sound.voice.mode).toBe("off");
+});
+
+test("requires explicit consent for attached notes before sending a home brief directly", async () => {
+  const submit = vi.fn().mockResolvedValue({ sessionId: "with-notes" });
+  const editor = await openVideo(submit, <AttachNotes />);
+  fireEvent.change(editor, { target: { value: "讲解资料" } });
+  fireEvent.click(screen.getByRole("button", { name: "添加资料" }));
+  const start = screen.getByRole("button", { name: "开始创作" });
+  expect(start.disabled).toBe(true);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /notes.txt/ }));
+  fireEvent.click(start);
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/animation/with-notes"));
+  expect(submit.mock.calls[0][0].body.material).toEqual({ name: "notes.txt", text: "资料正文", consent: true });
 });

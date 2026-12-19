@@ -1,51 +1,136 @@
 "use client";
 
 import { sendOnEnter } from "@/lib/video/composer-keys";
-import { filmSeconds } from "@/lib/video/shot-plan";
 import { animationStyles, styleBrief } from "@/lib/video/animation-styles";
-import { soundDefaults, directBrief } from "@/lib/video/animation-director";
-import { useRef } from "react";
-import { Palette, Mic, ArrowUpRight, WandSparkles } from "lucide-react";
+import { rateLabel } from "@/lib/video/speech-selection";
+import { api } from "@/lib/client-api";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { animationMessage } from "@/components/animation/messages";
+import { animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "./animation-creation";
+import { useEffect, useRef, useState } from "react";
+import { Palette, Mic, ArrowUpRight, LoaderCircle, WandSparkles } from "lucide-react";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import FrameParameters,{FilmParameter, SoundParameter} from "./FrameParameters";
 import LauncherVoices from "./LauncherVoices";
 import AnimationStyles from "@/components/animation/AnimationStyles";
 import { animationExample } from "@/lib/video/animation-examples";
-import { useVideoDrafts } from "./VideoDrafts";
+import { useVideoDrafts, useVideoMode } from "./VideoDrafts";
 import VideoModes from "./VideoModes";
 
-export default function AnimationLauncher({ mode, modes, onMode, zh,account }) {
+export default function AnimationLauncher({ mode, modes, onMode, zh, account, visible, busy, setBusy }) {
   const t = (cn, en) => zh ? cn : en, svg = mode === "svg";
   const drafts = useVideoDrafts(), router = useNavigationRouter(), editor = useRef(null);
-  const { prompt, ratio, duration, manualDuration, audio = {}, style:styleId, direction, autoSound = true, subject = "sound" } = drafts.draft(mode);
-  const edit = patch => drafts.edit(mode, patch);
-  const intent = directBrief(prompt);
-  const sound = { ...soundDefaults(prompt,autoSound), ...audio };
+  const auth = useAuth(), { handoff } = useVideoMode();
+  const request = useRef(null), submitting = useRef(false);
+  const [catalog, setCatalog] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState("");
+  const [consent, setConsent] = useState(null);
+  useEffect(() => {
+    if (!account || !visible) return;
+    const controller = new AbortController();
+    api("/api/animation/agent?catalog=1", { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setCatalog(data.account === account ? data : false);
+    }).catch(() => { if (!controller.signal.aborted) setCatalog(false); });
+    return () => controller.abort();
+  }, [account, visible, revision]);
+
+  const draft = drafts.draft(mode);
+  const { prompt, ratio, audio = {}, style:styleId, direction, autoSound = true, subject = "sound" } = draft;
+  const edit = patch => { setError(""); drafts.edit(mode, patch); };
+  const model = catalog?.models?.[0], library = catalog?.voices || [];
+  const brief = animationBrief(mode, draft, model, library, zh);
+  const { preferredSound: sound, automatic, seconds, voiceUnavailable } = brief;
   const palette = animationStyles.find(style => style.id === styleId || styleBrief(style) === direction);
-  const automatic = !svg && !manualDuration;
-  const seconds = automatic ? intent.seconds : filmSeconds(duration);
-  function open() {
+  const loading = !!account && catalog === null;
+  const catalogError = account && !loading && !model;
+  const problem = catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
+    : animationDraftError(brief, zh) || (voiceUnavailable ? t("当前旁白不可用，请换一个音色或选择无人声。", "Choose another voice or select No voice.") : "");
+  const quote = model && prompt.trim() && !problem ? animationQuote(brief) : null;
+  const { material, reference, upload } = draft;
+  const sources = [material?.name, reference?.name, upload?.name].filter(Boolean).join("、");
+  const shareSources = !!consent && consent.model === model && consent.material === material &&
+    consent.reference === reference && consent.upload === upload;
+  const blocked = busy || loading || !!problem || (!!model && !!(material || reference || upload) && !shareSources);
+  function settings() {
     router.push(`/video?mode=${mode}`);
   }
+  async function create() {
+    if (blocked || submitting.current || !visible) return;
+    if (!prompt.trim()) {
+      editor.current?.focus();
+      setError(t("请先写下视频创意。", "Describe your idea first."));
+      return;
+    }
+    if (!account) {
+      handoff("home", mode, null);
+      auth.open();
+      return;
+    }
+    if (!quote || catalog.account !== account) return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const source = svg && upload ? await readAnimationSvg(upload) : undefined;
+      const sessionId = await startAnimation(brief, request, account, { svg: source, shareSources });
+      setConsent(null);
+      drafts.clear(mode);
+      router.push(`/animation/${sessionId}`);
+    } catch (failure) {
+      setError(animationMessage(failure.code || failure.message, zh));
+      if (["ANIMATION_TERMS_CHANGED", "ANIMATION_LIBRARY_CHANGED"].includes(failure.code)) {
+        setCatalog(null);
+        setRevision(n => n + 1);
+      }
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
   return <div className="vx-launch">
-    <VideoModes {...{ mode, modes, onMode, zh }} />
-    <textarea className="lh-prompt" aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={4000} value={prompt}
+    <VideoModes {...{ mode, modes, zh }} disabled={busy} onMode={next => { setError(""); onMode(next); }} />
+    <textarea className="lh-prompt" aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={4000} value={prompt} disabled={busy}
       placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("想讲一个什么故事？写下想法或粘贴脚本，例如：用三个镜头讲清耳机如何降噪…", "Describe your story or paste a script. Try explaining noise cancellation in three shots…")}
-      onChange={event => edit({ prompt: event.target.value })} onKeyDown={event => sendOnEnter(event,open)} />
+      onChange={event => edit({ prompt: event.target.value })} onKeyDown={event => sendOnEnter(event,create)} />
     <div className="vx-tools">
-      <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}}/>
-      {svg ? <SoundParameter {...{zh,autoSound,edit}}/> : <>
-        <FilmParameter icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={palette?t(palette.zh,palette.en):direction?t("自定义风格","Custom"):t("自动风格","Style")}>
+      <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
+      {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> : <>
+        <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={palette?t(palette.zh,palette.en):direction?t("自定义风格","Custom"):t("自动风格","Style")}>
           {close=><AnimationStyles compact zh={zh} value={palette?.id ?? (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
         </FilmParameter>
-        <FilmParameter icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):t("已选旁白","Voice")}>
-          {close=><LauncherVoices {...{zh,account}} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();open();}}/>}
+        <FilmParameter disabled={busy} icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):t("已选旁白","Voice")}>
+          {close=><LauncherVoices {...{zh,account}} library={loading ? null : catalog === false ? false : library} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();settings();}}/>}
         </FilmParameter>
       </>}
       {!prompt && <button type="button" className="vx-try" title={t("使用示例提示词", "Use example prompt")} aria-label={t("使用示例提示词", "Use example prompt")} onClick={() => {
         edit({ prompt: animationExample(mode, subject, zh) }); editor.current?.focus();
       }}><WandSparkles size={15}/><span>{t("试试示例", "Try example")}</span></button>}
-      <button type="button" className="vx-open" onClick={open}>{t("进入工作台", "Open studio")}<ArrowUpRight size={16} strokeWidth={2.4}/></button>
+      <button type="button" className="vx-open" onClick={create} disabled={blocked}>
+        {busy ? <><LoaderCircle size={16} className="animate-spin"/>{t("创建中…","Creating…")}</> : <>{t("开始创作","Start creating")}<ArrowUpRight size={16} strokeWidth={2.4}/></>}
+      </button>
     </div>
+    <div className="vx-launch-info">
+      {model && (material || reference || upload) && <label>
+        <input type="checkbox" checked={shareSources} disabled={busy}
+          onChange={event => setConsent(event.target.checked ? { model, material, reference, upload } : null)} />
+        {t(`同意将「${sources}」发送给 ${model.label} 用于本次创作，按用量计费。参考图仅发送缩略图。`,
+          `Share ${sources} with ${model.label} for this project. Usage charges apply. Only thumbnails of reference images are sent.`)}
+      </label>}
+      {loading ? <span role="status">{t("正在加载模型和价格…","Loading models and rates…")}</span>
+        : quote && <details>
+          <summary>{t(`预计 ${quote.costs.join("–")} 积分 · 按实际用量结算`, `Est. ${quote.costs.join("–")} credits · Billed by usage`)}
+            {!svg && t(" · 先审脚本"," · Review script first")}</summary>
+          <p>{model.label} · {t("仅本页制作，请保持页面可见。","Keep this tab visible during production.")}</p>
+          {brief.storyPass && <p>{t("估价包含分镜前的内容策划。","Includes story planning before the storyboard.")}</p>}
+          {quote.libraryVoice && !svg && <p>{t("文稿将发送至配音服务。","The script goes to the voice service.")} {rateLabel(brief.sound.voice, zh)}</p>}
+        </details>}
+      <button type="button" disabled={busy} onClick={settings}>{t("高级设置","More settings")}</button>
+    </div>
+    {(problem || error) && <p role="alert" className="lh-error">{problem || error}
+      {(catalogError || voiceUnavailable) && <button type="button" disabled={busy} onClick={() => {
+        setError(""); setCatalog(null); setRevision(n => n + 1);
+      }}>{t("重新加载","Reload")}</button>}
+    </p>}
   </div>;
 }

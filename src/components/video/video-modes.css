@@ -55,7 +55,18 @@
 .cr-shell.ls .lh-composer .vx-tools label select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
 .cr-shell.ls .lh-composer .vx-tools button.vx-try { color: var(--secondary-text); border-color: transparent; }
 .cr-shell.ls .lh-composer .vx-tools button.vx-open { margin-left: auto; padding: 0 15px; height: 38px; border: 0; background: var(--primary); color: var(--primary-btn-text); font-weight: 600; }
-.cr-shell.ls .lh-composer .vx-tools button.vx-open:hover { background: var(--primary-hover); }
+.cr-shell.ls .lh-composer .vx-tools button.vx-open:hover:not(:disabled) { background: var(--primary-hover); }
+.cr-shell.ls .lh-composer .vx-launch .vx-tools button:disabled { opacity: .6; cursor: default; }
+.vx-launch-info {
+  display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap;
+  padding: 5px 5px 1px; color: rgba(255,255,255,.7); font-size: 12px; line-height: 1.6;
+}
+.vx-launch-info details { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.vx-launch-info summary { cursor: pointer; font-variant-numeric: tabular-nums; }
+.vx-launch-info > button { margin-left: auto; padding: 3px 0; color: inherit; white-space: nowrap; }
+.vx-launch-info :is(summary,button):hover { color: white; }
+.vx-launch-info label { flex-basis: 100%; overflow-wrap: anywhere; }
+.vx-launch-info input { margin-right: 6px; accent-color: var(--primary); }
 @media (max-width: 540px) {
   .cr-shell.ls .lh-composer .vx-tools { gap: 4px; padding-inline: 0; }
   .cr-shell.ls .lh-composer .vx-tools :is(label,button:not([role=option])), .cr-shell.ls .lh-composer .vx-tools button.vx-open { gap: 4px; padding: 0 9px; font-size: 12px; }

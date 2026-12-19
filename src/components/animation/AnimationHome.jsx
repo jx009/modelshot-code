@@ -3,7 +3,7 @@ import dynamic from "next/dynamic";
 import {DesignFields} from "./DesignLock";
 import { BillingPermission, confirmProduction, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
 import { Choice,useDecision } from "./DirectorControls";
-import { chooseSpeech, speechReady,rateLabel } from "@/lib/video/speech-selection";
+import { rateLabel } from "@/lib/video/speech-selection";
 import {uploadImage} from "@/lib/upload-image";
 import { sendOnEnter } from "@/lib/video/composer-keys";
 
@@ -13,8 +13,8 @@ import AnimationPreview from "./AnimationPreview";
 import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
-import { directBrief, generatedSpeech, soundDefaults, plannedShots, narrationCapacity } from "@/lib/video/animation-director";
-import { animationEstimate,animationStyles, styleBrief } from "@/lib/video/animation-styles";
+import { narrationCapacity } from "@/lib/video/animation-director";
+import { animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "@/components/video/animation-creation";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
@@ -23,13 +23,12 @@ import VideoModes from "@/components/video/VideoModes";
 import {useVideoDrafts,useVideoMode} from "@/components/video/VideoDrafts";
 import { canvasSize } from "@/lib/domain/studio/animation-templates";
 import FrameParameters, { SoundParameter } from "../video/FrameParameters";
-import { MAX_FILM_SECONDS, MAX_SVG_SECONDS, filmSeconds } from "@/lib/video/shot-plan";
+import { MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot-plan";
 import {Inspector,ToolRail} from "./Inspector";
 import StudioInspiration from "./StudioInspiration";
 import { animationExample } from "@/lib/video/animation-examples";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
-import { api, requestKey } from "@/lib/client-api";
-import { invalidateProjectLists } from "@/lib/studio/project-list";
+import { api } from "@/lib/client-api";
 import { animationMessage } from "./messages";
 
 const StudioTemplates=dynamic(()=>import("@/components/discover/FilmGallery").then(m=>m.StudioTemplates));
@@ -52,7 +51,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const [mobilePreview, setMobilePreview] = useState(false);
   const editor = useRef(null);
   const auth = useAuth(), drafts = useVideoDrafts();
-  const { prompt, ratio, duration: requestedDuration, manualDuration, direction:customDirection = "", autoSound = true, subject:exampleChoice } = drafts.draft(kind);
+  const draft = drafts.draft(kind);
+  const { prompt, ratio, autoSound = true, subject:exampleChoice } = draft;
   const update = patch => drafts.edit(kind, patch);
   const { upload } = drafts.draft("svg");
   const setUpload = upload => drafts.edit("svg", { upload });
@@ -61,24 +61,15 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const [backgroundReady,setReady]=useState(false);
   const [models, setModels] = useState(null), [provider, setProvider] = useState("");
   const [library, setLibrary] = useState([]), [processing,setProcessing] = useState(false);
-  const { material,design,reference,referenceRole="style",audio = {}, style:preset = "" } = drafts.draft(kind);
-  const preferredSound = { ...soundDefaults(prompt, autoSound), ...audio };
-  const sound={...preferredSound,voice:chooseSpeech(preferredSound.voice,library,prompt,zh)};
-  const setStyle = value => update({ style:value });
-  const intent = directBrief(prompt);
-  const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
-  const demoMusic = kind === "svg" ? autoSound : sound.music === "original";
-  const automatic = kind === "html" && !manualDuration;
-  const seconds = automatic ? intent.seconds : kind==="svg" ? Math.min(MAX_SVG_SECONDS,Math.round(filmSeconds(requestedDuration))) : filmSeconds(requestedDuration);
+  const { material,design,reference,referenceRole="style",audio = {}, style:preset = "" } = draft;
   const [storyChoice,setStoryChoice]=useState(null);
-  const storyPass=kind==="html" && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds>=30));
   const [autoApprove, setAutoApprove] = useState(false);
   const selected = models?.find(item => item.id === provider) || models?.[0];
-  const styles = selected?.styles ?? animationStyles;
-  const fallback = animationStyles.find(item => item.id === preset);
-  const style = styles.find(item => item.id === preset || styleBrief(item) === customDirection)?.id || "";
-  const direction = style ? "" : customDirection || (fallback ? styleBrief(fallback).slice(0,360) : "");
-  const voiceUnavailable = kind === "html" && selected && !speechReady(sound.voice,selected,library);
+  const brief = animationBrief(kind, draft, selected, library, zh, storyChoice);
+  const { preferredSound, sound, intent, automatic, seconds, storyPass, styles, style, direction, voiceUnavailable } = brief;
+  const setStyle = value => update({ style:value });
+  const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
+  const demoMusic = kind === "svg" ? autoSound : sound.music === "original";
   useEffect(() => {
     if (guest) return;
     const controller = new AbortController();
@@ -123,25 +114,17 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     event.preventDefault();
     if (guest) { auth.open(); return; }
     if (submitting.current || busy || uploading || processing || !selected || !prompt.trim()) return;
-    if (automatic && intent.requested>MAX_FILM_SECONDS) {
-      return setError(t(`需求中的时长超过当前渲染容量（${MAX_FILM_SECONDS} 秒）。请分段制作或手动选择时长。`,`Requested duration exceeds the current ${MAX_FILM_SECONDS}s rendering capacity. Split the film or choose a duration.`));
-    }
-    if (material && !material.text.trim()) return setError(t("资料内容为空，请补充或移除。","Add content to your notes or remove the empty file."));
-    if (reference && !selected.vision) return setError(t("当前导演模型不支持参考图，请更换模型或移除参考图。","Choose a visual director or remove the reference."));
+    const problem = animationDraftError(brief, zh);
+    if (problem) return setError(problem);
     if (voiceUnavailable) {setPanel("voice");return;}
     if (pauseAt && (!Number.isInteger(Number(pauseAt)) || Number(pauseAt)<1 || Number(pauseAt)>1000000)) {setPanel("settings");return;}
     submitting.current = true; setBusy(true); setError("");
     try {
-      if (kind === "svg" && upload && (upload.size > 100000 || !/\.svg$/i.test(upload.name))) throw new Error("ANIMATION_INVALID_SVG");
-      const svg = kind === "svg" && upload ? await upload.text() : undefined;
-      const count=kind==="svg"?1:plannedShots(prompt,seconds);
+      const svg = kind === "svg" ? await readAnimationSvg(upload) : undefined;
+      const { count, clips, libraryVoice, recheck, costs } = animationQuote(brief);
       const longScript=kind==="html" && count*350>selected.maxOutputTokens;
       let permission = { background: false };
       if (kind==="html" || storyPass || longScript || autoApprove || background || research || reference || material) {
-        const clips=kind==="html" && generatedSpeech(sound)?count:0;
-        const libraryVoice=sound.voice.mode==="library";
-        const recheck=kind==="html" && selected.reviewFrames>=6;
-        const costs=animationEstimate({animationPricing:selected.pricing,animationMaxOutputTokens:selected.maxOutputTokens},count,libraryVoice?0:clips,recheck?2:!!selected.reviewFrames,storyPass).map(v=>v+(libraryVoice?clips*sound.voice.cost:0));
         const price=t(`暂按 ${count} 镜估算，约 ${costs.join("–")} 积分。分镜可调整，按实际用量结算。`,`Estimate based on ${count} shots, ${costs.join("–")} credits. Final shot count and usage may vary.`);
         const flexible=automatic && intent.requested==null && sound.voice.mode!=="upload";
         const details=[flexible?`${ratio} · ${t(`按内容和录音确定时长，当前渲染容量为 ${MAX_FILM_SECONDS} 秒。`,`Timing follows the story and voice. Render capacity is ${MAX_FILM_SECONDS}s.`)}`:`${ratio} · ${seconds}s`,
@@ -160,11 +143,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           ready:kind==="html" && backgroundReady, background });
         if (!permission) {submitting.current=false;setBusy(false);return;}
       }
-      const body = { kind, ratio,design,storyPass,recommended:kind==="html" && preferredSound.voice.mode==="auto" && sound.voice.mode==="library",material:material?{...material,consent:true}:undefined,reference:reference?{id:reference.id,role:referenceRole,consent:true}:undefined, flexible:automatic, direction: direction.trim() || undefined, sound: kind === "html" ? sound : undefined, autoSound: autoSound && !intent.silent, duration: seconds, prompt: prompt.trim(), model: selected.id, terms: selected.terms, research: Boolean(kind === "html" && selected.webSearch && research), style: kind === "html" ? style : undefined, autoApprove: kind === "html" && autoApprove, background:permission.background, svg, pauseAt: pauseAt ? Number(pauseAt) : undefined };
-      const digest = JSON.stringify(body);
-      if (request.current?.digest !== digest) request.current = { digest, key: requestKey() };
-      const { sessionId } = await api("/api/animation/agent?action=create", { method: "POST", key: request.current.key, body });
-      invalidateProjectLists(account);
+      const sessionId = await startAnimation(brief, request, account, {
+        svg, research, autoApprove, background: permission.background, pauseAt, shareSources: true,
+      });
       drafts.clear(kind);
       router.push(`/animation/${sessionId}`);
     } catch (failure) {
@@ -175,7 +156,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   }
 
   const svg = kind === "svg";
-  const palette = svg ? null : (selected?.styles ?? animationStyles).find(item => item.id === style);
+  const palette = svg ? null : styles.find(item => item.id === style);
   const example = animationExample(kind, subject, zh);
   function useExample() {
     update({ prompt: prompt ? `${prompt}\n${example}`.slice(0,4000) : example });

@@ -89,7 +89,8 @@ test("video launcher anchors compact panels and keeps a two-minute SVG draft", a
   await capture("launcher-duration");
   await duration.getByRole("button", { name: "完成" }).click();
   await expect(button("视频时长")).toContainText("120s");
-  await button("进入工作台").click();
+  await expect(button("开始创作")).toBeVisible();
+  await button("高级设置").click();
   await expect(page.locator(".vs-pills").getByRole("button", { name:"视频时长" })).toContainText("120s");
   await expect(page.locator(".vs-pills").getByRole("button", { name:"声音设计" })).toContainText("仅画面");
 });

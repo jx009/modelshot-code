@@ -6,7 +6,7 @@ import { rateLabel } from "@/lib/video/speech-selection";
 import { api } from "@/lib/client-api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { animationMessage } from "@/components/animation/messages";
-import { animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "./animation-creation";
+import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "./animation-creation";
 import { useEffect, useRef, useState } from "react";
 import { Palette, Mic, ArrowUpRight, LoaderCircle, WandSparkles } from "lucide-react";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
@@ -16,6 +16,7 @@ import AnimationStyles from "@/components/animation/AnimationStyles";
 import { animationExample } from "@/lib/video/animation-examples";
 import { useVideoDrafts, useVideoMode } from "./VideoDrafts";
 import VideoModes from "./VideoModes";
+import ManuscriptInput from "./ManuscriptInput";
 
 export default function AnimationLauncher({ mode, modes, onMode, zh, account, visible, busy, setBusy }) {
   const t = (cn, en) => zh ? cn : en, svg = mode === "svg";
@@ -46,18 +47,19 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const catalogError = account && !loading && !model;
   const problem = catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
     : animationDraftError(brief, zh) || (voiceUnavailable ? t("当前旁白不可用，请换一个音色或选择无人声。", "Choose another voice or select No voice.") : "");
-  const quote = model && prompt.trim() && !problem ? animationQuote(brief) : null;
+  const {manuscript}=brief;
+  const quote = model && brief.prompt.trim() && !problem ? animationQuote(brief) : null;
   const { material, reference, upload } = draft;
-  const sources = [material?.name, reference?.name, upload?.name].filter(Boolean).join("、");
-  const shareSources = !!consent && consent.model === model && consent.material === material &&
+  const sources = [manuscript && (manuscript.name || t("视频原稿","Manuscript")), material?.name, reference?.name, upload?.name].filter(Boolean).join("、");
+  const shareSources = !!consent && consent.model === model && consent.material === material && consent.manuscript === manuscript &&
     consent.reference === reference && consent.upload === upload;
-  const blocked = busy || loading || !!problem || (!!model && !!(material || reference || upload) && !shareSources);
+  const blocked = busy || loading || !!problem || (!!model && !!(manuscript || material || reference || upload) && !shareSources);
   function settings() {
     router.push(`/video?mode=${mode}`);
   }
   async function create() {
     if (blocked || submitting.current || !visible) return;
-    if (!prompt.trim()) {
+    if (!brief.prompt.trim()) {
       editor.current?.focus();
       setError(t("请先写下视频创意。", "Describe your idea first."));
       return;
@@ -90,9 +92,11 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   }
   return <div className="vx-launch">
     <VideoModes {...{ mode, modes, zh }} disabled={busy} onMode={next => { setError(""); onMode(next); }} />
-    <textarea className="lh-prompt" aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={4000} value={prompt} disabled={busy}
-      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("想讲一个什么故事？写下想法或粘贴脚本，例如：用三个镜头讲清耳机如何降噪…", "Describe your story or paste a script. Try explaining noise cancellation in three shots…")}
+    <ManuscriptInput {...{brief,zh,edit}} disabled={busy}>
+      <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,edit,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={4000} value={prompt} disabled={busy}
+      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("写下视频创意，例如用三个镜头讲清耳机如何降噪。有现成稿件可在上方选择创作方式。", "Describe your story. For an existing script, choose Verbatim or Adapt above.")}
       onChange={event => edit({ prompt: event.target.value })} onKeyDown={event => sendOnEnter(event,create)} />
+    </ManuscriptInput>
     <div className="vx-tools">
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
       {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> : <>
@@ -103,7 +107,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
           {close=><LauncherVoices refresh={()=>setRevision(n=>n+1)} {...{zh,account}} library={loading ? null : catalog === false ? false : library} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();settings();}}/>}
         </FilmParameter>
       </>}
-      {!prompt && <button type="button" className="vx-try" title={t("使用示例提示词", "Use example prompt")} aria-label={t("使用示例提示词", "Use example prompt")} onClick={() => {
+      {!manuscript && !prompt && <button type="button" className="vx-try" title={t("使用示例提示词", "Use example prompt")} aria-label={t("使用示例提示词", "Use example prompt")} onClick={() => {
         edit({ prompt: animationExample(mode, subject, zh) }); editor.current?.focus();
       }}><WandSparkles size={15}/><span>{t("试试示例", "Try example")}</span></button>}
       <button type="button" className="vx-open" onClick={create} disabled={blocked}>
@@ -111,9 +115,9 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
       </button>
     </div>
     <div className="vx-launch-info">
-      {model && (material || reference || upload) && <label>
+      {model && (manuscript || material || reference || upload) && <label>
         <input type="checkbox" checked={shareSources} disabled={busy}
-          onChange={event => setConsent(event.target.checked ? { model, material, reference, upload } : null)} />
+          onChange={event => setConsent(event.target.checked ? { model, manuscript, material, reference, upload } : null)} />
         {t(`同意将「${sources}」发送给 ${model.label} 用于本次创作，按用量计费。参考图仅发送缩略图。`,
           `Share ${sources} with ${model.label} for this project. Usage charges apply. Only thumbnails of reference images are sent.`)}
       </label>}
@@ -127,7 +131,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
         </details>}
       <button type="button" disabled={busy} onClick={settings}>{t("高级设置","More settings")}</button>
     </div>
-    {(problem || error) && <p role="alert" className="lh-error">{problem || error}
+    {((problem && (!manuscript || manuscript.text)) || error) && <p role="alert" className="lh-error">{problem || error}
       {(catalogError || voiceUnavailable) && <button type="button" disabled={busy} onClick={() => {
         setError(""); setCatalog(null); setRevision(n => n + 1);
       }}>{t("重新加载","Reload")}</button>}

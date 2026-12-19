@@ -1,3 +1,4 @@
+import {MANUSCRIPT_LIMIT} from "@/lib/video/manuscript";
 import {scoreStyleIds} from "@/lib/video/score-styles";
 import {validFilmSeconds,MAX_FILM_SECONDS,MAX_SVG_SECONDS,MIN_SHOT_SECONDS,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {openFilms} from "@/lib/video/open-films";
@@ -100,6 +101,13 @@ const remix=z.object({variant:motifVariables.optional(),title:z.string().trim().
   voice:z.object({provider:z.string().min(1).max(128),id:voiceId,sample:z.string().max(500)}).strict().optional(),
 }).strict();
 const reuse=z.array(z.object({shotId,id:z.string().regex(/^[a-f0-9]{32}$/),audioMs:z.number().int().positive().max(46000),tempo:z.number().min(1).max(1.25)}).strict()).min(1).max(TIMELINE_SLOTS).optional();
+const manuscript=z.object({
+  mode:z.enum(["exact","guided"]),level:z.enum(["polish","rewrite","expand"]),
+  name:z.string().max(100),text:z.string().min(1).max(MANUSCRIPT_LIMIT).refine(s=>!!s.trim() && !s.includes("\0")),
+  locks:z.array(z.number().int().positive()).max(TIMELINE_SLOTS),
+  ranges:z.array(z.tuple([z.number().int().nonnegative(),z.number().int().positive()])).max(TIMELINE_SLOTS),
+  consent:z.literal(true)
+}).strict();
 const schemas = {
   design:z.object({...control,design}).strict(),
   draft:z.object({sessionId,runId:sessionId,revision:control.revision,cursor:sessionId.nullable().optional(),
@@ -109,9 +117,10 @@ const schemas = {
   template:z.object({remix:remix.optional(), template:z.string().regex(/^[a-z-]{1,40}$/), zh:z.boolean(), version:z.number().int().positive() }).strict(),
   redeem:z.object({id:z.string().regex(/^[a-f0-9]{32}$/),amount:z.number().int().nonnegative()}).strict(),
   audition: z.object({reuse:z.literal(true).optional(), text:z.string().trim().min(1).max(240).refine(text=>Array.from(text).length<=120).optional(), model:z.string().min(1).max(128).optional(), terms:terms.optional(), sound, zh:z.boolean() }).strict().refine(data=>data.sound.voice.mode==="library"),
-  create: z.object({storyPass:z.boolean().optional(),recommended:z.boolean().optional(),material:z.object({text:z.string().trim().min(1).max(12000),name:z.string().max(100),consent:z.literal(true)}).strict().optional(),design:design.optional(),reference:z.object({id:sessionId,consent:z.literal(true),role:z.enum(["style","subject"])}).strict().optional(), flexible:z.boolean().optional(), sound:sound.optional(), kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().refine(validFilmSeconds), prompt: z.string().trim().min(1).max(4000),
+  create: z.object({manuscript:manuscript.optional(),storyPass:z.boolean().optional(),recommended:z.boolean().optional(),material:z.object({text:z.string().trim().min(1).max(12000),name:z.string().max(100),consent:z.literal(true)}).strict().optional(),design:design.optional(),reference:z.object({id:sessionId,consent:z.literal(true),role:z.enum(["style","subject"])}).strict().optional(), flexible:z.boolean().optional(), sound:sound.optional(), kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().refine(validFilmSeconds), prompt: z.string().trim().min(1).max(4000),
     direction: z.string().trim().max(360).optional(), style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), autoSound: z.boolean().optional(), nativeVoice: z.literal(false).optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
-    .strict().refine(value => value.kind === "svg" ? !value.storyPass && Number.isInteger(value.duration) && value.duration<=MAX_SVG_SECONDS : !value.svg),
+    .strict().refine(value => value.kind === "svg" ? !value.manuscript && !value.storyPass && Number.isInteger(value.duration) && value.duration<=MAX_SVG_SECONDS
+      : !value.svg && (!value.manuscript || (!value.autoApprove && !value.storyPass && !value.research))),
   vector:z.object({...control,score:z.boolean().optional(),checkOnly:z.boolean().optional(),source:z.string().min(1).max(300000),ratio:z.enum(ANIMATION_RATIOS),duration:z.number().int().min(1).max(MAX_SVG_SECONDS)}).strict(),
   legacyCopy:z.object({...control,zh:z.boolean(),previewOnly:z.boolean().optional()}).strict(),
   vectorCopy:z.object({...control,narration:z.string().trim().min(1).max(400),zh:z.boolean()}).strict(),
@@ -143,7 +152,7 @@ const schemas = {
   replaceVoice:z.object({...control,voice:libraryVoice,reuse,amount:z.number().int().nonnegative()}).strict(),
   feedback: z.object({ ...cursor, rating: z.number().int().min(1).max(5).optional(), favorite: z.boolean().optional(), share: z.union([z.boolean(), z.literal("status")]).optional() }).strict(),
   mix:mixSchema,
-  stageEdit:z.object({...cursor,shotId,redraw:z.array(shotId).min(1).max(TIMELINE_SLOTS).optional(),description:z.string().trim().min(1).max(500),base:z.string().max(500),nonce:shotId,
+  stageEdit:z.object({...cursor,shotId,reviseSource:z.literal(true).optional(),redraw:z.array(shotId).min(1).max(TIMELINE_SLOTS).optional(),description:z.string().trim().min(1).max(500),base:z.string().max(500),nonce:shotId,
     original:z.object({title:z.string().max(80),narration:z.string().max(400),transition:shot.shape.transition,composition:z.string().max(16)}).strict().optional(),
     title:shot.shape.title.optional(),narration:z.string().trim().max(400).optional(),transition:shot.shape.transition.optional(),composition:z.enum(["auto",...compositions.map(([key])=>key)]).optional(),
   }).strict().refine(v=>v.original || [v.title,v.narration,v.transition,v.composition].every(k=>k===undefined)),

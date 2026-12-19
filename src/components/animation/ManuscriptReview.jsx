@@ -1,0 +1,53 @@
+"use client";
+
+import {editableShots} from "@/lib/video/shot-plan";
+import {downloadBlob} from "@/lib/video/export";
+import {intactManuscript,lockedPart,manuscriptGroups,restorePart} from "@/lib/video/manuscript";
+import "../video/manuscript.css";
+
+export default function ManuscriptReview({plan,scenes,edits,zh}) {
+  const {manuscript:source}=plan;
+  const t=(cn,en)=>zh?cn:en;
+  const pending=edits && !edits.finished;
+  const exact=source.mode==="exact";
+  const groups=manuscriptGroups(source,plan.scenes);
+  const current=new Map(scenes.map(row=>[row.shotId,row]));
+  const covered=groups.filter(group=>group.rows.some(row=>current.get(row.shotId)?.narration?.trim())).length;
+  const original=intactManuscript(source,plan.scenes);
+  const saved=(text)=>downloadBlob(new Blob([text],{type:"text/plain;charset=utf-8"}),"manuscript.txt");
+  return <section className="ms-review" aria-label={t("原稿核对","Manuscript review")}>
+    <div className="ms-line">
+      <b>{exact?t("严格照稿","Verbatim"):t("沿主线优化","Adapted")} · {exact && original?t("已逐字核对","Text matched"):
+        t(`已对应 ${covered}/${groups.length} 段`,`${covered}/${groups.length} parts mapped`)}</b>
+      {source.original && <button type="button" onClick={()=>saved(source.original)}>{t("下载初稿","Download first draft")}</button>}
+      <button type="button" onClick={()=>saved(source.text)}>{t("下载原稿","Download original")}</button>
+    </div>
+    {exact ? <details>
+      <summary>{source.name || t("查看原稿","View original")} · {source.text.length} {t("字符","characters")}</summary>
+      <div className="ms-scroll ms-original">{source.text}</div>
+    </details> : <details open={!!pending}>
+      <summary>{t("逐段对照","Compare wording")} · {t(`${source.locks.length} 段锁定`,`${source.locks.length} locked`)}</summary>
+      {pending && <small>{t("默认采用当前解说词。可逐段换回原文，核对画面、专名和数字后再确认。","Current lines will be used. Restore individual parts and review visuals, names and numbers before approval.")}</small>}
+      <div className="ms-scroll">{groups.map(group=>{
+        const lines=group.rows.map(row=>current.get(row.shotId)).filter(Boolean);
+        const same=lines.length===1 && lines[0].narration===group.original;
+        const fixed=lockedPart(source,group.number);
+        const changed=lines.length!==group.rows.length || lines.some((row,i)=>row.narration!==group.rows[i].narration);
+        function choose(useOriginal) {
+          edits.update(restorePart(edits.history.rows,editableShots(plan.scenes),group,useOriginal));
+        }
+        return <div key={group.number} className="ms-pair">
+          <div className="ms-line">
+            <b>{t("第 "+group.number+" 段","Part "+group.number)} · {fixed?t("锁定原文","Locked"):same?t("保留原文","Original"):changed?t("已编辑","Edited"):t("采用优化稿","Adapted")}</b>
+            {pending && !fixed && !same && <button type="button" disabled={edits.disabled} onClick={()=>choose(true)}>{t("用原文","Use original")}</button>}
+            {pending && !fixed && changed && <button type="button" disabled={edits.disabled} onClick={()=>choose(false)}>{t("用优化稿","Use suggestion")}</button>}
+          </div>
+          <div className="ms-compare">
+            <div><small>{t("原稿","Original")}</small><span>{group.original}</span></div>
+            <div><small>{t("当前解说词","Current narration")}</small>{lines.map(line=><span key={line.shotId}>{line.narration}</span>)}</div>
+          </div>
+        </div>;
+      })}</div>
+    </details>}
+  </section>;
+}

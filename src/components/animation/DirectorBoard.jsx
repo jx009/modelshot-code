@@ -1,5 +1,7 @@
 "use client";
 
+import ManuscriptReview from "./ManuscriptReview";
+import {lockedPart} from "@/lib/video/manuscript";
 import {scoreLabel} from "@/lib/video/score-styles";
 import {storyReview} from "@/lib/video/film-story.js";
 import {storyboardReview,actionClock,sourceNumbers} from "@/lib/video/storyboard-review";
@@ -96,6 +98,8 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   const stored=useMemo(()=>sourceSpec?editorPlan(JSON.parse(sourceSpec)):null,[sourceSpec]);
   const brief=stored?.story || stored?.scenes.length ? stored : plan;
   const originals=new Map(brief?.scenes.map(s=>[s.shotId,s]));
+  const source=brief?.manuscript;
+  const lockCopy=row=>source && lockedPart(source,originals.get(row.shotId)?.sourcePart);
   const direction=brief?.visualDirection;
   function withNotes(row) {
     const prior=originals.get(row.shotId);
@@ -122,6 +126,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
     <header><div className="an-kicker"><Clapperboard size={15}/>{t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{session.duration}s</span></div>
       <h2>{file?.title || plan?.title || session.name}</h2>
       {brief?.premise && <p className="an-premise">{brief.premise}</p>}
+      {source && <ManuscriptReview plan={brief} {...{scenes,edits,zh}}/>}
       {brief?.story && <details className="an-board-style" open={!ready}>
         <summary>{t("内容编排","Story")} · {brief.story.question}</summary>
         {brief.partial && <p role="status">{t(`已保存 ${brief.scenes.length} 镜草稿`,`${brief.scenes.length} draft shots saved`)}</p>}
@@ -176,7 +181,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
     }}>
       {scenes.map((scene,i) => <article key={scene.shotId || i}>
         <div><time>{clock(start[i])}</time><h3>{scene.title}</h3></div>
-        <div><CopyLine {...{ scene,i,editCopy,t }}/>
+        <div><CopyLine {...{scene,i,t}} editCopy={lockCopy(scene)?null:editCopy}/>
           {(scene.voiceId || file?.speechAsset) && <TakePlayer scene={{...scene,start:start[i]}} file={file} zh={zh}/>}
         </div>
       </article>)}
@@ -202,7 +207,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
           </div>
           <div className="an-copy">{edits && <>
             {edits.finished && <label className="an-lock"><input type="checkbox" disabled={edits.disabled} checked={!!scene.locked} onChange={e=>edits.update(edits.history.rows.map((row,k)=>k===i ? {...row,locked:e.target.checked} : row))}/>{t("锁定位置和画面","Lock position & visuals")}</label>}
-            <ShotFields {...edits} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
+            <ShotFields {...edits} bound={!!brief?.manuscript && !edits.finished} verbatim={!!lockCopy(scene)} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
           </>}
           {!edits && <h3>{scene.title}</h3>}
           {fillable && <button type="button" className="an-fill-shot" disabled={fill.disabled} onClick={()=>startFill([fillable])}>

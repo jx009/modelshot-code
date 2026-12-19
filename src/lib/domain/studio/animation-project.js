@@ -22,6 +22,8 @@ import { cleanScore } from "../../video/animation-score.js";
 import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
+import {intactManuscript} from "../../video/manuscript.js";
+import {bindManuscript,attachManuscript} from "./manuscript-plan.js";
 
 const SVG_SCORE = "score.json";
 export const MANIFEST = SPEC_FILE;
@@ -402,6 +404,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           requireValue(!onlyScene, `This revision is limited to scene ${onlyScene}`);
           const partial=args.more===true;
           const draft=mode==="plan" && readPlan(current,true);
+          const source=draft?.manuscript;
+          requireValue(mode==="plan" || !readPlan(current)?.manuscript,"Preserve the approved manuscript. Revise visuals only.");
           const prior=draft?.partial?draft.scenes:[];
           const story=scriptOutline(draft,session.direction?.subjectScope);
           requireValue(!prior.length || calls.length===1,"Submit a continuation on its own");
@@ -418,6 +422,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           const additions=args.scenes.map(s=>({...s,description:s?.visualSummary ?? s?.description,
             duration:s?.durationSec ?? s?.duration,narration:s?.scriptText ?? s?.narration}));
           const proposal={...args,scenes:[...prior,...additions]};
+          if (source) bindManuscript(source,proposal.scenes,partial,session.direction,session.promptDuration);
           if (prior.length) {
             // Resume only the already validated plan. Never replay raw model
             // arguments or let a continuation silently change earlier shots.
@@ -430,6 +435,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           if (session.direction?.continuous) {
             plan=directSpec(plan,proposal,{ratio:session.promptRatio,styleId:session.direction.styleId,
               genre:session.direction.lesson?"explainer":"story",voiceover:session.direction.voiced});
+            if (source) attachManuscript(plan,source,proposal.scenes);
             if (story) {
               assignBeats(plan.scenes,story,partial);
               const remaining=story.beats.length-plan.scenes.at(-1).beat;
@@ -463,7 +469,9 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           }
           // Reject uneditable bad copy before saving an intermediate
           // batch. Editorial suggestions are handled at human review.
-          const issue=proposalProblem(plan.scenes,story || partial || prior.length ? {} : session.direction || {});
+          const issue=source
+            ? proposalProblem(plan.scenes.filter(s=>!s.verbatim),{})
+            : proposalProblem(plan.scenes,story || partial || prior.length ? {} : session.direction || {});
           requireValue(!issue,issue);
           if (partial) {
             write(MANIFEST,JSON.stringify({...plan,draft:true,partial:true}));
@@ -490,6 +498,12 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         out.status = "failed"; out.errorCode = "ANIMATION_AGENT_REPORTED"; out.note = line(args.error, 500);
       } else if (name === "complete" || name === "contract_check") {
         if (!session.partialFill) checkProject(session, current);
+        if (mode==="scenes") {
+          const plan=readPlan(current);
+          if (plan.manuscript?.mode==="exact" && session.version===1) {
+            requireValue(intactManuscript(plan.manuscript,plan.scenes),"Verbatim narration differs from the original manuscript.");
+          }
+        }
         if (name === "complete") {
           if (!session.partialFill) checkMusic(session,current);
           const missing=remaining();

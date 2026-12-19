@@ -1,45 +1,86 @@
+import {prepareManuscript,sourceText,sameRanges,lockedRanges} from "@/lib/video/manuscript";
 import { api, requestKey } from "@/lib/client-api";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
-import { directBrief, generatedSpeech, plannedShots, soundDefaults } from "@/lib/video/animation-director";
+import { directBrief, generatedSpeech, narrationCapacity, plannedShots, soundDefaults } from "@/lib/video/animation-director";
 import { animationEstimate, animationStyles, styleBrief } from "@/lib/video/animation-styles";
 import { filmSeconds, MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot-plan";
-import { chooseSpeech, speechReady } from "@/lib/video/speech-selection";
+import { chooseSpeech, speechReady, speechTotal } from "@/lib/video/speech-selection";
+
+// Intercept before the browser clips pasted text to the freeform maxlength.
+export function pasteLongManuscript(event, draft, edit, report, zh) {
+  const {value,selectionStart,selectionEnd}=event.currentTarget;
+  const pasted=event.clipboardData.getData("text/plain");
+  const text=value.slice(0,selectionStart)+pasted+value.slice(selectionEnd);
+  if (!pasted || text.length<=4000) return;
+  event.preventDefault();
+  if (draft.manuscript?.text) {
+    report(zh?"已保留之前的稿件。请切换到稿件模式再粘贴长文。":"Your existing manuscript is safe. Switch to a manuscript mode to paste long text.");
+    return;
+  }
+  edit({manuscript:{mode:"exact",text,name:"",level:"rewrite",locks:[]}});
+}
 
 // Both entry points must quote and submit the same model, voice and timing.
 export function animationBrief(kind, draft, model, library, zh, storyChoice) {
-  const { prompt, duration, manualDuration, material, autoSound = true, audio, style: preset = "", direction: custom = "" } = draft;
+  const { duration, manualDuration, material, autoSound = true, audio, style: preset = "", direction: custom = "" } = draft;
   const html = kind === "html";
+  const manuscript=html && draft.manuscript?.mode ? draft.manuscript : null;
+  const prompt = manuscript ? draft.scriptNotes?.trim() || (manuscript.mode==="exact"
+    ? (zh?"严格按原稿制作视频":"Use my script verbatim")
+    : (zh?"沿原稿主线优化并制作视频":"Adapt my manuscript in order")) : draft.prompt;
   const intent = directBrief(prompt);
   const automatic = html && !manualDuration;
-  const seconds = automatic ? intent.seconds : html ? filmSeconds(duration) : Math.min(MAX_SVG_SECONDS, Math.round(filmSeconds(duration)));
-  const storyPass = html && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds >= 30));
+  let seconds = automatic ? intent.seconds : html ? filmSeconds(duration) : Math.min(MAX_SVG_SECONDS, Math.round(filmSeconds(duration)));
+  const storyPass = html && !manuscript && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds >= 30));
   const preferredSound = { ...soundDefaults(prompt, autoSound), ...audio };
-  const sound = { ...preferredSound, voice: chooseSpeech(preferredSound.voice, library, prompt, zh) };
+  const sound = { ...preferredSound, voice: chooseSpeech(preferredSound.voice, library, manuscript?.text || prompt, zh) };
+  const prepared=manuscript && prepareManuscript(manuscript,{
+    duration:manualDuration || intent.requested!=null ? seconds : undefined,
+    capacity:generatedSpeech(sound) ? narrationCapacity(sound) : undefined,
+    limit:library?.find(item=>item.provider===sound.voice.provider)?.textLimit,
+  });
+  if (prepared?.seconds) seconds=prepared.seconds;
+  if (prepared?.source && manuscript.locks.length && draft.lockedRanges &&
+      !sameRanges(prepared.source,draft.lockedRanges)) prepared.error="locks";
   const styles = model?.styles ?? animationStyles;
   const fallback = animationStyles.find(item => item.id === preset);
   const style = styles.find(item => item.id === preset || styleBrief(item) === custom)?.id || "";
   const direction = style ? "" : custom || (fallback ? styleBrief(fallback).slice(0, 360) : "");
   return {
-    kind, draft, model, intent, automatic, seconds, storyPass, preferredSound, sound, styles, style, direction,
+    kind, draft, model, intent, automatic, seconds, storyPass, prompt, manuscript, prepared, preferredSound, sound, styles, style, direction,
     tooLong: automatic && intent.requested > MAX_FILM_SECONDS,
     voiceUnavailable: html && !!model && !speechReady(sound.voice, model, library),
   };
 }
 
-export function animationQuote({ kind, draft, seconds, model, sound, storyPass }) {
+export function animationQuote({ kind, draft, seconds, model, sound, storyPass, prepared }) {
   const html = kind === "html";
-  const count = html ? plannedShots(draft.prompt, seconds) : 1;
+  const source=prepared?.source;
+  const count = source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
+    : html ? plannedShots(draft.prompt, seconds) : 1;
   const clips = html && generatedSpeech(sound) ? count : 0;
   const libraryVoice = sound.voice.mode === "library";
   const recheck = html && model.reviewFrames >= 6;
+  const speechPrice=libraryVoice && source?.mode==="exact"
+    ? speechTotal(sound.voice,source.parts.map(part=>({narration:sourceText(source,part)})))
+    : libraryVoice ? clips * sound.voice.cost : 0;
   const costs = animationEstimate({
     animationPricing: model.pricing, animationMaxOutputTokens: model.maxOutputTokens,
   }, count, libraryVoice ? 0 : clips, recheck ? 2 : !!model.reviewFrames, storyPass)
-    .map(value => value + (libraryVoice ? clips * sound.voice.cost : 0));
+    .map(value => value + speechPrice);
   return { count, clips, libraryVoice, recheck, costs };
 }
 
-export function animationDraftError({ tooLong, draft, model }, zh) {
+export function animationDraftError({ tooLong, draft, model, prepared, manuscript }, zh) {
+  if (prepared?.error) {
+    const estimate=Math.ceil(prepared.estimated);
+    if (prepared.error==="duration") return zh ? `原稿预计需要 ${estimate} 秒。请切换为自动时长或延长视频，原稿会完整保留。` : `Allow about ${estimate}s to keep the full script. Choose automatic or a longer duration.`;
+    if (prepared.error==="capacity") return zh ? `预计 ${estimate} 秒，超过当前渲染容量（${MAX_FILM_SECONDS} 秒）。请分篇制作，原稿未截断。` : `About ${estimate}s exceeds the ${MAX_FILM_SECONDS}s render capacity. Split the manuscript into films. Nothing was truncated.`;
+    if (prepared.error==="tracks") return zh ? "分段超过当前混音容量，请分篇制作或使用整轨录音。" : "Too many voice clips. Split the film or use one full recording.";
+    if (prepared.error==="locks") return zh ? "分段有变化，请重新选择保留的原文。" : "Segmentation changed. Select locked parts again.";
+    if (!manuscript.text.trim()) return zh ? "请粘贴或导入稿件。" : "Paste or import a manuscript.";
+    return zh ? "稿件过长或含异常空白，请检查原文。未截断内容。" : "Check the manuscript length and whitespace. Nothing was truncated.";
+  }
   if (tooLong) return zh ? `需求中的时长超过当前渲染容量（${MAX_FILM_SECONDS} 秒）。请分段制作或手动选择时长。`
     : `Requested duration exceeds the current ${MAX_FILM_SECONDS}s rendering capacity. Split the film or choose a duration.`;
   if (draft.material && !draft.material.text.trim()) return zh ? "资料内容为空，请补充或移除。" : "Add content to your notes or remove the empty file.";
@@ -57,19 +98,22 @@ export async function readAnimationSvg(file) {
 // Retrying an unchanged request after a lost response must reopen that same session.
 export async function startAnimation(brief, request, account, options = {}) {
   const { kind, draft, model, intent, automatic, seconds, storyPass, preferredSound, sound, style, direction } = brief;
-  const { prompt, ratio, design, autoSound = true, material, reference, referenceRole = "style" } = draft;
+  const { prompt, manuscript } = brief;
+  const { ratio, design, autoSound = true, material, reference, referenceRole = "style" } = draft;
   const { svg, shareSources, research, autoApprove, background, pauseAt } = options;
-  if ((material || reference || svg) && !shareSources) throw new Error("INVALID_INPUT");
+  if ((material || manuscript || reference || svg) && !shareSources) throw new Error("INVALID_INPUT");
+  if (manuscript && (!brief.prepared?.source || brief.prepared.error)) throw new Error("ANIMATION_MANUSCRIPT_INVALID");
   const html = kind === "html";
   const body = {
     kind, ratio, design, storyPass, svg,
+    manuscript: manuscript ? {...manuscript,ranges:lockedRanges(brief.prepared.source),consent:true} : undefined,
     material: material ? { ...material, consent: true } : undefined,
     reference: reference ? { id: reference.id, role: referenceRole, consent: true } : undefined,
     recommended: html && preferredSound.voice.mode === "auto" && sound.voice.mode === "library",
     flexible: automatic, direction: direction.trim() || undefined, style: html ? style : undefined,
     sound: html ? sound : undefined, autoSound: autoSound && !intent.silent,
     duration: seconds, prompt: prompt.trim(), model: model.id, terms: model.terms,
-    research: Boolean(html && model.webSearch && research), autoApprove: Boolean(html && autoApprove),
+    research: Boolean(html && !manuscript && model.webSearch && research), autoApprove: Boolean(html && !manuscript && autoApprove),
     background: Boolean(background), pauseAt: pauseAt ? Number(pauseAt) : undefined,
   };
   const digest = JSON.stringify([account, body]);

@@ -1,3 +1,5 @@
+import {reviseManuscript,sourceText} from "./manuscript.js";
+
 // Both the paused-version confirmation and server write derive their impact
 // from the latest settled shot, not the shot displayed when the dialog opened.
 export function revisionImpact(shots,edit,previous={}) {
@@ -9,13 +11,15 @@ export function revisionImpact(shots,edit,previous={}) {
   const redraw=new Set(edit.redraw || []);
   const retakes=shots.filter(s=>redraw.has(s.shotId));
   if (redraw.size && (!redraw.has(target.shotId) || retakes.length!==redraw.size || retakes.some(s=>!s.ready || s.locked))) return null;
-  const narration=edit.narration ?? target.narration ?? '';
+  const narration=target.sourcePart && edit.narration===target.narration?.trim()
+    ? target.narration : edit.narration ?? target.narration ?? '';
   const title=edit.title ?? target.title;
   const transition=edit.transition ?? target.transition ?? 'cut';
   const composition=edit.composition ?? target.composition ?? 'auto';
   if (redraw.size && (edit.original || edit.description!==target.description || edit.narration!=null || edit.title!=null || edit.transition!=null || edit.composition!=null)) return null;
   const speech=narration!==(target.narration || '');
-  const visual=edit.description!==target.description || title!==target.title || composition!==(target.composition || 'auto');
+  if (speech && target.verbatim && !edit.reviseSource) return null;
+  const visual=(speech && !!target.sourcePart) || edit.description!==target.description || title!==target.title || composition!==(target.composition || 'auto');
   if (!redraw.size && !visual && !speech && transition===(target.transition || 'cut')) return null;
   const pending=shots.filter(s=>!s.ready || redraw.has(s.shotId) || visual && target.shotId===s.shotId || previous.pendingVisuals?.includes(s.index)).map(s=>s.index);
   const missing=previous.recordingEnabled && !previous.waived?shots.filter(s=>s.shotId===target.shotId?narration.trim() && (speech || !s.voiceId):s.narration?.trim() && !s.voiceId):[];
@@ -24,8 +28,8 @@ export function revisionImpact(shots,edit,previous={}) {
 
 // A delivery obligation can survive a restore or manual edit. It is not a
 // license to discard the recording or start another paid synthesis.
-export function canReviseLine(shot,plan,usage) {
-  return !!plan && !shot.locked && !shot.captionsLocked && !plan.speechAsset && !usage.waived &&
+export function canReviseLine(shot,plan,usage,reviseSource=false) {
+  return !!plan && (!shot.verbatim || reviseSource) && !shot.locked && !shot.captionsLocked && !plan.speechAsset && !usage.waived &&
     (usage.recordingEnabled || (!shot.voiceId && !usage.fullNarration)) &&
     !plan.locks?.some(key=>key==='voice' || key==='text');
 }
@@ -50,7 +54,12 @@ export function applyRevision(plan,impact,edit) {
   if (impact.composition==='auto') delete scene.composition;
   else scene.composition=impact.composition;
   if (impact.speech) {
-    scene.narration=impact.narration;
+    if (scene.verbatim) {
+      const updated=reviseManuscript(plan.manuscript,scene,impact.narration);
+      if (!edit.reviseSource || !updated) throw new Error("Cannot revise this manuscript range");
+      plan.manuscript=updated;
+      scene.narration=sourceText(updated,updated.parts[scene.sourcePart-1]);
+    } else scene.narration=impact.narration;
     for (const key of ['voiceId','voiceTempo','speaker','voiceReview','voiceTiming','voiceDuration','voiceSourceOffset','voiceOffset','voiceFade','takes','subtitles','autoCuts','alignPending']) delete scene[key];
   }
 }

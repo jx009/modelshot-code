@@ -118,7 +118,17 @@ function surveyTool(base) {
   return tool(name,description,{...parameters.properties,coverage},required);
 }
 
-export function animationTools(kind, mode, autoSound = false, sharedStage = false, outlining = false, subjectScope) {
+function manuscriptTool(base) {
+  const result=structuredClone(base);
+  const scene=result.function.parameters.properties.scenes.items;
+  scene.properties.sourcePart={type:"integer",minimum:1,description:"Absolute manuscript part number, in order."};
+  scene.required.push("sourcePart");
+  scene.properties.scriptText={type:"string",description:"Empty for locked parts. Otherwise the optimized narration of this part."};
+  result.function.description="Stage the supplied manuscript in source order. The server fills locked text and sets the clock. Wait for review.";
+  return result;
+}
+
+export function animationTools(kind, mode, autoSound = false, sharedStage = false, outlining = false, subjectScope, manuscript = false) {
   const audio = autoSound ? { score } : {};
   const soundTools = autoSound ? [tool("write_score", "Replace only the score for one finished shot (1-based, SVG is 1). Leave artwork intact.", { index: { type: "integer" }, score })] : [];
   if (kind === "svg") return [...shared, ...soundTools, tool("read_svg", "Read animation.svg."), tool("write_svg",
@@ -128,6 +138,6 @@ export function animationTools(kind, mode, autoSound = false, sharedStage = fals
   if (mode === "legacy") return [...shared, ...legacy];
   const planner=mode==="plan" && outlining?outline:script;
   const proposal=subjectScope?.survey?surveyTool(planner):planner;
-  if (mode === "plan") return [proposal, question, report];
+  if (mode === "plan") return [manuscript ? manuscriptTool(proposal) : proposal, question, report];
   return [...shared, ...soundTools, ...(sharedStage?[film]:[]), ...sceneTools(audio), proposal];
 }

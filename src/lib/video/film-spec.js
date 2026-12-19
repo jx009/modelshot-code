@@ -109,7 +109,7 @@ export function filmSpec(plan,{portable=false}={}) {
   }
   const spoken=scenes.map(s=>s.narration || "").filter(Boolean);
   const zh=(language || "").startsWith("zh") || (!language && /\p{Script=Han}/u.test(spoken.join("")));
-  const script=spoken.join(zh?"":" ");
+  const script=spoken.join(plan.manuscript?.mode==="exact" || zh?"":" ");
   const voiced=Boolean(voiceover || plan.speechAsset || scenes.some(s=>s.voiceId || s.takes?.length));
   const voice=voiced && !plan.speechAsset ? voiceName || plan.voice || scenes.find(s=>s.speaker?.id)?.speaker.id || "" : "";
   return {

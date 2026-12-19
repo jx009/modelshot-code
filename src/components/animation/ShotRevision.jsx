@@ -15,7 +15,8 @@ export function ShotRevision({draft,update,close,save,zh,busy,error}) {
   const nonce=draft.nonce;
   const {original,shotId,base,transition,composition}=draft;
   const changes={nonce,shotId,base,original,description:draft.description.trim(),title:draft.title.trim(),narration:draft.narration.trim(),transition,composition};
-  const spoken=original.narration!==changes.narration;
+  const spoken=original.narration.trim()!==changes.narration;
+  if (draft.verbatim && spoken && draft.reviseSource) changes.reviseSource=true;
   const changed=spoken || changes.description!==base || changes.title!==original.title || transition!==original.transition || composition!==original.composition;
   const field=(key,value)=>update({...draft,[key]:value,nonce:requestKey()});
   return <Modal label={title} className="ad-confirm an-revision-dialog" onClose={()=>{if(!busy)close();}}>
@@ -32,9 +33,13 @@ export function ShotRevision({draft,update,close,save,zh,busy,error}) {
         </Choice>
       </div>
       <label>{t("画面和运镜","Visual direction")}<textarea rows={4} maxLength={500} value={draft.description} onChange={e=>field("description",e.target.value)}/></label>
-      {draft.canChangeLine?<label>{draft.spoken?t("朗读稿与自动字幕","Narration and automatic captions"):t("字幕稿","Caption script")}
+      {draft.verbatim && draft.canChangeLine && <label>
+        <input type="checkbox" checked={!!draft.reviseSource} onChange={event=>update({...draft,reviseSource:event.target.checked,narration:original.narration,nonce:requestKey()})}/>
+        {t("修订本段原稿并另存新版，保留初稿","Revise this source passage in a new version and retain the original")}
+      </label>}
+      {draft.canChangeLine && (!draft.verbatim || draft.reviseSource)?<label>{draft.spoken?t("朗读稿与自动字幕","Narration and automatic captions"):t("字幕稿","Caption script")}
         <textarea rows={3} maxLength={400} value={draft.narration} onChange={e=>field("narration",e.target.value)}/>
-      </label>:<p>{t("已锁定字幕、使用整轨或未授权换声，保留现有文稿。","Locked captions, a full recording or restricted speech: keeping the script.")}</p>}
+      </label>:<p>{t("保留现有文稿，仅调整画面。","Keep the existing wording while editing visuals.")}</p>}
       {spoken && draft.spoken && !narrationFits(changes.narration,draft.duration) && <p>{t("文稿可能超时，建议精简。不会截掉尾音。","This may overrun the shot. Consider shortening the script.")}</p>}
     </fieldset>
     <p>{t("保存修订会暂停后续制作。在途结果按原版本结算，等保存完毕后再确认应用。","Saving pauses further work. In-flight results settle in the original version before you decide.")}</p>

@@ -141,7 +141,8 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
   const soundtrack=({off:zh?"无配乐":"No music",original:scoreTitle || (zh?"原创配乐":"Original score"),library:zh?"曲库配乐":"Library music",upload:zh?"上传配乐":"Uploaded music"})[sound.music];
   const tooLong = generatedSpeech(sound) ? narration.findIndex((line,i) => remaining.includes(rows[i]) && (Array.from(line.trim()).length>providerLimit || !narrationFits(line,rows[i].duration))) : -1;
   const tracksFull=!speechTracksFit(sound,clips);
-  const incomplete = generatedSpeech(sound) && (!clips || (intent.lesson && clips !== narration.length));
+  const incomplete = (question.plan.manuscript && narration.some(line=>!line.trim())) ||
+    generatedSpeech(sound) && (!clips || (intent.lesson && clips !== narration.length));
   const estimate = model && animationEstimate({ animationPricing:model.pricing, animationMaxOutputTokens:model.maxOutputTokens }, narration.length,
     library ? 0 : clips, model.reviewFrames>=6 && question.plan.arrangement?2:model.reviewFrames>0).map(cost => cost + (library ? amount : 0));
   const range = estimate && [...new Set(estimate)].join("–");
@@ -168,6 +169,9 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
       <button type="button" onClick={openBoard}>{zh?"查看分镜":"View shots"}</button>
     </header>
     <strong>{rows.length} {zh?"镜":"shots"} · {planSeconds(rows)}s · {model?.label || (zh?"请选导演":"Choose a director")}</strong>
+    {question.plan.manuscript && <p>{question.plan.manuscript.mode==="exact"
+      ? (zh?"旁白与原稿逐字核对，确认后再制作。":"The narration matches the original. Review before production.")
+      : (zh?"可在分镜板逐段对照原稿，换回原文或修改讲稿。":"Compare each part on the storyboard and keep, edit or revert the narration.")}</p>}
     {question.plan.autoDuration && generatedSpeech(sound) && clips>0 && <p>{zh?"配音后按实录调整每镜时长。手动修改分镜时长可固定节奏。":"Recorded speech sets the final cuts. Edit shot lengths to keep your own timing."}</p>}
     {question.plan.arrangement && model?.reviewFrames>=6 && <p>{zh?"估价包含关键帧检查和修复后的一次复查，按实际调用计费。":"The estimate includes frame review and one follow-up if repairs are made. Only actual calls are billed."}</p>}
     <div className="vs-script-controls">
@@ -193,7 +197,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     {catalog && (!model || question.voiceIssue || !speechReady(sound.voice,model,catalog.voices)) && <button type="button" className="text-xs text-primary" onClick={()=>refreshCatalog(value=>value+1)}>{zh?"刷新模型、音色与价格":"Refresh models, voices and pricing"}</button>}
     {tracksFull && <p role="alert" className="text-xs text-primary">{animationMessage("ANIMATION_AUDIO_TRACKS",zh)}</p>}
     {incomplete && <p role="alert" className="text-xs text-primary">{zh ? "请在分镜板补齐解说词，或选择无人声。" : "Complete narration on the board or select No speech."}</p>}
-    {tooLong >= 0 && <p role="alert" className="text-xs text-primary">{zh ? `第 ${tooLong+1} 镜解说词太长，请精简。` : `Shorten the narration in shot ${tooLong+1}.`}</p>}
+    {tooLong >= 0 && <p role="alert" className="text-xs text-primary">{zh ? `第 ${tooLong+1} 镜超出音色字数或时长限制，请调整音色或镜头时长。` : `Check the voice limit or lengthen shot ${tooLong+1}.`}</p>}
     {range && <div className="vs-estimate">
       <div><span>{zh?"后续制作预估":"Estimated remaining"}</span><b>{range} {zh?"积分":"credits"}</b></div>
       <small>{zh?"按实际用量结算，预估不是上限。":"Billed by usage. The estimate is not a cap."}</small>
@@ -1356,7 +1360,7 @@ export default function AnimationStudio({ sessionId }) {
         {session.kind === "svg" && completed && file?.preview && <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={() => downloadBlob(new Blob([standaloneDocument(file.preview, width, height, file.tracks,file.notices)], { type: "text/html;charset=utf-8" }), `${session.name}.html`)}>{t("下载 HTML", "Download HTML")}</button>}
         {file.scenes?.some(scene => scene.narration || scene.subtitles?.length) && <>
           <button type="button" onClick={() => downloadBlob(new Blob([subtitleFile(file.scenes,width)], { type:"application/x-subrip;charset=utf-8" }), `${session.name}.srt`)}>{t("下载字幕 SRT", "Download SRT")}</button>
-          <button type="button" onClick={() => downloadBlob(new Blob([file.scenes.map(scene => scene.narration).filter(Boolean).join("\n\n")], { type:"text/plain;charset=utf-8" }), `${session.name}.txt`)}>{t("下载逐字稿 TXT", "Download transcript")}</button>
+          <button type="button" onClick={() => downloadBlob(new Blob([file.scenes.map(scene => scene.narration).filter(Boolean).join(file.manuscriptMode==="exact"?"":"\n\n")], { type:"text/plain;charset=utf-8" }), `${session.name}.txt`)}>{t("下载逐字稿 TXT", "Download transcript")}</button>
         </>}
         <button type="button" onClick={download} disabled={!completed || !file?.content} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-divider px-3 text-xs text-primary-text disabled:opacity-40"><Download size={14} />{session.kind === "html" ? t("下载 HTML", "Download HTML") : t("下载 SVG（无声）", "Download SVG (silent)")}</button>
         </Flyout>}
@@ -1372,10 +1376,10 @@ export default function AnimationStudio({ sessionId }) {
       <div className="an-desk">
       {fileError?.id === fileId && fileId ? <p role="alert" className="m-auto text-sm text-secondary-text">{animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>
         : !board ? <AnimationPreview onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null} tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={previewScenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
-        : <DirectorBoard chatShot={canMix?pickReference:null} multi={multi} fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={(running || paused) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
+        : <DirectorBoard chatShot={canMix?pickReference:null} multi={multi} fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={(running || paused || completed && file?.manuscriptMode && !dirty && !unsavedShots && !sending) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{
             const original={title:scene.title,narration:scene.narration || "",transition:scene.transition || "cut",composition:scene.composition || "auto"};
             const spoken=run.usage.recordingEnabled;
-            const canChangeLine=canReviseLine(scene,file,run.usage);
+            const canChangeLine=canReviseLine(scene,file,run.usage,true);
             setHold(null);stageDraft({...scene,...original,original,base:scene.description,spoken,canChangeLine,runId,nonce:requestKey()});
           }:null} {...{ session, plan, scenes, status, running, zh, editCopy, run, edits }} file={boardFile} onJump={file?.preview && !pendingScript && !unsavedShots ? (time,index) => {
             if ((canMix || canRetake) && !selection.includes(file.scenes[index-1]?.shotId)) selectShot(index);

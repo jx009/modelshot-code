@@ -19,7 +19,7 @@ export function ShotToolbar({history, travel, zh, disabled,finished}) {
   </div>;
 }
 
-export default function ShotFields({rows,i,update,zh,finished=false,disabled=false,locked=false,references=[]}) {
+export default function ShotFields({rows,i,update,zh,bound=false,verbatim=false,finished=false,disabled=false,locked=false,references=[]}) {
   const row=rows[i], next=rows[i+1], full=rows.length>=TIMELINE_SLOTS;
   const t=(cn,en)=>zh?cn:en;
   const patch=fields=>{
@@ -32,15 +32,15 @@ export default function ShotFields({rows,i,update,zh,finished=false,disabled=fal
   const long=!finished && !narrationFits(row.narration || "",row.duration);
   const move=step=>update(moveShot(rows,row.shotId,i+step));
   return <fieldset disabled={disabled || locked} className="an-shot-fields" onDragOver={e=>e.preventDefault()} onDrop={e=>{
-    e.preventDefault(); if (!disabled && !locked) update(moveShot(rows,e.dataTransfer.getData("application/x-film-shot"),i));
+    e.preventDefault(); if (!bound && !disabled && !locked) update(moveShot(rows,e.dataTransfer.getData("application/x-film-shot"),i));
   }}>
-    <div className="an-shot-tools">
+    {!bound && <div className="an-shot-tools">
       <button type="button" draggable={!disabled && !locked} title={t("拖动调整顺序","Drag to reorder")} onDragStart={e=>{e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("application/x-film-shot", row.shotId);}}><GripVertical size={16}/>{String(i+1).padStart(2,"0")}</button>
       <button type="button" disabled={!i} onClick={()=>move(-1)} aria-label={t("前移","Move earlier")}><ArrowUp size={14}/></button>
       <button type="button" disabled={!next} onClick={()=>move(1)} aria-label={t("后移","Move later")}><ArrowDown size={14}/></button>
       <button type="button" disabled={full} onClick={()=>replace(1,row,{...row,shotId:requestKey(),...(finished ? {source:row.source||row.shotId} : {})})}><Copy size={13}/>{t("复制","Copy")}</button>
       <button type="button" disabled={rows.length===1} onClick={()=>replace(1)}><Trash2 size={13}/>{t("删除","Delete")}</button>
-    </div>
+    </div>}
     <label>{t("镜头标题","Shot title")}<input value={row.title} maxLength={80} onChange={e=>patch({title:e.target.value})}/></label>
     {!finished && <Choice zh={zh} aria-label={t("镜头构图","Composition")} value={row.composition || ""} onChange={e=>patch({composition:e.target.value || undefined})}>
       <option value="">{t("根据运镜自动构图","From direction")}</option>
@@ -64,12 +64,12 @@ export default function ShotFields({rows,i,update,zh,finished=false,disabled=fal
         <option value="cut">{t("切入","Cut")}</option><option value="fade">{t("淡入","Fade")}</option><option value="slide">{t("滑入","Slide")}</option>
       </Choice>
     </div>
-    {!finished && <><label>{t("解说词","Narration")} · {row.narration.length} {long && <strong>{t("建议精简","Shorten this line")}</strong>}
-      <textarea rows={3} maxLength={400} value={row.narration} onChange={e=>patch({narration:e.target.value})}/></label>
-      <div className="an-shot-tools">
+    {!finished && <><label>{verbatim?t("解说词 · 原文已锁定","Narration · locked"):t("解说词","Narration")} · {row.narration.length} {long && <strong>{verbatim?t("请延长时长","Extend shot"):t("建议精简","Shorten this line")}</strong>}
+      <textarea readOnly={verbatim} rows={3} maxLength={400} value={row.narration} onChange={e=>patch({narration:e.target.value})}/></label>
+      {!bound && <div className="an-shot-tools">
         <button type="button" disabled={full} onClick={()=>replace(1,row,{shotId:requestKey(),title:"",description:"",narration:"",duration:5,transition:"cut"})}><Plus size={13}/>{t("插入","Insert")}</button>
         <button type="button" disabled={full || row.duration<1} onClick={()=>replace(1,...cutScript(row,requestKey()))}><Scissors size={13}/>{t("拆分","Split")}</button>
         <button type="button" disabled={!merged} title={next && !merged?t("合并将超过文本长度限制","Combined copy is too long"):undefined} onClick={()=>replace(2,merged)}>{t("合并下一镜","Join next")}</button>
-      </div></>}
+      </div>}</>}
   </fieldset>;
 }

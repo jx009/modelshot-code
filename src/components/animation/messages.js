@@ -50,6 +50,8 @@ const MESSAGES = {
   VOICE_RESULT_TOO_LARGE: ["本段录音过大，请缩短文稿或拆分镜头。", "This take is too large. Shorten the script or split the shot."],
   VOICE_UNSUPPORTED: ["当前音色或语速不可用，请重新选择。", "Choose an available voice and speed."],
   VOICE_NOT_CONFIGURED: ["配音服务尚未就绪。可上传 MP3，或稍后再试。", "Narration is not ready. Upload an MP3 or try later."],
+  ANIMATION_MANUSCRIPT_INVALID: ["稿件分段或时长有变化，请重新核对原稿和配音设置。", "Review the manuscript, duration and speech settings."],
+  ANIMATION_MANUSCRIPT_CHANGED: ["分镜与原稿不一致，请还原锁定段落并保留原顺序。", "Restore the locked lines and original order."],
   ANIMATION_COPY_LONG: ["部分解说词读不完，请缩短对应镜头的文案。", "Shorten the lines that exceed their shot duration."],
   ANIMATION_VOICE_LIMIT: ["配音已暂停，已保存的录音可直接复用。", "Recording paused. Saved takes can be reused."],
   ANIMATION_VOICE_MISSING: ["本段未收到旁白音频，请重新选择音色。", "No audio was returned for this clip. Choose a voice again."],

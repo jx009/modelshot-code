@@ -14,11 +14,12 @@ import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
 import { narrationCapacity } from "@/lib/video/animation-director";
-import { animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "@/components/video/animation-creation";
+import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, startAnimation } from "@/components/video/animation-creation";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import ManuscriptInput from "@/components/video/ManuscriptInput";
 import VideoModes from "@/components/video/VideoModes";
 import {useVideoDrafts,useVideoMode} from "@/components/video/VideoDrafts";
 import { canvasSize } from "@/lib/domain/studio/animation-templates";
@@ -52,8 +53,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const editor = useRef(null);
   const auth = useAuth(), drafts = useVideoDrafts();
   const draft = drafts.draft(kind);
-  const { prompt, ratio, autoSound = true, subject:exampleChoice } = draft;
-  const update = patch => drafts.edit(kind, patch);
+  const { ratio, autoSound = true, subject:exampleChoice } = draft;
+  const update = patch => { setError(""); drafts.edit(kind, patch); };
   const { upload } = drafts.draft("svg");
   const setUpload = upload => drafts.edit("svg", { upload });
   const [account,setAccount]=useState(null);
@@ -63,10 +64,12 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const [library, setLibrary] = useState([]), [processing,setProcessing] = useState(false);
   const { material,design,reference,referenceRole="style",audio = {}, style:preset = "" } = draft;
   const [storyChoice,setStoryChoice]=useState(null);
-  const [autoApprove, setAutoApprove] = useState(false);
+  const [allowAuto, setAutoApprove] = useState(false);
   const selected = models?.find(item => item.id === provider) || models?.[0];
   const brief = animationBrief(kind, draft, selected, library, zh, storyChoice);
   const { preferredSound, sound, intent, automatic, seconds, storyPass, styles, style, direction, voiceUnavailable } = brief;
+  const {manuscript,prompt}=brief;
+  const autoApprove=!manuscript && allowAuto;
   const setStyle = value => update({ style:value });
   const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
   const demoMusic = kind === "svg" ? autoSound : sound.music === "original";
@@ -101,7 +104,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     } catch {setError(t("参考图上传失败，原有输入已保留。","Upload failed. Your draft is unchanged."));}
     finally {setUploading(false);}
   }
-  const [research, setResearch] = useState(false);
+  const [allowResearch, setResearch] = useState(false);
+  const research=!manuscript && allowResearch;
   const [background, setBackground] = useState(false);
   const [pauseAt, setPauseAt] = useState("");
   const [panel,setPanel]=useState("");
@@ -132,6 +136,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           !storyPass && longScript && t("长稿可能分批编写，每次调用按用量计费。","Long scripts may take several metered calls."),
           clips>narrationCapacity(sound) && t(`当前混音可容纳 ${narrationCapacity(sound)} 段独立配音。可在一镜中连续演示多个动作，或上传整段旁白。`,`This mix can hold ${narrationCapacity(sound)} voice clips. Group actions within shots or use a single uploaded narration.`),
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
+          manuscript && t(`把原稿的 ${manuscript.text.length} 个字符发送给 ${selected.label}，按用量计费。先审稿，确认后再录音和制作。`,`Send ${manuscript.text.length} manuscript characters to ${selected.label}. Usage charges apply. Review before recording and production.`),
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
           autoApprove && t("不再等待审稿，自动继续计费。","Continue billing without a script review."),
@@ -159,7 +164,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const palette = svg ? null : styles.find(item => item.id === style);
   const example = animationExample(kind, subject, zh);
   function useExample() {
-    update({ prompt: prompt ? `${prompt}\n${example}`.slice(0,4000) : example });
+    update({ ...(manuscript?{manuscript:{...manuscript,mode:""}}:{}), prompt: draft.prompt ? `${draft.prompt}\n${example}`.slice(0,4000) : example });
     setMobilePreview(false);closePanel();
     requestAnimationFrame(() => editor.current?.focus());
   }
@@ -226,7 +231,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           </>}
           <DesignEntry design={design} zh={zh}><DesignFields value={design} patch={design=>update({design})} zh={zh} disabled={busy}/></DesignEntry>
         </section>
-        {!svg && <section className="vs-setting-group">
+        {!svg && !manuscript && <section className="vs-setting-group">
           <h3>{t("导演模式", "Director mode")}</h3>
           <div className="an-direct-mode" role="group" aria-label={t("导演模式", "Director mode")}>
             <button type="button" disabled={busy} aria-pressed={!autoApprove} onClick={()=>setAutoApprove(false)}>{t("先审脚本", "Review script")}</button>
@@ -253,7 +258,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <h1>{t("想做一部怎样的","What will your next ")}<em>{svg?t("动画","animation"):t("视频","film")}</em>{t("？"," be?")}</h1>
         <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing} onMode={next => { closePanel();setError(""); setBackground(false); setAutoApprove(false); setResearch(false); onMode(next); }} />
         <form className="an-composer" onSubmit={create}>
-        <textarea aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={4000} required={!guest} value={prompt} disabled={busy} onChange={event => update({ prompt: event.target.value })} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("想做什么动画？输入一个想法，或粘贴完整脚本…", "Describe the animation or paste your script…")} />
+        <ManuscriptInput {...{brief,zh}} edit={update} disabled={busy || processing}>
+          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,update,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={4000} required={!guest} value={prompt} disabled={busy} onChange={event => update({ prompt: event.target.value })} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("写下视频创意。有现成稿件，可选择严格照稿或沿主线优化。", "Describe your film. For an existing script, choose Verbatim or Adapt above.")} />
+        </ManuscriptInput>
           <div className="vs-pills">
             <button type="button" aria-label={t("素材","Media")} onClick={()=>setPanel("assets")}><FileUp size={15}/>{[material,reference,svg && upload].filter(Boolean).length || ""}</button>
             <FrameParameters {...{zh,ratio,seconds,automatic,svg}} disabled={busy} edit={update}/>
@@ -269,11 +276,11 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <div className="vs-meta">
           {!svg && <button type="button" onClick={()=>setPanel("settings")}>{autoApprove?t("自动制作 · 持续计费","Auto · keep billing"):t("先审脚本","Review first")} · {sound.voice.mode==="library"?rateLabel(sound.voice,zh):t("按实际用量扣积分","Usage billing")}</button>}
           <button type="button" onClick={()=>setMobilePreview(true)}>{t("查看示例时间轴","Example timeline")} ↗</button>
-          <button type="button" onClick={useExample}>{t("试试示例","Use example")}</button>
+          {!manuscript && <button type="button" onClick={useExample}>{t("试试示例","Use example")}</button>}
         </div>
         {voiceUnavailable && <button type="button" className="text-primary" onClick={()=>setPanel("voice")}>{t("请设置旁白，或选择无人声 →","Choose narration or No speech →")}</button>}
         {advanced.length > 0 && <p className="text-xs text-primary">{advanced.join(" · ")}</p>}
-        {!guest && (voiceUnavailable || error || models?.length===0) && <button className="text-xs text-primary" type="button" disabled={busy || processing} onClick={()=>{setError("");refresh(n=>n+1);}}>{t("刷新导演、音色和价格","Refresh directors, voices & prices")}</button>}
+        {!guest && (voiceUnavailable || error && !manuscript || models?.length===0) && <button className="text-xs text-primary" type="button" disabled={busy || processing} onClick={()=>{setError("");refresh(n=>n+1);}}>{t("刷新导演、音色和价格","Refresh directors, voices & prices")}</button>}
         {models?.length === 0 && <p role="alert">{animationMessage("ANIMATION_NOT_CONFIGURED", zh)}</p>}
         {error && <p role="alert">{error}</p>}
       </div>

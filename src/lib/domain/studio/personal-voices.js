@@ -3,6 +3,8 @@ import {prisma} from "../../prisma.js";
 import {AppError} from "../../http.js";
 import {privateDemo,customPrefix,customSpeaker,newSpeaker,voiceRequest,checkRecording} from "./personal-voice-provider.js";
 import {voiceSettings,lockVoiceReservations,customUsage} from "./personal-voice-settings.js";
+import {cosySettings} from "./cosyvoice-settings.js";
+import {cosyAvailability} from "./cosyvoice-personal.js";
 
 const missing=()=>new AppError("PERSONAL_VOICE_MISSING",404);
 const publicFields={id:true,label:true,state:true};
@@ -53,17 +55,23 @@ async function availableSpeaker(db,channel,settings,reserve=false) {
   return settings.mode==="prepaid" ? freeSlot(db,settings.slots) : null;
 }
 
-export async function personalList(userId,channel) {
+export async function personalList(userId,channel,cosy,toolEnabled=true) {
   const settings=channel?await voiceSettings(channel.name,channel.voiceOptions):{mode:"off"};
   const items=await prisma.personalVoice.findMany({
     where:{userId,state:{not:"removed"},label:{not:""}},select:{...publicFields,speaker:true,provider:true,protocol:true},orderBy:{createdAt:"desc"},
   });
   const enabled=settings.mode!=="off";
   const voices=items.map(({id,label,state,speaker,provider,protocol})=>{
+    if (protocol==="cosyvoice") return {id,label,cloudRemoval:true,
+      state:!cosy?.apiKeyEnc || !toolEnabled?"inactive":state};
     const matches=enabled && channel.name===provider && channel.voiceOptions.protocol===protocol &&
       (settings.slots.includes(speaker) || (settings.mode==="postpaid" && customSpeaker(speaker)));
     return {id,label,state:matches?state:"inactive"};
   });
+  if (cosy && cosy.mode!=="volc") {
+    const reason=toolEnabled?await cosyAvailability(prisma,userId,cosy):"disabled";
+    return {voices,reason,aliyun:cosy.mode==="aliyun",revision:cosy.revision};
+  }
   const reason=!enabled?"disabled":voices.some(v=>pending.includes(v.state))?"busy":
     await availableSpeaker(prisma,channel,settings)?null:"full";
   return {voices,reason};
@@ -77,6 +85,7 @@ export async function enrollVoice(userId,channel,input) {
   const row=await prisma.$transaction(async tx=>{
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config',0))::text`;
     await lockVoiceReservations(tx);
+    if ((await cosySettings(tx)).mode!=="volc") throw new AppError("PERSONAL_VOICE_CHANGED",409);
     if (await tx.personalVoice.findUnique({where:{id},select:{id:true}})) return null;
     const current=await tx.modelProvider.findUnique({where:{name:channel.name},select:{isActive:true,updatedAt:true}});
     if (!current?.isActive || !channel.updatedAt || current.updatedAt.getTime()!==channel.updatedAt.getTime() ||
@@ -88,6 +97,7 @@ export async function enrollVoice(userId,channel,input) {
     if (await tx.personalVoice.count({where:{...scope(userId,channel,settings),state:{in:pending}}})) throw new AppError("PERSONAL_VOICE_BUSY",409);
     const speaker=await availableSpeaker(tx,channel,settings,true);
     if (!speaker) throw new AppError("PERSONAL_VOICE_FULL",409);
+    if (input.consent!=="self-v1") throw new AppError("PERSONAL_VOICE_CHANGED",409);
     return tx.personalVoice.create({data:{id,userId,provider:channel.name,protocol:channel.voiceOptions.protocol,
       speaker,label:input.label,consentVersion:input.consent,state:"submitting"}});
   });

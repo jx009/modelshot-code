@@ -7,7 +7,7 @@ export const VOICE_SAMPLE_MAX_SECONDS = 20;
 export function chooseSpeech(voice,library=[],text="",zh=true) {
   if (voice?.mode!=="auto") return voice;
   const chinese=/\p{Script=Han}/u.test(text) || (!text && zh);
-  const offer=library.find(item=>item.managed===true);
+  const offer=library.find(item=>item.managed===true && !item.personalOnly);
   if (!offer) return voice;
   return {mode:"library",provider:offer.provider,id:(!chinese && offer.englishVoice) || offer.defaultVoice,...offerTerms(offer)};
 }

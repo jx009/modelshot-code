@@ -62,6 +62,6 @@ export function changeChart(draft,chart,zh) {
 export function voiceSuggestion(offers,suggestion) {
   if (!suggestion) return null;
   const offer=offers?.find(p=>p.provider===suggestion.provider);
-  const voice=offer?.voices.find(v=>v.id===suggestion.id && v.sample===suggestion.sample);
+  const voice=offer?.voices.find(v=>!v.personal && v.id===suggestion.id && v.sample===suggestion.sample);
   return voice?{provider:offer.provider,id:voice.id,sample:voice.sample,label:voice.label}:null;
 }

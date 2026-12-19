@@ -424,14 +424,14 @@ async function generateSample(userId,{ sound,text },id,digest) {
       if (active.count!==1) throw new AppError("ANIMATION_SAMPLE_UNKNOWN",409);
       submitted=true;
     };
-    const {bytes,fixedCost:credits,speechProvider,costUsd,requestId,duration,timing}=await speak(scene,sound.voice,70000,0,userId,beforeSubmit);
+    const {bytes,fixedCost:credits,speechProvider,costUsd,requestId,duration,timing,billedCharacters}=await speak(scene,sound.voice,70000,0,userId,beforeSubmit);
     const objectKey = `${prefix}${randomUUID()}.mp3`;
     await objectStorage().put(objectKey,bytes,"audio/mpeg");
     const receipt={objectKey,bytes:bytes.length,checksum:createHash("sha256").update(bytes).digest("hex")};
     // Persist first: if another tab consumed the last credits during synthesis,
     // this same audition can still be released at the accepted price.
     const stored=await prisma.speechAudition.updateMany({where:{...claim,status:"running"},data:{status:"held",receipt,credits,
-      timing:timing ?? Prisma.DbNull,audioMs:Math.round(duration*1000),provider:speechProvider || identity.provider,costUsd:costUsd ?? null,requestId:requestId || null}});
+      timing:timing ?? Prisma.DbNull,characters:billedCharacters ?? identity.characters,audioMs:Math.round(duration*1000),provider:speechProvider || identity.provider,costUsd:costUsd ?? null,requestId:requestId || null}});
     if (!stored.count) throw new AppError("ANIMATION_SAMPLE_UNKNOWN",409);
   } catch(error) {
     const notSent=!submitted && ["SPEECH_BUSY","SPEECH_QUOTA","SPEECH_TEXT_LIMIT","SPEECH_NOT_READY","SPEECH_SAMPLE_UNAVAILABLE","ANIMATION_LIBRARY_CHANGED","VOICE_UNSUPPORTED","VOICE_NOT_CONFIGURED"].includes(error.code);
@@ -1925,7 +1925,7 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
     if (!active || Date.now()+VOICE_TIMEOUT_MS+45000>=fence.lockedUntil.getTime()) throw new AppError("ANIMATION_INTERRUPTED",409);
     await authorizeDispatch(fence,operationId,{provider,model});
   };
-  const { bytes, tokens, fixedCost, duration:voiceDuration,timing:voiceTiming, costUsd, speechProvider,requestId, model:speechModel } = await speak(scene,voice,VOICE_TIMEOUT_MS,MAX_FILM_SECONDS-scene.duration,userId,beforeSubmit);
+  const { bytes, tokens, fixedCost, duration:voiceDuration,timing:voiceTiming, costUsd, speechProvider,requestId, model:speechModel,billedCharacters } = await speak(scene,voice,VOICE_TIMEOUT_MS,MAX_FILM_SECONDS-scene.duration,userId,beforeSubmit);
   const respondedAt=Date.now();
   if (bytes.length > (previous.voiceBudget ?? ANIMATION_MEDIA_BYTES)) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
   const id = randomUUID(), objectKey = `${userId}/animation/${id}.mp3`;
@@ -1965,7 +1965,7 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
   for (const key of ["inputTokens", "cachedInputTokens", "outputTokens"]) usage[key] += tokens[key];
   return commitReceipt(userId, session, run, fence, previous, {
     audioMs:Math.round(voiceDuration*1000),billingUnit:voice.meter?.unit || "clip",billingRate:voice.meter?.rate ?? fixedCost,
-    operationId,respondedAt,costUsd:costUsd ?? null,requestId:requestId || null,speechModel:speechModel || null,units:Array.from(scene.narration.trim()).length,
+    operationId,respondedAt,costUsd:costUsd ?? null,requestId:requestId || null,speechModel:speechModel || null,units:billedCharacters ?? Array.from(scene.narration.trim()).length,
     channel: { name:speechProvider, fixedCost }, tokens, cost: fixedCost,
     usage, appended: [], message: uiMessage("assistant", scene.title, { tools: ["library_voice"], shot: plan.scenes.indexOf(scene) + 1 }),
     changes, voiceAsset, status: fit.conflict?"paused":previous.voiceLead || usage.voicePending ? "running" : ["revoice","nativeBackfill"].includes(previous.operation) ? "candidate" : "completed", errorCode:fit.conflict?"ANIMATION_VOICE_LONG":null,

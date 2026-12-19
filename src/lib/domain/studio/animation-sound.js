@@ -1,4 +1,6 @@
 import {includePersonalVoices,bindPersonal} from "./personal-voices.js";
+import {cosyChannel,cosyOffers} from "./cosyvoice-settings.js";
+import {cosyModel} from "../../studio/cosyvoice.js";
 import {selectedSpeech} from "../../studio/doubao-speech.js";
 import {inspectMediaBytes} from "./media-inspect.js";
 import {validLoop} from "../../video/music-region.js";
@@ -54,7 +56,8 @@ export async function animationVoiceLibrary(userId) {
     const row=rows.find(item=>item.name===offer.provider);
     await includePersonalVoices(offer,userId,JSON.parse(row.config).voiceOptions);
   }
-  return offers;
+  // A private channel is never a candidate for default narration.
+  return offers.concat(await cosyOffers(userId));
 }
 
 export async function personalChannel(userId) {
@@ -74,6 +77,10 @@ export async function personalChannel(userId) {
 
 async function libraryChannel(voice,userId,inspectSample=false) {
   if (voice.backup) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
+  if (cosyModel(voice.provider)) {
+    const channel=await cosyChannel(voice,userId);
+    return inspectSample?{channel,hashed:false}:channel;
+  }
   // Resolve credentials from the exact same row used for the approved quote.
   const [tool,row] = await prisma.$transaction([
     prisma.studioToolConfig.findUnique({ where:{ toolId:"tts" } }),
@@ -168,9 +175,9 @@ export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
   if (voice?.mode!=="library") throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   const provider=await libraryChannel(voice,userId);
   const model=provider.personalVoice && provider.voiceOptions.protocol==="volc"?"seed-icl-2.0":provider.model;
-  let requestId=null,marks,timing;
+  let requestId=null,marks,timing,billedCharacters;
   const bytes=await withSpeechSlot(provider,scene.narration,()=>synthesizeSpeech(provider,{
-    onMarks:value=>{marks=value;},onReceipt:id=>{requestId=id;},text:scene.narration,voice:voice.id,speed:voice.speed ?? 1,
+    onMarks:value=>{marks=value;},onReceipt:id=>{requestId=id;},onUsage:n=>{billedCharacters=n;},text:scene.narration,voice:voice.id,speed:voice.speed ?? 1,
     signal:AbortSignal.timeout(Math.min(timeout,(provider.voiceOptions.timeout||120)*1000)),
   }),undefined,async()=>{
     // Admission can queue: verify the selected channel and signed quote again
@@ -180,6 +187,9 @@ export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
   });
   const duration=await validateNarration(bytes,scene.duration+allowance,undefined,info=>{timing=sentenceTiming(scene.narration,info.duration,marks,info.pauses);});
   const costUsd=supplierCost(provider.voiceOptions,scene.narration,duration);
-  return {bytes,duration,timing,requestId,model,speechProvider:provider.name,costUsd,
+  if (provider.voiceOptions.protocol==="cosyvoice" && !billedCharacters) {
+    billedCharacters=Array.from(scene.narration.trim()).reduce((n,c)=>n+(/\p{Script=Han}/u.test(c)?2:1),0);
+  }
+  return {bytes,duration,timing,requestId,model,speechProvider:provider.name,costUsd,billedCharacters,
     fixedCost:speechCredits(voice,scene.narration,duration),tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}};
 }

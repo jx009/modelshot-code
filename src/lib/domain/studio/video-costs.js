@@ -1,9 +1,11 @@
 // Amounts use millionths of a yuan. Keep sub-cent speech clips intact until
-// after aggregation. The unit rates are the entry-level Doubao packages.
+// after aggregation. Doubao packages and Beijing CosyVoice standard rates.
 const speechMicros=new Map([
   ["doubao-seed-tts-3.0",147], // 29.4 CNY / 200,000 characters
   ["seed-tts-2.0",280],       // 28 CNY / 100,000 characters
   ["seed-icl-2.0",280],
+  ["cosyvoice-v3.5-plus",150],
+  ["cosyvoice-v3.5-flash",80],
 ]);
 const money=n=>Number.isFinite(n) && n>=0;
 const costable=event=>!["export","reuse"].includes(event.stage) &&

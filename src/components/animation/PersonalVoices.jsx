@@ -4,10 +4,11 @@ import {useEffect,useId,useRef,useState} from "react";
 import {ChevronDown,Mic,RefreshCw,Square,Trash2} from "lucide-react";
 import {api,requestKey} from "@/lib/client-api";
 import {voiceWave,asBase64} from "./record-voice";
+import {COSY_CONSENT} from "@/lib/studio/cosyvoice";
 import "./personal-voices.css";
 
 const endpoint="/api/animation/personal-voices";
-const pending=v=>v.state==="submitting" || v.state==="training";
+const pending=v=>["submitting","training","sampling"].includes(v.state);
 
 function release(session) {
   if (!session) return;
@@ -16,7 +17,7 @@ function release(session) {
   session.stream?.getTracks().forEach(track=>track.stop());
 }
 
-function Recorder({zh,save,busy,onListen}) {
+function Recorder({zh,save,busy,onListen,aliyun}) {
   const t=(cn,en)=>zh?cn:en;
   const current=useRef(null);
   const nameInput=useRef(null),consentInput=useRef(null),fieldId=useId();
@@ -108,7 +109,8 @@ function Recorder({zh,save,busy,onListen}) {
         {showNameError && <span id={fieldId+"-name"} className="pv-field-error" role="alert">{nameError}</span>}
         <label className="pv-consent"><input ref={consentInput} type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}
           aria-required="true" aria-invalid={showConsentError} aria-describedby={showConsentError?fieldId+"-consent":undefined}/>
-          {t("我确认录音是本人声音，同意将录音提交给火山引擎，创建仅供我账号使用的合成音色。","This is my own voice. I agree to send the recording to Volcengine to create a synthetic voice for my account.")}</label>
+          {aliyun?t("我确认录音是本人声音，同意将录音提交给阿里云百炼，创建仅供我账号使用的音色，并由本站保存试听样音。","This is my own voice. I agree to send it to Alibaba Cloud for a private voice and store a sample on this site."):
+            t("我确认录音是本人声音，同意将录音提交给火山引擎，创建仅供我账号使用的合成音色。","This is my own voice. I agree to send the recording to Volcengine to create a synthetic voice for my account.")}</label>
         {showConsentError && <span id={fieldId+"-consent"} className="pv-field-error" role="alert">
           {t("请勾选上方授权，确认使用本人录音。","Check the box above to consent to using your recording.")}</span>}</>}
       <div className="pv-buttons">
@@ -144,12 +146,21 @@ function Manager({zh,refresh,library,onPick,onListen}) {
       if (action?.action==="enroll") {reset(n=>n+1);attempts.current=0;}
       if (action?.action==="remove" || list.voices.some(v=>v.state==="ready" && !ready.some(r=>r.id===v.id))) refresh?.();
     } catch (e) {
+      if (action?.action==="remove") {
+        // A partial removal already disables new synthesis. Reflect that
+        // immediately here and in the surrounding picker, even on timeout.
+        const latest=await api(endpoint).catch(()=>null);
+        if (latest) {show(latest);confirm(null);}
+        refresh?.();
+      }
       const messages={
         PERSONAL_VOICE_PROVIDER:t("暂时无法连接音色服务，请稍后刷新。","The voice service is unavailable. Try again later."),
+        PERSONAL_VOICE_CHANGED:t("复刻通道已更新，请刷新后重新确认授权。","The provider changed. Refresh and review your consent."),
+        PERSONAL_VOICE_SAMPLE:t("音色已创建，试听样音暂未完成。请刷新重试，无需重录。","Your voice was created. Refresh to retry the sample without recording again."),
         PERSONAL_VOICE_AUDIO:t("录音太轻、过载或时长不合适，请重新录制。","Audio is quiet, clipped or too short. Record again."),
         PERSONAL_VOICE_FULL:t("暂无可用音色名额，请联系管理员。","No voice slots available."),
         PERSONAL_VOICE_DISABLED:t("当前未开通音色复刻。","Voice cloning is unavailable."),
-        PERSONAL_VOICE_BUSY:t("已有音色在处理中，请刷新查看。","A voice is processing. Refresh for details."),
+        PERSONAL_VOICE_BUSY:t("已有音色在处理中，请稍后刷新查看。","A voice is processing. Refresh for details."),
         RATE_LIMITED:t("操作次数已达上限，请稍后再试。","Limit reached. Try again later."),
       };
       fail(messages[e.code] || t("暂时无法确认状态，请刷新后查看。","Could not confirm status. Refresh to check."));
@@ -171,9 +182,11 @@ function Manager({zh,refresh,library,onPick,onListen}) {
     },6000);
     return ()=>clearInterval(timer);
   });
-  const labels={ready:t("可使用","Ready"),failed:t("创建失败","Failed"),inactive:t("通道不可用","Unavailable")};
+  const labels={ready:t("可使用","Ready"),failed:t("创建失败","Failed"),inactive:t("通道不可用","Unavailable"),
+    sampling:t("正在生成试听样音","Preparing sample"),deleting:t("云端删除未完成，请重试移除","Cloud deletion pending. Retry removal.")};
   const notes={disabled:t("尚未开通音色复刻，请联系管理员。仍可上传现成的旁白。","Voice cloning is not enabled. You can still upload narration."),
     full:t("暂无空闲音色名额，已创建的音色仍可使用。","All slots are taken. Existing voices are still available."),
+    personalLimit:t("已达到个人音色上限，移除后可重新录制。","Voice limit reached. Remove a voice to record another."),
     busy:t("音色正在生成，可以先关闭，稍后再来查看。","Your voice is processing. You can return later.")};
   return <div className="pv-body">
     {data?.voices.map(v=>{
@@ -183,15 +196,16 @@ function Manager({zh,refresh,library,onPick,onListen}) {
           {choice && v.state==="ready" && <button type="button" disabled={busy} onClick={()=>onPick(choice)}>{t("选择","Select")}</button>}
           <button type="button" disabled={busy} aria-label={t("移除","Remove")+" "+v.label} onClick={()=>confirm(v.id)}><Trash2 size={14}/></button>
         </div>
-        {removing===v.id && <><p>{t("从我的账号移除？已合成的旁白会保留。此操作不删除服务商端的数据。","Remove from this account? Generated narration and provider data will remain.")}</p>
+        {removing===v.id && <><p>{v.cloudRemoval?t("永久删除阿里云上的这个音色和本站试听样音？已生成的旁白会保留，后续无法再用它配音。","Permanently delete this voice from Alibaba Cloud and its sample here? Existing narration stays, but you cannot generate new lines."):
+          t("从我的账号移除？已合成的旁白会保留。此操作不删除服务商端的数据。","Remove from this account? Generated narration and provider data will remain.")}</p>
           <div className="pv-buttons"><button type="button" disabled={busy} onClick={()=>confirm(null)}>{t("取消","Cancel")}</button>
             <button type="button" disabled={busy} onClick={()=>update({action:"remove",id:v.id})}>{t("确认移除","Remove")}</button></div></>}
       </div>;
     })}
     {data?.voices.some(v=>v.state==="failed") && <p>{t("创建失败的音色无法用于配音。请在安静环境重新录制，名额不足时请联系管理员。","Failed voices cannot be used. Record in a quiet place or contact the administrator if no slots are left.")}</p>}
     {data?.reason && <p role="status">{notes[data.reason]}</p>}
-    {data && !data.reason && <Recorder key={revision} {...{zh,busy,onListen}} save={async(clip,label)=>{
-      try {await update({action:"enroll",label,consent:"self-v1",language:zh?0:1,key:clip.key,audio:await asBase64(clip.blob)});}
+    {data && !data.reason && <Recorder key={revision+":"+(data.revision || "volc")} aliyun={data.aliyun} {...{zh,busy,onListen}} save={async(clip,label)=>{
+      try {await update({action:"enroll",label,...(data.aliyun?{consent:COSY_CONSENT,revision:data.revision}:{consent:"self-v1"}),language:zh?0:1,key:clip.key,audio:await asBase64(clip.blob)});}
       catch {fail(t("无法读取录音，请重新录制。","Please record again."));}
     }}/>}
     {!data && !error && <small role="status">{t("正在读取音色…","Loading…")}</small>}

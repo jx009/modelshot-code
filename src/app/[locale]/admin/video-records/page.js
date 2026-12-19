@@ -103,11 +103,11 @@ function CostAmount({entry,costs}) {
   if (!cost) return "—";
   if (cost.source==="pending") return "进行中";
   if (cost.source==="unknown") return costs.status==="loading"?"核对中":"待核对";
-  const label={gateway:"New API 消费",legacy:"历史匹配估算",recorded:"原记录",speech:"资源包估算"}[cost.source];
+  const label={gateway:"New API 消费",legacy:"历史匹配估算",recorded:"原记录",speech:entry.model?.startsWith("cosyvoice-")?"百炼刊例价估算":"资源包估算"}[cost.source];
   return <div className="tabular-nums">
     <strong>{cost.micros==null?`US$ ${cost.usd}`:yuan(cost.micros)}</strong>
     <div className="text-secondary-text">{label}</div>
-    {cost.source==="speech"?<div className="text-secondary-text">{cost.perTenThousand.toFixed(2)} 元 / 万字</div>:
+    {cost.source==="speech"?<div className="text-secondary-text">{cost.perTenThousand.toFixed(2)} 元 / 万{entry.model?.startsWith("cosyvoice-")?"计费字符":"字"}</div>:
       cost.rate?<div className="text-secondary-text">US$ {Number(cost.usd.toFixed(8))} × {cost.rate}</div>:<div>缺少换算率</div>}
   </div>;
 }
@@ -128,13 +128,13 @@ function CostSummary({costs,refresh}) {
     {costs.groups.length>0 && <ul className="divide-y divide-divider border-y border-divider">
       {costs.groups.map((g,i)=><li key={i} className="flex items-center justify-between gap-3 py-2">
         <div className="min-w-0 break-all"><b>{g.model || g.provider || "未记录模型"}</b>
-          <div className="text-secondary-text">{g.model && g.provider && `${g.provider} · `}{g.known}/{g.count} 笔{g.characters>0 && ` · ${g.characters} 字`}</div>
+          <div className="text-secondary-text">{g.model && g.provider && `${g.provider} · `}{g.known}/{g.count} 笔{g.characters>0 && ` · ${g.characters} ${g.model?.startsWith("cosyvoice-")?"计费字符":"字"}`}</div>
         </div>
         <span className="shrink-0 font-medium tabular-nums">{g.known?yuan(g.micros):"—"}</span>
       </li>)}
     </ul>}
     <div className="text-secondary-text">
-      <p>模型按 New API 消费额度折算人民币，配音按基础资源包字数估算。复用试听、本地导出和用户积分不计入。</p>
+      <p>模型按 New API 消费额度折算人民币。火山配音按基础资源包估算，百炼配音按北京地域刊例价和计费字符估算。复用试听、本地导出和用户积分不计入。</p>
       {costs.legacy>0 && <p>含 {costs.legacy} 笔历史估算，按专用令牌、模型、时间和输入输出量唯一匹配，未写回账单。</p>}
       {costs.truncated && <p>记录较多，当前只统计了部分调用。</p>}
       {costNotes[costs.status] && <p role="status">{costNotes[costs.status]}</p>}
@@ -147,7 +147,7 @@ function Usage({entry:e,costs}) {
   if (t) return <>{t.inputTokens+t.cachedInputTokens+t.outputTokens} tokens<div className="text-secondary-text">输入 {t.inputTokens} · 缓存 {t.cachedInputTokens} · 输出 {t.outputTokens}</div></>;
   if (e.stage==="export") return "MP4";
   if (e.stage==="reuse") return "复用";
-  return <>{e.units!=null && `${e.units} ${e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
+  return <>{e.units!=null && `${e.units} ${e.model?.startsWith("cosyvoice-")?"计费字符":e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
     {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
 }
 const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿"};

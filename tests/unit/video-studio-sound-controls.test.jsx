@@ -46,6 +46,39 @@ const voicePage={
   enabled:true,channels:[{id:"db",name:"旁白通道",protocol:"volc3",selected:true,revision:"r1",ready:true,rollout:100,voices:[]}],
   cloning:{mode:"off",limit:1,revision:"clone-1",prepaid:0},
 };
+it("saves a separate Alibaba clone route without changing the default narration or returning the key",async()=>{
+  api.mockClear();
+  const cosy={mode:"volc",model:"cosyvoice-v3.5-plus",workspace:"",revision:"",limit:1000,perUser:1,daily:3,credits:1,configured:false,used:0};
+  api.mockResolvedValueOnce({...voicePage,cosy}).mockResolvedValueOnce({count:5}).mockResolvedValueOnce({ok:true})
+    .mockResolvedValueOnce({...voicePage,cosy:{...cosy,mode:"aliyun",configured:true,workspace:"llm-test",revision:"updated"}});
+  render(<VoiceLibrary/>);
+  fireEvent.change(await screen.findByLabelText("新建音色使用"),{target:{value:"aliyun"}});
+  fireEvent.change(screen.getByLabelText("百炼业务空间 ID"),{target:{value:"llm-test"}});
+  fireEvent.change(screen.getByLabelText("API Key"),{target:{value:"fixture-key"}});
+  fireEvent.click(screen.getByText("测试连接并查询音色"));
+  await screen.findByText(/当前业务空间查到 5/);
+  fireEvent.click(screen.getByText("保存个人音色设置"));
+  await screen.findByText(/当前新建通道 · 阿里云/);
+  expect(api.mock.calls[2][1].body).toMatchObject({mode:"aliyun",workspace:"llm-test",apiKey:"fixture-key",model:cosy.model,credits:1});
+  expect(api.mock.calls[2][1].body).not.toHaveProperty("studioDefault");
+  expect(screen.getByLabelText("API Key").value).toBe("");
+  expect(screen.getByText("当前指定")).toBeTruthy();
+});
+it("discards unsaved Alibaba credentials and prices when the administrator leaves the route",async()=>{
+  const cosy={mode:"volc",model:"cosyvoice-v3.5-plus",workspace:"",revision:"",limit:1000,perUser:1,daily:3,credits:1,configured:false,used:0};
+  api.mockResolvedValueOnce({...voicePage,cosy}).mockResolvedValueOnce({ok:true})
+    .mockResolvedValueOnce({...voicePage,cosy:{...cosy,mode:"paused"}});
+  render(<VoiceLibrary/>);
+  const select=await screen.findByLabelText("新建音色使用");
+  fireEvent.change(select,{target:{value:"aliyun"}});
+  fireEvent.change(screen.getByLabelText("百炼业务空间 ID"),{target:{value:"llm-wrong"}});
+  fireEvent.change(screen.getByLabelText("API Key"),{target:{value:"discard-key"}});
+  fireEvent.change(screen.getByLabelText("每段配音积分"),{target:{value:"99"}});
+  fireEvent.change(select,{target:{value:"paused"}});
+  fireEvent.click(screen.getByText("保存个人音色设置"));
+  await screen.findByText(/当前新建通道 · 暂停新建/);
+  expect(api.mock.calls.at(-2)[1].body).toMatchObject({mode:"paused",apiKey:"",workspace:"",credits:1});
+});
 it("requires admin consent for automatic allocation and saves without IDs, provider names or API keys",async()=>{
   api.mockClear();
   api.mockResolvedValueOnce(voicePage).mockResolvedValueOnce({ok:true})
@@ -199,7 +232,7 @@ it('does not present a record button before the voice service is enabled',async(
   expect(screen.queryByText("Record")).toBeNull();
 });
 
-async function recordedVoice(zh=true) {
+async function recordedVoice(zh=true,settings={}) {
   vi.stubGlobal("navigator",{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[]})}});
   vi.stubGlobal("OfflineAudioContext",vi.fn());
   vi.stubGlobal("MediaRecorder",class {
@@ -212,13 +245,40 @@ async function recordedVoice(zh=true) {
   });
   vi.spyOn(recording,"voiceWave").mockResolvedValue(new Blob(["mock recording"]));
   vi.spyOn(recording,"asBase64").mockResolvedValue("mock-audio");
-  api.mockResolvedValueOnce({voices:[]});
+  api.mockResolvedValueOnce({voices:[],...settings});
   render(<PersonalVoices zh={zh} library={[]} onPick={vi.fn()}/>);
   fireEvent.click(screen.getByText(zh?"我的音色":"My voices"));
   fireEvent.click(await screen.findByText(zh?"开始录音":"Record"));
   fireEvent.click(await screen.findByText(zh?/停止录音/:/Stop/));
   return screen.findByText(zh?"保存音色":"Save voice");
 }
+
+it("binds recording consent to the visible Alibaba route and configuration revision",async()=>{
+  const save=await recordedVoice(true,{aliyun:true,revision:"active-v2"});
+  expect(screen.getByText(/提交给阿里云百炼/)).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"我的配音"}});
+  fireEvent.click(screen.getByRole("checkbox"));
+  api.mockResolvedValueOnce({voices:[],reason:"personalLimit"});
+  await act(async()=>{fireEvent.click(save);});
+  expect(api.mock.calls.at(-1)[1].body).toMatchObject({action:"enroll",consent:"self-aliyun-v1",revision:"active-v2",label:"我的配音"});
+  expect(screen.getByText(/已达到个人音色上限/)).toBeTruthy();
+});
+
+it("refreshes the picker after a partial cloud removal and lets the owner retry",async()=>{
+  const entry={id:"pv:abc",label:"测试讲解",state:"ready",cloudRemoval:true};
+  const refresh=vi.fn();
+  api.mockResolvedValueOnce({voices:[entry],reason:"personalLimit"}).mockRejectedValueOnce({code:"PERSONAL_VOICE_PROVIDER"})
+    .mockResolvedValueOnce({voices:[{...entry,state:"deleting"}],reason:"personalLimit"});
+  render(<PersonalVoices zh library={[{provider:"provider",voices:[{...entry,personal:true}]}]} refresh={refresh}/>);
+  fireEvent.click(screen.getByText("我的音色"));
+  fireEvent.click(await screen.findByLabelText("移除 测试讲解"));
+  expect(screen.getByText(/永久删除阿里云/)).toBeTruthy();
+  fireEvent.click(screen.getByText("确认移除"));
+  await screen.findByText(/云端删除未完成/);
+  expect(screen.queryByText("选择")).toBeNull();
+  expect(refresh).toHaveBeenCalled();
+  expect(screen.getByLabelText("移除 测试讲解").disabled).toBe(false);
+});
 
 it("voice save validation shows each missing field, focuses the first and submits only after correction",async()=>{
   const save=await recordedVoice();

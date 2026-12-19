@@ -1,4 +1,5 @@
 import {validSlot,customSpeaker} from "./personal-voice-provider.js";
+import {cosySpeech} from "./cosyvoice-api.js";
 import { isDoubaoChannel } from "../../studio/doubao-speech.js";
 import { randomUUID, sign } from "node:crypto";
 import { AppError, readBytes } from "../../http.js";
@@ -125,7 +126,14 @@ function volcAudio(data,v3,input,onMarks) {
   return Buffer.concat(parts,bytes);
 }
 
-export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onReceipt,onMarks},{fetcher=fetch}={}) {
+export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onReceipt,onMarks,onUsage},{fetcher=fetch}={}) {
+  if (channel?.voiceOptions?.protocol==="cosyvoice") {
+    const input=String(text || "").trim();
+    return cosySpeech(channel,{text:input,voice,signal,speed,onReceipt,onUsage,onWords:words=>{
+      const marks=sentenceMarks(input,words);
+      if (marks) onMarks?.(marks);
+    }},fetcher);
+  }
   if (!channel?.apiKey || !channel.model || !channel.baseURL || !validVoiceOptions(channel.voiceOptions)) throw unconfigured();
   const input=String(text || "").trim(), opts=channel.voiceOptions;
   if (!input || Array.from(input).length>Math.min(opts.textLimit || VOICE_TEXT_MAX,VOICE_TEXT_MAX)) throw new AppError("VOICEOVER_TEXT_REQUIRED",422);

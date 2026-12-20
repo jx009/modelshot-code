@@ -18,11 +18,15 @@ export function scriptIssues(rows) {
   return issues;
 }
 
-export function changeLine(row,narration,auto,originals) {
-  if (narration===row.narration) return row;
+export function flexibleLine(row,auto,originals) {
   const proposal=originals?.get(row.shotId);
   const manual=proposal && row.duration!==proposal.duration && row.duration!==spokenSeconds(row.narration);
-  const duration=auto && !manual && narration.trim()?spokenSeconds(narration):row.duration;
+  return !!auto && !manual;
+}
+
+export function changeLine(row,narration,auto,originals) {
+  if (narration===row.narration) return row;
+  const duration=flexibleLine(row,auto,originals) && narration.trim()?spokenSeconds(narration):row.duration;
   return {...row,narration,sources:[],duration};
 }
 

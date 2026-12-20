@@ -1,4 +1,4 @@
-import {prepareManuscript,sourceText,sameRanges,lockedRanges} from "@/lib/video/manuscript";
+import {prepareManuscript,sourceText,sameRanges,lockedRanges,usesEditorialPlan} from "@/lib/video/manuscript";
 import { api, requestKey } from "@/lib/client-api";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { directBrief, generatedSpeech, narrationCapacity, plannedShots, soundDefaults } from "@/lib/video/animation-director";
@@ -33,11 +33,15 @@ export function reviewTypedBrief(brief,edit) {
 export function animationBrief(kind, draft, model, library, zh, storyChoice) {
   const { duration, manualDuration, material, autoSound = true, audio, style: preset = "", direction: custom = "" } = draft;
   const html = kind === "html";
-  const manuscript=html && draft.manuscript?.mode ? draft.manuscript : null;
-  const summary=manuscript?.level==="summary" && manuscript.mode==="guided";
+  const saved=html && draft.manuscript?.mode ? draft.manuscript : null;
+  // Old local drafts stored a keyword guess even while the selector said Auto.
+  // Preserve explicit choices and existing locks.
+  const manuscript=saved && draft.writing==="auto" && !saved.locks?.length && saved.level!=="auto"
+    ? {...saved,mode:"guided",level:"auto"} : saved;
   const goal=manuscript ? draft.scriptNotes?.trim() || (manuscript.mode==="exact"
     ? (zh?"严格按原稿制作视频":"Use my script verbatim")
-    : summary ? (zh?"根据原文提炼重点，改编成连贯的口播视频":"Summarize the source as a connected spoken script")
+    : manuscript.level==="auto" ? (zh?"根据原稿的内容和体裁编排成完整的口播视频，保留重要细节。":"Adapt this material into a complete spoken video, retaining important details.")
+    : manuscript.level==="summary" ? (zh?"根据原文提炼重点，改编成连贯的口播视频":"Summarize the source as a connected spoken script")
       : (zh?"沿原稿主线优化并制作视频":"Adapt my manuscript in order")) : draft.prompt;
   const pace=html && ({calm:zh?"舒缓讲述，给重点和画面留白":"Calm pacing with space around key ideas",
     brisk:zh?"紧凑明快，减少铺垫，保持自然语速":"Brisk pacing, concise setup, natural speech rate"})[draft.pace];
@@ -45,7 +49,7 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
   const intent = directBrief(prompt);
   const automatic = html && !manualDuration;
   let seconds = automatic ? intent.seconds : html ? filmSeconds(duration) : Math.min(MAX_SVG_SECONDS, Math.round(filmSeconds(duration)));
-  const storyPass = summary || (html && !manuscript && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds >= 30)));
+  const storyPass = usesEditorialPlan(manuscript) || (html && !manuscript && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds >= 30)));
   const preferredSound = { ...soundDefaults(prompt, autoSound), ...audio };
   const sound = { ...preferredSound, voice: chooseSpeech(preferredSound.voice, library, manuscript?.text || prompt, zh) };
   const prepared=manuscript && prepareManuscript(manuscript,{
@@ -70,7 +74,7 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
 export function animationQuote({ kind, draft, seconds, model, sound, storyPass, prepared }) {
   const html = kind === "html";
   const source=prepared?.source;
-  const count = source?.level==="summary" ? plannedShots("",seconds) : source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
+  const count = usesEditorialPlan(source) ? plannedShots("",seconds) : source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
     : html ? plannedShots(draft.prompt, seconds) : 1;
   const clips = html && generatedSpeech(sound) ? count : 0;
   const libraryVoice = sound.voice.mode === "library";

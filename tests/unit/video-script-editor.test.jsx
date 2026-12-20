@@ -3,7 +3,7 @@ import {useState} from "react";
 import {afterEach,describe,it,expect,vi} from "vitest";
 import {cleanup,render,screen,fireEvent} from "@testing-library/react";
 import {applySuggestions,scriptIssues,changeLine,editableRange} from "../../src/lib/video/script-editor.js";
-import {prepareSuggestions,suggestionMessages,reviewSuggestions,attachReview} from "../../src/lib/domain/studio/script-suggestions.js";
+import {prepareSuggestions,suggestionMessages,reviewSuggestions,attachReview,copyTool} from "../../src/lib/domain/studio/script-suggestions.js";
 import {copyIntent,proposedCopy} from "../../src/lib/video/edit-intent.js";
 import {revisionImpact,applyRevision} from "../../src/lib/video/production-revision.js";
 import {spokenSeconds,prepareManuscript} from "../../src/lib/video/manuscript.js";
@@ -23,6 +23,44 @@ const request=prepareSuggestions(question,{rows,range},"口语化");
 const change={number:1,text:"听听",reason:"更紧凑"};
 const changes=reviewSuggestions(request,{changes:[change]});
 describe("reviewing the current script",()=>{
+  it("recovers uncited details from the full article in an older summary, never from client metadata",()=>{
+    const {source}=prepareManuscript({mode:"guided",level:"summary",text:"我讲了一个故事。\n下雨那天，赶末班车的人都在桥下躲雨。"});
+    const plan={autoDuration:true,manuscript:source,scenes:rows.map(r=>({...r,sourceParts:[1]}))};
+    const manual=[rows[0],{...rows[1],duration:11}];
+    const req=prepareSuggestions({...question,plan},{rows:manual,restoreDetails:true},"帮我找回遗漏的细节");
+    const messages=suggestionMessages(req,plan,"用第一人称");
+    expect(messages[1].content).toContain("末班车");
+    expect(messages[1].content).toContain("第一人称");
+    expect(JSON.stringify(req)).not.toContain("末班车");
+    const script=JSON.parse(messages.at(-1).content.split("only. ")[1]);
+    expect(script[0]).toMatchObject({timing:"auto",relatedParts:[1]});
+    expect(script[0].seconds).toBeUndefined();
+    expect(script[1].seconds).toBe(11);
+    expect(copyTool(req,plan).function.parameters.properties.changes.items.required).toContain("detail");
+    const recovered={number:1,part:2,detail:"末班车",text:"我记得那天下雨了，赶末班车的人都在桥下躲雨。",reason:"补回当时的场景"};
+    const reply=extra=>({intent:"restore",changes:[{...recovered,...extra}]});
+    expect(reviewSuggestions(req,{...reply(),intent:"edit"},plan)).toBeNull();
+    for (const extra of [{part:1},{part:3},{detail:"头班车"},{text:"先来听这个故事吧！"},{detail:"故事",part:1,text:"听我讲个故事。"},{text:"赶末班车的有 98 人。"}]) {
+      expect(reviewSuggestions(req,reply(extra),plan)).toEqual([]);
+    }
+    const result=reviewSuggestions(req,reply(),plan);
+    expect(result[0]).toMatchObject({sourcePart:2,detail:"末班车",updated:recovered.text});
+    expect(applySuggestions(manual,result,true,new Map(rows.map(s=>[s.shotId,s])))[0].duration).toBeGreaterThan(5);
+    const free=prepareSuggestions({...question,plan},{rows},"怎么只剩这么点了");
+    expect(reviewSuggestions(free,reply(),plan)).toEqual(result);
+    expect(reviewSuggestions(free,{intent:"edit",changes:[change]},plan)).toHaveLength(1);
+    expect(prepareSuggestions(question,{rows,restoreDetails:true},"扩写")).toBeNull();
+  });
+  it("offers a grounded expansion with reviewable evidence while leaving the original draft untouched",()=>{
+    const {source}=prepareManuscript({mode:"guided",level:"auto",text:"只说开头。\n我赶上了末班车。"});
+    const suggest=vi.fn();
+    const review={changes:[{shotId:"s0",original:rows[0].narration,updated:"我赶上了末班车。",reason:"补足经历",sourcePart:2,detail:"末班车"}]};
+    render(<ScriptEditor edits={{history:{rows},automatic:true,suggest,review}} locked={()=>false} source={source} zh/>);
+    fireEvent.click(screen.getByText("按原稿扩写"));
+    expect(suggest).toHaveBeenCalledWith(expect.stringContaining("完整原稿"),null,true);
+    expect(screen.getByText(/原稿第 2 段/)).toBeTruthy();
+    expect(screen.getByLabelText("第 1 段旁白").value).toBe(rows[0].narration);
+  });
   it("limits edits to a selection and rejects out-of-range or duplicated changes",()=>{
     expect(JSON.parse(suggestionMessages(request).at(-1).content.split("only. ")[1])[0].editable).toBe("先听听");
     expect(changes).toEqual([{shotId:"s0",original:rows[0].narration,updated:"别急，听听这个故事。",reason:"更紧凑"}]);

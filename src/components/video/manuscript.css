@@ -1,13 +1,46 @@
 .ms-editor,.ms-review {min-width:0;color:var(--primary-text);font-size:13px;line-height:1.55;text-align:left;}
 .ms-editor button,.ms-review button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:4px 11px;border-radius:9px;color:var(--secondary-text);transition:background .15s,color .15s;cursor:pointer;}
 .ms-editor button:hover,.ms-review button:hover {color:var(--primary);background:var(--bg-card-hover);}
-.ms-editor {display:grid;grid-template-columns:minmax(0,1fr);margin:4px 0 12px;gap:6px;}
+.ms-editor {display:grid;grid-template-columns:minmax(0,1fr);margin:8px 0;gap:6px;padding:0;border:0;}
 .ms-editor .ms-line,.ms-review .ms-line {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;justify-content:space-between;color:var(--secondary-text);font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 .ms-editor .ms-line button {padding-inline:6px;color:var(--primary-text);}
-.ms-editor .ms-line select {background:var(--bg-elevated);color:var(--primary-text);max-width:100%;border:1px solid var(--divider);border-radius:8px;padding:5px 8px;}
-.vx-launch .ms-editor textarea.ms-text,.vs-brief .an-composer .ms-editor textarea.ms-text {display:block;width:100%;height:clamp(110px,18dvh,210px);resize:vertical;margin:0;padding:8px 4px;background:transparent;color:inherit;font-size:15px;line-height:1.7;border:0;border-block:1px solid var(--divider);}
-.ms-editor .ms-note {background:transparent;color:inherit;width:100%;min-width:0;padding:6px 4px;border:0;font-size:13px;}
-.ms-editor :is(.ms-note,.ms-text):focus-visible {box-shadow:0 2px var(--primary);}
+.ms-field {min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;align-content:start;}
+.ms-field-head,.ms-caption {display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;}
+.ms-caption {flex:1 1 0;row-gap:0;}
+.ms-caption label {font-size:14px;font-weight:600;cursor:text;white-space:nowrap;}
+.ms-caption small {color:var(--secondary-text);font-size:12px;line-height:1.45;}
+.ms-field-head :is(select,.ms-import) {
+  min-height:32px;padding:4px 10px;border:1px solid var(--divider-strong);border-radius:9px;
+  background:var(--bg-card-hover);color:var(--primary-text);font-size:13px;cursor:pointer;
+}
+.ms-field-head .ms-import {margin-inline-start:auto;}
+.ms-field-head .ms-import:hover:not(:disabled) {background:var(--primary-muted);border-color:var(--primary);}
+
+/* Both entry points share the same opaque writing surface over the moving gallery. */
+:is(.cr-shell.ls .lh-composer .vx-launch,.vs-brief .an-composer) :is(.ms-field,.ms-request) textarea {
+  display:block;box-sizing:border-box;width:100%;min-width:0;margin:0;padding:10px 13px;
+  font-size:15px;font-weight:400;line-height:1.55;color:var(--primary-text);caret-color:var(--primary);
+  border:1px solid color-mix(in srgb,var(--primary-text) 36%,var(--bg-elevated));border-radius:12px;
+  background:color-mix(in srgb,var(--primary-text) 6%,var(--bg-elevated));
+  transition:border-color .15s,box-shadow .15s;
+  &::placeholder {color:var(--secondary-text);opacity:1;}
+  &:hover:not(:disabled) {border-color:var(--tertiary-text);}
+  &:focus:enabled {border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-muted);outline:none;}
+  @media(max-width:600px), (pointer:coarse) {font-size:16px;padding:9px 11px;}
+  @media(prefers-reduced-motion:reduce) {transition:none;}
+}
+:is(.vx-launch,.vs-brief .an-composer) .ms-field textarea {resize:vertical;}
+:is(.vx-launch,.vs-brief .an-composer) .ms-field textarea.ms-note {min-height:70px;height:70px;}
+:is(.vx-launch,.vs-brief .an-composer) .ms-field textarea.ms-text {min-height:96px;height:clamp(110px,18dvh,210px);}
+.ms-editor .ms-meta {justify-content:flex-start;margin-top:-3px;}
+.ms-editor .ms-meta button {color:var(--secondary-text);}
+.ms-editor .ms-meta button:is(:hover,:focus-visible) {color:var(--primary-text);}
+.ms-formats {text-wrap:balance;}
+.ms-meta .ms-file {min-width:0;display:flex;align-items:center;gap:8px;}
+.ms-file span {max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ms-count {margin-inline-start:auto;white-space:nowrap;}
+.ms-editor .ms-actions {justify-content:flex-start;}
+.ms-actions:empty {display:none;}
 .ms-editor summary,.ms-review summary {cursor:pointer;color:var(--primary-text);padding-block:6px;overflow-wrap:anywhere;}
 .ms-editor summary svg {display:inline-block;margin-right:6px;vertical-align:-2px;}
 .ms-editor p,.ms-review small {font-size:12px;color:var(--secondary-text);}
@@ -24,20 +57,16 @@
 .ms-review .ms-scroll {max-height:42dvh;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;}
 .ms-review .ms-original {white-space:pre-wrap;overflow-wrap:anywhere;}
 @container (max-width:520px) {.ms-review .ms-compare {grid-template-columns:minmax(0,1fr);}}
-@media(max-width:600px) {
-  .ms-editor .ms-note,.ms-editor .ms-line select,.ms-editor button,.ms-review button {min-height:42px;}
-}
 .vx-param-panel .ms-options button {height:auto;min-height:58px;padding:9px 10px;gap:10px;}
 .vx-param-panel .ms-options span {font-weight:500;white-space:normal;line-height:1.4;}
-.vx-param-panel .ms-options small,.ms-editor .ms-formats {display:block;color:var(--secondary-text);font-size:12px;line-height:1.5;font-weight:400;}
-.vx-param-panel .ms-options small {margin-top:2px;}
+.vx-param-panel .ms-options small {display:block;color:var(--secondary-text);font-size:12px;line-height:1.5;font-weight:400;margin-top:2px;}
 .vs-pills .vx-param span {min-width:0;overflow:hidden;text-overflow:ellipsis;}
 @media(max-width:600px) {
   .vs-pills .vx-param svg:last-child {display:none;}
   .vs-pills .vx-param {gap:4px;padding-inline:9px;}
   .vs-pills .an-submit button {padding-inline:13px;}
 }
-.ms-request {display:flex;flex-direction:column;min-width:0;min-height:0;}
+.ms-request {display:flex;flex-direction:column;min-width:0;min-height:0;gap:3px;margin-bottom:6px;}
 .ms-request textarea {flex:1;min-height:36px;}
 .ms-add,.ms-add button,.ms-pace {display:flex;align-items:center;gap:6px;color:var(--secondary-text);font-size:13px;}
 .ms-add {flex-wrap:wrap;gap:0 12px;}
@@ -45,16 +74,19 @@
 .ms-pace {justify-content:space-between;border-top:1px solid var(--divider);padding:8px 10px;}
 .ms-pace select {background:var(--bg-elevated);color:var(--primary-text);border:1px solid var(--divider);border-radius:7px;padding:6px;}
 .ms-options button:disabled {opacity:.55;cursor:not-allowed;}
-.ms-requirements {min-width:0;font-weight:500;}
-.ms-requirements small {margin-inline-start:10px;font-weight:400;color:var(--secondary-text);}
-.ms-writing.ms-editor .ms-requirements textarea.ms-note {display:block;width:100%;height:3.8em;min-height:3.8em;line-height:1.5;padding:6px 4px;font:inherit;font-size:15px;font-weight:400;resize:vertical;border-bottom:1px solid var(--divider);}
 .ms-add button:is(:hover,:focus-visible),.ms-writing button:focus-visible {color:var(--primary);}
-.ms-writing :is(.ms-line, .ms-requirements) {overflow-wrap:anywhere;}
 .ms-writing .ms-separate {background:var(--primary-muted);padding:6px 10px;border-radius:8px;}
 .ms-writing .ms-separate button {color:var(--primary);font-weight:500;}
 .ms-writing button,.ms-add button {transition:color .16s,background-color .16s;}
 .ms-add [role="alert"] {color:var(--primary);overflow-wrap:anywhere;}
+@media(max-width:780px) {
+  .ms-field-head,.ms-caption {column-gap:6px;}
+  .ms-field-head :is(select,.ms-import) {padding-inline:6px;}
+}
 @media(max-width:600px) {
-  .ms-pace select,.ms-add button,.ms-writing button {min-height:44px;}
-  .ms-writing.ms-editor .ms-requirements textarea.ms-note,.ms-writing.ms-editor textarea.ms-text {font-size:16px;}
+  .ms-editor .ms-field-head :is(select,button),.ms-editor button,.ms-review button,.ms-pace select,.ms-add button {min-height:44px;}
+  .ms-editor .ms-meta {justify-content:space-between;row-gap:0;}
+  .ms-meta > span:not(.ms-count) {flex-basis:100%;}
+  .ms-file span {max-width:48%;}
+  .ms-count {margin-inline-start:0;}
 }

@@ -3,7 +3,7 @@ import {approvedManuscript,intactManuscript,manuscriptGroups,prepareManuscript,r
 import {editableShots,planSeconds,MAX_FILM_SECONDS} from "../../src/lib/video/shot-plan.js";
 import {pasteLongManuscript,animationBrief,animationQuote,animationDraftError,startAnimation} from "../../src/components/video/animation-creation.js";
 import {api} from "../../src/lib/client-api.js";
-import {importBrief,splitBrief} from "../../src/lib/video/writing-brief.js";
+import {importBrief,sourceDraft,splitBrief} from "../../src/lib/video/writing-brief.js";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import ManuscriptInput from "../../src/components/video/ManuscriptInput.jsx";
@@ -58,7 +58,7 @@ describe("source text and estimates",()=>{
     const edit=vi.fn();
     pasteLongManuscript({preventDefault:vi.fn(),currentTarget:{value:"",selectionStart:0,selectionEnd:0},clipboardData:{getData:()=>notes+"：\n\n"+text}},draft,edit,vi.fn(),true);
     const brief=briefFor({...edit.mock.calls[0][0],duration:60,manualDuration:true});
-    expect(brief.manuscript).toMatchObject({mode:"guided",level:"summary",text});
+    expect(brief.manuscript).toMatchObject({mode:"guided",level:"auto",text});
     expect(brief.prepared.error).toBeUndefined();
     expect(brief.prompt).toBe(notes);
     expect(brief.seconds).toBe(60);
@@ -80,11 +80,28 @@ describe("source text and estimates",()=>{
     expect(splitBrief("帮我总结这篇文章：这是正文。")).toEqual({notes:"帮我总结这篇文章",text:"这是正文。"});
     expect(splitBrief("请把下面这篇文章做成视频：这是正文。")).toEqual({notes:"请把下面这篇文章做成视频",text:"这是正文。"});
     expect(splitBrief("请做一个视频：介绍中国王朝的历史更替")).toBeUndefined();
-    expect(importBrief("大纲：起因\n经过\n结果",draft).manuscript).toMatchObject({level:"expand",text:"起因\n经过\n结果"});
+    expect(importBrief("大纲：起因\n经过\n结果",draft).manuscript).toMatchObject({level:"auto",text:"起因\n经过\n结果"});
     const article="只有这篇新文章。".repeat(60);
     expect(importBrief(article,draft,article)).toMatchObject({prompt:"",scriptNotes:"",manuscript:{text:article}});
     const prompt="时长两分钟，语气自然";
     expect(importBrief(prompt+article,{prompt},article)).toMatchObject({prompt,manuscript:{text:article}});
+  });
+  it("leaves semantic decisions to planning, even for long articles and conflicting words",()=>{
+    const text="我写了一段个人经历。".repeat(75);
+    for (const notes of ["总结和优化一下，但所有例子都要讲清楚","不要逐字照读，结尾保留原话","请一字不改","按提纲展开",""]) {
+      const patch=sourceDraft(draft,text,notes);
+      const brief=briefFor(patch);
+      expect(brief.manuscript.level).toBe("auto");
+      expect(brief.storyPass).toBe(true);
+      expect(brief.seconds).toBeGreaterThan(150);
+      expect(briefFor({...patch,manuscript:{...patch.manuscript,level:"summary"}}).manuscript.level).toBe("auto");
+      expect(briefFor(sourceDraft(draft,text,notes,"","exact")).manuscript.mode).toBe("exact");
+      expect(briefFor(sourceDraft(draft,text,notes,"","summary")).manuscript.level).toBe("summary");
+    }
+    const long=sourceDraft(draft,text.repeat(5),"");
+    expect(briefFor(long).manuscript.level).toBe("auto");
+    expect(briefFor(long).seconds).toBe(MAX_FILM_SECONDS);
+    expect(prepareManuscript({...long.manuscript,locks:[1]}).error).toBe("locks");
   });
   it("sends a separate consented source with mandatory review and no web search",async()=>{
     const brief=briefFor({manuscript:manuscript("不要发送这段文字给搜索服务。")});

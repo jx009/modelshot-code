@@ -74,6 +74,24 @@ it("does not enable background billing when disabled on the server", async () =>
   expect(api.mock.calls[1][1].body.background).toBe(false);
 });
 
+it("keeps visible labels attached to the right fields and matches the hints to the writing mode", async () => {
+  const { editor } = await open();
+  const notes = screen.getByRole("textbox", { name: "Production notes", description: /Optional.*Excluded from narration/ });
+  expect(screen.getByText("Production notes").control).toBe(notes);
+  expect(screen.getByText("Manuscript").control).toBe(editor);
+  expect(screen.getByRole("textbox", { name: "Manuscript", description: "Required" })).toBe(editor);
+  expect(editor.getAttribute("aria-required")).toBe("true");
+  expect(notes.placeholder).not.toMatch(/summary/i);
+  expect(editor.placeholder).toMatch(/exact narration/i);
+  fireEvent.click(screen.getByRole("button", {name:/Summarize/}));
+  expect(notes.placeholder).toMatch(/summary/i);
+  expect(editor.placeholder).toMatch(/article/i);
+  fireEvent.click(screen.getByRole("button", {name:/Expand outline/}));
+  expect(editor.placeholder).toMatch(/outline/i);
+  expect(editor.value).toBe("你好，欢迎来到来塔绘梦。");
+  expect(api).toHaveBeenCalledOnce();
+});
+
 it("lets the writer split mixed copy inside the script box while preserving manual instructions",async()=>{
   const {editor}=await open("Summarize");
   const notes=screen.getByLabelText("Production notes");
@@ -118,9 +136,12 @@ it("splits pasted instructions, keeps both fields when changing the goal and nev
   expect(screen.getByLabelText("Manuscript").value).toBe(text);
   fireEvent.change(field,{target:{value:"严格按稿，一字不改。"}});
   expect(screen.getByLabelText("Production notes")).toBe(field);
+  expect(screen.queryByText(/Detected as/)).toBeNull();
+  expect(screen.getByText(/AI reads the source after submission/)).toBeTruthy();
+  expect(api).toHaveBeenCalledOnce();
   fireEvent.change(field,{target:{value:notes}});
   expect(screen.getByLabelText("Manuscript").value).toBe(text);
   fireEvent.click(screen.getByRole("button",{name:"Start creating"}));
   await waitFor(()=>expect(push).toHaveBeenCalledOnce());
-  expect(api.mock.calls[1][1].body).toMatchObject({prompt:notes,storyPass:true,autoApprove:false,manuscript:{text,level:"summary"}});
+  expect(api.mock.calls[1][1].body).toMatchObject({prompt:notes,storyPass:true,autoApprove:false,manuscript:{text,level:"auto"}});
 });

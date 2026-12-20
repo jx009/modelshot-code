@@ -4,7 +4,7 @@ import {shotCaptions} from "../../src/lib/video/animation-director.js";
 import {prepareManuscript,intactManuscript} from "../../src/lib/video/manuscript.js";
 import {applyToolCalls,MANIFEST,projectMode,readPlan} from "../../src/lib/domain/studio/animation-project.js";
 import {animationTools} from "../../src/lib/domain/studio/animation-tools.js";
-import {bindManuscript,manuscriptDirection,summarySource} from "../../src/lib/domain/studio/manuscript-plan.js";
+import {bindManuscript,manuscriptContext,manuscriptDirection,planAdaptation,reopenManuscript} from "../../src/lib/domain/studio/manuscript-plan.js";
 import {animationCatalog,controlAnimation,narrateAnimation,postAnimationMessage,stepAnimationSession} from "../../src/lib/domain/studio/animation-agent.js";
 import {editableShots} from "../../src/lib/video/shot-plan.js";
 
@@ -110,50 +110,88 @@ describe("manuscript directing contract",()=>{
 });
 
 describe("article to script",()=>{
-  const project={...session,outlining:true,direction:{...session.direction,subjectScope:{kind:"source",summary:true}}};
-  const files=draft("作者做了 13 次观察。\n无关的开场白。\n其中 5 次下雨。",{mode:"guided",level:"summary"});
-  function outline(line="我的 13 次观察里，有 5 次下雨。",sourceParts=[3,1]) {
-    const args={question:"下雨多吗？",takeaway:"这只是我的观察。",thread:"我的日记",beats:[{role:"example",point:"记录天气",proof:"翻开我的日记",sourceParts,line}]};
+  const project={...session,outlining:true,direction:{...session.direction,subjectScope:{kind:"source",adaptation:"auto"}},
+    messages:[{role:"user",text:"请根据我的日记做个总结，整理成一篇完整的口播。"}]};
+  const files=draft("作者做了 13 次观察。\n无关的开场白。\n其中 5 次下雨。",{mode:"guided",level:"auto"});
+  const idea={role:"example",point:"记录天气",proof:"翻开我的日记",details:[{part:3,phrase:"5 次下雨"},{part:1,phrase:"13 次观察"}]};
+  const argsFor=extra=>({question:"下雨多吗？",takeaway:"这只是我的观察。",thread:"我的日记",intent:"保留亲历和观察中的数字",
+    treatment:"adapt",basis:"",beats:[idea],omissions:[{parts:[2],reason:"与本次观察无关"}],...extra});
+  function outline(extra={}) {
+    const args=argsFor(extra);
     return applyToolCalls(project,{tool_calls:[{id:"story",function:{name:"write_story",arguments:JSON.stringify(args)}}]},files,false);
   }
   it("grounds an abridged script in reordered passages and stages it across shots",()=>{
     const tool=animationTools("html","plan",false,false,true,project.direction.subjectScope,true)[0];
-    expect(tool.function.parameters.properties.beats.items.required).toContain("sourceParts");
+    expect(tool.function.parameters.properties.beats.items.required).toContain("details");
+    expect(tool.function.parameters.required).toContain("treatment");
+    expect(tool.function.parameters.properties.treatment.enum).toContain("verbatim");
+    expect(animationTools("html","plan",false,false,true,{adaptation:"summary"},true)[0].function.parameters.properties.treatment.enum).not.toContain("verbatim");
     const staging=animationTools("html","plan",false,false,false,project.direction.subjectScope,true)[0];
     expect(staging.function.parameters.properties.scenes.items.required).toContain("beat");
     const result=outline();
     expect(result.problem).toBeUndefined();
     const saved=readPlan(result.changes,true);
     expect(saved.manuscript.citations).toEqual([[3,1]]);
+    expect(saved.story.beats[0].line).toBeUndefined();
+    expect(manuscriptContext(saved.manuscript,saved.story)).toContain("无关的开场白");
+    expect(manuscriptDirection(saved,project.direction)).toContain("FULL narration");
     const rows=["我的 13 次观察里，","有 5 次下雨。"].map((scriptText,i)=>({...shot(i+1,scriptText),beat:1}));
     const staged=call(filesFor(saved),rows,false,{...project,outlining:false});
     expect(staged.problem).toBeUndefined();
     const plan=staged.question.plan;
-    expect(plan.scenes[1].sourceParts).toEqual([3,1]);
+    expect(plan.scenes.map(s=>s.sourceParts)).toEqual([[1],[3]]);
     const spec=filmSpec(plan,{portable:true});
     expect(spec.fullScript).toBe("我的 13 次观察里，有 5 次下雨。");
     expect(JSON.stringify(spec)).not.toContain("无关的开场白");
-    expect(call(filesFor(saved),[{...rows[0],scriptText:"临时换稿。"}]).problem).toBeTruthy();
+    expect(JSON.stringify(spec)).not.toContain("与本次观察无关");
+    expect(call(filesFor(saved),[{...rows[0],scriptText:"临时换稿。"}]).problem).toContain("missing details");
+    expect(call(filesFor(saved),[{...rows[0],scriptText:"我的13次观察里，有10次下雨。"}]).problem).toContain("numbers");
   });
-  it("rejects fabricated numbers and out-of-range supporting passages",()=>{
-    expect(outline("有 10 次下雨。").problem).toContain("numbers");
-    expect(outline(undefined,[4]).problem).toContain("sourceParts");
+  it("rejects missing passages, fabricated numbers, conflicting omissions and ungrounded short forms",()=>{
+    const detail=(part,phrase)=>outline({beats:[{...idea,details:[{part,phrase}]}]});
+    expect(detail(1,"10 次观察").problem).toContain("numbers");
+    expect(detail(4,"下雨").problem).toContain("source passages");
+    expect(outline({omissions:[]}).problem).toContain("Missing source passages 2");
+    expect(outline({omissions:[{parts:[1],reason:"略"}]}).problem).toContain("already accounted");
+    expect(outline({treatment:"digest",basis:"只要摘要"}).problem).toContain("basis");
+    expect(outline({treatment:"verbatim",basis:"其中 5 次下雨。",beats:[],omissions:[]}).problem).toContain("basis");
+  });
+  it("routes an explicit model decision to real locked text, and restores auto on re-planning",()=>{
+    const before=readPlan(files,true).manuscript;
+    const args=argsFor({treatment:"verbatim",basis:"照着我的日记念",beats:[],omissions:[]});
+    const decision=planAdaptation(before,args,project.direction,60,[{role:"user",text:"请照着我的日记念。"}]);
+    expect(decision.story).toBeUndefined();
+    expect(decision.manuscript.mode).toBe("exact");
+    expect(reopenManuscript(decision.manuscript)).toEqual(before);
+    const result=call(filesFor({draft:true,scenes:[],...decision}),[shot(1),shot(2),shot(3)]);
+    expect(result.problem).toBeUndefined();
+    expect(intactManuscript(result.question.plan.manuscript,result.question.plan.scenes)).toBe(true);
+    expect(result.question.plan.scenes.every(s=>s.verbatim)).toBe(true);
+    expect(()=>planAdaptation(before,args,{...project.direction,flexible:false},1,[{role:"user",text:args.basis}])).toThrow("cannot fit");
+    const digest=planAdaptation(before,argsFor({treatment:"digest",basis:"只讲最重要的数字"}),project.direction,60,[{role:"user",text:"只讲最重要的数字"}]);
+    expect(digest.manuscript.editorial.treatment).toBe("digest");
+    expect(()=>planAdaptation({...before,level:"summary"},args,project.direction,60,[{role:"user",text:args.basis}])).toThrow("treatment");
+    expect(planAdaptation(before,argsFor({treatment:"polish",beats:[],omissions:[]}),project.direction,60).manuscript.level).toBe("polish");
+  });
+  it("resumes a pre-upgrade summary with its original spoken wording",()=>{
+    const {source}=prepareManuscript({mode:"guided",level:"summary",text:"原始日记。"});
+    const story={beats:[{line:"当时只说了这一句。"}]};
+    const bind=line=>bindManuscript({...source,citations:[[1]]},[{beat:1,narration:line}],false,project.direction,60,story);
+    expect(()=>bind(story.beats[0].line)).not.toThrow();
+    expect(()=>bind("改错了。")).toThrow("exact line");
   });
   it("normalizes thousands separators without joining neighboring numbers or English words",()=>{
     const {source}=prepareManuscript({mode:"guided",level:"summary",text:"调查人数分别是 100，200 和 1,000。"});
-    const line="Now here are 1000 replies.";
-    const story={beats:[{line,sourceParts:[1]}]};
-    const cited=summarySource(source,story,story,{flexible:true},60);
+    const adapt=phrase=>planAdaptation(source,argsFor({beats:[{...idea,details:[{part:1,phrase}]}],omissions:[]}),project.direction,60);
+    const {manuscript:cited,story}=adapt("Now here are 1000 replies.");
     const stage=lines=>bindManuscript(cited,lines.map(narration=>({beat:1,narration})),false,{flexible:true},60,story);
     expect(()=>stage(["Now here","are 1000 replies."])).not.toThrow();
-    expect(()=>stage(["Nowhere are 1000 replies."])).toThrow("exact line");
+    expect(()=>stage(["Nowhere are 1000 replies."])).toThrow("missing details");
     for (const line of ["100 人。","200 人。"]) {
-      const reordered={beats:[{line,sourceParts:[1]}]};
-      expect(()=>summarySource(source,reordered,reordered,{flexible:true},60)).not.toThrow();
+      expect(()=>adapt(line)).not.toThrow();
     }
     for (const line of ["100200 人。","100% 的人。"]) {
-      const invalid={beats:[{line,sourceParts:[1]}]};
-      expect(()=>summarySource(source,invalid,invalid,{flexible:true},60)).toThrow("numbers");
+      expect(()=>adapt(line)).toThrow("numbers");
     }
   });
   it("continues an unfinished idea without losing the source map or repeating an earlier line",()=>{
@@ -168,7 +206,7 @@ describe("article to script",()=>{
     const second={...shot(2,"有 5 次下雨。"),beat:1};
     const full=call(filesFor(draft),[second],false,retry);
     expect(full.problem).toBeUndefined();
-    expect(full.question.plan.scenes.map(s=>s.sourceParts)).toEqual([[3,1],[3,1]]);
+    expect(full.question.plan.scenes.map(s=>s.sourceParts)).toEqual([[1],[3]]);
   });
 });
 
@@ -203,6 +241,55 @@ async function reviewSession() {
   const data={sessionId:"p",runId:"r",steps:4,revision:1000,text:"说得更直接",rows:editableShots([{...scenes[0],narration:"我已经改过这段稿子。"}])};
   return {db,project,run,data,files};
 }
+
+describe("automatic writing across production steps",()=>{
+  it.each(["adapt","verbatim"])("plans, writes and reopens the whole source for %s",async treatment=>{
+    const {db,project,run,files,data}=await reviewSession();
+    const text="我在山里住了 13 天。\n其中 5 天下雨。\n这只是我个人的记录。";
+    const exact=treatment==="verbatim";
+    const brief=exact?"请照稿念，不必替我总结。":"总结优化成口播，把来龙去脉讲清楚，不要照稿念。";
+    const source=prepareManuscript({mode:"guided",level:"auto",text}).source;
+    files.set(MANIFEST,JSON.stringify(filmSpec({draft:true,scenes:[],manuscript:source})));
+    db.animationFile.createMany.mockImplementation(({data})=>data.forEach(row=>files.set(row.path,row.content)));
+    project.messages=[{role:"user",text:brief}];
+    run.status="running";
+    run.transcript=[{role:"user",content:brief}];
+    Object.assign(run.tokenUsage,{manuscriptChannel:"editor",storyPass:true,quotedSeconds:5});
+    const respond=(name,args)=>fake.provider.mockResolvedValueOnce({id:name,usage:{prompt_tokens:800,completion_tokens:100},
+      choices:[{finish_reason:"tool_calls",message:{tool_calls:[{id:name,function:{name,arguments:JSON.stringify(args)}}]}}]});
+    respond("write_story",{treatment,intent:"还原观察中的经历和限定条件",basis:exact?"照稿念":"",omissions:[],
+      question:"这段经历能说明什么？",takeaway:"只反映了这几天的天气。",thread:"一本日记",
+      beats:exact?[]:[{role:"example",point:"住在山里的经历",proof:"划出日历上的下雨天",details:[{part:1,phrase:"13 天"},{part:2,phrase:"5 天下雨"}]},
+        {role:"resolution",point:"局限性",proof:"镜头拉远，展示记录的范围",details:[{part:3,phrase:"个人的记录"}]}]});
+    await stepAnimationSession("author",data);
+    const planning=fake.provider.mock.calls[0][0];
+    expect(planning.tools[0].function.name).toBe("write_story");
+    expect(planning.messages.at(-1).content).toContain("我在山里住了");
+    expect(planning.messages.at(-1).content).not.toContain("durationSec");
+    expect(readPlan(files,true).manuscript.editorial.treatment).toBe(treatment);
+    expect(run.status).toBe("running");
+    respond("confirm_script",{title:"天气日记",style:"水墨",summary:"天气观察",scenes:exact?[shot(1),shot(2),shot(3)]:[
+      {...shot(1,"我在山里一共住了 13 天，日记上记着有 5 天下雨。"),beat:1},
+      {...shot(2,"这只是我个人的记录，不能代表山里一整年的天气。"),beat:2}]});
+    await stepAnimationSession("author",{...data,steps:5});
+    const writing=fake.provider.mock.calls[1][0];
+    expect(writing.tools[0].function.name).toBe("confirm_script");
+    expect(writing.messages.at(-1).content).toContain("我在山里住了");
+    const plan=project.messages.at(-1).plan;
+    expect(run.status).toBe("waiting_input");
+    expect(plan.manuscript.text).toBe(text);
+    expect(project.promptDuration).toBeGreaterThan(5);
+    expect(intactManuscript(plan.manuscript,plan.scenes)).toBe(exact);
+    expect(fake.provider).toHaveBeenCalledTimes(2);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(2);
+    await postAnimationMessage("author",{sessionId:"p",runId:"r",steps:6,revision:run.updatedAt.getTime(),text:"重新编排，保留数字"});
+    const draft=readPlan(files,true);
+    expect(draft.story).toBeUndefined();
+    expect(draft.manuscript.editorial).toBeUndefined();
+    expect(draft.manuscript).toMatchObject({text,level:"auto",mode:"guided"});
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+});
 
 describe("a quoted retake on a finished film",()=>{
   it.each(["narration","verbatim","both"])("keeps a single voice target from quote to recording for %s",async mode=>{
@@ -282,6 +369,38 @@ describe("a quoted retake on a finished film",()=>{
   });
 });
 describe("script suggestions on the production queue",()=>{
+  it("never forwards a manuscript to a different channel on resume",async()=>{
+    const {db,project,run,data}=await reviewSession();
+    project.messages.at(-1).plan.manuscript=prepareManuscript({mode:"guided",level:"summary",text:"已有文章。"}).source;
+    run.tokenUsage.manuscriptChannel="other";
+    await controlAnimation("author",{...data,restoreDetails:true},"suggest");
+    await stepAnimationSession("author",data);
+    expect(run.errorCode).toBe("ANIMATION_REFERENCE_BOUND");
+    expect(fake.provider).not.toHaveBeenCalled();
+    expect(db.animationCharge.create).not.toHaveBeenCalled();
+  });
+  it("sends the original article only to its authorized director and reviews restored evidence once",async()=>{
+    const {db,project,run,data}=await reviewSession();
+    const {source}=prepareManuscript({mode:"guided",level:"summary",text:"这是我的日记。\n昨天在广场上放风筝，忽然下雨。"});
+    const plan=project.messages.at(-1).plan;
+    plan.manuscript=source;
+    plan.scenes[0].sourceParts=[1];
+    run.tokenUsage.manuscriptChannel="editor";
+    const reply={intent:"restore",changes:[{number:1,part:2,detail:"放风筝",text:"昨天在广场上放风筝时，忽然下雨了。",reason:"补回当时的情境"}]};
+    fake.provider.mockResolvedValue({id:"result",usage:{prompt_tokens:800,completion_tokens:100},
+      choices:[{finish_reason:"tool_calls",message:{tool_calls:[{id:"copy",function:{name:"suggest_copy",arguments:JSON.stringify(reply)}}]}}]});
+    await controlAnimation("author",{...data,restoreDetails:true},"suggest");
+    expect(JSON.stringify(run.tokenUsage.copyRequest)).not.toContain("放风筝");
+    await stepAnimationSession("author",data);
+    expect(fake.provider).toHaveBeenCalledOnce();
+    const sent=fake.provider.mock.calls[0][0];
+    expect(sent.messages[1].content).toContain("放风筝");
+    expect(sent.messages.at(-1).content).toContain('"timing":"auto"');
+    expect(project.messages.at(-1).copyReview.changes[0]).toMatchObject({sourcePart:2,detail:"放风筝"});
+    expect(run.status).toBe("waiting_input");
+    expect(db.animationCharge.create).toHaveBeenCalledOnce();
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
   it.each([1,2])("settles exactly once and waits for approval even for a response targeting paragraph %i",async number=>{
     const {db,project,run,data}=await reviewSession();
     const reply={changes:[{number,text:"我改过了。",reason:"精简"}]};

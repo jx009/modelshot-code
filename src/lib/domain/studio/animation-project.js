@@ -24,7 +24,7 @@ import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
 import { patchDrawing, rejectedDrawing } from "./animation-visual-turn.js";
 import {intactManuscript} from "../../video/manuscript.js";
-import {bindManuscript,attachManuscript,summarySource} from "./manuscript-plan.js";
+import {bindManuscript,attachManuscript,planAdaptation} from "./manuscript-plan.js";
 
 const SVG_SCORE = "score.json";
 export const MANIFEST = SPEC_FILE;
@@ -281,7 +281,15 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       }
       if (name==="write_story") {
         requireValue(session.outlining && mode==="plan" && calls.length===1,"Submit one outline before storyboarding");
-        const story=storyPlan(args);
+        const source=readPlan(current,true)?.manuscript;
+        const {story,manuscript}=source?planAdaptation(source,args,session.direction,session.promptDuration,session.messages):{story:storyPlan(args)};
+        if (!story) {
+          write(MANIFEST,JSON.stringify({draft:true,orientation:orientationFor(session.promptRatio),scenes:[],manuscript}));
+          out.planned=true;
+          out.note=manuscript.editorial.intent;
+          reply({ok:true,parts:manuscript.parts.length});
+          continue;
+        }
         const coverage=checkCoverage(session.direction?.subjectScope,args.coverage,
           story.beats.map(beat=>beat.line || beat.proof));
         if (coverage) story.coverage=coverage;
@@ -290,9 +298,6 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const target=session.direction?.requestedShots;
         const maxIdeas=target && target<=capacity?target:capacity;
         requireValue(story.beats.length<=maxIdeas,"Use at most "+maxIdeas+" ideas for this brief. Combine related points.");
-        const source=readPlan(current,true)?.manuscript;
-        requireValue(!source || source.level==="summary","Only summary manuscripts can use the editorial planner");
-        const manuscript=source?summarySource(source,story,args,session.direction,session.promptDuration):undefined;
         write(MANIFEST,JSON.stringify({draft:true,orientation:orientationFor(session.promptRatio),story,scenes:[],manuscript}));
         out.planned=true;
         out.note=story.question+"\n"+story.takeaway;

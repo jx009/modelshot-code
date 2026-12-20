@@ -2,7 +2,7 @@
 
 import {editableShots} from "@/lib/video/shot-plan";
 import {downloadBlob} from "@/lib/video/export";
-import {intactManuscript,lockedPart,manuscriptGroups,restorePart} from "@/lib/video/manuscript";
+import {intactManuscript,lockedPart,manuscriptGroups,restorePart,usesEditorialPlan} from "@/lib/video/manuscript";
 import "../video/manuscript.css";
 
 export default function ManuscriptReview({plan,scenes,edits,zh}) {
@@ -15,9 +15,21 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
   const covered=groups.filter(group=>group.rows.some(row=>current.get(row.shotId)?.narration?.trim())).length;
   const original=intactManuscript(source,plan.scenes);
   const saved=(text)=>downloadBlob(new Blob([text],{type:"text/plain;charset=utf-8"}),"manuscript.txt");
-  if (source.level==="summary") {
+  if (usesEditorialPlan(source)) {
     const initial=new Map(plan.scenes.map(s=>[s.shotId,s]));
-    return <details className="ms-review"><summary>{t("总结改编 · 对照原文","Adaptation · check sources")}</summary>
+    const treatment=source.editorial?.treatment;
+    const label=treatment==="digest"?t("精简摘要","Short digest"):treatment==="expand"?t("大纲扩写","Expanded outline")
+      :treatment==="adapt"?t("口播改编","Spoken adaptation"):t("总结改编","Adaptation");
+    const chars=scenes.reduce((n,s)=>n+(s.narration?.length || 0),0);
+    return <details className="ms-review"><summary>{label} · {t("对照原文","Check sources")} · {t("原文 "+source.text.length+" 字符，旁白 "+chars+" 字符",source.text.length+" source chars, "+chars+" spoken chars")}</summary>
+      {source.editorial?.intent && <p>{source.editorial.intent}</p>}
+      {!!source.editorial?.omissions?.length && <details>
+        <summary>{t("查看初稿省略的内容","Passages left out of the first draft")}</summary>
+        <div className="ms-scroll">{source.editorial.omissions.map(({reason,parts})=><div key={parts[0]} className="ms-pair">
+          <b>{reason}</b>
+          {parts.map(n=><p key={n}>{t("原文","Source")} {n} · {groups[n-1]?.original}</p>)}
+        </div>)}</div>
+      </details>}
       <div className="ms-line"><small>{t("可合并、删减和调整顺序。段落对应仅供核对，个人经验和数字请自行确认。","Review the source passages, including numbers and personal claims.")}</small>
         <button type="button" onClick={()=>saved(source.text)}>{t("下载原文","Download article")}</button></div>
       <div className="ms-scroll">{scenes.map((row,i)=>{

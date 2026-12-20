@@ -2,6 +2,7 @@ import {chapterTimes, narrationWeight, readingTime} from "./film-pacing.js";
 import {MAX_FILM_SECONDS, millis, planSeconds} from "./shot-plan.js";
 
 export const MANUSCRIPT_LIMIT = 12000;
+export const usesEditorialPlan = source => source?.level==="auto" || source?.level==="summary";
 export const sourceText = (source, part) => source.text.slice(part.start, part.end);
 export const lockedPart = (source, number) => source.mode === "exact" || source.locks.includes(number);
 
@@ -69,14 +70,16 @@ export function prepareManuscript(input, {duration, capacity, limit = 400} = {})
   const {text, name, mode, level = "rewrite", locks = []} = input;
   if (!text || text.length > MANUSCRIPT_LIMIT || !text.trim() || text.includes("\0") || /[\uD800-\uDFFF]/u.test(text)) return {error:"text"};
   const reading=readingTime(text);
-  if (level==="summary") {
+  if (usesEditorialPlan(input)) {
     // A source passage is evidence. Its unabridged reading time and number of
     // paragraphs must never consume the limits reserved for recorded shots.
     if (mode!=="guided" || locks.length) return {error:"locks"};
-    const parts=divide(text,36,text.split(/\r?\n/u).length<=160,400);
+    const parts=divide(text,18,text.split(/\r?\n/u).length<=160,400);
     if (!parts.length) return {error:"text"};
-    const estimated=millis(Math.min(MAX_FILM_SECONDS,Math.max(1,reading*.42)));
-    return {source:{mode,text,name,level,locks:[],parts},estimated,seconds:duration ?? estimated};
+    // Quote against the source reading time. The director receives neither a
+    // default compression ratio nor a target duration for an untimed request.
+    const estimated=millis(Math.min(MAX_FILM_SECONDS,Math.max(1,reading)));
+    return {source:{mode,text,name,level,locks:[],parts,limit:Math.min(400,Math.max(2,limit))},estimated,seconds:duration ?? estimated};
   }
   if (reading > MAX_FILM_SECONDS) return {error:"capacity",estimated:reading};
   const max = Math.min(400, Math.max(2,limit));
@@ -150,7 +153,7 @@ export function restorePart(rows, proposals, group, original) {
 export function approvedManuscript(plan, rows) {
   const {manuscript:source, scenes} = plan;
   const originals = new Map(scenes.map(row => [row.shotId,row]));
-  if (source.level==="summary") {
+  if (usesEditorialPlan(source)) {
     if (source.mode!=="guided" || source.locks.length || !rows.length ||
         new Set(rows.map(row=>row.shotId)).size!==rows.length || rows.some(row=>!row.narration?.trim() || row.narration.length>400)) return null;
     // Summaries can be reordered, cut, joined and rewritten by the author.

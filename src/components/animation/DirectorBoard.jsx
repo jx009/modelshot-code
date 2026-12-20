@@ -2,7 +2,7 @@
 
 import ManuscriptReview from "./ManuscriptReview";
 import ScriptEditor from "./ScriptEditor";
-import {lockedPart} from "@/lib/video/manuscript";
+import {lockedPart,usesEditorialPlan} from "@/lib/video/manuscript";
 import {scoreLabel} from "@/lib/video/score-styles";
 import {storyReview} from "@/lib/video/film-story.js";
 import {storyboardReview,actionClock,sourceNumbers} from "@/lib/video/storyboard-review";
@@ -88,7 +88,7 @@ function ShotNotes({scene,references,zh,story}) {
 export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, run, onJump, edits,revise,selectedIds=[],selectShot,selectReady=true,fill,startFill,chatShot,multi }) {
   const [tab, setTranscript] = useState(null);
   const writing=edits && !edits.finished;
-  const transcript=tab ?? Boolean(writing && (edits.review || edits.suggesting || plan?.manuscript?.level==="summary"));
+  const transcript=tab ?? Boolean(writing && (edits.review || edits.suggesting || usesEditorialPlan(plan?.manuscript)));
   const t = (a, b) => zh ? a : b;
   const history = directBrief(session.messages[0]?.text).history;
   const references=run.usage.sources || [];
@@ -178,7 +178,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         </div>}
       </div>}
     </header>
-    {writing && (transcript || edits.review) && <div hidden={!transcript}><ScriptEditor key={edits.review?.id || edits.history.id} edits={edits} originals={originals} locked={lockCopy} zh={zh} hidden={!transcript}/></div>}
+    {writing && (transcript || edits.review) && <div hidden={!transcript}><ScriptEditor key={edits.review?.id || edits.history.id} edits={edits} originals={originals} source={source} locked={lockCopy} zh={zh} hidden={!transcript}/></div>}
     {transcript && writing ? null : transcript && scenes.length ? <div className="an-manuscript" onPlayCapture={event => {
       for (const node of event.currentTarget.querySelectorAll("audio")) if (node !== event.target) node.pause();
     }}>
@@ -210,7 +210,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
           </div>
           <div className="an-copy">{edits && <>
             {edits.finished && <label className="an-lock"><input type="checkbox" disabled={edits.disabled} checked={!!scene.locked} onChange={e=>edits.update(edits.history.rows.map((row,k)=>k===i ? {...row,locked:e.target.checked} : row))}/>{t("锁定位置和画面","Lock position & visuals")}</label>}
-            <ShotFields {...edits} originals={originals} bound={!!brief?.manuscript && brief.manuscript.level!=="summary" && !edits.finished} verbatim={!!lockCopy(scene)} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
+            <ShotFields {...edits} originals={originals} bound={!!source && !usesEditorialPlan(source) && !edits.finished} verbatim={!!lockCopy(scene)} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
           </>}
           {!edits && <h3>{scene.title}</h3>}
           {fillable && <button type="button" className="an-fill-shot" disabled={fill.disabled} onClick={()=>startFill([fillable])}>

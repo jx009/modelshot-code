@@ -1,6 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import {scoreLabel} from "@/lib/video/score-styles";
+import {usesEditorialPlan} from "@/lib/video/manuscript";
 import {createPortal} from "react-dom";
 import {Inspector,ToolRail} from "./Inspector";
 import {usePageVisible} from "@/components/ui/LocalNavigation";
@@ -175,7 +176,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     <strong>{rows.length} {zh?"镜":"shots"} · {planSeconds(rows)}s · {model?.label || (zh?"请选导演":"Choose a director")}</strong>
     {question.plan.manuscript && <p>{question.plan.manuscript.mode==="exact"
       ? (zh?"旁白与原稿逐字核对，确认后再制作。":"The narration matches the original. Review before production.")
-      : question.plan.manuscript.level==="summary" ? (zh?"已提炼并重排原文。先核对旁白、个人观点和数字，再开始制作。":"Check the adapted script, opinions and numbers before production.")
+      : usesEditorialPlan(question.plan.manuscript) ? (zh?"请对照原文核对旁白、个人观点和数字。内容有遗漏可以按原稿扩写。":"Check the script, opinions and numbers against the source. Expand from the original to recover details.")
       : (zh?"可在分镜板逐段对照原稿，换回原文或修改讲稿。":"Compare each part on the storyboard and keep, edit or revert the narration.")}</p>}
     {question.plan.autoDuration && generatedSpeech(sound) && clips>0 && <p>{zh?"配音后按实录调整每镜时长。手动修改分镜时长可固定节奏。":"Recorded speech sets the final cuts. Edit shot lengths to keep your own timing."}</p>}
     {question.plan.arrangement && model?.reviewFrames>=6 && <p>{zh?"估价包含关键帧检查和修复后的一次复查，按实际调用计费。":"The estimate includes frame review and one follow-up if repairs are made. Only actual calls are billed."}</p>}
@@ -929,7 +930,7 @@ export default function AnimationStudio({ sessionId }) {
       approvalSummary.current?.focus({preventScroll:true});
     });
   }
-  async function suggest(text,range) {
+  async function suggest(text,range,restoreDetails=false) {
     if (sending || suggesting || !pendingScript || run.pendingEdit || mediaBusy || recording) return;
     const position=range?history.rows.findIndex(row=>row.shotId===range.shotId):-1;
     const target=history.rows[position]?.narration.slice(range?.start,range?.end);
@@ -937,9 +938,10 @@ export default function AnimationStudio({ sessionId }) {
     const scope=range?t("仅改第 "+(position+1)+" 段选中内容","Edit the selection in paragraph "+(position+1))+"\n"+target:
       t("检查全文，跳过已锁定的原文","Review the script and skip locked passages");
     const editor=models.find(m=>m.id===run.channel)?.label || t("当前导演","Current director");
-    const notes=editor+" · "+t("将读取全稿作为上下文，按实际用量扣积分。采纳前保留原稿，本次不制作画面或配音。","Uses the full script as context and charges by usage. Review before applying. No artwork or recordings.");
+    const context=plan?.manuscript?t("将读取完整原稿和当前旁白","Reads the full source and current narration"):t("将读取当前旁白","Reads the current narration");
+    const notes=editor+" · "+context+t("，按实际用量扣积分。采纳前保留原稿，本次不制作画面或配音。",". Billed by usage. Review before applying. No artwork or recordings.");
     if (!await ask([scope,text,notes].join("\n"),t("确认改稿范围与计费","Review scope and cost"),t("生成建议","Get suggestions"))) return;
-    await command("suggest",{text,rows:history.rows,...(range?{range}:{}),revision:run.revision});
+    await command("suggest",{text,rows:history.rows,...(range?{range}:{}),...(restoreDetails?{restoreDetails:true}:{}),revision:run.revision});
   }
   const edits = editable ? {history,update,travel,combined:dirty,reviewPrice,finished:!pendingScript,disabled:sending || suggesting || recording || mediaBusy,
     suggest,suggesting,review:pendingScript?last.copyReview:null,automatic:!!plan?.autoDuration && plan?.manuscript?.mode!=="exact",

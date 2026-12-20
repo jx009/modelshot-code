@@ -1,7 +1,7 @@
 import {MANUSCRIPT_LIMIT} from "./manuscript.js";
 
-// The request field can be split automatically. Explicit scripts and files stay
-// intact unless the author chooses to separate their instructions.
+// Offer editable paste boundaries only. Neither a heading, wording in the
+// request nor the size of a paste selects an editorial treatment.
 const request = /(?:请(?:帮我)?|帮我|给我|需要你|做(?:一[个段条])?.{0,6}视频|生成|制作|提炼|总结|浓缩|概括|改编成|照稿|照着.{0,4}念|逐字|润色|扩写|please|summari[sz]e|make (?:me )?a video|verbatim|turn .{0,28} into)/iu;
 const directionLine=/^(?:[-*·•]|\d+[.、)])?\s*(?:要求|目标|主题|受众|面向|时长|长度|视频时长|风格|画风|语气|语速|语调|语言|字幕|配音|旁白|配乐|背景音乐|节奏|画面|比例|画幅|格式|分镜|镜头数|重点|开头要|结尾要|请|需要|注意|不要|希望|保留|用.{0,10}(?:风格|语气)|\d+\s*(?:秒|分钟|分半钟)|duration\b|audience\b|tone\b|style\b|format\b|please\b)/iu;
 export function splitBrief(value) {
@@ -17,6 +17,11 @@ export function splitBrief(value) {
     const parsed=split(marked.index,marked.index+marked[0].length,marked[1]);
     if (parsed) return parsed;
   }
+  const boundary=/[:：][ \t]*\r?\n[ \t]*\r?\n/u.exec(head);
+  if (boundary && boundary.index>0 && !directionLine.test(value.slice(boundary.index+boundary[0].length).trimStart())) {
+    const parsed=split(boundary.index,boundary.index+boundary[0].length,"separator");
+    if (parsed) return parsed;
+  }
   if (!/^(?:请|帮我|麻烦|我想|我希望|给我|需要|根据|基于|把|使用|做|用|生成|制作|将|总结|提炼|以下|下面|直接|严格|逐字|please|summari[sz]e|make|create|turn|use|adapt)/iu.test(head.trimStart())) return;
   // Keep a multiline brief together. A single newline without a source
   // cue is too ambiguous to treat an ordinary prompt as an article.
@@ -29,25 +34,14 @@ export function splitBrief(value) {
   }
 }
 
-export function writingStyle(notes="",text="") {
-  const goal=notes.replace(/(?:而?不是|不要|不用|无需|不必|别|不想|不希望|避免|并非|do not|don't|without|not)\s*(?:再|去|直接|完全|机械|原封不动|严格|照着|按(?:照)?原文|逐字|照稿|照读|念|朗读|改写|润色|总结|扩写|改编|verbatim|summari[sz]e)+/giu,"");
-  if (/(?:一字不[差改动]|逐字|照稿|原封不动|照着原文|严格按|保留全文|verbatim|word.for.word)/iu.test(goal) || /(?:不要|禁止|不能|不许)(?:改动原文|修改(?:任何)?(?:原文|文字)|改一个字)/u.test(notes)) return "exact";
-  if (/(?:总结|精简|提炼|概括|浓缩|摘要|删减|压缩|改编|summari[sz]|condense|abridge)/iu.test(goal)) return "summary";
-  if (/(?:扩写|大纲|提纲|展开讲|expand|outline)/iu.test(goal)) return "expand";
-  if (/轻度|仅润色|只润色|校对|proofread/iu.test(goal)) return "polish";
-  if (/优化|润色|主线|保留|rewrite|improve/iu.test(goal)) return "rewrite";
-  return text.length>2000?"summary":"rewrite";
-}
-
 export function sourceDraft(draft,text,notes=draft.prompt || "",name="",writing="auto") {
-  const style=writing==="auto"?writingStyle(notes,text):writing;
   return {prompt:notes,scriptNotes:notes,writing,lockedRanges:[],manuscript:{
-    mode:style==="exact"?"exact":"guided",level:style==="exact"?"rewrite":style,text,name,locks:[]
+    mode:writing==="exact"?"exact":"guided",level:writing==="exact"?"rewrite":writing,text,name,locks:[]
   }};
 }
 export function importBrief(value,draft,pasted="") {
   const parsed=splitBrief(value);
-  if (parsed) return sourceDraft(draft,parsed.text,parsed.notes,"",parsed.outline && writingStyle(parsed.notes)==="rewrite"?"expand":"auto");
+  if (parsed) return sourceDraft(draft,parsed.text,parsed.notes || (parsed.outline?value.slice(0,value.indexOf(parsed.text)).trim():""));
   const previous=draft.prompt?.trim();
   if (previous && pasted && value===draft.prompt+pasted && (request.test(previous) || directionLine.test(previous)) &&
       !directionLine.test(pasted.trimStart()) && (pasted.length>=60 || /[\r\n]/.test(pasted) || /[:：]$/.test(previous))) {

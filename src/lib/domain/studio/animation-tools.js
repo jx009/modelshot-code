@@ -133,6 +133,25 @@ function manuscriptTool(base) {
   return result;
 }
 
+// The planner identifies the evidence to carry into the narration. The
+// storyboard writer can develop it over multiple shots and multiple calls.
+function editorialTool(level) {
+  const methods=level==="auto"?["adapt","expand","digest","verbatim","polish"]:["adapt","digest"];
+  const {question,takeaway,thread,beats}=outline.function.parameters.properties;
+  const {role,point,proof}=beats.items.properties;
+  const part={type:"integer",minimum:1};
+  return tool("write_story","Plan an adaptation of the entire source. Do not draft the finished narration yet.",{
+    treatment:{type:"string",enum:methods},
+    intent:{type:"string",maxLength:180,description:"Short public description of what to preserve and how to tell the story, in the user's language."},
+    basis:{type:"string",maxLength:180,description:"Exact wording from the user's request for a short digest or verbatim reading. Empty otherwise."},
+    question,takeaway,thread,
+    beats:array(object({role,point,proof,details:{type:"array",minItems:1,items:object({part,
+      phrase:{type:"string",minLength:1,maxLength:80,description:"Specific fact or qualification to speak literally in the target language. One or more per retained source passage."}
+    })}})),
+    omissions:array(object({parts:{type:"array",minItems:1,items:part},reason:{type:"string",maxLength:120}}))
+  });
+}
+
 export function animationTools(kind, mode, autoSound = false, sharedStage = false, outlining = false, subjectScope, manuscript = false) {
   const audio = autoSound ? { score } : {};
   const soundTools = autoSound ? [tool("write_score", "Replace only the score for one finished shot (1-based, SVG is 1). Leave artwork intact.", { index: { type: "integer" }, score })] : [];
@@ -142,16 +161,11 @@ export function animationTools(kind, mode, autoSound = false, sharedStage = fals
     autoSound?["content","score"]:["content"]), edit, duration];
   if (mode === "legacy") return [...shared, ...legacy];
   const planner=mode==="plan" && outlining?outline:script;
-  if (mode==="plan" && subjectScope?.summary) {
-    const result=structuredClone(planner);
-    if (outlining) {
-      const beat=result.function.parameters.properties.beats.items;
-      beat.properties.sourceParts={type:"array",minItems:1,maxItems:12,items:{type:"integer",minimum:1},
-        description:"Numbers of the source passages supporting this idea. May overlap or appear in any order."};
-      beat.required.push("sourceParts");
-    } else {
-      result.function.parameters.properties.scenes.items.required.push("beat");
-    }
+  if (mode==="plan" && subjectScope?.adaptation) {
+    if (outlining) return [editorialTool(subjectScope.adaptation),question,report];
+    const result=structuredClone(script);
+    result.function.description="Write the full spoken script against the editorial plan, with as many shots per idea as needed. The server sets the clock. Wait for review.";
+    result.function.parameters.properties.scenes.items.required.push("beat");
     return [result,question,report];
   }
   const proposal=subjectScope?.survey?surveyTool(planner):planner;

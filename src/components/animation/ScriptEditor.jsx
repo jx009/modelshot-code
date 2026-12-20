@@ -3,11 +3,11 @@
 import {useRef,useState} from "react";
 import {Check,ChevronDown,LockKeyhole,Sparkles,X} from "lucide-react";
 import {applySuggestions,changeLine,editableRange,scriptIssues} from "@/lib/video/script-editor";
-import {spokenSeconds} from "@/lib/video/manuscript";
+import {sourceText,spokenSeconds} from "@/lib/video/manuscript";
 import {planProblem,MAX_FILM_SECONDS} from "@/lib/video/shot-plan";
 import "./script-editor.css";
 
-export default function ScriptEditor({edits,locked,zh,originals,hidden}) {
+export default function ScriptEditor({edits,locked,zh,originals,source,hidden}) {
   const {history:{rows},update,disabled,suggest,review,automatic,suggesting}=edits;
   const t=(cn,en)=>zh?cn:en;
   const [focus,setFocus]=useState(null);
@@ -54,7 +54,8 @@ export default function ScriptEditor({edits,locked,zh,originals,hidden}) {
   }
   const tools=[
     [t("精简","Shorten"),t("删去重复和空话，保留论据、限定条件和结论。","Remove filler and repetition. Preserve evidence, caveats and conclusions.")],
-    [t("扩写","Expand"),t("把跳步的因果关系讲清楚，只用稿件中已有的信息。","Clarify missing links using facts in the draft.")],
+    source?[t("按原稿扩写","Expand from source"),t("对照完整原稿，找出被删掉的观点、原因、事例、数字和限定条件。把缺失的内容补到对应旁白里，讲清来龙去脉，保留作者的口吻。","Restore missing arguments, reasons, examples, figures and caveats from the full source in the relevant narration. Keep the author's voice."),true]
+      :[t("扩写","Expand"),t("把跳步的因果关系讲清楚，只用稿件中已有的信息。","Clarify missing links using facts in the draft.")],
     [t("口语化","Conversational"),t("改成自然的口头表达，保留作者的口吻和人称。","Use natural speech and preserve the author's voice.")],
     [t("改写","Rewrite"),t("换一种更清楚的说法，接好前后句，保持原意。","Rephrase for clarity and smooth transitions without changing the meaning.")],
     [t("优化节奏","Improve pacing"),t("调整开场、长短句和段落衔接，精简重复铺垫，在重点前后留出空间。","Balance sentence length, opening, emphasis and transitions. Cut repeated setup.")]
@@ -75,7 +76,7 @@ export default function ScriptEditor({edits,locked,zh,originals,hidden}) {
     {editable?<div className="vs-script-actions" ref={toolbar} tabIndex={-1}>
       <div><strong><Sparkles size={14}/>{scope}</strong>
         {focus && <button type="button" onClick={()=>setFocus(null)}>{t("选全文","Use full script")}</button>}
-        {tools.map(([label,task])=><button key={label} type="button" disabled={cannotAsk} onClick={()=>suggest(task,target)}>{label}</button>)}
+        {tools.map(([label,task,restore])=><button key={label} type="button" disabled={cannotAsk} onClick={()=>restore?suggest(task,target,true):suggest(task,target)}>{label}</button>)}
       </div>
       <div><input aria-label={t("改稿要求","Editing request")} maxLength={1000} value={instruction} disabled={busy}
         onChange={e=>setInstruction(e.target.value)} placeholder={t("例如，保留亲身经历，把结论提前","Move the conclusion up and keep my personal story")}/>
@@ -89,12 +90,17 @@ export default function ScriptEditor({edits,locked,zh,originals,hidden}) {
     {error && <p role="alert">{error}</p>}
     {review && !suggesting && <div className="vs-script-review">
       <div role="status">{review.cancelled?t("已返回手稿","Back to draft"):review.invalid?t("建议格式或范围有误，原稿未变。","Invalid suggestions. Your draft is unchanged."):
+        !review.changes.length && review.restoreDetails?t("未找到能核对出处的新增细节，旁白未变。","No verifiable new details found. Narration unchanged."):
         !review.changes.length?t("暂无修改建议","No changes suggested"):t("待核对 "+proposals.length+" 处",proposals.length+" to review")}
         {review.cost!=null && <small> · {review.cost} {t("积分","credits")}</small>}
         {valid.length>1 && <button type="button" disabled={busy} onClick={()=>apply(valid)}>{t("采用全部有效建议","Accept all matching edits")}</button>}
       </div>
       {proposals.map(item=><div className="vs-script-diff" key={item.shotId}>
         <strong>{byId.get(item.shotId)?.title} · {item.reason}</strong>
+        {source?.parts[item.sourcePart-1] && <details>
+          <summary>{t("原稿第 "+item.sourcePart+" 段","Source "+item.sourcePart)} · {item.detail}</summary>
+          <p>{sourceText(source,source.parts[item.sourcePart-1])}</p>
+        </details>}
         <del>{item.original}</del><ins>{item.updated}</ins>
         {!matches(item) && <small>{t("原段落已更改，保留手动编辑。","Draft changed. Manual edits preserved.")}</small>}
         <div><button type="button" disabled={busy || !matches(item)} onClick={()=>apply([item])}><Check size={14}/>{t("采用","Accept")}</button>

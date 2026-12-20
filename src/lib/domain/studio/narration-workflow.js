@@ -1,5 +1,6 @@
-import {auditEvidence,checkedParagraph,copyField,planWriting,requireWriting as check,verifyNumbers} from "./writing-brief.js";
-import {sourceText,spokenSeconds} from "../../video/manuscript.js";
+import {auditEvidence,checkedParagraph,copyField,planWriting,requireWriting as check,validCopy,WritingError} from "./writing-brief.js";
+import {figureChecks} from "./narration-figures.js";
+import {divide,MIXED_INPUT_LIMIT,sourceText,spokenSeconds} from "../../video/manuscript.js";
 import {chapterTimes} from "../../video/film-pacing.js";
 import {narrationFits,soundFlags} from "../../video/animation-director.js";
 import {directSpec,artDirection,sceneBrief,SPEC_FILE} from "../../video/film-spec.js";
@@ -53,20 +54,19 @@ function resolveSound(sound,settings,manual) {
 }
 
 function validateCopy(plan,rows,ctx,partial=false) {
-  const {story,manuscript,writing}=plan;
+  const {story,writing}=plan;
   check(Array.isArray(rows) && rows.length && rows.length<=TIMELINE_SLOTS,"Supply spoken paragraphs within the film capacity.");
   let beat=0;
-  const paragraphs=rows.map(row=>{
+  const paragraphs=rows.map((row,i)=>{
     check(Number.isInteger(row?.beat) && row.beat>=1 && story.beats[row.beat-1] && (row.beat===beat || row.beat===beat+1),
-      "Use consecutive beat numbers in the approved order.");
+      "Use consecutive beat numbers. Check paragraph "+(i+1)+" after beat "+beat+" of "+story.beats.length+".");
     beat=row.beat;
-    const text=copyField(row.text,writing.input.limit,"spoken paragraph");
-    if (manuscript) verifyNumbers(manuscript,manuscript.citations[beat-1],text);
+    const text=copyField(row.text,writing.input.limit,"spoken paragraph "+(i+1)+" of beat "+beat);
     const sources=sourceNumbers(row.sources,ctx.sourceCount);
     return {beat,text,...(sources.length?{sources}:{})};
   });
   if (!partial) check(beat===story.beats.length,"Finish all ideas or continue with more=true.");
-  const remaining=story.beats.length-beat;
+  const remaining=partial?Math.max(1,story.beats.length-beat):0;
   if (ctx.voiced) check(paragraphs.length+remaining<=ctx.voiceInputs,"Combine paragraphs to fit available voice tracks.");
   if (writing.meta.settings.count) check(partial?paragraphs.length+remaining<=writing.meta.settings.count:
     paragraphs.length===writing.meta.settings.count,"Meet the requested shot count, or ask to adjust the constraint.");
@@ -81,14 +81,78 @@ function validateCopy(plan,rows,ctx,partial=false) {
   return paragraphs;
 }
 
-function reviewCopy(plan,args,ctx) {
-  const {paragraphs,facts}=plan.writing;
-  check(Array.isArray(args.changes) && Array.isArray(args.checks),"Return changes and checks, even when empty.");
+function appendDraft(plan,args,ctx) {
+  const {paragraphs:prior,input,meta}=plan.writing;
+  const lastBeat=plan.story.beats.length;
+  const rows=prior.slice();
+  const key=p=>p.beat+"\n"+p.text.trim();
+  const saved=new Set(prior.map(key));
+  let beat=prior.at(-1)?.beat || 0;
+  let interrupted=false;
+  check(Array.isArray(args.paragraphs),"Supply spoken paragraphs in order.");
+  // Accept only the consecutive, valid prefix of a complete tool response.
+  // Ignore overlapping batches by identity, never by text across ideas.
+  for (const row of args.paragraphs) {
+    if (!validCopy(row?.text,MIXED_INPUT_LIMIT) || !Number.isInteger(row.beat) || row.beat<1 || row.beat>lastBeat) { interrupted=true; break; }
+    if (saved.has(key(row))) continue;
+    const text=row.text.trim();
+    const chunks=text.length<=input.limit?[text]:divide(text,18,false,input.limit).map(part=>text.slice(part.start,part.end).trim());
+    if (!chunks.length || chunks.some(text=>!text)) { interrupted=true; break; }
+    if (chunks.length>1 && rows.some((p,i)=>p.beat===row.beat && chunks.every((part,j)=>
+      rows[i+j]?.beat===row.beat && rows[i+j].text===part))) continue;
+    if (row.beat!==beat && row.beat!==beat+1) { interrupted=true; break; }
+    if (rows.length+chunks.length>TIMELINE_SLOTS) {interrupted=true;break;}
+    for (const text of chunks) {
+      const paragraph={text,beat:row.beat,sources:row.sources};
+      saved.add(key(paragraph));
+      rows.push(paragraph);
+    }
+    saved.add(key(row));
+    beat=row.beat;
+  }
+  const count=meta.settings.count;
+  const complete=beat===lastBeat && (!count || rows.length===count);
+  // A replay after the last idea can only be resolved by the editor. A
+  // mistaken continuation flag must not keep a complete draft in writing.
+  const ended=complete && !interrupted && (args.more!==true || rows.length===prior.length ||
+    rows.length===count || ctx.voiced && rows.length===ctx.voiceInputs);
+  check(rows.length>prior.length || ended,"Continue with new paragraph "+(prior.length+1)+" after beat "+beat+" of "+lastBeat+
+    ". Use consecutive beat numbers and do not replay saved paragraphs.");
+  try {
+    const paragraphs=validateCopy(plan,rows,ctx,!ended);
+    return {...plan,writing:{...plan.writing,paragraphs,stage:ended?"review":"write"}};
+  } catch (error) {
+    if (!(error instanceof WritingError)) throw error;
+    // A bad final row must not discard the rest of a batch. Preserve whole
+    // ideas only and reserve time and voice slots for each remaining idea.
+    const ends=rows.flatMap((p,i)=>i+1>prior.length && i+1<rows.length && p.beat!==rows[i+1].beat?[i+1]:[]);
+    let valid,lo=0,hi=ends.length-1;
+    while (lo<=hi) {
+      const mid=Math.floor((lo+hi)/2);
+      try {
+        valid=validateCopy(plan,rows.slice(0,ends[mid]),ctx,true);
+        lo=mid+1;
+      } catch (failure) {
+        if (!(failure instanceof WritingError)) throw failure;
+        hi=mid-1;
+      }
+    }
+    if (!valid) throw error;
+    return {...plan,writing:{...plan.writing,paragraphs:valid,stage:"write"}};
+  }
+}
+
+// Display-only explanations must not invalidate an otherwise verified edit.
+const reviewLabel=(value,max,fallback)=>validCopy(value,max)?value.trim():fallback;
+function reviewCopy(plan,{changes:updates=[],checks=[],...args},ctx) {
+  const {reviewDraft,facts}=plan.writing;
+  const paragraphs=reviewDraft?.paragraphs || plan.writing.paragraphs;
+  check(Array.isArray(updates) && Array.isArray(checks),"Return changes and checks, even when empty.");
   const changes=new Map();
-  for (const item of args.changes) {
+  for (const item of updates) {
     check(Number.isInteger(item.beat) && plan.story.beats[item.beat-1] && !changes.has(item.beat)
       && Array.isArray(item.paragraphs) && item.paragraphs.length,"Replace each affected idea once. Keep all of its substance.");
-    changes.set(item.beat,{reason:copyField(item.reason,180,"reason"),paragraphs:item.paragraphs});
+    changes.set(item.beat,{reason:reviewLabel(item.reason,180,plan.story.beats[item.beat-1].point),paragraphs:item.paragraphs});
   }
   const edited=[];
   for (const [i] of plan.story.beats.entries()) {
@@ -98,26 +162,47 @@ function reviewCopy(plan,args,ctx) {
       for (const text of update.paragraphs) edited.push(original.find(p=>p.text===text) || {text,beat:i+1});
     } else edited.push(...original);
   }
-  // A reviewer may recover facts the planner missed, including figures
-  // absent from the initial outline. Rebind them to the actual source first.
-  const restored=new Set();
+  const revised=validateCopy(plan,edited,ctx);
+  // Rebase a saved check only when the whole idea was left intact. A new
+  // paragraph or a rewrite must supply its own evidence even for old figures.
+  const carry=rows=>(rows || []).flatMap(row=>{
+    const before=paragraphs[row.paragraph-1];
+    if (!before || changes.has(before.beat)) return [];
+    const index=edited.indexOf(before);
+    return index<0?[]:[{...row,paragraph:index+1}];
+  });
+  const restored=new Set(),additional=new Map(),links=[];
   let manuscript=plan.manuscript;
-  if (args.restored?.length) {
-    check(manuscript && Array.isArray(args.restored),"Only manuscripts have source passages.");
+  const citationsToCheck=[...carry(reviewDraft?.restored),...(args.restored || [])];
+  if (citationsToCheck.length) {
+    check(manuscript,"Only manuscripts have source passages.");
     const citations=manuscript.citations.map(parts=>parts.slice());
-    for (const row of args.restored) {
-      const paragraph=checkedParagraph(edited,row);
+    for (const row of citationsToCheck) {
+      const paragraph=checkedParagraph(revised,row);
+      const number=revised.indexOf(paragraph)+1;
       check(Number.isInteger(row.part) && manuscript.parts[row.part-1],"Identify the original passage for the restored detail.");
       const parts=citations[paragraph.beat-1];
       if (!parts.includes(row.part)) parts.push(row.part);
+      if (!additional.has(number)) additional.set(number,new Set());
+      if (additional.get(number).has(row.part)) continue;
+      additional.get(number).add(row.part);
+      links.push({paragraph:number,part:row.part,excerpt:row.excerpt});
       restored.add(row.part);
     }
     const omissions=manuscript.editorial.omissions.map(row=>({...row,parts:row.parts.filter(n=>!restored.has(n))})).filter(row=>row.parts.length);
     manuscript={...manuscript,citations,editorial:{...manuscript.editorial,omissions}};
   }
-  const revised=validateCopy({...plan,manuscript},edited,ctx);
-  auditEvidence(facts,revised,args.checks);
-  for (const row of args.restored || []) {
+  // Drafts can reference earlier passages. Before approval, check the final
+  // wording against original citations plus this paragraph's own new links.
+  const issues=figureChecks(plan.manuscript,revised,additional);
+  const [issue]=issues;
+  const numberProblem=issue && ("Fix unsupported numbers in paragraph "+issue.paragraph+" (beat "+issue.beat+"): "+
+    issue.figures.join(", ")+". "+(issue.candidateParts.length?
+      "Check source parts "+issue.candidateParts.join(", ")+" and cite matching evidence in restored, or correct this beat.":
+      "Correct this beat using the original. Do not invent figures."));
+  const blocked=new Set(issues.map(row=>row.beat));
+  const evidence=auditEvidence(facts,revised,[...carry(reviewDraft?.checks),...checks],blocked);
+  for (const row of links) {
     const p=revised[row.paragraph-1];
     p.sourceParts=[...new Set([...(p.sourceParts || []),row.part])];
   }
@@ -127,9 +212,28 @@ function reviewCopy(plan,args,ctx) {
     check(p && sources.length,"Cite a supplied web source by number for the correct paragraph.");
     p.sources=sources;
   }
+  const reasons=new Map((reviewDraft?.changes || []).map(row=>[row.beat,row.reason]));
+  for (const [beat,{reason}] of changes) reasons.set(beat,reason);
+  const edits=[...reasons].map(([beat,reason])=>({beat,reason}));
+  if (numberProblem || evidence.pendingFacts.length) {
+    const problem=numberProblem || evidence.problem || "Restore and verify missing facts "+evidence.pendingFacts.join(", ").slice(0,200)+". Quote the revised paragraphs.";
+    // A different edit with the same number of checked facts is not progress.
+    check(evidence.checks.length>(reviewDraft?.checks.length || 0),problem);
+    // An unsupported new edit must never overwrite a good original (e.g.
+    // 90% changed to 90). Rebase only the verified, unaffected references.
+    const rejected=new Set([...blocked].filter(beat=>changes.has(beat)));
+    const saved=rejected.size?plan.story.beats.flatMap((_,i)=>
+      (rejected.has(i+1)?paragraphs:revised).filter(p=>p.beat===i+1)):revised;
+    const remap=rows=>rows.flatMap(row=>{
+      const index=saved.indexOf(revised[row.paragraph-1]);
+      return index<0?[]:[{...row,paragraph:index+1}];
+    });
+    return {problem,checkpoint:{checks:remap(evidence.checks),pendingFacts:evidence.pendingFacts,paragraphs:saved,
+      restored:remap(links),changes:edits.filter(row=>!rejected.has(row.beat))}};
+  }
   const coverage=Array.isArray(args.coverage)?args.coverage.filter(s=>typeof s==="string" && s.length<=80).slice(0,20):[];
-  return {revised,manuscript,review:{...(coverage.length?{coverage}:{}),note:copyField(args.note,300,"review summary"),checked:facts.length,
-    changes:[...changes].map(([beat,{reason}])=>({beat,reason}))}};
+  return {revised,manuscript,review:{...(coverage.length?{coverage}:{}),note:reviewLabel(args.note,300,plan.writing.meta.intent),checked:facts.length,
+    changes:edits}};
 }
 
 function proposal(plan,paragraphs,review,ctx) {
@@ -165,24 +269,27 @@ function proposal(plan,paragraphs,review,ctx) {
 
 function stageBoard(plan,args,ctx) {
   const {writing}=plan,first=writing.next || 1;
-  check(Array.isArray(args.scenes) && args.scenes.length && first+args.scenes.length-1<=plan.scenes.length,"Supply a consecutive batch of remaining shots.");
+  check(Array.isArray(args.scenes) && args.scenes.length,"Supply a consecutive batch of remaining shots.");
   const scenes=plan.scenes.slice();
-  for (const [i,row] of args.scenes.entries()) {
-    check(row.number===first+i,"Continue at paragraph "+first+" in order.");
-    const prior=scenes[row.number-1];
-    const description=copyField(row.visualSummary,500,"visual action");
-    const animation=copyField(row.animation,320,"motion");
+  let next=first;
+  for (const row of args.scenes) {
+    if (Number.isInteger(row?.number) && row.number<next) continue;
+    if (row?.number!==next || next>scenes.length) break;
+    const prior=scenes[next-1];
+    const description=prior.authorVisual?prior.description:row.visualSummary;
+    const handoff=prior.handoff || (typeof row.handoff==="string"?row.handoff.slice(0,100).replace(/[\uD800-\uDBFF]$/u,""):"");
+    if (!validCopy(description,500) || !validCopy(row.animation,320) || !validCopy(handoff,100)) break;
     const {layout,imagePlan,acceptance}=sceneBrief(row);
     const focus=typeof row.focusPhrase==="string" && row.focusPhrase.length<=80 && prior.narration.includes(row.focusPhrase)?row.focusPhrase:"";
     const composition=prior.composition && prior.composition!=="auto"?prior.composition:compositionFor({...prior,description,composition:row.composition});
-    const handoff=prior.handoff || (typeof row.handoff==="string"?row.handoff.slice(0,100).replace(/[\uD800-\uDBFF]$/u,""):"");
-    check(handoff.trim(),"Describe the transition to the next shot or the closing pose.");
-    scenes[row.number-1]={...prior,description:prior.authorVisual?prior.description:description,
-      animation,layout,imagePlan,acceptance,composition,handoff,...(focus?{focusPhrase:focus}:{})};
+    scenes[next-1]={...prior,description:prior.authorVisual?prior.description:description.trim(),
+      animation:row.animation.trim(),layout,imagePlan,acceptance,composition,handoff,...(focus?{focusPhrase:focus}:{})};
+    next++;
   }
+  check(next>first,"Continue at paragraph "+first+" in order. Supply visualSummary, animation and handoff for this paragraph.");
   const staged={...plan,scenes};
   if (first===1) {
-    staged.style=plan.style || copyField(args.style,500,"coherent art style");
+    staged.style=plan.style || copyField(args.style || args.visualDirection?.styleName,500,"coherent art style");
     const design=artDirection(args.visualDirection,staged.style);
     if (Object.hasOwn(plan,"originalDirection") || plan.styleId && plan.styleId!=="custom") {
       design.colors=plan.visualDirection.colors;
@@ -199,10 +306,24 @@ function stageBoard(plan,args,ctx) {
       bindGuide(staged);
     }
   }
-  const next=first+args.scenes.length;
   const done=next>scenes.length;
   staged.writing={...writing,stage:done?"done":"board",next:done?undefined:next};
   return staged;
+}
+
+// The approved spec already contains a visual proof or an author note for
+// each line. When staging cannot add usable directions, send the remaining
+// lines directly to the illustrator. This never creates a ready drawing.
+function directBoard(plan,ctx) {
+  const first=plan.writing.next || 1;
+  const remaining=plan.scenes.slice(first-1);
+  if (!remaining.length || ctx.hasReference && first===1 ||
+      remaining.some(row=>!validCopy(row.description,500) || !validCopy(row.narration,400))) return null;
+  const scenes=plan.scenes.map((row,i)=>i+1<first?row:{...row,composition:compositionFor(row)});
+  const staged={...plan,scenes,writing:{...plan.writing,stage:"done",next:undefined,directFrom:first}};
+  return {status:"running",errorCode:null,planned:true,localRecovery:true,names:["stage_narration"],results:[],
+    changes:new Map([[SPEC_FILE,JSON.stringify(staged)]]),usagePatch:{writingStage:"done",writingProblem:null,
+      voicePending:!!ctx.voiceLead,manuscriptChannel:null}};
 }
 
 // The normal operation, lease and settlement code owns every model request.
@@ -213,7 +334,19 @@ export function applyNarration(plan,turn,args,ctx) {
   const out={status:"running",errorCode:null,names:[turn],changes:new Map(),results:[],planned:true,usagePatch:{}};
   let next,final;
   if (turn==="plan_narration") {
-    const {meta,source,story,facts}=planWriting(input,args,ctx,ctx.followups);
+    const {meta,source,story,facts,pendingBlocks}=planWriting(input,args,ctx,ctx.followups);
+    if (pendingBlocks?.length) {
+      // A valid outline batch is private. Do not change sound, approvals or
+      // expose the plan until all original blocks have been accounted for.
+      const prior=writing.pendingBlocks;
+      check(!prior || pendingBlocks.length<prior.length && pendingBlocks.every(n=>prior.includes(n)),
+        "Cover additional missing blocks without undoing prior source coverage.");
+      const outline=JSON.stringify(args);
+      check(outline.length<=96000,"Use a more concise outline.");
+      out.changes.set(SPEC_FILE,JSON.stringify({...plan,writing:{...writing,outline,pendingBlocks}}));
+      out.usagePatch={writingStage:"plan",writingProblem:null,planDraft:null};
+      return out;
+    }
     const sound=resolveSound(ctx.sound,meta.settings,input.manual);
     const flexible=input.flexible && !meta.settings.seconds;
     const seconds=meta.settings.seconds || input.seconds;
@@ -233,18 +366,18 @@ export function applyNarration(plan,turn,args,ctx) {
       out.usagePatch.storyPass=false;
       out.usagePatch.manuscriptChannel=null;
     } else if (!source && input.quick && !input.research && args.quick?.length) {
-      next.writing.paragraphs=validateCopy(next,args.quick,ctx);
-      next.writing.stage="review";
+      // The optional fast path must never invalidate an accepted plan.
+      try {next=appendDraft(next,{paragraphs:args.quick},ctx);}
+      catch (error) {if (!(error instanceof WritingError)) throw error;}
     }
   } else if (turn==="write_narration") {
-    check(typeof args.more==="boolean" && Array.isArray(args.paragraphs) && args.paragraphs.length,"Write at least one new paragraph and set more.");
-    const prior=writing.paragraphs;
-    const paragraphs=validateCopy(plan,[...prior,...args.paragraphs],ctx,args.more);
-    check(!prior.length || prior.at(-1).text!==paragraphs[prior.length].text,"Do not replay the last saved paragraph.");
-    next={...plan,writing:{...writing,paragraphs,stage:args.more?"write":"review"}};
+    next=appendDraft(plan,args,ctx);
   } else if (turn==="review_narration") {
-    const {revised,manuscript,review}=reviewCopy(plan,args,ctx);
-    final=proposal({...plan,manuscript},revised,review,ctx);
+    const {revised,manuscript,review,checkpoint,problem}=reviewCopy(plan,args,ctx);
+    if (checkpoint) {
+      next={...plan,writing:{...writing,reviewDraft:checkpoint}};
+      out.problem=problem;
+    } else final=proposal({...plan,manuscript},revised,review,ctx);
   } else if (turn==="stage_narration") {
     next=stageBoard(plan,args,ctx);
     if (next.writing.stage==="done") Object.assign(out.usagePatch,{voicePending:!!ctx.voiceLead,manuscriptChannel:null});
@@ -255,33 +388,110 @@ export function applyNarration(plan,turn,args,ctx) {
     out.question={kind:"script",plan:final,text:final.writing.review?.note || final.premise,options:[],voiceSteps:ctx.voiced?final.scenes.length:0};
   } else out.changes.set(SPEC_FILE,JSON.stringify(next));
   out.usagePatch.writingStage=final?"approval":next.writing?.stage || null;
-  out.usagePatch.writingProblem=null;
+  out.usagePatch.writingProblem=out.problem || null;
+  out.usagePatch.planDraft=null;
   return out;
 }
 
-// Only this turn's tool may advance the checkpoint. Invalid responses are
-// metered and repaired by the existing bounded retry loop, with no partial save.
+function patchPlan(base,args) {
+  if (!base || args.kind && args.beats) return args;
+  const {replaceBeat,appendBeats,appendOmissions,...fields}=args;
+  const candidate={...base,...fields,more:fields.more===true};
+  if (appendBeats) candidate.beats=[...base.beats,...appendBeats];
+  if (appendOmissions) candidate.omissions=[...(base.omissions || []),...appendOmissions];
+  if (replaceBeat) {
+    const {number,beat}=replaceBeat;
+    check(Number.isInteger(number) && candidate.beats?.[number-1] && beat,"Identify one existing idea to correct.");
+    candidate.beats=candidate.beats.map((row,i)=>i+1===number?beat:row);
+  }
+  return candidate;
+}
+
+// Bind a focused edit to the server's idea. No global offsets or changes
+// outside that idea may be inferred from a quote.
+function focusedReview(plan,beat,args) {
+  const draft=plan.writing.reviewDraft?.paragraphs || plan.writing.paragraphs;
+  const local=draft.filter(p=>p.beat===beat);
+  const texts=args.paragraphs || local.map(p=>p.text);
+  check(Array.isArray(texts) && texts.length && Array.isArray(args.checks),"Return changes and checks for this idea.");
+  const sentences=texts.map(text=>({text}));
+  const bind=row=>{
+    const index=sentences.indexOf(checkedParagraph(sentences,{excerpt:row.excerpt,paragraph:sentences.length===1?1:undefined}));
+    return {...row,paragraph:draft.indexOf(local[0])+index+1};
+  };
+  const changed=texts.length!==local.length || texts.some((t,i)=>t!==local[i].text);
+  return {changes:changed?[{beat,paragraphs:texts,reason:args.reason}]:[],
+    checks:args.checks.map(bind),restored:(args.restored || []).map(bind),note:args.reason};
+}
+
+// Some gateways return a complete object in the text field. Only bind it
+// when the server selected exactly one tool and every field belongs to it.
+// Ordinary prose and truncated JSON are never treated as a script or consent.
+export function bindNarrationReply(turn,reply,parseArgs,id) {
+  if (!turn || reply.truncated || reply.message.tool_calls?.length || turn.tools.length!==1) return;
+  const text=reply.message.content;
+  if (typeof text!=="string" || text.length>96000) return;
+  const data=parseArgs(text);
+  const {name,parameters}=turn.tools[0].function;
+  if (!data || !Object.keys(data).length || Object.keys(data).some(key=>!Object.hasOwn(parameters.properties,key))) return;
+  reply.message={role:"assistant",content:null,tool_calls:[{id:id(),type:"function",function:{name,arguments:text}}]};
+}
+
+// Only this turn's tool may advance the checkpoint. Never interpret truncated
+// or filtered tool arguments as prose, edits, author consent or direction.
 export function narrationResult(plan,turn,reply,ctx,parseArgs) {
   const calls=reply.message.tool_calls || [];
   const expected=turn.tools[0].function.name;
   const out={status:"running",errorCode:null,names:[expected],changes:new Map(),results:[]};
   const answer=(call,body)=>({role:"tool",tool_call_id:call.id,content:JSON.stringify(body)});
+  let candidate;
   try {
-    check(!reply.truncated,"Response truncated. Send a shorter complete call.");
+    check(!reply.truncated,reply.outputLimit?"Response truncated. Send a shorter complete call.":"Provider did not finish the writing request.");
     const name=calls[0]?.function?.name;
     check(calls.length===1 && turn.tools.some(t=>t.function.name===name),"Return exactly one "+expected+" tool call.");
-    const args=parseArgs(calls[0].function.arguments);
+    let args=parseArgs(calls[0].function.arguments);
     check(args,"Return complete JSON arguments.");
     if (name==="ask_user_question") {
       const text=copyField(args.question,500,"a clarification question");
       const options=Array.isArray(args.options)?args.options.filter(s=>typeof s==="string" && s.length<=80).slice(0,6):[];
-      return {...out,status:"waiting_input",names:[name],question:{kind:"question",text,options},usagePatch:{writingProblem:null}};
+      return {...out,status:"waiting_input",names:[name],question:{kind:"question",text,options},usagePatch:{writingProblem:null,planDraft:null}};
+    }
+    if (turn.stage==="plan") {
+      args=patchPlan(ctx.planDraft,args);
+      if (args.kind && args.treatment && Array.isArray(args.beats)) {
+        const encoded=JSON.stringify(args);
+        if (encoded.length<=48000 && !plan.writing.outline) candidate=encoded;
+      }
+    } else if (turn.focus?.reviewBeat && !args.changes) {
+      args=focusedReview(plan,turn.focus.reviewBeat,args);
+    } else if (turn.stage==="review") {
+      check(Array.isArray(args.changes) && (args.checks!==undefined || !plan.writing.facts.length),"Return changes and checks, even when empty.");
+    } else if (turn.stage==="write" && Array.isArray(args.paragraphs)) {
+      const only=args.paragraphs.length===1 && (turn.focus?.beat || (plan.story.beats.length===1?1:null));
+      args.paragraphs=args.paragraphs.map(row=>{
+        if (only && row?.beat==null) {
+          const text=typeof row==="string"?row:row?.text;
+          check(validCopy(text,MIXED_INPUT_LIMIT) && !plan.writing.paragraphs.some(p=>p.text===text.trim()),"Return one new paragraph for the requested idea.");
+          return {beat:only,text,sources:row?.sources};
+        }
+        return typeof row?.beat==="string" && /^[1-9]\d*$/.test(row.beat)?{...row,beat:Number(row.beat)}:row;
+      });
+    } else if (turn.focus?.beat) {
+      check(validCopy(args.text,MIXED_INPUT_LIMIT) && !plan.writing.paragraphs.some(row=>row.text===args.text.trim()),
+        "Return one new paragraph in text. Do not repeat the saved paragraphs.");
+      args={paragraphs:[{beat:turn.focus.beat,text:args.text,sources:args.sources}]};
+    } else if (turn.focus?.number && !args.scenes) {
+      args={style:args.style,scenes:[{number:turn.focus.number,visualSummary:args.visualSummary,animation:args.animation,handoff:args.handoff}]};
     }
     const result=applyNarration(plan,name,args,ctx);
-    if (!result.question) result.results.push(answer(calls[0],{ok:true}));
+    if (!result.question) result.results.push(answer(calls[0],result.problem?{ok:true,partial:true}:{ok:true}));
     return result;
   } catch (error) {
     const problem=error instanceof TypeError?"Check all required fields and arrays for "+expected+".":error.message.slice(0,300);
-    return {...out,problem,usagePatch:{writingProblem:problem},results:calls.map(call=>answer(call,{ok:false,error:problem}))};
+    if (turn.stage==="board" && ctx.stalled>=2 && (!reply.truncated || reply.outputLimit)) {
+      const staged=directBoard(plan,ctx);
+      if (staged) return {...staged,problem};
+    }
+    return {...out,problem,usagePatch:{writingProblem:problem,...(candidate?{planDraft:candidate}:{})},results:calls.map(call=>answer(call,{ok:false,error:problem}))};
   }
 }

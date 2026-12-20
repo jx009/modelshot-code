@@ -5,6 +5,21 @@ const tools=new Set(["read_scene","write_scene","repair_scene","write_film","con
   "read_svg","read_file","write_file","write_svg","write_score","edit_file","contract_check","complete",
   "set_duration","search_icon","search_photos","report_error","ask_user_question","web_research"]);
 
+// Historical runs stored a short private explanation in writingProblem.
+// Classify it here too, so neither the UI nor the admin log needs the text.
+const writingIssues=[
+  [/^Response truncated\. Send a shorter complete call/i,"script_length"],
+  [/^Return exactly one (?:plan|write|review|stage)_narration tool|^Check all required fields and arrays for .*_narration|^Return changes and checks/i,"script_format"],
+  [/^Continue at paragraph|^Supply a consecutive batch of remaining shots|^Supply coherent art style/i,"script_board"],
+  [/unsupported numbers|figures against cited|figures and qualifications/i,"script_numbers"],
+  [/missing facts|fact IDs|fact and paragraph|revised narration|source blocks|missing blocks|original passage|verified by this excerpt/i,"script_evidence"],
+  [/spoken paragraph|new paragraph|consecutive beat|saved paragraph|finish all ideas|requested shot count/i,"script_paragraphs"],
+  [/natural speed|natural pace|voice tracks|available voice clips|render capacity|length constraint/i,"script_duration"],
+];
+export function writingIssue(problem) {
+  return typeof problem==="string" ? writingIssues.find(([pattern])=>pattern.test(problem))?.[1] : undefined;
+}
+
 const issues=[
   [/No drawing submitted/i,"no_drawing"],
   [/truncated/i,"truncated"],[/JSON arguments/i,"arguments"],[/draft fragment|draft correction|rejected draft/i,"patch"],
@@ -16,7 +31,7 @@ const issues=[
   [/cast-|shared stage|symbol/i,"continuity"],[/CSS|element|attribute|reference|HTML|SVG/i,"markup"],
   [/script|beat|narration|outline/i,"script"],
 ];
-const issueCode=value=>issues.find(([pattern])=>pattern.test(value))?.[1] || "validation";
+const issueCode=value=>writingIssue(value) || issues.find(([pattern])=>pattern.test(value))?.[1] || "validation";
 
 export function dispatchTrace(run,worker) {
   return {source:worker?"worker":run.tokenUsage?.background?"fallback":"page",

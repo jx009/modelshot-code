@@ -107,14 +107,15 @@ const planning=tool("plan_narration","Interpret the input and plan the substance
   beats:array(object({role,point,proof,facts:array(object({
     blocks:array(id),meaning:string,kind:{type:"string",enum:["fact","experience","claim","estimate","comparison","example","qualification","definition","reason"]}
   }))})),
-  omissions:array(object({blocks:array(id),reason:string})),quick:array(paragraph)
+  omissions:array(object({blocks:array(id),reason:string})),quick:array(paragraph),
+  more:{type:"boolean",description:"Only when the remaining source blocks require another planning batch."}
 },["kind","instructions","treatment","basis","title","intent","audience","voice","language","genre","beats","omissions"]);
 const writing=tool("write_narration","Write continuous spoken paragraphs. No design fields.",{
   paragraphs:array(paragraph),more:{type:"boolean"}
 });
 const review=tool("review_narration","Review and correct the spoken draft against its sources. Return only changed ideas and checks.",{
   changes:array(object({beat:id,paragraphs:array(string),reason:string})),
-  restored:{type:"array",description:"Source passages missed by the planner and now restored. Use the final paragraph number and a short quote from the corrected narration.",items:object({part:id,paragraph:id,excerpt:string})},
+  restored:{type:"array",description:"Additional source passages for callbacks or restored details. For each give its source part, final paragraph number and a short exact quote from the corrected narration.",items:object({part:id,paragraph:id,excerpt:string})},
   references:array(object({paragraph:id,sources:array(id)})),
   checks:array(object({facts:array(id),paragraph:id,excerpt:string})),note:string,coverage:array(string)
 },["changes","checks","note"]);
@@ -125,9 +126,23 @@ const storyboard=tool("stage_narration","Illustrate approved paragraphs in order
   scenes:array(object({number:id,visualSummary:string,layout:string,animation:string,composition:drawing.composition,
     focusPhrase:string,acceptance:drawing.acceptance,handoff:string,imagePlan:drawing.imagePlan},["number","visualSummary","animation","handoff"]))
 },["scenes"]);
-export function writingTools(stage) {
-  if (stage==="board") return [storyboard];
-  return [{plan:planning,write:writing,review}[stage],question];
+export function writingTools(stage,focus) {
+  // For repairs the server knows the destination. Don't ask the model to
+  // reconstruct stable fields, paragraph offsets or continuation flags.
+  if (focus && stage==="plan") {
+    const fields=planning.function.parameters.properties;
+    return [tool("plan_narration","Return only new or corrected fields. Continue with appendBeats or appendOmissions, or correct one idea via replaceBeat.",
+      {...fields,appendBeats:fields.beats,appendOmissions:fields.omissions,replaceBeat:object({number:id,beat:fields.beats.items})},[])];
+  }
+  if (focus && stage==="write") return [tool("write_narration","Write one spoken paragraph for idea "+focus.beat+".",
+    {text:string,sources:array(id)},["text"])];
+  if (focus && stage==="review") return [tool("review_narration","Verify only idea "+focus.reviewBeat+". Quote its final words. Use a unique excerpt instead of a paragraph number.",
+    {paragraphs:array(string),reason:string,checks:array(object({facts:array(id),excerpt:string})),
+      restored:array(object({part:id,excerpt:string}))},["checks"])];
+  if (focus && stage==="board") return [tool("stage_narration","Direct only approved paragraph "+focus.number+".",
+    {style:string,visualSummary:string,animation:string,handoff:string},[...(focus.needsStyle?["style"]:[]),"visualSummary","animation","handoff"])];
+  if (stage==="plan") return [planning,question];
+  return [{write:writing,review,board:storyboard}[stage]];
 }
 const score = { type: "array", maxItems: 64,
   description: "Original audio cues timed to the shot in local seconds. MIDI note 60=C4, endNote for glides. Use [] for intentional silence.",

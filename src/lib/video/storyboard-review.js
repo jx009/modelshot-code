@@ -72,13 +72,16 @@ export function actionClock(scene,width=1280) {
   return {start:round(voiceOffset),beats,settle,...(focus?{focus}:{})};
 }
 
-// Progress, not a second paid invocation, is the recovery criterion. Count
-// rejected tool turns even if the assistant inserts a read-only turn between
-// attempts. A valid write, question or finish resets this local guard.
-export function repairDecision(previous,outcome,truncated=false) {
+const narrationTools=new Set(["plan_narration","write_narration","review_narration","stage_narration"]);
+
+// For films, rejection count selects the next tool set. Only the older
+// standalone SVG and single-file editor still use a two-strike pause.
+export function repairDecision(previous,outcome,truncated=false,continuous=false) {
   if (outcome.changes.size || outcome.question || outcome.status!=='running') return {rejections:0};
+  // Narration has its own checkpoint and repair instructions.
+  if (outcome.names.length===1 && narrationTools.has(outcome.names[0])) return {rejections:0};
   if (truncated || !outcome.problem) return {rejections:previous.rejections || 0};
   const rejections=(previous.rejections || 0)+1;
-  if (rejections<2) return {rejections};
+  if (continuous || rejections<2) return {rejections};
   return {rejections:0,pause:outcome.names.some(name=>name==='confirm_script' || name==='write_story')?'ANIMATION_PLAN_REVIEW':'ANIMATION_ART_REVIEW'};
 }

@@ -1,10 +1,16 @@
 // Persist the next eligible time on the run. A worker restart, a page refresh
 // or a switch between dispatchers must not reset a step's retry budget.
 const delays = [5000, 15000, 30000];
+// Delay on the durable queue, never by sleeping in a worker. A gateway that
+// stays unavailable must not monopolize a worker or cause a hot request loop.
+export function recoveryDelay(attempt) {
+  return delays[attempt] ?? Math.min(6*60*60*1000,60000*2**Math.min(9,attempt-delays.length));
+}
+
 export function retryUsage(usage, now = Date.now()) {
   const failures = usage.retryAttempts ?? usage.busyAttempts ?? 0;
-  if (!Number.isInteger(failures) || failures < 0 || failures >= delays.length) return null;
-  return { ...usage, retryAttempts: failures + 1, retryAt: now + delays[failures] };
+  if (!Number.isSafeInteger(failures) || failures < 0 || (!usage.background && failures>=delays.length)) return null;
+  return { ...usage, retryAttempts: failures + 1, retryAt: now + recoveryDelay(failures) };
 }
 
 export function clearRetries(usage) {

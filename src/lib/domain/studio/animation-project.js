@@ -22,9 +22,10 @@ import { cleanScore } from "../../video/animation-score.js";
 import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
-import { patchDrawing, rejectedDrawing } from "./animation-visual-turn.js";
+import { fitDrawingTracks,patchDrawing, rejectedDrawing } from "./animation-visual-turn.js";
 import {intactManuscript} from "../../video/manuscript.js";
 import {bindManuscript,attachManuscript,planAdaptation} from "./manuscript-plan.js";
+import {writingIssue} from "./animation-agent-trace.js";
 
 const SVG_SCORE = "score.json";
 export const MANIFEST = SPEC_FILE;
@@ -218,14 +219,15 @@ function checkVisualDelivery(session,files) {
   }
 }
 
-// Count consecutive calls without a new result, not the lifetime of a project.
-// Alternating rewrites of the same files must not keep a paid loop alive.
+// On a film this is the point to space out automatic repairs. Keep the value
+// stable because it is also included in existing production quotes.
 export const STALL_THRESHOLD = 4;
 export function productionProgress(previous,outcome,stage) {
   const paths=new Set(previous.producedPaths || []);
   const count=paths.size;
   for (const key of outcome.changes.keys()) paths.add(key);
-  const advanced=!!outcome.planned || paths.size>count || outcome.status!=="running" || stage==="research" || stage==="review";
+  const advanced=!!outcome.planned || outcome.question?.autoApproved || paths.size>count || outcome.status!=="running" ||
+    stage==="research" || stage==="review" && !outcome.problem;
   const stalled=advanced ? 0 : (previous.stalled || 0)+(outcome.contextOnly?0:1);
   return {producedPaths:[...paths],stalled};
 }
@@ -254,15 +256,20 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
     const name=requested==="repair_scene"?"write_scene":requested;
     let args = parseArgs(call.function?.arguments);
     const reply = result => out.results.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
-    if (turn && error) {
+    if (turn && error || out.partialStage) {
       reply({ok:false,skipped:true});
       continue;
     }
     out.names.push(name || "unknown");
     const expected=turn?.indices.find(index=>!out.changes.has(scenePath(index)));
     try {
+      if (session.approvedProduction) requireValue(!["report_error","ask_user_question","confirm_script"].includes(name),
+        "The script is approved. Fix the next unfinished drawing or validate the finished film.");
       if (turn) {
         requireValue(turn.tools.includes(requested),"Use the selected visual tools only");
+        // A focused single-shot request already has an unambiguous target.
+        // Never override a conflicting explicit index or expand edit scope.
+        if (turn.focused && name==="write_scene" && args && args.index==null && expected) args={...args,index:expected};
         if (name==="write_scene") requireValue(expected && args?.index===expected,"Write the next selected shot in order");
       }
       if (requested==="repair_scene") args=patchDrawing(turn?.draft,args);
@@ -313,11 +320,15 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         requireValue(!session.productionEdit && !session.fillOnly && !session.partialFill,"Use write_scene for a targeted revision");
         const parts=compileStage(args,pending,prior,{
           width:canvasSize(session.promptRatio || "16:9")[0],requireLabel:session.direction?.lesson && !session.direction.noText,
-          inspect:!!session.requireIllustration
+          inspect:!!session.requireIllustration,
+          onPartial:session.approvedProduction && (failure=>{
+            out.partialStage=true;
+            out.problem=line(failure.message,300);
+          })
         });
         requireValue(hasBrandColor(parts[0].html+" "+parts[0].css,session.design?.color),"Keep the required brand accent on the shared stage");
         const music=session.autoSound && plan.originalMusic?filmMusic(plan.scenes,plan.arrangement):[];
-        // Stage the complete batch before touching the in-memory snapshot.
+        // Finish validating the prefix, including audio, before publishing.
         const batch=parts.map((part,i)=>{
           const scene=pending[i];
           if (session.autoSound) {
@@ -329,7 +340,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           return [scenePath(scene.index),source];
         });
         for (const [key,source] of batch) write(key,source);
-        reply({ok:true,written:batch.length,next:pending[batch.length]?.index || null});
+        reply({ok:true,written:batch.length,next:pending[batch.length]?.index || null,...(out.partialStage?{repair:out.problem}:{})});
         continue;
       }
       if (name === "write_score" && mode === "svg") {
@@ -354,6 +365,10 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const value = name === "write_score" ? existing : {
           html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css}),css:args.css,tracks:args.tracks
         };
+        if (name==="write_scene" && turn?.focused && !existing) {
+          value.css ??= "";
+          value.tracks=fitDrawingTracks(value.tracks,scene.duration);
+        }
         if (name==="write_scene") requireValue(hasBrandColor(`${value.html} ${value.css}`,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
         const inspect=name==="write_scene" && session.requireIllustration;
         if (session.frameRef) requireValue(existing && (pieceIndex==null ? !existing.pieces : piece), "Invalid frame source");
@@ -570,7 +585,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
     out.errorCode=null;
     delete out.question;
     out.names=out.names.filter(name=>name!=="complete");
-  } else if ((session.fillOnly || session.frameRef || (turn?.final && turn.indices.every(i=>out.changes.has(scenePath(i))))) &&
+  } else if ((session.fillOnly || session.frameRef || (turn?.final && turn.indices.every(i=>out.changes.has(scenePath(i)))) ||
+      (out.names.includes("write_film") && timeline(current).every(scene=>scene.ready))) &&
       out.status==="running" && !error && out.changes.size && !remaining().length) {
     // A lone, valid visual write needs no second paid call just to say complete;
     // a configured frame review still runs in the normal settlement pipeline.
@@ -609,8 +625,11 @@ export function publicUsage(usage = {}) {
   const selected=usage?.sound?.voice;
   const recording=selected?.mode==="library"?{id:selected.id,provider:selected.provider,cost:selected.cost,meter:selected.meter,speed:selected.speed || 1}:null;
   const ref=usage?.frameRef;
+  const issue=usage?.writingStage && writingIssue(usage.writingProblem);
   return {...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
     ...(["plan","write","review","approval","board"].includes(usage?.writingStage)?{writingStage:usage.writingStage}:{}),
+    ...(issue?{writingIssue:issue}:{}),
+    ...(usage?.pendingSettlement?{pendingSave:true}:{}),
     ...(usage?.copyRequest?{suggesting:true}:{}),
     ...(usage?.visualRecovery?.draft?{repairingShot:usage.visualRecovery.index}:{}),
     ...(typeof usage?.style==="string"?{style:usage.style}:{}),design:usage?.design,heard:usage?.heard || [],fullNarration:fullNarration(usage),speech:Boolean(usage?.nativeVoice || fullNarration(usage)), reviewed:usage?.reviewed || 0, inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voiceLead, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources: cleanSources(sources), researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };

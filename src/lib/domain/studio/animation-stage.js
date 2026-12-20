@@ -63,7 +63,7 @@ function chapterTracks(actors,chapter,scene,width) {
   return tracks;
 }
 
-export function compileStage(args,scenes,prior,{width,requireLabel,inspect}) {
+export function compileStage(args,scenes,prior,{width,requireLabel,inspect,onPartial}) {
   if (!Array.isArray(args.chapters) || !args.chapters.length || args.chapters.length>scenes.length) throw new Error("Supply consecutive chapters from the first unfinished scene");
   if (prior && (!prior.sharedStage || args.html || args.css || args.initial?.length)) throw new Error("Continue the saved stage with chapters only, or use write_scene");
   const html=prior?.html ?? args.html,css=prior?.css ?? args.css ?? "";
@@ -71,16 +71,24 @@ export function compileStage(args,scenes,prior,{width,requireLabel,inspect}) {
   const initial=args.initial ?? [];
   if (!Array.isArray(initial) || initial.length>80) throw new Error("Use at most 80 initial poses");
   for (const {target,values} of initial) actors.set(target,{...pose(target,values)});
-  return args.chapters.map((chapter,i)=>{
+  const parts=[];
+  for (const [i,chapter] of args.chapters.entries()) {
     const scene=scenes[i];
-    if (chapter.index!==scene.index || scene.ready || scene.locked) throw new Error("Only consecutive unfinished, unlocked chapters can share a new stage");
-    const tracks=chapterTracks(actors,chapter,scene,width);
-    const part={sharedStage:true,html,css,tracks};
-    const movement=checkScene(part,scene.duration,requireLabel,inspect);
-    if (inspect) {
-      const issue=sceneMotionIssue(part,scene.duration,movement);
-      if (issue) throw new Error(`Chapter ${scene.index}: ${issue}`);
+    try {
+      if (chapter?.index!==scene.index || scene.ready || scene.locked) throw new Error("Only consecutive unfinished, unlocked chapters can share a new stage");
+      const tracks=chapterTracks(actors,chapter,scene,width);
+      const part={sharedStage:true,html,css,tracks};
+      const movement=checkScene(part,scene.duration,requireLabel,inspect);
+      if (inspect) {
+        const issue=sceneMotionIssue(part,scene.duration,movement);
+        if (issue) throw new Error(`Chapter ${scene.index}: ${issue}`);
+      }
+      parts.push(part);
+    } catch (error) {
+      if (!onPartial || !parts.length) throw error;
+      onPartial(error);
+      break;
     }
-    return part;
-  });
+  }
+  return parts;
 }

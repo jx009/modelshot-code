@@ -28,10 +28,14 @@ export function productionPhase(run, session, zh) {
   const t = (a, b) => zh ? a : b;
   const { phase, targets = [], shots } = run.progress || {};
   const numbers = targets.join(zh ? "、" : ", ");
+  if (run.status==="running" && run.usage?.pendingSave) return t("结果已暂存，正在恢复保存","Saving the returned result");
   if (phase==="retry") return t("进度已保存，稍后自动重试","Progress saved. Retrying shortly.");
   if (run.usage?.suggesting) return t("正在生成改稿建议","Preparing script suggestions");
   if (phase==="research") return t("查找资料与出处", "Researching sources");
   const writingStage=run.usage?.writingStage;
+  if (writingStage==="write" && run.usage.writingIssue) return t("从已保存的位置继续补写口播稿","Continuing the narration from the saved draft");
+  if (writingStage==="review" && run.usage.writingIssue==="script_numbers") return t("对照原文核对并修正稿件数字","Checking and correcting figures against the source");
+  if (writingStage==="review" && run.usage.writingIssue==="script_evidence") return t("核对稿件要点和引用","Checking claims and citations");
   if (writingStage==="plan") return t("通读要求与原稿，梳理要点","Reading the brief and planning the script");
   if (writingStage==="write") return t("撰写完整口播稿","Writing the narration");
   if (writingStage==="review") return t("核对原意、细节与口播节奏","Reviewing the script and pacing");

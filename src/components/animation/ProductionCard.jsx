@@ -12,7 +12,7 @@ import { Play, CircleAlert, LoaderCircle } from "lucide-react";
 // Never promote job completion to a delivery promise before the file is ready.
 export function deliveryState(run,file) {
   if (!run) return "loading";
-  if (run.usage.pendingCost) return "held";
+  if (run.status!=="running" && (run.usage.pendingCost || run.usage.pendingSave)) return "held";
   if (run.status!=="completed") return run.status;
   if (!file) return "loading";
   if (file.mediaError || !file.preview || !(file.content || file.downloadable)) return "unavailable";

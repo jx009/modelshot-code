@@ -662,7 +662,7 @@ export default function AnimationStudio({ sessionId }) {
         const options=refresh || !catalog ? await api("/api/animation/agent?catalog=1") : catalog;
         const model=run.channel?options.models.find(item=>item.id===run.channel):options.models[0];
         if ((refresh || review) && !model) throw Object.assign(new Error(),{code:"ANIMATION_NOT_CONFIGURED"});
-        const permission=await confirmResume(ask,{zh,ready:serverProduction(options),
+        const permission=await confirmResume(ask,{zh,ready:serverProduction(options),writingStage:run.usage.writingStage,
           model:refresh || review?model:null,capabilities:refresh});
         if (!permission) return;
         args={...args,...permission,...(refresh || review?{terms:model.terms}:{})};
@@ -969,7 +969,7 @@ export default function AnimationStudio({ sessionId }) {
     managed && connection==="syncing" ? t("正在同步制作进度","Syncing production progress") :
     hold?.wait ? t("等待上一步完成…", "Waiting for the previous step…") : productionPhase(run, session, zh))
     : paused && run.usage.awaitingShots ? t("已保存所选画面，请选择下一镜","Selection saved. Choose the next shot.")
-    : paused ? (run.errorCode ? animationMessage(run.errorCode, zh) : run.busy ? t("当前步骤结束后暂停", "Pausing after this step") : t("已暂停", "Paused"))
+    : paused ? (run.errorCode ? animationMessage(run.errorCode, zh, run.usage) : run.busy ? t("当前步骤结束后暂停", "Pausing after this step") : t("已暂停", "Paused"))
     : run.status === "waiting_input" ? t("等待你的回复", "Waiting for your reply")
     : candidate ? t("候选版待确认","Review candidate")
     : run.status === "completed" && reviews.length ? t("旁白待复听","Listen to flagged speech")
@@ -1368,8 +1368,8 @@ export default function AnimationStudio({ sessionId }) {
         {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.researchPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipResearch: true })}>{t("跳过联网调研，继续制作", "Skip research and continue")}</button>}
         {paused && !pendingCost && !run.busy && !run.pendingEdit && run.usage.reviewPending && <button type="button" className="text-xs text-primary" disabled={sending} onClick={() => command("resume", { skipReview: true })}>{run.usage.frameRef?t("跳过自查，查看候选版 · 不新增费用","Skip review and see the candidate · no new charge"):t("跳过自查，继续生成并计费", "Skip visual review and resume billing")}</button>}
         {background && !running && !paused && run?.status!=="waiting_input" && <button type="button" className="vs-review-link" onClick={()=>openTool("settings")}>{t("下一版默认后台制作 · 修改","Background by default next time · Edit")}</button>}
-        {paused && pendingCost > 0 && <div className="space-y-2 rounded-lg bg-primary-muted p-3 text-xs text-primary-text">
-          <p>{t("模型已返回，结果暂存。充值后按原价结算本步，不会再次调用模型或自动开始下一步。", "The result is on hold. Top up and settle at the original rate, without repeating the request or starting the next step.")}</p>
+        {paused && (pendingCost > 0 || run.usage.pendingSave) && <div className="space-y-2 rounded-lg bg-primary-muted p-3 text-xs text-primary-text">
+          <p>{t("结果已暂存。取回这一步将沿用原价，不会再次调用模型或自动开始下一步。", "The result is on hold. Release it at the original rate without repeating the request or starting the next step.")}</p>
           <button type="button" className="rounded-lg bg-primary px-3 py-2 text-primary-btn-text" disabled={sending} onClick={() => command("settle")}>{t(`结算并取回结果 · ${pendingCost} 积分`, `Release result · ${pendingCost} credits`)}</button>
         </div>}
         {(running || paused && !pendingCost) && (run.usage.pauseAt>0 || paused && run.busy) && <div className="flex items-center justify-between gap-3 text-xs text-secondary-text">

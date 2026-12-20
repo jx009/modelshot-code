@@ -1,14 +1,16 @@
-import {divide,MANUSCRIPT_LIMIT,prepareManuscript,sourceText} from "../../video/manuscript.js";
+import {divide,MANUSCRIPT_LIMIT,prepareManuscript} from "../../video/manuscript.js";
 import {requestedSeconds} from "../../video/film-pacing.js";
 import {directBrief} from "../../video/animation-director.js";
 import {TIMELINE_SLOTS,validFilmSeconds} from "../../video/shot-plan.js";
 import {storyPlan} from "../../video/film-story.js";
-import {compactPhrase,quantities} from "./manuscript-plan.js";
+import {compactPhrase} from "./manuscript-plan.js";
+import {indexFigures,spokenFigures,unmatchedFigures} from "./narration-figures.js";
 
-export const requireWriting=(ok,reason)=>{if (!ok) throw new Error(reason);};
+export class WritingError extends Error {}
+export const requireWriting=(ok,reason)=>{if (!ok) throw new WritingError(reason);};
+export const validCopy=(value,max)=>typeof value==="string" && !!value.trim() && value.length<=max && !/[\0\uD800-\uDFFF]/u.test(value);
 export function copyField(value,max,key) {
-  requireWriting(typeof value==="string" && value.trim() && value.length<=max && !/[\0\uD800-\uDFFF]/u.test(value),
-    "Supply "+key+" in at most "+max+" characters.");
+  requireWriting(validCopy(value,max),"Supply "+key+" in at most "+max+" characters.");
   return value.trim();
 }
 
@@ -22,7 +24,7 @@ export function writingInput(input) {
   return spans.map(({start,end},i)=>({id:i+1,start,end,text:text.slice(start,end)}));
 }
 
-export function resolveWritingInput(input,{kind,instructions}) {
+export function resolveWritingInput(input,{kind,instructions=[]}) {
   const raw=input.source?.text ?? input.raw;
   const blocks=writingInput(input);
   requireWriting(Array.isArray(instructions) && ["topic","source","mixed"].includes(kind),"Classify the complete input.");
@@ -37,9 +39,14 @@ export function resolveWritingInput(input,{kind,instructions}) {
   }
   const removed=[];
   for (const item of instructions) {
-    const block=Number.isInteger(item?.block) && blocks[item.block-1];
+    let block=Number.isInteger(item?.block) && blocks[item.block-1];
     const phrase=item?.text;
-    requireWriting(block && typeof phrase==="string" && phrase.trim() && phrase.length<=4000,"Quote the full instruction, including separators, from its starting block.");
+    requireWriting(typeof phrase==="string" && phrase.trim() && phrase.length<=4000,"Quote the full instruction, including separators, from its starting block.");
+    // The exact bytes, not a guessed delimiter, define a cut. Repair a wrong
+    // block number only when the whole quote occurs once in the entire input.
+    const unique=raw.indexOf(phrase);
+    if (unique>=0 && raw.indexOf(phrase,unique+1)===-1) block=blocks.find(b=>b.start<=unique && unique<b.end);
+    requireWriting(block,"Identify the starting block of the quoted instructions.");
     const start=raw.indexOf(phrase,block.start);
     requireWriting(start>=block.start && start<block.end && start>=(removed.at(-1)?.end || 0),
       "Instruction excerpts must match input exactly, in order without overlap. Check starting block.");
@@ -68,12 +75,6 @@ export function resolveWritingInput(input,{kind,instructions}) {
   requireWriting(text.trim() && text.length<=MANUSCRIPT_LIMIT,"Keep 1–12000 source characters. Never truncate. Ask to split longer sources.");
   parts.at(-1).end=text.length;
   return {brief,mapping,source:{mode:"guided",level:"auto",name:"",locks:[],text,parts,limit:input.limit}};
-}
-
-export function verifyNumbers(source,refs,copy) {
-  if (!source) return;
-  const supported=new Set(refs.flatMap(n=>quantities(sourceText(source,source.parts[n-1]))));
-  requireWriting(quantities(copy).every(n=>supported.has(n)),"Check figures against cited blocks. Do not introduce unsupported numbers or percentages.");
 }
 
 export function planWriting(input,args,direction,followups=[]) {
@@ -123,13 +124,16 @@ export function planWriting(input,args,direction,followups=[]) {
     return [...new Set(ids.map(n=>mapping[n-1]))];
   };
   const omissions=[];
+  let pendingBlocks=[];
   if (source) {
+    const index=indexFigures(source);
     for (const [i,beat] of args.beats.entries()) {
       requireWriting(Array.isArray(beat.facts) && beat.facts.length,"Give specific claims, examples or limitations with source blocks for each idea.");
       for (const item of beat.facts) {
         const parts=refs(item.blocks);
         const meaning=copyField(item.meaning,220,"fact and its attribution");
-        verifyNumbers(source,parts,meaning);
+        const missing=unmatchedFigures(index,parts,meaning);
+        requireWriting(!missing.length,"Fix unsupported numbers in beat "+(i+1)+", fact "+(facts.length+1)+": "+missing.join(", ")+". Cite the correct original blocks or correct the claim.");
         facts.push({id:facts.length+1,beat:i+1,parts,meaning,kind:copyField(item.kind,36,"evidence type")});
         for (const n of parts) used.add(n);
         citations[i]=[...new Set([...citations[i],...parts])];
@@ -141,14 +145,14 @@ export function planWriting(input,args,direction,followups=[]) {
       parts.forEach(n=>used.add(n));
       omissions.push({parts,reason:copyField(row.reason,150,"omission reason")});
     }
-    const missing=mapping.flatMap((n,i)=>n && !used.has(n)?[i+1]:[]);
-    requireWriting(!missing.length,"Account for missing blocks "+missing.join(", ")+" through facts or justified omissions.");
+    pendingBlocks=mapping.flatMap((n,i)=>n && !used.has(n)?[i+1]:[]);
+    requireWriting(!pendingBlocks.length || args.more===true,"Account for missing blocks "+pendingBlocks.join(", ")+" through facts or justified omissions.");
     if (method==="polish") {
       requireWriting(!omissions.length && citations.flat().every((n,i,a)=>!i || n>=a[i-1]),"Keep every part in order in light editing.");
     }
   }
   if (direction.voiced) requireWriting(story.beats.length<=direction.voiceInputs,"Combine ideas to fit the available voice clips.");
-  return {meta,story,facts,source:source && {...source,citations,editorial:{origin:source.level,treatment:method,intent:meta.intent,omissions,facts}}};
+  return {meta,story,facts,pendingBlocks,source:source && {...source,citations,editorial:{origin:source.level,treatment:method,intent:meta.intent,omissions,facts}}};
 }
 
 // Audit evidence is located in the finished speech, never prewritten wording
@@ -156,18 +160,29 @@ export function planWriting(input,args,direction,followups=[]) {
 export function checkedParagraph(paragraphs,row) {
   const key=compactPhrase(copyField(row.excerpt,120,"a short quote from the revised narration"));
   const paragraph=Number.isInteger(row.paragraph) && paragraphs[row.paragraph-1];
-  requireWriting(key && typeof paragraph?.text==="string" && compactPhrase(paragraph.text).includes(key),"Quote the actual revised narration at the stated paragraph.");
-  return paragraph;
+  const matches=p=>key && typeof p?.text==="string" && compactPhrase(p.text).includes(key);
+  if (matches(paragraph)) return paragraph;
+  // Edits often shift the following paragraph numbers. Rebind a distinctive
+  // spoken quote only if there is a single possible destination.
+  const candidates=key.length>=4?paragraphs.filter(matches):[];
+  requireWriting(candidates.length===1,"Quote the actual revised narration at the stated paragraph.");
+  return candidates[0];
 }
 
-export function auditEvidence(facts,paragraphs,checks) {
-  const checked=new Set();
+export function auditEvidence(facts,paragraphs,checks,blocked=new Set()) {
+  const checked=new Map();
   for (const row of checks || []) {
-    const paragraph=checkedParagraph(paragraphs,row);
-    requireWriting(Array.isArray(row.facts) && row.facts.length,"Identify the fact IDs verified by this excerpt.");
+    if (!Array.isArray(row?.facts) || !row.facts.length) continue;
+    let paragraph;
+    try {paragraph=checkedParagraph(paragraphs,row);}
+    catch (error) {
+      if (error instanceof WritingError) continue; // unverified IDs stay pending
+      throw error;
+    }
+    if (blocked.has(paragraph.beat)) continue;
     for (const n of row.facts) {
-      requireWriting(Number.isInteger(n) && facts[n-1]?.beat===paragraph.beat,"Check the fact and paragraph numbers in the revised script.");
-      checked.add(n);
+      if (!Number.isInteger(n) || facts[n-1]?.beat!==paragraph.beat) continue;
+      checked.set(n,{facts:[n],paragraph:paragraphs.indexOf(paragraph)+1,excerpt:row.excerpt});
       paragraph.sourceParts=[...new Set([...(paragraph.sourceParts || []),...facts[n-1].parts])];
     }
   }
@@ -176,11 +191,14 @@ export function auditEvidence(facts,paragraphs,checks) {
   const spoken=new Map();
   for (const p of paragraphs) {
     if (!spoken.has(p.beat)) spoken.set(p.beat,new Set());
-    for (const n of quantities(p.text)) spoken.get(p.beat).add(n);
+    for (const n of spokenFigures(p.text,{asEvidence:true})) spoken.get(p.beat).add(n);
   }
+  let problem;
   for (const f of facts) {
-    requireWriting(quantities(f.meaning).every(n=>spoken.get(f.beat)?.has(n)),"Restore the figures and qualifications of fact "+f.id+" using the original digits.");
+    const missing=spokenFigures(f.meaning).filter(n=>!spoken.get(f.beat)?.has(n));
+    if (!missing.length) continue;
+    checked.delete(f.id);
+    problem ||= "Restore the figures and qualifications of fact "+f.id+" in beat "+f.beat+": "+missing.join(", ")+".";
   }
-  const missing=facts.filter(f=>!checked.has(f.id));
-  requireWriting(!missing.length,"Restore and verify missing facts "+missing.map(f=>f.id).join(", "));
+  return {checks:[...checked.values()],pendingFacts:facts.filter(f=>!checked.has(f.id)).map(f=>f.id),problem};
 }

@@ -150,13 +150,16 @@ function Usage({entry:e,costs}) {
   return <>{e.units!=null && `${e.units} ${e.model?.startsWith("cosyvoice-")?"计费字符":e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
     {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="minutes"?"分钟":e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
 }
-const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿"};
+const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",direct:"按已确认的脚本直接制作"};
 const traceIssues={
   no_drawing:"模型未提交画面",
   arguments:"工具参数无效",truncated:"输出被截断",patch:"草稿片段未匹配",timing:"动作超出镜头时长",overlap:"动效重叠",
   duplicate_id:"画面 ID 重复",target:"动画目标无效",motion:"运动轨迹不合规",duplicate_scene:"与已有画面重复",
   label:"缺少可见标注",palette:"配色不符",audio:"配乐校验失败",art:"缺少有效插图",scope:"超出分镜范围或顺序错误",
   continuity:"背景或角色衔接失败",markup:"画面结构或样式无效",script:"脚本校验失败",validation:"内容未通过检查",
+  script_length:"稿件输出达到上限",script_numbers:"稿件数字与原文未核对通过",script_evidence:"稿件要点或引用待核对",
+  script_format:"写稿返回格式不完整",script_board:"分镜编号或画面说明不完整",
+  script_paragraphs:"稿件段落、顺序或数量不符",script_duration:"稿件超出时长或配音容量",
 };
 function ProductionStats({events,truncated}) {
   const stats=useMemo(()=>productionStats(events),[events]);
@@ -185,7 +188,8 @@ function AgentTrace({trace}) {
       距上次更新 {(trace.waitMs/1000).toFixed(1)} 秒
       {!!trace.targets?.length && <div>目标镜头 {trace.targets.join("、")}</div>}
       {trace.context && <div>已读取衔接参考</div>}
-      {!!trace.stalled && <div>连续无进展 {trace.stalled} 轮</div>}
+      {!!trace.stalled && <div>连续未保存新成果 {trace.stalled} 轮</div>}
+      {trace.noCharge && <div>本次未扣用户积分</div>}
     </div>
     <ol>{calls.map((call,i)=><li key={i}>
       <code>{call.name}</code>{call.shot?` · 镜 ${call.shot}`:""}

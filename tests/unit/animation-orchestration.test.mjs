@@ -8,7 +8,7 @@ import { filmSpec } from "../../src/lib/video/film-spec.js";
 import { synthesizeSpeech } from "../../src/lib/domain/studio/voice.js";
 import { AppError } from "../../src/lib/http.js";
 
-const doubles = vi.hoisted(() => ({ db: {}, provider: vi.fn(), reserve: vi.fn(), config: vi.fn(), speech:vi.fn() }));
+const doubles = vi.hoisted(() => ({ db: {}, provider: vi.fn(), reserve: vi.fn(), config: vi.fn(), speech:vi.fn(),render:vi.fn(),vision:false }));
 vi.mock("../../src/lib/domain/studio/animation-sound.js",()=>({
   speak:doubles.speech,validateSound:vi.fn(),preflightSpeech:vi.fn(),animationVoiceLibrary:vi.fn()
 }));
@@ -21,7 +21,7 @@ vi.mock("../../src/lib/domain/billing/ledger.js", () => ({
   lockUser: async () => ({ id: "owner" }), usageSummary: async () => ({ credits: 100 }), reserveCreditLots: doubles.reserve,
 }));
 vi.mock("../../src/lib/domain/studio/animation-render.js", () => ({
-  rendererEnabled: () => false, animationEngine: vi.fn(), sharedDocument: vi.fn(), renderProject: vi.fn(),
+  rendererEnabled: () => doubles.vision, animationEngine: vi.fn(), sharedDocument: vi.fn(), renderProject:doubles.render,
 }));
 vi.mock("../../src/lib/domain/studio/animation-stock.js", () => ({ searchPhotos: vi.fn() }));
 vi.mock("../../src/lib/domain/assets/preview.js", () => ({ imagePreview: vi.fn() }));
@@ -44,6 +44,7 @@ let run;
 afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
 
 beforeEach(async () => {
+  doubles.vision=false;
   Object.assign(db, {
     $transaction: callback => callback(db),
     serviceHeartbeat: { findUnique: vi.fn().mockResolvedValue({ updatedAt: new Date() }) },
@@ -388,9 +389,9 @@ function answerWith(...calls) {
     tool_calls:calls.map(([name,args],i)=>({id:"tool"+i,type:"function",function:{name,arguments:JSON.stringify(args)}}))
   }}]});
 }
-async function visualWorker(limit=2000) {
+async function visualWorker(limit=2000,animationReviewFrames=0) {
   backgroundRun();
-  const director={...channel,animationMaxOutputTokens:limit};
+  const director={...channel,animationMaxOutputTokens:limit,animationReviewFrames};
   db.modelProvider.findMany=async()=>[{name:director.name,config:JSON.stringify(director)}];
   const [{terms}]=await animationCatalog("owner");
   config.mockResolvedValue({animationChannel:director});
@@ -486,46 +487,135 @@ it("retains an approved shared stage and carries its pose into the next chapter"
   expect(JSON.parse(files.get("scenes/2.json")).tracks[0].from.x).toBe(24);
   expect(JSON.parse(files.get("scenes/3.json")).tracks[0].from.x).toBe(48);
 });
+it("saves a valid shared-stage prefix and resumes at the exact next pose without a finish-only call",async()=>{
+  const files=await visualWorker(16000);
+  const plan=JSON.parse(files.get("timeline.json"));
+  plan.arrangement={mood:"calm",bpm:84,motif:1,climax:2};
+  files.clear();
+  files.set("spec.json",JSON.stringify(filmSpec(plan)));
+  delete run.tokenUsage.onlyScene;
+  delete run.tokenUsage.operation;
+  const chapter=index=>({index,moves:[{target:"#actor1",start:0,duration:1,to:{x:24*index}}]});
+  answerWith(["write_film",{html:drawing(1).html,css:"",chapters:[chapter(1),{index:2,moves:[]},chapter(3)]}],["complete",{}]);
+  await advanceAnimationQueue();
+  const first=files.get("scenes/1.json");
+  expect(JSON.parse(first).tracks[0].to.x).toBe(24);
+  expect(files.has("scenes/2.json")).toBe(false);
+  expect(files.has("scenes/3.json")).toBe(false);
+  expect(run.status).toBe("running");
+  answerWith(["write_film",{chapters:[chapter(2),chapter(3)]}]);
+  await advanceAnimationQueue();
+  expect(JSON.parse(files.get("scenes/2.json")).tracks[0].from.x).toBe(24);
+  expect(files.get("scenes/1.json")).toBe(first);
+  expect(run.status).toBe("completed");
+  expect(provider).toHaveBeenCalledTimes(2);
+});
 
-it("stops before a paid repair at the pause threshold and keeps the private draft",async()=>{
+it("does not hand validation back to the author while the approved drawings are missing",async()=>{
+  const files=await visualWorker();
+  provider.mockResolvedValueOnce(response);
+  await advanceAnimationQueue();
+  expect(run.status).toBe("running");
+  answerWith(["report_error",{error:"Can't fit everything"}]);
+  await advanceAnimationQueue();
+  answerWith(["ask_user_question",{question:"Please fix timing"}]);
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{credits:0,background:true}});
+  answerWith(["write_scene",{html:drawing(2).html,tracks:[{...drawing(2).tracks[0],duration:2}]}]);
+  await advanceAnimationQueue();
+  expect(JSON.parse(files.get("scenes/2.json")).tracks[0].duration).toBe(1);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+});
+
+it("honors a manual pause while a returned drawing is waiting to be committed",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker();
+  reserve.mockRejectedValueOnce(Object.assign(new Error(),{code:"P1001"}));
+  answerWith(["write_scene",drawing(2)]);
+  await advanceAnimationQueue();
+  expect(run.status).toBe("running");
+  expect(run.tokenUsage.pendingSettlement.cost).toBe(2);
+  await controlAnimation("owner",cursor,"pause");
+  await vi.advanceTimersByTimeAsync(5000);
+  await advanceAnimationQueue();
+  expect(run.status).toBe("paused");
+  expect(db.animationCharge.create).not.toHaveBeenCalled();
+  expect(files.has("scenes/2.json")).toBe(false);
+  await controlAnimation("owner",{...cursor,revision:run.updatedAt.getTime()},"settle");
+  expect(run.status).toBe("paused");
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+});
+it("keeps the final frame review queued through a busy renderer and a cut-off review response",async()=>{
+  vi.useFakeTimers();
+  doubles.vision=true;
+  const files=await visualWorker(16000,2);
+  answerWith(["write_scene",drawing(2)],["write_scene",drawing(3)]);
+  await advanceAnimationQueue();
+  expect(run.tokenUsage.reviewPending).toBe(true);
+  const saved=files.get("scenes/3.json");
+  doubles.render.mockRejectedValueOnce(new AppError("ANIMATION_RENDER_UNAVAILABLE",503))
+    .mockResolvedValue(["/9j/","/9j/"]);
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"running",tokenUsage:{reviewPending:true,retryAt:Date.now()+5000}});
+  expect(provider).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(5000);
+  provider.mockResolvedValueOnce({...response,choices:[{finish_reason:"length",message:{content:"incomplete"}}]});
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"running",tokenUsage:{reviewPending:true,reviewed:0}});
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  answerWith(["complete",{message:"checked"}]);
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"completed",tokenUsage:{reviewPending:false,reviewed:2}});
+  expect(files.get("scenes/3.json")).toBe(saved);
+  expect(doubles.render).toHaveBeenCalledTimes(3);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(2);
+});
+
+it("never spends the pause budget on a rejected draft and honors it on a saved shot",async()=>{
   await visualWorker();
   run.tokenUsage.pauseAt=2;
   answerWith(["write_scene",{...drawing(2),tracks:[]}]);
   await advanceAnimationQueue();
-  expect(run).toMatchObject({status:"paused",tokenUsage:{visualRecovery:{index:2},credits:2}});
+  expect(run).toMatchObject({status:"running",tokenUsage:{visualRecovery:{index:2},credits:0}});
+  expect(reserve).not.toHaveBeenCalled();
+  answerWith(["repair_scene",{index:2,tracks:drawing(2).tracks}]);
   await advanceAnimationQueue();
-  expect(provider).toHaveBeenCalledTimes(1);
+  expect(run).toMatchObject({status:"paused",tokenUsage:{visualRecovery:null,credits:2}});
+  await advanceAnimationQueue();
+  expect(provider).toHaveBeenCalledTimes(2);
 });
 
-it("revalidates a rejected draft and requires a deliberate resume before further background charges",async()=>{
+it("recovers rejected artwork in place without pausing or charging for failed checks",async()=>{
   const files=await visualWorker();
   answerWith(["write_scene",{...drawing(2),tracks:[]}]);
   await advanceAnimationQueue();
   answerWith(["repair_scene",{index:2,tracks:[{...drawing(2).tracks[0],target:"#missing"}]}]);
   await advanceAnimationQueue();
-  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_ART_REVIEW",tokenUsage:{background:false}});
+  expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,visualRecovery:{index:2,turns:2}}});
   expect(files.has("scenes/2.json")).toBe(false);
-  await advanceAnimationQueue();
-  expect(provider).toHaveBeenCalledTimes(2);
-  await controlAnimation("owner",{...cursor,steps:2,revision:run.updatedAt.getTime(),background:true,terms:run.tokenUsage.terms},"resume");
-  expect(run.tokenUsage).toMatchObject({background:true,visualRecovery:{index:2,turns:0}});
+  expect(reserve).not.toHaveBeenCalled();
   answerWith(["repair_scene",{index:2,tracks:drawing(2).tracks}]);
   await advanceAnimationQueue();
   expect(files.has("scenes/2.json")).toBe(true);
   expect(db.animationCharge.create).toHaveBeenCalledTimes(3);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
 });
 
-it("bounds repeated reads even after useful context and resumes at the same shot on the worker",async()=>{
+it("spaces out repeated reads after useful context and continues at the same shot on the worker",async()=>{
+  vi.useFakeTimers();
   await visualWorker();
   for (let i=0;i<4;i++) {
     answerWith(["read_scene",{index:1}]);
     await advanceAnimationQueue();
   }
-  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_NO_PROGRESS",eventSequence:4,
-    tokenUsage:{background:false,stalled:3,visualRecovery:{index:2,turns:4}}});
+  expect(run).toMatchObject({status:"running",errorCode:null,eventSequence:4,
+    tokenUsage:{background:true,stalled:3,retryAt:Date.now()+5000,visualRecovery:{index:2,turns:4}}});
   await advanceAnimationQueue();
   expect(provider).toHaveBeenCalledTimes(4);
-  await controlAnimation("owner",{...cursor,steps:4,revision:run.updatedAt.getTime(),background:true,terms:run.tokenUsage.terms},"resume");
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(5000);
   answerWith(["write_scene",drawing(2)]);
   await advanceAnimationQueue();
   expect(run).toMatchObject({status:"running",eventSequence:5,tokenUsage:{background:true,revised:[2],visualRecovery:null}});
@@ -590,25 +680,25 @@ it("retries a dropped call on the worker with no browser and bills the recovered
   expect(saved.tokenUsage).not.toHaveProperty("retryAttempts");
 });
 
-it("backs off three times across polls, then waits for an explicit resume",async()=>{
+it("keeps a throttled background run queued after the three fast retries until the provider recovers",async()=>{
   vi.useFakeTimers();
   backgroundRun();
   provider.mockRejectedValue(Object.assign(new Error(),{status:429}));
-  for (const [index,delay] of [5000,15000,30000].entries()) {
+  for (const [index,delay] of [5000,15000,30000,60000,120000].entries()) {
     await advanceAnimationQueue();
     expect(run.tokenUsage).toMatchObject({retryAttempts:index+1,retryAt:Date.now()+delay});
     expect(run.status).toBe("running");
     await vi.advanceTimersByTimeAsync(delay);
   }
-  await advanceAnimationQueue();
-  expect(run).toMatchObject({status:"paused",lockedUntil:null,errorCode:"ANIMATION_RETRIES_EXHAUSTED"});
-  await advanceAnimationQueue();
-  expect(provider).toHaveBeenCalledTimes(4);
+  expect(run).toMatchObject({status:"running",lockedUntil:null,errorCode:null});
+  expect(provider).toHaveBeenCalledTimes(5);
   expect(db.animationCharge.create).not.toHaveBeenCalled();
-  await controlAnimation("owner",{...cursor,revision:run.updatedAt.getTime(),background:false},"resume");
-  expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:false}});
-  expect(run.tokenUsage).not.toHaveProperty("retryAttempts");
-  expect(run.tokenUsage).not.toHaveProperty("retryAt");
+  provider.mockResolvedValueOnce(response);
+  await advanceAnimationQueue();
+  const saved=db.animationRun.update.mock.calls[0][0].data;
+  expect(saved.tokenUsage).not.toHaveProperty("retryAttempts");
+  expect(saved.tokenUsage).not.toHaveProperty("retryAt");
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
 });
 
 it("recovers an expired worker lease without redispatching until the next due poll",async()=>{
@@ -691,7 +781,7 @@ it("throws away partial tool calls on stream disconnect and keeps the failed req
   expect(db.animationCharge.create).not.toHaveBeenCalled();
 });
 
-it("retries a transient preflight read but does not replay a settlement error",async()=>{
+it("retries a transient preflight and then saves the same returned receipt without a second model call",async()=>{
   vi.useFakeTimers();
   backgroundRun();
   const unavailable=Object.assign(new Error(),{code:"P1001"});
@@ -702,9 +792,17 @@ it("retries a transient preflight read but does not replay a settlement error",a
   await vi.advanceTimersByTimeAsync(5000);
   reserve.mockRejectedValueOnce(unavailable);
   await advanceAnimationQueue();
-  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_INTERRUPTED"});
+  expect(run).toMatchObject({status:"running",errorCode:null,lockedUntil:null,eventSequence:0,
+    tokenUsage:{retryAt:Date.now()+15000,pendingSettlement:{cost:2}}});
   expect(provider).toHaveBeenCalledTimes(1);
   expect(db.animationCharge.create).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(15000);
+  await advanceAnimationQueue();
+  expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(db.animationRun.update.mock.calls[0][0].data.tokenUsage).not.toHaveProperty("pendingSettlement");
+  expect(db.animationSession.update.mock.calls[0][0].data.messages.at(-1).text).toBe("Held answer");
 });
 
 it.each([401,429,503])("classifies HTTP %i at the speech transport boundary",async status=>{
@@ -723,11 +821,11 @@ it("recognizes disconnects after receiving speech headers",async()=>{
     .rejects.toMatchObject({code:"SPEECH_NETWORK_ERROR",retryable:true});
 });
 
-it("recovers a speech connection once for the same missing clip",async()=>{
+it.each(["SPEECH_NETWORK_ERROR","VOICE_RESULT_INVALID","ANIMATION_VOICE_MISSING"])("recovers %s once for the same missing clip",async code=>{
   vi.useFakeTimers();
   openingVoice();
   backgroundRun();
-  speech.mockRejectedValueOnce(new AppError("SPEECH_NETWORK_ERROR",503,true));
+  speech.mockRejectedValueOnce(new AppError(code,503,true));
   await advanceAnimationQueue();
   expect(run.tokenUsage).toMatchObject({voicePending:true,retryAttempts:1});
   expect(db.asset.create).not.toHaveBeenCalled();

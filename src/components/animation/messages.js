@@ -93,7 +93,33 @@ const MESSAGES = {
   REQUEST_TIMEOUT: ["请求超时，请重试。", "The request timed out."],
 };
 
-export function animationMessage(code, zh) {
+const writingPauses={
+  plan:["稿件规划暂停","Script planning paused"],
+  write:["口播稿撰写暂停","Writing paused"],
+  review:["口播稿审校暂停","Script review paused"],
+  board:["分镜规划暂停","Storyboarding paused"],
+};
+const writingReasons={
+  script_length:["模型多次未能在单次输出上限内返回完整内容","The model repeatedly ran out of output space"],
+  script_format:["模型返回的稿件信息不完整","The model returned incomplete script data"],
+  script_board:["分镜编号或画面说明还不完整","Some shot numbers or visual directions are missing"],
+  script_numbers:["稿件中的数字还没和原文核对上","Some figures still need to be checked against the source"],
+  script_evidence:["部分要点或引用还需核对","Some claims or citations need checking"],
+  script_paragraphs:["段落长度、顺序或数量不符合要求","Paragraph length, order or count needs adjustment"],
+  script_duration:["稿件需要调整以适配时长或配音段数","The script needs to fit the duration or voice clip limit"],
+};
+
+export function animationMessage(code, zh, usage) {
+  // Older projects reported all four writing steps as artwork failures.
+  const stage=usage?.writingStage;
+  if ((code==="ANIMATION_PLAN_REVIEW" || code==="ANIMATION_ART_REVIEW") && Object.hasOwn(writingPauses,stage)) {
+    const i=zh?0:1;
+    const reason=writingReasons[usage.writingIssue]?.[i] || (zh?"多次自动修正仍未取得进展":"Automatic repairs made no further progress");
+    const resume=stage==="review" ? ["初稿已保存，继续制作会从审校开始。","The draft is saved. Resume to retry the review."]
+      : stage==="board" ? ["定稿已保留，可继续规划分镜。","The approved script is saved. Resume to continue storyboarding."]
+        : ["可从上次保存的位置继续。","Resume from the last saved step."];
+    return writingPauses[stage][i]+(zh?"，":". ")+reason+(zh?"。":". ")+resume[i];
+  }
   const row = MESSAGES[code];
   if (row) return row[zh ? 0 : 1];
   return zh ? "操作未完成，请稍后重试。" : "Could not finish. Please try again.";

@@ -1,8 +1,8 @@
-import {describe,expect,it,vi} from "vitest";
+import {afterEach,describe,expect,it,vi} from "vitest";
 import {filmSpec,editorPlan} from "../../src/lib/video/film-spec.js";
 import {shotCaptions} from "../../src/lib/video/animation-director.js";
 import {prepareManuscript,intactManuscript,spokenSeconds} from "../../src/lib/video/manuscript.js";
-import {applyToolCalls,MANIFEST,projectMode,readPlan} from "../../src/lib/domain/studio/animation-project.js";
+import {applyToolCalls,MANIFEST,projectMode,publicUsage,readPlan} from "../../src/lib/domain/studio/animation-project.js";
 import {animationTools} from "../../src/lib/domain/studio/animation-tools.js";
 import {bindManuscript,manuscriptContext,manuscriptDirection,planAdaptation,reopenManuscript} from "../../src/lib/domain/studio/manuscript-plan.js";
 import {animationCatalog,createAnimationSession,controlAnimation,narrateAnimation,postAnimationMessage,stepAnimationSession} from "../../src/lib/domain/studio/animation-agent.js";
@@ -293,6 +293,7 @@ describe("automatic writing across production steps",()=>{
 });
 
 describe("server-directed narration before visual production",()=>{
+  afterEach(()=>vi.useRealTimers());
   const order="帮我基于这篇文章，做一个视频，需要你对这篇文章进行总结，优化后做出来哈，而不是原封不动按照原文：\n\n";
   const article="大家好，我是小 Love。去年开始写观察日记。\n记录了 13 天，有 5 天下雨。\n雨后等了 30 秒，窗外一片静音。这只是我的个人观察。";
   const raw=order+article;
@@ -323,9 +324,9 @@ describe("server-directed narration before visual production",()=>{
       sound,autoApprove:true,storyPass:true,background:true,writing:{consent:true,manual:[]},...options};
     const {sessionId}=await createAnimationSession("author",input,"first");
     const cursor=()=>({sessionId,runId:run.id,steps:run.eventSequence});
-    const step=async(name,args)=>{
+    const step=async(name,args,finish_reason="tool_calls")=>{
       fake.provider.mockResolvedValueOnce({id:name,usage:{prompt_tokens:800,completion_tokens:100},
-        choices:[{finish_reason:"tool_calls",message:{tool_calls:[{id:name+run.eventSequence,function:{name,arguments:JSON.stringify(args)}}]}}]});
+        choices:[{finish_reason,message:{tool_calls:[{id:name+run.eventSequence,function:{name,arguments:JSON.stringify(args)}}]}}]});
       await stepAnimationSession("author",{...cursor(),workerRevision:run.updatedAt.getTime()});
       return fake.provider.mock.calls.at(-1)?.[0];
     };
@@ -449,6 +450,370 @@ describe("server-directed narration before visual production",()=>{
     expect(plan.manuscript.editorial.omissions).toEqual([]);
     expect(plan.writing.input).toBeUndefined();
   });
+  it("keeps a whole draft when the closing paragraph recalls an earlier figure, then verifies the additional source",async()=>{
+    const {step,project,run,files,db}=await start();
+    await step("plan_narration",planning);
+    const closing="这 13 天有 5 天下雨，也只是我自己的观察。";
+    const draft=[paragraphs[0],{beat:2,text:closing}];
+    await step("write_narration",{paragraphs:draft,more:false});
+    expect(run.tokenUsage.writingStage).toBe("review");
+    expect(readPlan(files,true).writing.paragraphs).toEqual(draft);
+    expect(readPlan(files).scenes).toEqual([]);
+    const checked={...review,changes:[],checks:[...review.checks.slice(0,2),{facts:[3],paragraph:2,excerpt:"我自己的观察"}],
+      restored:[{part:2,paragraph:2,excerpt:"13 天有 5 天下雨"}]};
+    const request=await step("review_narration",checked);
+    expect(JSON.parse(request.messages[1].content).figureChecks).toEqual([
+      {paragraph:2,beat:2,figures:["13","5"],candidateParts:[2]}]);
+    expect(run.status,run.tokenUsage.writingProblem).toBe("waiting_input");
+    expect(project.messages.at(-1).plan.scenes[1].sourceParts).toEqual([3,2]);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(3);
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+  it("normalizes equivalent Chinese counts and percentages without borrowing a percentage as a plain number",async()=>{
+    const {step,project,run}=await start(raw.replace("13 天，有 5 天下雨","十三天，有五天下雨，湿度百分之九十").replace("30 秒","一百秒"));
+    await step("plan_narration",planning);
+    expect(run.tokenUsage.writingStage,run.tokenUsage.writingProblem).toBe("write");
+    const rows=[{beat:1,text:paragraphs[0].text+"湿度是 90% 。"},{beat:2,text:"雨后我等了 100 秒。这只是我自己的观察。"}];
+    await step("write_narration",{paragraphs:rows,more:false});
+    const checks=[...review.checks.slice(0,2),{paragraph:2,excerpt:"我自己的观察",facts:[3]}];
+    const request=await step("review_narration",{...review,checks,changes:[{beat:1,reason:"试改",paragraphs:[rows[0].text.replace("90%","90")]}]});
+    expect(JSON.parse(request.messages[1].content).figureChecks || []).toEqual([]);
+    expect(run.tokenUsage.writingProblem).toMatch(/unsupported numbers/);
+    await step("review_narration",{...review,checks,changes:[]});
+    expect(run.status,run.tokenUsage.writingProblem).toBe("waiting_input");
+    expect(project.messages.at(-1).plan.scenes.map(s=>s.narration)).toEqual(rows.map(r=>r.text));
+  });
+  it("repairs just the unsupported paragraph in the background after repeated review failures",async()=>{
+    const {step,run,project,files,db}=await start();
+    await step("plan_narration",planning);
+    const draft=[paragraphs[0],{beat:2,text:"我等了 9876 秒，只是我那几天看到的。"}];
+    await step("write_narration",{paragraphs:draft,more:false});
+    expect(run.tokenUsage.writingStage).toBe("review");
+    const wrong={...review,changes:[],checks:[...review.checks.slice(0,2),{facts:[3],paragraph:2,excerpt:"只是我那几天看到的"}]};
+    const initial=await step("review_narration",wrong);
+    expect(JSON.parse(initial.messages[1].content).figureChecks).toEqual([{paragraph:2,beat:2,figures:["9876"],candidateParts:[]}]);
+    expect(run.tokenUsage.writingProblem).toMatch(/paragraph 2/i);
+    const retry=await step("review_narration",wrong);
+    expect(retry.messages[0].content).toContain("9876");
+    expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,writingStage:"review",stalled:1}});
+    expect(readPlan(files,true).writing.reviewDraft.pendingFacts).toEqual([3]);
+    expect(readPlan(files,true).writing.paragraphs).toEqual(draft);
+    expect(readPlan(files).scenes).toEqual([]);
+    const trace=db.videoOperation.update.mock.calls.at(-1)[0].data.agentTrace;
+    expect(trace).toMatchObject({issue:"script_numbers",calls:[{name:"review_narration",issue:"script_numbers"}]});
+    expect(publicUsage(run.tokenUsage)).toMatchObject({writingStage:"review",writingIssue:"script_numbers"});
+    expect(JSON.stringify([trace,publicUsage(run.tokenUsage),filmSpec(readPlan(files,true),{portable:true})])).not.toContain("9876");
+    const third=await step("review_narration",wrong);
+    expect(JSON.parse(third.messages[1].content).idea.beat).toBe(2);
+    expect(run).toMatchObject({status:"running",tokenUsage:{background:true,stalled:2}});
+    const resumed=await step("review_narration",{paragraphs:review.changes[0].paragraphs,
+      checks:[{facts:[3],excerpt:"只是我那几天看到的"}]});
+    expect(resumed.tools[0].function.name).toBe("review_narration");
+    expect(run.status).toBe("waiting_input");
+    expect(publicUsage(run.tokenUsage).writingIssue).toBeUndefined();
+    expect(project.messages.at(-1).plan.scenes[0].narration).toBe(paragraphs[0].text);
+    expect(JSON.stringify(project.messages.at(-1).plan)).not.toContain("9876");
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(6);
+    expect(db.animationCharge.create.mock.calls.map(([{data}])=>data.creditsCharged)).toEqual([1,1,1,0,0,1]);
+    expect(fake.provider.mock.calls.map(([req])=>req.tools[0].function.name)).toEqual([
+      "plan_narration","write_narration",...Array(4).fill("review_narration")]);
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+  it("saves corrected copy and checked evidence and requests only the missing checks",async()=>{
+    const {step,run,files,project}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs,more:false});
+    const partial={...review,checks:review.checks.slice(0,2)};
+    await step("review_narration",partial);
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    expect(readPlan(files).scenes).toEqual([]);
+    expect(run.tokenUsage.stalled).toBe(0);
+    await step("review_narration",partial);
+    expect(run.tokenUsage.stalled).toBe(1);
+    const request=await step("review_narration",{...review,changes:[],checks:[{...review.checks[2],paragraph:2}]});
+    const context=JSON.parse(request.messages[1].content);
+    expect(context.pendingFacts).toEqual([3]);
+    expect(context.paragraphs).toEqual(review.changes[0].paragraphs);
+    expect(context.source.map(part=>part.part)).toEqual([3]);
+    expect(run.status,run.tokenUsage.writingProblem).toBe("waiting_input");
+    const plan=project.messages.at(-1).plan;
+    expect(plan.scenes[2].sourceParts).toEqual([3]);
+    expect(plan.writing.review).toMatchObject({checked:3,changes:[{beat:2}]});
+    expect(plan.writing.reviewDraft).toBeUndefined();
+  });
+  it("invalidates previous checks when the reviewer replaces the checked words",async()=>{
+    const {step,run}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs,more:false});
+    await step("review_narration",{...review,checks:review.checks.slice(0,2)});
+    await step("review_narration",{...review,changes:[{beat:1,paragraphs:["13 天里，5 天下雨。"],reason:"改开头"}],checks:[review.checks[2]]});
+    expect(run.status).toBe("running");
+    expect(run.tokenUsage.writingProblem).toContain("missing facts 1");
+  });
+  it("keeps the valid prefix of a broken batch and recovers without asking the author to resume",async()=>{
+    const {step,run,files,db}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs:[paragraphs[0],{beat:3,text:"错误的编号"}],more:false});
+    expect(readPlan(files,true).writing.paragraphs).toEqual([paragraphs[0]]);
+    for (let i=0;i<2;i++) {
+      const replay=await step("write_narration",{paragraphs:[paragraphs[0]],more:false});
+      expect(JSON.parse(replay.messages[1].content)).toMatchObject({firstNew:2,nextBeat:2});
+      expect(run).toMatchObject({status:"running",tokenUsage:{background:true,stalled:i+1}});
+    }
+    const request=await step("write_narration",{text:paragraphs[1].text});
+    expect(request.messages[0].content).toContain("one paragraph");
+    expect(request.tools).toHaveLength(1);
+    expect(request.tools[0].function.parameters.required).toEqual(["text"]);
+    expect(run.tokenUsage).toMatchObject({writingStage:"review",stalled:0,background:true});
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    await step("review_narration",review);
+    expect(run.status).toBe("waiting_input");
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(6);
+  });
+  it("splits a long spoken idea once without losing words or repeating a replayed batch",async()=>{
+    const {step,run,files}=await start();
+    await step("plan_narration",planning);
+    const long={beat:1,text:paragraphs[0].text+"每次落雨，我都记下云的样子和当时的心情。".repeat(23)};
+    await step("write_narration",{paragraphs:[long],more:true});
+    const saved=readPlan(files,true).writing.paragraphs;
+    expect(saved.length).toBeGreaterThan(1);
+    expect(saved.every(row=>row.text.length<=400)).toBe(true);
+    expect(saved.map(row=>row.text).join("")).toBe(long.text);
+    await step("write_narration",{paragraphs:[long],more:true});
+    expect(run.tokenUsage.stalled).toBe(1);
+    expect(readPlan(files,true).writing.paragraphs).toEqual(saved);
+    await step("write_narration",{paragraphs:[long,paragraphs[1]],more:false});
+    expect(readPlan(files,true).writing.paragraphs).toEqual([...saved,paragraphs[1]]);
+    expect(run.tokenUsage.writingStage).toBe("review");
+  });
+  it("recovers a seven-idea article without a manual restart, including a cross-reference and shifted quote",async()=>{
+    const ideas=["种下豆子","第一次浇水","根须冒出来","嫩芽顶开土","出现真叶","藤蔓攀架","回看生长日记"];
+    const lines=ideas.map((idea,i)=>i===0?"我种下了 12 颗豆子。":idea+"，我把变化记进了日记。");
+    const {step,run,project,db}=await start(order+lines.join("\n"));
+    const beats=ideas.map((point,i)=>({role:i===6?"resolution":"example",point,proof:"展示"+point,
+      facts:[{blocks:[i+2],kind:"experience",meaning:lines[i]}]}));
+    await step("plan_narration",{...planning,beats});
+    const rows=lines.map((text,i)=>({beat:i+1,text}));
+    rows[6].text+="这十二颗豆子让我有机会看清每次变化。";
+    await step("write_narration",{paragraphs:rows,more:false});
+    expect(run.tokenUsage.writingStage).toBe("review");
+    const checks=lines.map((excerpt,i)=>({facts:[i+1],paragraph:i+1,excerpt}));
+    const restored=[{part:1,paragraph:6,excerpt:"这十二颗豆子"}];
+    await step("review_narration",{changes:[],checks,restored,note:"核对生长日记"});
+    expect(run.status,run.tokenUsage.writingProblem).toBe("waiting_input");
+    const scenes=project.messages.at(-1).plan.scenes;
+    expect(scenes.map(row=>row.narration)).toEqual(rows.map(row=>row.text));
+    expect(scenes[6].sourceParts).toEqual([7,1]);
+    expect(scenes[5].sourceParts).toEqual([6]);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(3);
+  });
+  it("keeps a good plan when the optional first draft is malformed",async()=>{
+    const {step,run,files}=await start("讲解下雨的原理",{storyPass:false});
+    await step("plan_narration",{...planning,kind:"topic",instructions:[],treatment:"create",quick:[paragraphs[1]],
+      beats:planning.beats.map(beat=>({...beat,facts:[]}))});
+    expect(run.tokenUsage).toMatchObject({writingStage:"write",stalled:0,background:true});
+    expect(readPlan(files,true).story.beats).toHaveLength(2);
+    await step("write_narration",{paragraphs,more:false});
+    expect(run.tokenUsage.writingStage).toBe("review");
+  });
+  it("fixes one bad plan link without re-planning or exposing the rejected draft",async()=>{
+    const {step,run,files}=await start();
+    const wrong=structuredClone(planning);
+    wrong.beats[0].facts[1].blocks=[2];
+    await step("plan_narration",wrong);
+    expect(run.tokenUsage.writingStage).toBe("plan");
+    expect(publicUsage(run.tokenUsage)).not.toHaveProperty("planDraft");
+    expect(run.tokenUsage.credits).toBe(0);
+    const request=await step("plan_narration",{replaceBeat:{number:1,beat:planning.beats[0]}});
+    expect(JSON.parse(request.messages[1].content).previousPlan).toEqual(wrong);
+    expect(run.tokenUsage).toMatchObject({planDraft:null,writingStage:"write",credits:1});
+    expect(readPlan(files,true).writing.facts).toHaveLength(3);
+    expect(readPlan(files,true).manuscript.text).toBe(article);
+  });
+  it("breaks up a length-limited plan and refuses to promote it until every block is accounted for",async()=>{
+    const {step,run,files}=await start();
+    await step("plan_narration",planning,"length");
+    const req=await step("plan_narration",{...planning,beats:planning.beats.slice(0,1),more:true});
+    expect(req.messages[0].content).toMatch(/more=true/);
+    expect(run.tokenUsage).toMatchObject({writingStage:"plan",credits:1,background:true});
+    const draft=readPlan(files,true);
+    expect(draft.writing.pendingBlocks).toEqual([4]);
+    expect(JSON.stringify(filmSpec(draft,{portable:true}))).not.toContain("观察日记");
+    const next=await step("plan_narration",{appendBeats:[],more:false});
+    expect(JSON.parse(next.messages[1].content).pendingBlocks).toEqual([4]);
+    expect(run.tokenUsage.writingStage).toBe("plan");
+    expect(readPlan(files,true).writing.outline).toBe(draft.writing.outline);
+    await step("plan_narration",{appendBeats:planning.beats.slice(1)});
+    expect(run.tokenUsage).toMatchObject({writingStage:"write",credits:2,background:true});
+    expect(readPlan(files,true).writing.facts.map(f=>f.meaning)).toEqual(planning.beats.flatMap(b=>b.facts.map(f=>f.meaning)));
+    expect(readPlan(files,true).writing.outline).toBeUndefined();
+  });
+  it("reaches delivery on the worker after bad copy, evidence, board and drawing calls with only the required script approval",async()=>{
+    const {db,step,run,files,answer,project,sound,sessionId}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
+    await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
+    await step("write_narration",{text:paragraphs[1].text});
+    await step("review_narration",{...review,checks:review.checks.slice(0,2)});
+    await step("review_narration",{checks:[{facts:[3],excerpt:"只是我那几天看到的"}]});
+    expect(run.status,run.tokenUsage.writingProblem).toBe("waiting_input");
+    const script=editableShots(project.messages.at(-1).plan.scenes);
+    const voice={mode:"library",provider:"test",id:"speaker",cost:2,quote:"offer"};
+    await answer({approve:true,text:"确认口播",script,sound:{...sound,voice},voiceAmount:6});
+    const before=run.tokenUsage.credits;
+    for (let i=0;i<3;i++) await step("stage_narration",{scenes:[art(2)]});
+    expect(run).toMatchObject({status:"running",tokenUsage:{writingStage:"done",background:true,voicePending:true,credits:before}});
+    expect(readPlan(files).writing.directFrom).toBe(1);
+    expect(files.has("scenes/1.json")).toBe(false);
+    db.asset={create:vi.fn()};
+    db.assetReference={createMany:vi.fn()};
+    for (let i=0;i<3;i++) {
+      fake.sound.mockResolvedValueOnce({bytes:Buffer.from("fixture"),duration:3+i,fixedCost:2,speechProvider:voice.provider,
+        tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}});
+      await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
+    }
+    expect(fake.sound.mock.calls.map(([scene])=>scene.narration)).toEqual(script.map(row=>row.narration));
+    const saved=files.get(MANIFEST);
+    await step("write_film",{chapters:[]},"length");
+    await step("write_scene",{},"length");
+    await step("write_scene",{index:1,html:"<div>日记</div>",css:"",tracks:[]});
+    for (let i=1;i<=3;i++) {
+      expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true}});
+      await step("write_scene",{index:i,html:'<svg viewBox="0 0 100 100"><circle id="drop" cx="30" cy="20" r="5"/><text>日记</text></svg>',
+        css:"",tracks:[{target:"#drop",start:0,duration:2,from:{y:0},to:{y:20+i}}],score:[]});
+      expect(files.has("scenes/"+i+".json"),project.messages.at(-1).problem).toBe(true);
+    }
+    expect(run).toMatchObject({status:"completed",tokenUsage:{credits:before+6+3}});
+    expect(files.get(MANIFEST)).toBe(saved);
+    expect(db.asset.create).toHaveBeenCalledTimes(3);
+    expect(project.messages.filter(m=>m.kind==="script")).toHaveLength(1);
+  });
+  it("saves an unfinished storyboard through retries and binds a single shot to the next approved line",async()=>{
+    const {step,run,project,files,answer,sound}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs,more:false});
+    await step("review_narration",review);
+    const script=editableShots(project.messages.at(-1).plan.scenes);
+    await answer({text:"确认脚本",approve:true,sound,script});
+    await step("stage_narration",{style:"水墨",scenes:[art(1),{...art(2),animation:""},art(3)]});
+    expect(readPlan(files).writing.next).toBe(2);
+    for (let i=0;i<2;i++) await step("stage_narration",{scenes:[art(3)]});
+    expect(run).toMatchObject({status:"running",tokenUsage:{background:true,voicePending:false,stalled:2}});
+    const next=await step("stage_narration",{visualSummary:"片片雨滴落下",animation:"展开日记",handoff:"翻到下一页"});
+    expect(next.tools[0].function.parameters.required).toEqual(["visualSummary","animation","handoff"]);
+    expect(readPlan(files).writing.next).toBe(3);
+    await step("stage_narration",{scenes:[art(1),art(2),art(3)]});
+    const saved=readPlan(files);
+    expect(saved.writing.stage).toBe("done");
+    expect(saved.scenes.map(row=>row.description)).toEqual([art(1).visualSummary,"片片雨滴落下",art(3).visualSummary]);
+    expect(saved.scenes.map(row=>row.narration)).toEqual(script.map(row=>row.narration));
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+  it("continues from the missing idea through six replays, without user input or more debits",async()=>{
+    vi.useFakeTimers();
+    const {step,run,files,db,sessionId,project}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
+    const size=run.transcript.length;
+    for (let i=0;i<6;i++) {
+      const req=await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
+      expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,stalled:i+1,credits:2}});
+      if (i>=2) expect(JSON.parse(req.messages[1].content)).toMatchObject({idea:{beat:2},facts:[{id:3}]});
+      if (i>=3) {
+        const delay=[5000,15000,30000][i-3];
+        expect(run.tokenUsage.retryAt).toBe(Date.now()+delay);
+        await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
+        expect(fake.provider).toHaveBeenCalledTimes(3+i);
+        await vi.advanceTimersByTimeAsync(delay);
+      }
+    }
+    expect(readPlan(files,true).writing.paragraphs).toEqual([paragraphs[0]]);
+    expect(run.transcript.length).toBe(size);
+    expect(project.messages.filter(row=>row.repairing)).toHaveLength(1);
+    expect(db.animationCharge.create.mock.calls.slice(2).every(([{data}])=>data.creditsCharged===0 && data.outputTokens===100)).toBe(true);
+    await step("write_narration",{text:paragraphs[1].text});
+    expect(run.tokenUsage).toMatchObject({writingStage:"review",stalled:0,background:true});
+    expect(run.tokenUsage.retryAt).toBeUndefined();
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    await step("review_narration",review);
+    expect(run).toMatchObject({status:"waiting_input",tokenUsage:{credits:4}});
+    expect(project.messages.at(-1).plan.writing.review.checked).toBe(3);
+  });
+  it("retries length-limited responses in smaller batches without using provider fragments",async()=>{
+    const {step,run,files}=await start();
+    await step("plan_narration",planning);
+    for (let i=0;i<2;i++) await step("write_narration",{paragraphs,more:false},"length");
+    expect(readPlan(files,true).writing.paragraphs).toEqual([]);
+    expect(run).toMatchObject({status:"running",tokenUsage:{background:true,stalled:2}});
+    const next=await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
+    expect(next.messages[0].content).toContain("one paragraph");
+    expect(run.tokenUsage.stalled).toBe(0);
+    await step("write_narration",{paragraphs:[paragraphs[1]],more:false},"content_filter");
+    expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_MODEL_FAILED"});
+    expect(readPlan(files,true).writing.paragraphs).toEqual([paragraphs[0]]);
+  });
+  it("does not override a manual pause or a credit limit during automatic repair",async()=>{
+    const {step,run,files,sessionId,db}=await start(raw,{pauseAt:3});
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
+    await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
+    expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{credits:2}});
+    await step("write_narration",{text:paragraphs[1].text});
+    expect(run).toMatchObject({status:"paused",errorCode:null,tokenUsage:{credits:3}});
+    const cursor=()=>({runId:run.id,sessionId,steps:run.eventSequence,revision:run.updatedAt.getTime()});
+    await controlAnimation("author",{...cursor(),terms:run.tokenUsage.terms,background:true},"resume");
+    await step("review_narration",{changes:[],checks:[]});
+    await controlAnimation("author",cursor(),"pause");
+    expect(run.status).toBe("paused");
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(5);
+    expect(run.tokenUsage.credits).toBe(3);
+  });
+  it("continues an incomplete first batch without repeating its text and accepts a missing final more flag",async()=>{
+    const {step,run,files}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs:paragraphs.slice(0,1),more:false});
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs.slice(0,1));
+    const request=await step("write_narration",{paragraphs});
+    expect(JSON.parse(request.messages[1].content).firstNew).toBe(2);
+    expect(run.tokenUsage.writingStage).toBe("review");
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+  });
+  it("moves a complete repeated draft to review even if the writer keeps asking for another batch",async()=>{
+    const {step,run,files,project}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs,more:true});
+    await step("write_narration",{paragraphs,more:true});
+    expect(run.tokenUsage.writingStage).toBe("review");
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    const note="复核个人经历和观察的边界。".repeat(30);
+    await step("review_narration",{...review,note,changes:[{...review.changes[0],reason:note}]});
+    expect(run.status,run.tokenUsage.writingProblem).toBe("waiting_input");
+    expect(project.messages.at(-1).plan.writing.review.checked).toBe(3);
+  });
+  it("does not force ordinary narrative phrasing into new numeric claims",async()=>{
+    const {step,run}=await start();
+    await step("plan_narration",planning);
+    const rows=[paragraphs[0],{beat:2,text:"有一天，我整理了一两天的日记。这只是我那几天看到的。"}];
+    await step("write_narration",{paragraphs:rows,more:false});
+    const request=await step("review_narration",{...review,changes:[],checks:[...review.checks.slice(0,2),
+      {facts:[3],paragraph:2,excerpt:"只是我那几天看到的"}]});
+    expect(JSON.parse(request.messages[1].content).figureChecks).toBeUndefined();
+    expect(run.status).toBe("waiting_input");
+  });
+  it("can resume an old misclassified pause on the same channel without re-planning or clearing approved controls",async()=>{
+    const {step,run,sessionId,files,db}=await start();
+    await step("plan_narration",planning);
+    Object.assign(run,{status:"paused",errorCode:"ANIMATION_ART_REVIEW",pausedAt:new Date()});
+    Object.assign(run.tokenUsage,{background:false,writingProblem:"Check figures against cited blocks. Do not introduce unsupported numbers or percentages."});
+    expect(publicUsage(run.tokenUsage)).toMatchObject({writingStage:"write",writingIssue:"script_numbers"});
+    await controlAnimation("author",{runId:run.id,sessionId,steps:run.eventSequence,revision:run.updatedAt.getTime(),terms:run.tokenUsage.terms,background:true},"resume");
+    const request=await step("write_narration",{paragraphs,more:false});
+    expect(request.tools[0].function.name).toBe("write_narration");
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    expect(run.tokenUsage).toMatchObject({writingStage:"review",background:true,autoApprove:false});
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(2);
+  });
   it("holds recording through a rejected storyboard and uses the approved wording once",async()=>{
     const {step,run,project,files,sound,answer,db,sessionId}=await start();
     await step("plan_narration",planning);
@@ -516,6 +881,33 @@ describe("server-directed narration before visual production",()=>{
     expect(run.tokenUsage).toMatchObject({writingStage:"board",autoApprove:false,voicePending:false});
     await step("stage_narration",{style:"剪纸",scenes:[art(1),art(2),art(3)]});
     expect(readPlan(files).writing.stage).toBe("done");
+  });
+  it("runs a fully automatic film through six rejected responses, valid JSON in text and delivery without a page or user action",async()=>{
+    vi.useFakeTimers();
+    const {step,run,project,files,sessionId}=await start("以雨天为主题做一个短故事");
+    await step("plan_narration",{...planning,kind:"topic",instructions:[],treatment:"create",
+      beats:planning.beats.map(beat=>({...beat,facts:[]}))});
+    await step("write_narration",{paragraphs:[{beat:"1",text:paragraphs[0].text}],more:true});
+    const submit=async content=>{
+      fake.provider.mockResolvedValueOnce({usage:{prompt_tokens:800,completion_tokens:100},choices:[{finish_reason:"stop",message:{content}}]});
+      await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
+    };
+    for (const value of ["处理中","{}","{","不完整的说明","请用户修复格式",JSON.stringify({paragraphs:[paragraphs[0].text]})]) {
+      await submit(value);
+      expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,credits:2,writingStage:"write"}});
+      if (run.tokenUsage.retryAt) await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+    }
+    await submit(JSON.stringify({text:paragraphs[1].text}));
+    expect(run.tokenUsage.writingStage).toBe("review");
+    await submit(JSON.stringify({...review,checks:[]}));
+    expect(run.tokenUsage.writingStage).toBe("board");
+    await step("stage_narration",{style:"水墨",scenes:[art(1),art(2),art(3)]});
+    const chapters=readPlan(files).scenes.map((s,i)=>({index:i+1,moves:[{target:"#rain",start:0,duration:s.duration,to:{y:(i+1)*10}}]}));
+    await step("write_film",{html:'<svg viewBox="0 0 100 100"><circle id="rain" cx="20" cy="20" r="8"/><text>雨</text></svg>',css:"",chapters});
+    expect(run,project.messages.at(-1).problem).toMatchObject({status:"completed",tokenUsage:{credits:6}});
+    expect(project.messages.filter(m=>m.role==="user")).toHaveLength(1);
+    expect(project.messages.filter(m=>m.kind==="script").map(m=>m.autoApproved)).toEqual([true]);
+    expect([1,2,3].every(i=>files.has("scenes/"+i+".json"))).toBe(true);
   });
 });
 

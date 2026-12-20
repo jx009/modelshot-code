@@ -5,6 +5,7 @@ import {storyInstruction} from "../../src/lib/video/film-story.js";
 import {editorPlan,filmSpec} from "../../src/lib/video/film-spec.js";
 import {templateStructure} from "../../src/lib/video/template-structure.js";
 import {repairDecision} from "../../src/lib/video/storyboard-review.js";
+import {animationMessage} from "../../src/components/animation/messages.js";
 import {animationTools} from "../../src/lib/domain/studio/animation-tools.js";
 import {applyToolCalls,MANIFEST,readPlan,timeline} from "../../src/lib/domain/studio/animation-project.js";
 
@@ -43,6 +44,23 @@ function call(name,args,files=new Map(),subjectScope=scope(prompt)) {
 const save=plan=>new Map([[MANIFEST,JSON.stringify(filmSpec(plan))]]);
 
 describe("Scope follows the author's request",()=>{
+  it.each(["plan_narration","write_narration","review_narration","stage_narration"])("keeps %s rejections out of visual checks",name=>{
+    const failed={status:"running",changes:new Map(),problem:"validation",names:[name]};
+    expect(repairDecision({},failed)).toEqual({rejections:0});
+    expect(repairDecision({rejections:1},failed)).toEqual({rejections:0});
+    expect(repairDecision({rejections:1},{...failed,names:["write_scene"]}).pause).toBe("ANIMATION_ART_REVIEW");
+    expect(repairDecision({rejections:1},{...failed,names:["confirm_script"]}).pause).toBe("ANIMATION_PLAN_REVIEW");
+  });
+  it("explains previously misclassified pauses without suggesting a model change",()=>{
+    const usage={writingStage:"write",writingIssue:"script_numbers"};
+    const old=animationMessage("ANIMATION_ART_REVIEW",true,usage);
+    expect(old).toMatch(/数字/);
+    expect(old).not.toMatch(/动效|更换导演/);
+    expect(animationMessage("ANIMATION_PLAN_REVIEW",true,{writingStage:"board"})).toMatch(/分镜/);
+    expect(animationMessage("ANIMATION_PLAN_REVIEW",true,{writingStage:"board"})).not.toMatch(/两次|动效/);
+    expect(animationMessage("ANIMATION_ART_REVIEW",true)).toMatch(/动效/);
+    expect(animationMessage("ANIMATION_PLAN_REVIEW",false,{writingStage:"review"})).toMatch(/review/i);
+  });
   it("recognizes broad history across wording, duration, language and shot count",()=>{
     for (const request of [prompt,"20秒一镜到底，给我讲中国历史朝代更替","中国历代王朝更替，不要只讲宋朝","An overview of Chinese dynasties"]) {
       expect(scope(request)).toMatchObject({kind:"timeline",survey:true,dynasticSurvey:true});

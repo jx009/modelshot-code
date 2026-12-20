@@ -41,7 +41,7 @@ function RateFacts({ model, zh, capabilities }) {
         {!!services.length && <div><dt>{zh ? "支持" : "Supports"}</dt><dd>{services.join(" · ")}</dd></div>}
       </>}
     </dl>
-    <small>{zh ? "每次调用合计后向上取整。连续无进展时自动暂停。" : "Charges round up once per call. Production pauses if progress stalls."}</small>
+    <small>{zh ? "每次调用合计后向上取整。视频制作会自动修正，校验失败且未保存成果的尝试不扣积分。" : "Charges round up per call. Video production retries automatically. Failed checks with no saved work cost no credits."}</small>
   </div>;
 }
 
@@ -83,10 +83,12 @@ export async function confirmProduction(ask, { zh, model, price, notes, title, a
   return { background: offer && choice === true };
 }
 
-export async function confirmResume(ask, {zh,ready,model,capabilities=false}) {
+export async function confirmResume(ask, {zh,ready,model,capabilities=false,writingStage}) {
   const t=(a,b)=>zh?a:b;
   const title=t("从保存处继续","Resume from checkpoint");
-  const price=t("保留已完成的画面和配音，后续请求按实际用量计费。","Saved artwork and narration are kept. Further requests are billed by usage.");
+  const price=writingStage==="review" ? t("从已保存的初稿继续审校，后续请求按实际用量计费。","Resume review of the saved draft. Further requests are billed by usage.")
+    : writingStage ? t("从已保存的进度继续，后续请求按实际用量计费。","Resume from the last saved step. Further requests are billed by usage.")
+      : t("保留已完成的画面和配音，后续请求按实际用量计费。","Saved artwork and narration are kept. Further requests are billed by usage.");
   if (model) return confirmProduction(ask,{zh,model,price,notes:[],title,accept:t("继续制作","Resume"),ready,capabilities});
   const choice=await ask(price,title,ready?t("关页后继续制作并计费","Continue and bill in background"):t("继续制作","Resume"),
     undefined,ready?t("仅本页制作","Run in this tab"):undefined);

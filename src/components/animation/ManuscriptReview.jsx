@@ -20,8 +20,12 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
     const treatment=source.editorial?.treatment;
     const label=treatment==="digest"?t("精简摘要","Short digest"):treatment==="expand"?t("大纲扩写","Expanded outline")
       :treatment==="polish"?t("轻度润色","Light edit"):treatment==="adapt"?t("口播改编","Spoken adaptation"):t("总结改编","Adaptation");
-    const chars=scenes.reduce((n,s)=>n+(s.narration?.length || 0),0);
-    return <details className="ms-review"><summary>{label} · {t("对照原文","Check sources")} · {t("原文 "+source.text.length+" 字符，旁白 "+chars+" 字符",source.text.length+" source chars, "+chars+" spoken chars")}</summary>
+    const draft=!scenes.length && ["write","review"].includes(plan.writing?.stage);
+    const chars=draft ? (plan.writing.paragraphs || []).reduce((n,p)=>n+p.text.length,0)
+      : scenes.reduce((n,s)=>n+(s.narration?.length || 0),0);
+    const spoken=draft ? (chars?t("已保存初稿 "+chars+" 字符",chars+" draft chars saved"):t("待撰写口播稿","Awaiting draft"))
+      : t("旁白 "+chars+" 字符",chars+" spoken chars");
+    return <details className="ms-review"><summary>{label} · {t("对照原文","Check sources")} · {t("原文 "+source.text.length+" 字符，",source.text.length+" source chars, ")}{spoken}</summary>
       {plan.writing?.meta?.brief && <div className="ms-pair">
         <b>{t("创作要求 · 不朗读","Instructions · excluded from narration")}</b>
         <p className="ms-original">{plan.writing.meta.brief}</p>

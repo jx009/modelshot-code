@@ -109,10 +109,15 @@ function Recorder({zh,save,busy,onListen,aliyun}) {
         {showNameError && <span id={fieldId+"-name"} className="pv-field-error" role="alert">{nameError}</span>}
         <label className="pv-consent"><input ref={consentInput} type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}
           aria-required="true" aria-invalid={showConsentError} aria-describedby={showConsentError?fieldId+"-consent":undefined}/>
-          {aliyun?t("我确认录音是本人声音，同意将录音提交给阿里云百炼，创建仅供我账号使用的音色，并由本站保存试听样音。","This is my own voice. I agree to send it to Alibaba Cloud for a private voice and store a sample on this site."):
-            t("我确认录音是本人声音，同意将录音提交给火山引擎，创建仅供我账号使用的合成音色。","This is my own voice. I agree to send the recording to Volcengine to create a synthetic voice for my account.")}</label>
+          {aliyun?t("我确认录音为本人声音，同意来塔绘梦通过第三方服务复刻音色并保存试听样音。音色仅供我的账号使用。","This is my own voice. I authorize LetaiDraw to use a third-party service to clone my voice for my account only and to store a preview sample."):
+            t("我确认录音为本人声音，同意来塔绘梦通过第三方服务复刻音色。音色仅供我的账号使用。","This is my own voice. I authorize LetaiDraw to use a third-party service to clone my voice for my account only.")}</label>
         {showConsentError && <span id={fieldId+"-consent"} className="pv-field-error" role="alert">
-          {t("请勾选上方授权，确认使用本人录音。","Check the box above to consent to using your recording.")}</span>}</>}
+          {t("请勾选上方授权，确认使用本人录音。","Check the box above to consent to using your recording.")}</span>}
+        <details className="pv-processing">
+          <summary>{t("录音处理说明","How your recording is processed")}</summary>
+          <p>{t("保存前，录音仅保留在本机。点击「保存音色」后，录音将由"+(aliyun?"阿里云百炼":"火山引擎")+"处理，用于音色复刻。",
+            "Your recording stays on this device until you select Save voice. "+(aliyun?"Alibaba Cloud":"Volcengine")+" then processes it to clone your voice.")}</p>
+        </details></>}
       <div className="pv-buttons">
         <button type="button" disabled={busy} onClick={record}><Mic size={14}/>{clip?t("重录","Retake"):t("开始录音","Record")}</button>
         {clip && <button className="pv-save" type="button" disabled={busy}
@@ -196,7 +201,7 @@ function Manager({zh,refresh,library,onPick,onListen}) {
           {choice && v.state==="ready" && <button type="button" disabled={busy} onClick={()=>onPick(choice)}>{t("选择","Select")}</button>}
           <button type="button" disabled={busy} aria-label={t("移除","Remove")+" "+v.label} onClick={()=>confirm(v.id)}><Trash2 size={14}/></button>
         </div>
-        {removing===v.id && <><p>{v.cloudRemoval?t("永久删除阿里云上的这个音色和本站试听样音？已生成的旁白会保留，后续无法再用它配音。","Permanently delete this voice from Alibaba Cloud and its sample here? Existing narration stays, but you cannot generate new lines."):
+        {removing===v.id && <><p>{v.cloudRemoval?t("确定永久删除云端音色和来塔绘梦保存的试听样音吗？已生成的旁白会保留，后续无法再用它配音。","Permanently delete this voice from the cloud and its preview from LetaiDraw? Existing narration stays, but you cannot generate new lines."):
           t("从我的账号移除？已合成的旁白会保留。此操作不删除服务商端的数据。","Remove from this account? Generated narration and provider data will remain.")}</p>
           <div className="pv-buttons"><button type="button" disabled={busy} onClick={()=>confirm(null)}>{t("取消","Cancel")}</button>
             <button type="button" disabled={busy} onClick={()=>update({action:"remove",id:v.id})}>{t("确认移除","Remove")}</button></div></>}

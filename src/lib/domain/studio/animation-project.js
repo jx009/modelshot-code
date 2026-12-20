@@ -108,12 +108,24 @@ export function rescoreArrangement(files,plan) {
   }
 }
 
-// A take can shift a musical accent without changing the shot's duration.
-// Voice-first generation has no rendered shots to update at this stage.
-export function voicedFiles(files,plan) {
+// Save each retimed drawing with its recording, including when a job pauses.
+// Modern scores follow spoken accents and are rebuilt once on completion,
+// whether the last clip was synthesized, reused or manually fitted. Legacy
+// scores only follow the clock, so update those on an actual duration change.
+export function voicedFiles(files,plan,{retime=false,complete=true}={}) {
   const updates=new Map([[MANIFEST,JSON.stringify(plan)]]);
-  if (plan.arrangement?.version!==2 || !plan.scenes.some((_,i)=>files.has(scenePath(i+1)))) return updates;
-  const next=new Map(files);
+  if (retime) {
+    const before=readPlan(files).scenes;
+    for (const [i,scene] of plan.scenes.entries()) {
+      const key=scenePath(i+1);
+      if (files.has(key) && before[i].duration!==scene.duration) {
+        updates.set(key,retimePart(files.get(key),before[i].duration,scene.duration));
+      }
+    }
+  }
+  const rescore=plan.arrangement?.version===2 ? complete : updates.size>1;
+  if (!rescore || !plan.arrangement || !plan.scenes.some((_,i)=>files.has(scenePath(i+1)))) return updates;
+  const next=new Map([...files,...updates]);
   rescoreArrangement(next,plan);
   for (const [path,content] of next) if (files.get(path)!==content) updates.set(path,content);
   return updates;

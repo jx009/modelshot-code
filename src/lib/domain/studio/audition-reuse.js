@@ -4,6 +4,8 @@ import {verifyHeldTake} from './audition-history.js';
 import {alignCorrection} from '../../video/voice-correction.js';
 import {DEFAULT_VOICE_SAMPLE} from '../../video/speech-selection.js';
 import {reuseTempo} from '../../video/audition-plan.js';
+import {revoiceFit} from '../../video/film-pacing.js';
+import {millis,planSeconds} from '../../video/shot-plan.js';
 
 // Keep the digest used by the existing audition endpoints. In particular,
 // JSONB does not preserve the order of voice fields. Build this identity from
@@ -89,7 +91,7 @@ export async function auditionMatches(db,userId,voice,lines) {
     .map(({shotId,id,audioMs})=>({shotId,id,audioMs}));
 }
 
-export async function applyAuditions(db,store,userId,voice,targets,reuse) {
+export async function applyAuditions(db,store,userId,voice,targets,reuse,revoicePlan) {
   if (!reuse?.length) return [];
   const selected=new Map(reuse.map(r=>[r.shotId,r]));
   if (selected.size!==reuse.length) throw mismatch();
@@ -97,18 +99,27 @@ export async function applyAuditions(db,store,userId,voice,targets,reuse) {
   if (requested.length!==reuse.length) throw mismatch();
   const matches=await findAuditions(db,userId,voice,requested);
   const checked=new Set(),records=[];
+  let total=revoicePlan?.autoDuration?planSeconds(revoicePlan.scenes):0;
   for (const shot of requested) {
     const choice=selected.get(shot.shotId);
     const match=matches.find(m=>m.shotId===shot.shotId && m.id===choice.id && m.audioMs===choice.audioMs);
     if (!match) throw mismatch();
-    const tempo=reuseTempo(match.audioMs,shot.duration);
+    // Recompute from the settled receipt. Never reinterpret an already
+    // confirmed speed or trust a client-supplied duration change.
+    const fit=choice.tempo===1 && total>0 && revoiceFit(revoicePlan,shot,match.audioMs/1000,total);
+    const tempo=fit?1:reuseTempo(match.audioMs,shot.duration);
     if (!tempo || choice.tempo!==tempo) throw mismatch();
     if (!checked.has(match.id)) {
       await verifyHeldTake({userId,digest:match.digest,receipt:match.asset},store);
       checked.add(match.id);
     }
+    if (fit) {
+      shot.duration=millis(shot.duration+fit.extend);
+      total=millis(total+fit.delta);
+    }
     Object.assign(shot,{voiceId:match.id,voiceTempo:tempo,voiceDuration:match.audioMs/1000/tempo,
       speaker:{id:voice.id,provider:match.provider,speed:voice.speed || 1},voiceReview:{status:'review',reason:'audition'}});
+    if (match.timing?.pauseIssue===true) shot.voiceReview.pauseIssue=true;
     const timing=verifiedTiming(match.timing,shot.narration);
     if (timing) shot.voiceTiming=timing;
     else delete shot.voiceTiming;

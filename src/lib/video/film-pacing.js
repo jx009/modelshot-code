@@ -78,6 +78,21 @@ export function naturalTake(scene,seconds,total,closing,limit=MAX_FILM_SECONDS,s
   return {tempo:1,extend:millis(duration-scene.duration)};
 }
 
+// An existing cut may contain deliberate silence. During a voice replacement
+// extend only the shot that would otherwise need compression. Never borrow
+// time from a neighbouring drawing or move a locked cut.
+export function canExtendVoice(plan,scene) {
+  return !!plan.autoDuration && !plan.speechAsset && !plan.manualScore && !plan.locks?.length &&
+    !plan.scenes.some(s=>s.locked || s.captionsLocked) && !scene.manualMotion && !scene.panels?.length &&
+    !scene.layers?.length && !scene.fx?.length && (!scene.subtitles?.length || scene.autoCuts);
+}
+
+export function revoiceFit(plan,scene,seconds,total) {
+  if (seconds<=scene.duration || !canExtendVoice(plan,scene)) return null;
+  const fit=naturalTake(scene,seconds,total,scene===plan.scenes.at(-1),MAX_FILM_SECONDS,plan.speechGapMs);
+  return fit && {...fit,delta:fit.extend};
+}
+
 // At the ceiling a future estimate should not force a finished recording to
 // speed up. Move only unrecorded dialogue. Keep fixed pauses and paid takes.
 export function placeRecording(plan,scene,seconds,total,limit=MAX_FILM_SECONDS) {

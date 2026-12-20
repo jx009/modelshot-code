@@ -103,23 +103,59 @@ export function narrationFits(text, seconds) {
   return narrationWeight(text) <= Math.max(5, seconds * 4.2);
 }
 
+let chineseWords;
+// Preview seeks can ask for the same segmentation on every frame. Bound the
+// cache to recent browser phrases, never hold server-side scripts in it.
+const captionWords=typeof window==="undefined"?null:new Map();
+const closing=c=>/[。，、？！；：,.!?;:…”’」』）)\]】》]/u.test(c);
+function captionBoundaries(words,limit) {
+  if (words.length<=limit || typeof globalThis.Intl?.Segmenter!=="function") return null;
+  const text=words.join("");
+  if (!/\p{Script=Han}/u.test(text)) return null;
+  if (captionWords?.has(text)) return captionWords.get(text);
+  chineseWords ||= new Intl.Segmenter("zh",{granularity:"word"});
+  const boundaries=new Set();
+  let end=0;
+  for (const {segment} of chineseWords.segment(text)) {
+    end+=Array.from(segment).length;
+    boundaries.add(end);
+  }
+  if (captionWords) {
+    if (captionWords.size>=96) captionWords.delete(captionWords.keys().next().value);
+    captionWords.set(text,boundaries);
+  }
+  return boundaries;
+}
+
 // Use exactly the same cue boundaries for seeking, playback, MP4 and SRT.
 export function captionChunks(narration, width, keepWords=false) {
   const words = Array.from((narration || "").replace(/\s+/g, " ").trim());
   const chunks = [], limit = Math.max(10, Math.floor(width * .8 / 34));
+  const breaks=captionBoundaries(words,limit);
   for (let i = 0; i < words.length;) {
+    if (words[i]===" ") {i++;continue;}
     let end = Math.min(i + limit, words.length);
+    // The width is a soft target. Never put just a question mark or a closing
+    // quote on screen for a fraction of a second.
+    while (end<words.length && closing(words[end]) && !(/\d/.test(words[end-1]) && /\d/.test(words[end+1]))) end++;
     if (end < words.length) {
+      if (breaks && words.length-end<5) end=i+Math.ceil((words.length-i)/2);
       for (let j = end; j > i + limit * .48; j--) {
         if (keepWords && /[.,:]/.test(words[j-1]) && /\d/.test(words[j-2]) && /\d/.test(words[j])) continue;
-        if (/[。，、？！；：,.!?;: ]/.test(words[j-1])) { end = j; break; }
+        if (/[。，、？！；：,.!?;: ]/.test(words[j-1]) && !closing(words[j])) { end = j; break; }
       }
-      if (keepWords) {
+      if (keepWords || breaks) {
         const token=c=>/[a-zA-Z0-9]/.test(c || "");
-        const inside=j=>token(words[j-1]) && token(words[j]) ||
+        const inside=j=>(breaks && !breaks.has(j)) || closing(words[j]) || token(words[j-1]) && token(words[j]) ||
           /\d[.,:]\d/.test(words.slice(j-2,j+1).join("")) || /\d[.,:]\d/.test(words.slice(j-1,j+2).join(""));
         let boundary=end;
         while (boundary>i && inside(boundary)) boundary--;
+        if (boundary===i) {
+          // Allow a small overhang, but wrap an unbroken identifier or URL.
+          let next=end;
+          while (next<words.length && next<end+3 && inside(next)) next++;
+          if (next===words.length || !inside(next)) boundary=next;
+        }
         if (boundary>i) end=boundary;
       }
     }
@@ -139,6 +175,7 @@ export function phraseChunks(copy,width) {
     const last=i===text.length-1;
     const stop=/[，。？！；：!?;:]/.test(text[i]) || /[.,]/.test(text[i]) && text[i+1]===" ";
     if (!last && (!stop || i-from<3 || text.length-i<4)) continue;
+    while (i+1<text.length && closing(text[i+1])) i++;
     const phrase=text.slice(from,i+1).join("");
     const cap=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase)?680:1224;
     lines.push(...captionChunks(phrase,Math.min(width,cap),true));

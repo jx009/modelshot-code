@@ -4,7 +4,7 @@ import {useState,useEffect} from "react";
 import {api} from "@/lib/client-api";
 import {auditionPlan} from "@/lib/video/audition-plan";
 
-export function useAuditions({sessionId,run,voice,targets,correction,enabled,script}) {
+export function useAuditions({sessionId,run,voice,targets,correction,enabled,script,revoicePlan}) {
   const [matchState,setMatches]=useState(null),[scan,scanAgain]=useState(0);
   const matchRequest=enabled && voice?.mode==="library"?JSON.stringify({sessionId,runId:run.id,steps:run.steps,revision:run.revision,voice,script,
     ...(correction?{correction:{shotId:correction.shotId,text:correction.text}}:{})}):null;
@@ -29,7 +29,7 @@ export function useAuditions({sessionId,run,voice,targets,correction,enabled,scr
   },[matchRequest,scan]);
   const matching=matchRequest && matchState?.key===matchRequest && matchState.scan===scan?matchState:null;
   const checking=!!matchRequest && !matching;
-  return {...auditionPlan(voice,targets,matching?.items || [],matching?.selected || []),checking,matching,setMatches,refreshMatches:()=>scanAgain(n=>n+1)};
+  return {...auditionPlan(voice,targets,matching?.items || [],matching?.selected || [],revoicePlan),checking,matching,setMatches,refreshMatches:()=>scanAgain(n=>n+1)};
 }
 
 export function AuditionChoices({checking,matching,setMatches,choices,refreshMatches,disabled,zh}) {
@@ -44,7 +44,8 @@ export function AuditionChoices({checking,matching,setMatches,choices,refreshMat
             <label><input type="checkbox" disabled={!c.tempo} checked={!!c.tempo && matching.selected.includes(c.shotId)} onChange={e=>{
               const checked=e.target.checked;
               setMatches(old=>({...old,selected:checked?[...old.selected,c.shotId]:old.selected.filter(id=>id!==c.shotId)}));
-            }}/>{t(`第 ${c.index} 镜`,`Shot ${c.index}`)} · {(c.audioMs/1000).toFixed(2)}s · {c.tempo?`${c.tempo}×`:t("超出调速范围","Too long to fit")}</label>
+            }}/>{t(`第 ${c.index} 镜`,`Shot ${c.index}`)} · {(c.audioMs/1000).toFixed(2)}s · {c.tempo?`${c.tempo}×`:t("超出调速范围","Too long to fit")}
+              {c.extend && t(` · 画面延长 ${c.extend} 秒`,` · Extend by ${c.extend}s`)}</label>
             <StudioAudio zh={zh} duration={c.audioMs/1000} src={`/api/assets/${encodeURIComponent(c.id)}`} label={t(`第 ${c.index} 镜完整试听`,`Full sample for shot ${c.index}`)}/>
           </div>)}
         </fieldset>}

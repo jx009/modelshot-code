@@ -126,10 +126,11 @@ function volcAudio(data,v3,input,onMarks) {
   return Buffer.concat(parts,bytes);
 }
 
-export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onReceipt,onMarks,onUsage},{fetcher=fetch}={}) {
+export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onReceipt,onMarks,onUsage,onWords},{fetcher=fetch}={}) {
   if (channel?.voiceOptions?.protocol==="cosyvoice") {
     const input=String(text || "").trim();
     return cosySpeech(channel,{text:input,voice,signal,speed,onReceipt,onUsage,onWords:words=>{
+      onWords?.(words);
       const marks=sentenceMarks(input,words);
       if (marks) onMarks?.(marks);
     }},fetcher);

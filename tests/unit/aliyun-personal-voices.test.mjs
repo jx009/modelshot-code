@@ -6,6 +6,8 @@ import {chooseSpeech,offerTerms,DEFAULT_VOICE_SAMPLE} from "../../src/lib/video/
 import {cosyChannel,cosyOffers,cosyStatus,saveCosySettings,probeCosy} from "../../src/lib/domain/studio/cosyvoice-settings.js";
 import {enrollCosy,inspectCosy,removeCosy} from "../../src/lib/domain/studio/cosyvoice-personal.js";
 import {queryCosyVoice,recoverCosyVoice} from "../../src/lib/domain/studio/cosyvoice-api.js";
+import {cosyDelivery,displacedPause} from "../../src/lib/domain/studio/cosyvoice-prosody.js";
+import {inspectMediaBytes} from "../../src/lib/domain/studio/media-inspect.js";
 import {personalList} from "../../src/lib/domain/studio/personal-voices.js";
 import {animationVoiceLibrary,speak} from "../../src/lib/domain/studio/animation-sound.js";
 import {synthesizeSpeech} from "../../src/lib/domain/studio/voice.js";
@@ -180,6 +182,63 @@ it("never accepts truncated audio and never falls through to another voice",asyn
   await expect(synthesizeSpeech(channel,{voice:id,text:"你好"})).rejects.toThrow("VOICE_RESULT_INVALID");
   await expect(synthesizeSpeech(channel,{voice:"public",text:"你好"})).rejects.toThrow("VOICE_UNSUPPORTED");
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+const tcpLine="客户端发起连接，服务器也回复了。TCP 为什么还要客户端再发一次？";
+it("CosyVoice prosody keeps the TCP break before the initials in a single paid request",async()=>{
+  const [offer]=await cosyOffers(userId);
+  const voice={mode:"library",provider:offer.provider,id,...offerTerms(offer)};
+  const words=[
+    {text:"客户端发起连接，服务器也回复了。",begin_time:120,end_time:3352},
+    {text:"TCP",begin_time:3370,end_time:3980},
+    {text:"为什么还要客户端再发一次？",begin_time:4310,end_time:6624},
+  ];
+  const frame={request_id:"one-take",output:{sentence:{index:0,words},finish_reason:"stop",
+    audio:{data:Buffer.from("ID3sample").toString("base64")}},usage:{characters:64}};
+  fetcher.mockResolvedValueOnce(new Response("data: "+JSON.stringify(frame)+"\n\n"));
+  inspectMediaBytes.mockResolvedValueOnce({duration:6.624,type:"audio",contentType:"audio/mpeg",pauses:[1.7,4.14]});
+  const scene={duration:5.866,narration:tcpLine};
+  const take=await speak(scene,voice,30000,2,userId,vi.fn());
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const {input}=JSON.parse(fetcher.mock.calls[0][1].body);
+  expect(input).toMatchObject({enable_ssml:true,word_timestamp_enabled:true,language_hints:["zh"],voice:speaker,rate:1,
+    text:'<speak>客户端发起连接，服务器也回复了。<break time="350ms"/>TCP 为什么还要客户端再发一次？</speak>'});
+  expect(take).toMatchObject({pauseIssue:true,requestId:"one-take",billedCharacters:64,fixedCost:2,
+    timing:{kind:"sentence",marks:[[16,3352/6624],[33,1]]}});
+  expect(scene.narration).toBe(tcpLine);
+});
+
+it("CosyVoice prosody distinguishes punctuation from technical text and never interprets user markup",()=>{
+  expect(cosyDelivery("版本是 3.5，访问 api.example.com。").text).toBe("版本是 3.5，访问 api.example.com。");
+  expect(cosyDelivery("No breaks here. Just English.")).toEqual({text:"No breaks here. Just English."});
+  expect(cosyDelivery("服务端回复了，HTTP 请求就结束了吗？").text).toContain('，<break time="180ms"/>HTTP');
+  expect(cosyDelivery("先确认连接。然后收发数据！最后断开。").text.match(/<break /g)).toHaveLength(2);
+  const xml=cosyDelivery('先看 A&B。<break time="2s"/>请继续。API 怎么用？').text;
+  expect(xml).toContain("A&amp;B");
+  expect(xml).toContain('&lt;break time=&quot;2s&quot;/&gt;');
+  expect(xml).not.toContain('<break time="2s"/>');
+  const long="内容。".repeat(130);
+  expect(cosyDelivery(long)).toEqual({text:long});
+  const dense="内容。".repeat(105)+tcpLine;
+  const marked=cosyDelivery(dense);
+  expect(marked.text).toContain('。<break time="350ms"/>TCP');
+  expect(marked.text.replace(/<[^>]+>/g,"")).toBe(dense);
+  expect(cosyDelivery("这里举个例子 e.g. TCP 协议。")).not.toHaveProperty("enable_ssml");
+  expect(cosyDelivery("これは通信です。TCP を使う。")).not.toHaveProperty("enable_ssml");
+  expect(cosyDelivery("TCP 为什么要确认？")).toEqual({text:"TCP 为什么要确认？",language_hints:["zh"]});
+  expect(cosyDelivery("How does TCP work?")).not.toHaveProperty("language_hints");
+});
+
+it("CosyVoice prosody ignores intentional pauses, incomplete words and ambiguous acoustic evidence",()=>{
+  const words=[{word:"服务器回复了",beginTime:0,endTime:1},{word:"T",beginTime:1.01,endTime:1.2},
+    {word:"CP",beginTime:1.21,endTime:1.55},{word:"为什么",beginTime:1.88,endTime:2.6}];
+  const text="服务器回复了。TCP 为什么？";
+  expect(displacedPause(text,words,2.7,[1.72])).toBe(true);
+  expect(displacedPause(text,words,2.7,[1.02,1.72])).toBe(false);
+  expect(displacedPause(text,words,2.7,[])).toBe(false);
+  expect(displacedPause(text,words.slice(1),2.7,[1.72])).toBe(false);
+  expect(displacedPause("服务器回复了。TCP，为什么？",words,2.7,[1.72])).toBe(false);
+  expect(displacedPause(text,[{...words[0],endTime:.68},...words.slice(1)],2.7,[1.72])).toBe(false);
 });
 
 it("reads the final cumulative character count and preserves separate sentence time stamps from SSE",async()=>{

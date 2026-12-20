@@ -253,11 +253,18 @@ async function recordedVoice(zh=true,settings={}) {
   return screen.findByText(zh?"保存音色":"Save voice");
 }
 
-it("binds recording consent to the visible Alibaba route and configuration revision",async()=>{
+it("names the platform in consent and discloses the configured processor before saving",async()=>{
   const save=await recordedVoice(true,{aliyun:true,revision:"active-v2"});
-  expect(screen.getByText(/提交给阿里云百炼/)).toBeTruthy();
+  const consent=screen.getByRole("checkbox",{name:/同意来塔绘梦.*保存试听样音.*仅供我的账号使用/});
+  expect(consent.labels[0].textContent).not.toMatch(/阿里云|火山引擎/);
+  const summary=screen.getByText("录音处理说明");
+  expect(summary.closest("details").open).toBe(false);
+  fireEvent.click(summary);
+  expect(summary.closest("details").open).toBe(true);
+  expect(screen.getByText(/阿里云百炼/)).toBeTruthy();
+  expect(consent.checked).toBe(false);
   fireEvent.change(screen.getByRole("textbox"),{target:{value:"我的配音"}});
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(consent);
   api.mockResolvedValueOnce({voices:[],reason:"personalLimit"});
   await act(async()=>{fireEvent.click(save);});
   expect(api.mock.calls.at(-1)[1].body).toMatchObject({action:"enroll",consent:"self-aliyun-v1",revision:"active-v2",label:"我的配音"});
@@ -272,7 +279,7 @@ it("refreshes the picker after a partial cloud removal and lets the owner retry"
   render(<PersonalVoices zh library={[{provider:"provider",voices:[{...entry,personal:true}]}]} refresh={refresh}/>);
   fireEvent.click(screen.getByText("我的音色"));
   fireEvent.click(await screen.findByLabelText("移除 测试讲解"));
-  expect(screen.getByText(/永久删除阿里云/)).toBeTruthy();
+  expect(screen.getByText(/永久删除云端音色和来塔绘梦保存的试听样音/)).toBeTruthy();
   fireEvent.click(screen.getByText("确认移除"));
   await screen.findByText(/云端删除未完成/);
   expect(screen.queryByText("选择")).toBeNull();
@@ -282,7 +289,10 @@ it("refreshes the picker after a partial cloud removal and lets the owner retry"
 
 it("voice save validation shows each missing field, focuses the first and submits only after correction",async()=>{
   const save=await recordedVoice();
-  const name=screen.getByRole("textbox"),consent=screen.getByRole("checkbox");
+  const name=screen.getByRole("textbox"),consent=screen.getByRole("checkbox",{name:/同意来塔绘梦.*仅供我的账号使用/});
+  expect(consent.labels[0].textContent).not.toMatch(/阿里云|火山引擎|保存试听样音/);
+  fireEvent.click(screen.getByText("录音处理说明"));
+  expect(screen.getByText(/火山引擎/)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(save);
   expect(screen.getAllByRole("alert")).toHaveLength(2);
@@ -313,7 +323,7 @@ it("voice save validation shows each missing field, focuses the first and submit
 
 it("voice save validation resets errors and consent on retake",async()=>{
   const save=await recordedVoice(false);
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("checkbox",{name:/authorize LetaiDraw/}));
   fireEvent.click(save);
   expect(screen.getByRole("alert").textContent).toBe("Enter a voice name.");
   fireEvent.click(screen.getByText("Retake"));

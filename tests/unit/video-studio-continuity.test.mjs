@@ -1,7 +1,12 @@
 import {describe,it,expect} from "vitest";
+import {createHash} from "node:crypto";
+import {applyAuditions,auditionIdentity} from "../../src/lib/domain/studio/audition-reuse.js";
+import {auditionPlan} from "../../src/lib/video/audition-plan.js";
 import {arrangement,filmMusic,chapterMusic} from "../../src/lib/video/film-score.js";
 import {renderScore,scoreWindows} from "../../src/lib/video/animation-score.js";
-import {requestedSeconds,naturalTake,placeRecording,paceReusedTakes,chapterTimes} from "../../src/lib/video/film-pacing.js";
+import {requestedSeconds,naturalTake,placeRecording,paceReusedTakes,chapterTimes,revoiceFit} from "../../src/lib/video/film-pacing.js";
+import {speechWarnings} from "../../src/lib/video/clip-sources.js";
+import {mixPlan} from "../../src/lib/video/audio-plan.js";
 import {millis,planSeconds,validFilmSeconds,MAX_FILM_SECONDS} from "../../src/lib/video/shot-plan.js";
 import {shotCaptions,phraseChunks,applySound} from "../../src/lib/video/animation-director.js";
 import {chapterGuide,bindGuide,timedGuide} from "../../src/lib/video/film-guide.js";
@@ -14,7 +19,7 @@ import {checkScene} from "../../src/lib/domain/studio/animation-checks.js";
 import {castLibrary,handoffContext,playbackFiles,reuseDrawings} from "../../src/lib/domain/studio/animation-cast.js";
 import {filmPaper,filmSpec} from "../../src/lib/video/film-spec.js";
 import {applyToolCalls,validatedPlan,MANIFEST,scenePath,timeline,checkProject,projectScore,readPlan,
-  timedTemplateFiles,reviewSamples,rescoreArrangement} from "../../src/lib/domain/studio/animation-project.js";
+  timedTemplateFiles,voicedFiles,reviewSamples,rescoreArrangement} from "../../src/lib/domain/studio/animation-project.js";
 
 const shot=(duration,title="Chapter")=>({duration,title,description:"Visual action",narration:"旁白。"});
 const snapshot=(plan,parts)=>new Map([[MANIFEST,JSON.stringify(plan)],...parts.map((p,i)=>[scenePath(i+1),JSON.stringify(p)])]);
@@ -60,6 +65,135 @@ describe("Automatic pacing",()=>{
     const line={...s,narration:"开场。再说一句。",phraseCaptions:true,voiceTiming:{marks:[[3,.3],[8,1]]}};
     expect(shotCaptions(line,720).map(c=>c.end)).toEqual([1.5,5]);
     expect(phraseChunks("这里记录的时间是86.6秒，结束。",425).some(c=>c.text.includes("86.6"))).toBe(true);
+  });
+
+  it("fits the TCP replacement at its natural rate, retiming only the affected artwork and the score",()=>{
+    const first={...shot(5.866),narration:"客户端发起连接，服务器也回复了。TCP 为什么还要客户端再发一次？"};
+    const plan={scenes:[first,shot(10.066)],autoDuration:true,speechGapMs:10,originalMusic:true,
+      arrangement:arrangement({mood:"clear",bpm:84},"product",2)};
+    const files=snapshot(plan,[part,part]),before=files.get(scenePath(1));
+    const total=planSeconds(plan.scenes);
+    const fit=revoiceFit(plan,first,6.624,total);
+    expect(fit).toEqual({tempo:1,delta:.768,extend:.768});
+    Object.assign(first,{duration:millis(first.duration+fit.extend),voiceDuration:6.624,voiceTempo:fit.tempo,voiceId:"a"});
+    const updates=voicedFiles(files,plan,{retime:true});
+    const next=new Map([...files,...updates]);
+    expect(files.get(scenePath(1))).toBe(before);
+    expect(JSON.parse(next.get(scenePath(1))).tracks[0].duration).toBeCloseTo(.4*6.634/5.866);
+    expect(JSON.parse(next.get(scenePath(2))).tracks).toEqual(part.tracks);
+    expect(timeline(next)[1].start).toBe(6.634);
+    const duration=planSeconds(plan.scenes);
+    const score=projectScore(next,duration);
+    expect(score.length).toBeGreaterThan(0);
+    expect(score.every(n=>n.start+n.duration<=duration+.001)).toBe(true);
+    expect(mixPlan(plan,timeline(next),score,duration)[0]).toMatchObject({duration:6.624,tempo:1});
+    expect(()=>checkProject({...session,promptDuration:duration},next)).not.toThrow();
+  });
+
+  it("keeps fixed durations, protected edits, other locked cuts and intentional silence",()=>{
+    const scene=shot(5),plan={autoDuration:true,scenes:[scene,shot(4)]};
+    expect(revoiceFit(plan,scene,3,9)).toBeNull();
+    expect(revoiceFit(plan,scene,5.1,9).tempo).toBe(1);
+    expect(revoiceFit(plan,scene,6,MAX_FILM_SECONDS)).toBeNull();
+    for (const guard of [{autoDuration:false},{locks:["text"]},{manualScore:true},{scenes:[scene,{...shot(4),locked:true}]}]) {
+      expect(revoiceFit({...plan,...guard},scene,6,9)).toBeNull();
+    }
+    for (const guard of [{manualMotion:true},{subtitles:[{text:"手工字幕"}]},{layers:[{}]},{fx:[{}]}]) {
+      expect(revoiceFit(plan,{...scene,...guard},6,9)).toBeNull();
+    }
+    expect(scene.duration).toBe(5);
+  });
+
+  it("keeps an extended cut through a pause and finishes the score when the last take is reused",()=>{
+    const plan={autoDuration:true,speechGapMs:10,originalMusic:true,scenes:[shot(5.866),shot(10.066)],
+      arrangement:arrangement({style:"circuit",bpm:96},"product",2)};
+    const files=snapshot(plan,[part,part]);
+    rescoreArrangement(files,plan);
+    const first=plan.scenes[0];
+    const fit=revoiceFit(plan,first,6.624,planSeconds(plan.scenes));
+    Object.assign(first,{duration:millis(first.duration+fit.delta),voiceId:"new",voiceDuration:6.624,voiceTempo:1});
+    const changes=voicedFiles(files,plan,{retime:true,complete:false});
+    expect(changes.has(scenePath(2))).toBe(false);
+    const paused=new Map([...files,...changes]);
+    const resumed=readPlan(paused);
+    expect(timeline(paused)[1].start).toBe(6.634);
+    Object.assign(resumed.scenes[1],{voiceId:"reuse",voiceDuration:8,voiceTempo:1.05});
+    const next=new Map([...paused,...voicedFiles(paused,resumed)]);
+    const expected=new Map([...files,...voicedFiles(files,resumed,{retime:true})]);
+    expect(next).toEqual(expected);
+    expect(readPlan(next).scenes[1].voiceTempo).toBe(1.05);
+    expect(()=>checkProject({...session,promptDuration:planSeconds(resumed.scenes)},next)).not.toThrow();
+  });
+
+  it("quotes and revalidates full-speed TCP audition reuse without changing an earlier speed choice",async()=>{
+    const voice={mode:"library",provider:"aliyun-cosyvoice-v3-5-plus",id:"pv:sample",cost:2};
+    const first={...shot(5.866),shotId:"tcp",narration:"服务器也回复了。TCP 为什么还要客户端再发一次？"};
+    const plan={autoDuration:true,speechGapMs:10,scenes:[first,shot(5)]};
+    const {id,digest}=auditionIdentity("owner",voice,first.narration);
+    const match={id,shotId:"tcp",audioMs:6624};
+    const bytes=Buffer.from("ID3mock");
+    const db={
+      speechAudition:{findMany:async()=>[{id,digest,audioMs:6624,voice:voice.id,provider:voice.provider,credits:2,timing:{pauseIssue:true}}]},
+      creditTransaction:{findMany:async()=>[{businessKey:"animation:sample:"+id,type:"consume",amount:-2}]},
+      asset:{findMany:async()=>[{id,objectKey:"owner/animation/"+digest+"-sample.mp3",bytes:bytes.length,
+        checksum:createHash("sha256").update(bytes).digest("hex")}]},
+    };
+    const store={stream:async()=>bytes};
+    const quote=auditionPlan(voice,[first],[match],["tcp"],plan);
+    expect(quote.choices[0]).toMatchObject({tempo:1,extend:.768});
+    expect(quote.reused).toEqual([{...match,tempo:1}]);
+    expect(quote.amount).toBe(0);
+    const fixed={...plan,autoDuration:false,scenes:[{...first},shot(5)]};
+    const prior=auditionPlan(voice,[first],[match],["tcp"],fixed);
+    expect(prior.reused[0].tempo).toBe(1.13);
+    await expect(applyAuditions(db,store,"owner",voice,[fixed.scenes[0]],quote.reused,fixed)).rejects.toThrow("ANIMATION_SAMPLE_CHANGED");
+    const old={...plan,scenes:[{...first},shot(5)]};
+    await applyAuditions(db,store,"owner",voice,[old.scenes[0]],prior.reused,old);
+    expect(old.scenes[0]).toMatchObject({duration:5.866,voiceTempo:1.13});
+    await applyAuditions(db,store,"owner",voice,[first],quote.reused,plan);
+    expect(first).toMatchObject({duration:6.634,voiceTempo:1,voiceDuration:6.624,voiceReview:{reason:"audition",pauseIssue:true}});
+  });
+
+  it("retimes legacy music on extension even if the next take needs a manual speed choice",()=>{
+    const legacy=arrangement({mood:"clear",bpm:84},"product",2);
+    delete legacy.version;
+    const plan={autoDuration:true,originalMusic:true,arrangement:legacy,scenes:[shot(6),shot(4)]};
+    const files=snapshot(plan,[part,part]);
+    rescoreArrangement(files,plan);
+    plan.scenes[0].duration=6.634;
+    const updated=new Map([...files,...voicedFiles(files,plan,{retime:true,complete:false})]);
+    const notes=filmMusic(plan.scenes,legacy);
+    expect(JSON.parse(updated.get(scenePath(2))).score).toEqual(chapterMusic(notes,6.634,4));
+    plan.scenes[1].voiceTempo=1.1;
+    expect([...voicedFiles(updated,plan).keys()]).toEqual([MANIFEST]);
+  });
+
+  it("keeps Chinese words, trailing punctuation, numbers and initialisms together in timed subtitles",()=>{
+    for (const [copy,word] of [["TCP 为什么还要客户端再发一次？","TCP"],["现在，客户端知道自己的起点已被确认。","确认"],
+      ["TCP 给两个方向的数据分别按字节编号。","字节"],["服务器的 SYN 占用了序号 500，确认号就是 501。","500"]]) {
+      const cues=shotCaptions({...shot(6),narration:copy,voiceId:"voice",phraseCaptions:true,
+        voiceTiming:{kind:"sentence",marks:[[Array.from(copy).length,1]]}},1280);
+      expect(cues.map(c=>c.text).join("").replaceAll(" ","")).toBe(copy.replaceAll(" ",""));
+      expect(cues.every(c=>/[\p{L}\p{N}]/u.test(c.text) && c.start<c.end)).toBe(true);
+      expect(cues.some(c=>c.text.includes(word))).toBe(true);
+      expect(cues.at(-1).end).toBe(6);
+    }
+  });
+
+  it("limits playback review to the flagged take and clears it once heard",()=>{
+    const plan={scenes:[{...shot(6),voiceId:"a",voiceReview:{status:"matched",pauseIssue:true}},
+      {...shot(5),voiceId:"b",voiceReview:{status:"matched"}}]};
+    const warnings=speechWarnings(plan,{});
+    expect(warnings).toMatchObject([{index:1,pauseIssue:true}]);
+    expect(speechWarnings(plan,{heard:warnings[0].keys})).toEqual([]);
+  });
+
+  it("wraps long identifiers without an empty caption or a detached closing quote",()=>{
+    const copy="他问“收到回复了吗？”请检查 "+"A".repeat(50)+" 是否正确。";
+    const cues=phraseChunks(copy,540);
+    expect(cues.map(c=>c.text).join("").replaceAll(" ","")).toBe(copy.replaceAll(" ",""));
+    expect(cues.every(c=>c.text.trim() && c.text.length<=15 && !/^[？”]/.test(c.text))).toBe(true);
+    expect(cues.some(c=>c.text.endsWith("？”"))).toBe(true);
   });
 });
 

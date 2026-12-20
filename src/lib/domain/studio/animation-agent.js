@@ -36,7 +36,7 @@ import {inspectMediaBytes} from "./media-inspect.js";
 import { reframePlan } from "../../video/reframe.js";
 import {endPoses} from "./animation-stage.js";
 import {handoffContext,playbackFiles} from "./animation-cast.js";
-import {placeRecording,paceReusedTakes} from "../../video/film-pacing.js";
+import {placeRecording,paceReusedTakes,revoiceFit} from "../../video/film-pacing.js";
 import { MAX_FILM_SECONDS,millis,composeRows,arrangementConflict, retimePart, planProblem, planSeconds } from "../../video/shot-plan.js";
 import {baseListing} from "./film-catalog.js";
 import { filmRecipe,filmTemplates,filmImage } from "../../video/film-templates.js";
@@ -424,14 +424,14 @@ async function generateSample(userId,{ sound,text },id,digest) {
       if (active.count!==1) throw new AppError("ANIMATION_SAMPLE_UNKNOWN",409);
       submitted=true;
     };
-    const {bytes,fixedCost:credits,speechProvider,costUsd,requestId,duration,timing,billedCharacters}=await speak(scene,sound.voice,70000,0,userId,beforeSubmit);
+    const {bytes,fixedCost:credits,speechProvider,costUsd,requestId,duration,timing,pauseIssue,billedCharacters}=await speak(scene,sound.voice,70000,0,userId,beforeSubmit);
     const objectKey = `${prefix}${randomUUID()}.mp3`;
     await objectStorage().put(objectKey,bytes,"audio/mpeg");
     const receipt={objectKey,bytes:bytes.length,checksum:createHash("sha256").update(bytes).digest("hex")};
     // Persist first: if another tab consumed the last credits during synthesis,
     // this same audition can still be released at the accepted price.
     const stored=await prisma.speechAudition.updateMany({where:{...claim,status:"running"},data:{status:"held",receipt,credits,
-      timing:timing ?? Prisma.DbNull,characters:billedCharacters ?? identity.characters,audioMs:Math.round(duration*1000),provider:speechProvider || identity.provider,costUsd:costUsd ?? null,requestId:requestId || null}});
+      timing:pauseIssue?{...timing,pauseIssue:true}:timing ?? Prisma.DbNull,characters:billedCharacters ?? identity.characters,audioMs:Math.round(duration*1000),provider:speechProvider || identity.provider,costUsd:costUsd ?? null,requestId:requestId || null}});
     if (!stored.count) throw new AppError("ANIMATION_SAMPLE_UNKNOWN",409);
   } catch(error) {
     const notSent=!submitted && ["SPEECH_BUSY","SPEECH_QUOTA","SPEECH_TEXT_LIMIT","SPEECH_NOT_READY","SPEECH_SAMPLE_UNAVAILABLE","ANIMATION_LIBRARY_CHANGED","VOICE_UNSUPPORTED","VOICE_NOT_CONFIGURED"].includes(error.code);
@@ -822,7 +822,8 @@ export async function controlAnimation(userId, data, action) {
     plan.voiceName=data.voice.id;
     const gaps=voiceGaps(plan,run.tokenUsage);
     if (!gaps.length) throw busy();
-    const reused=data.reuse?.length?await applyAuditions(prisma,objectStorage(),userId,data.voice,gaps,data.reuse):[];
+    const revoicePlan=run.tokenUsage.operation==="revoice"?plan:null;
+    const reused=data.reuse?.length?await applyAuditions(prisma,objectStorage(),userId,data.voice,gaps,data.reuse,revoicePlan):[];
     const remaining=voiceGaps(plan,run.tokenUsage);
     if (data.amount!==speechTotal(data.voice,remaining)) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
     if (remaining.length) await validateSound(userId,{voice:data.voice,music:"off"},session.promptDuration,remaining);
@@ -833,8 +834,9 @@ export async function controlAnimation(userId, data, action) {
     let updates=new Map([[MANIFEST,JSON.stringify(plan)]]);
     if (reused.length) {
       const auto=usage.templatePacing || usage.voiceLead && usage.flexible && plan.autoDuration && !usage.onlyScene && !timeline(files).some(s=>s.ready);
-      usage.duration=auto?paceReusedTakes(plan,gaps):session.promptDuration;
-      updates=usage.templatePacing?timedTemplateFiles(files,plan):voicedFiles(files,plan);
+      usage.duration=auto?paceReusedTakes(plan,gaps):revoicePlan?planSeconds(plan.scenes):session.promptDuration;
+      updates=usage.templatePacing?timedTemplateFiles(files,plan):
+        voicedFiles(files,plan,{retime:!!revoicePlan,complete:!remaining.length});
       for (const [key,content] of updates) files.set(key,content);
       usage.voiceBudget=await remainingVoiceBytes(userId,files,usage.duration);
       usage.listenRequired=speechWarnings(plan,usage).length>0;
@@ -1796,7 +1798,7 @@ async function beginRevoice(userId,session,run,data) {
   }
   if (count!==data.targets.length) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   const selected=plan.scenes.filter(s=>targets.has(s.shotId));
-  const reused=data.reuse?.length?await applyAuditions(prisma,objectStorage(),userId,voice,selected,data.reuse):[];
+  const reused=data.reuse?.length?await applyAuditions(prisma,objectStorage(),userId,voice,selected,data.reuse,data.correction?null:plan):[];
   const pending=selected.filter(s=>!s.voiceId);
   if (data.amount!==speechTotal(voice,pending)) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   if (pending.length) {
@@ -1805,11 +1807,11 @@ async function beginRevoice(userId,session,run,data) {
   }
   const templatePacing=!!(run.tokenUsage.template && plan.autoDuration && plan.arrangement && !data.correction &&
     selected.length===plan.scenes.length && !plan.locks?.length && !plan.scenes.some(s=>s.locked || s.captionsLocked));
-  const duration=templatePacing && reused.length?paceReusedTakes(plan):session.promptDuration;
+  const duration=!reused.length?session.promptDuration:templatePacing?paceReusedTakes(plan):planSeconds(plan.scenes);
   if (templatePacing && reused.length) {
     for (const [key,content] of timedTemplateFiles(files,plan)) files.set(key,content);
-  } else if (reused.length && !pending.length) {
-    for (const [key,content] of voicedFiles(files,plan)) files.set(key,content);
+  } else if (reused.length) {
+    for (const [key,content] of voicedFiles(files,plan,{retime:true,complete:!pending.length})) files.set(key,content);
   } else files.set(MANIFEST,JSON.stringify(plan));
   const voiceBudget=await remainingVoiceBytes(userId,files,duration,pending.length);
   const tokenUsage={...nextUsage(run.tokenUsage,run.tokenUsage,duration),templatePacing,...(pending.length?{sound}:{}),operation:"revoice",fromVersion:run.version,
@@ -1925,20 +1927,25 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
     if (!active || Date.now()+VOICE_TIMEOUT_MS+45000>=fence.lockedUntil.getTime()) throw new AppError("ANIMATION_INTERRUPTED",409);
     await authorizeDispatch(fence,operationId,{provider,model});
   };
-  const { bytes, tokens, fixedCost, duration:voiceDuration,timing:voiceTiming, costUsd, speechProvider,requestId, model:speechModel,billedCharacters } = await speak(scene,voice,VOICE_TIMEOUT_MS,MAX_FILM_SECONDS-scene.duration,userId,beforeSubmit);
+  const { bytes, tokens, fixedCost, duration:voiceDuration,timing:voiceTiming,pauseIssue, costUsd, speechProvider,requestId, model:speechModel,billedCharacters } = await speak(scene,voice,VOICE_TIMEOUT_MS,MAX_FILM_SECONDS-scene.duration,userId,beforeSubmit);
   const respondedAt=Date.now();
   if (bytes.length > (previous.voiceBudget ?? ANIMATION_MEDIA_BYTES)) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
   const id = randomUUID(), objectKey = `${userId}/animation/${id}.mp3`;
   await objectStorage().put(objectKey, bytes, "audio/mpeg");
   const voiceAsset = { id, objectKey, userId, contentType: "audio/mpeg", kind: "tts", bytes: bytes.length, width: 0, height: 0,
     checksum: createHash("sha256").update(bytes).digest("hex") };
-  const voiceReview=await reviewSpeech(bytes,scene.narration,voiceDuration,fence.lockedUntil.getTime());
+  const review=await reviewSpeech(bytes,scene.narration,voiceDuration,fence.lockedUntil.getTime());
+  // An exact transcript can still have a misplaced pause. Preserve its word
+  // boundaries for subtitle alignment while independently requesting review.
+  const voiceReview=pauseIssue ? {status:"review",...review,pauseIssue:true} : review;
   const lead=!!previous.voiceLead;
   const untouched=lead && !previous.onlyScene && !plan.scenes.some((_,i)=>files.get(scenePath(i+1)));
   const automatic=(previous.templatePacing || untouched && previous.flexible) && plan.autoDuration && !plan.locks?.length &&
     !plan.scenes.some(s=>s.locked || s.captionsLocked || s.subtitles || s.layers?.length || s.fx?.length);
   const budget=(previous.voiceBudget ?? ANIMATION_MEDIA_BYTES)-bytes.length;
-  const natural=automatic && placeRecording(plan,scene,voiceDuration,session.promptDuration);
+  const replacing=previous.operation==="revoice" && !previous.templatePacing;
+  const natural=replacing ? revoiceFit(plan,scene,voiceDuration,session.promptDuration)
+    : automatic && placeRecording(plan,scene,voiceDuration,session.promptDuration);
   const transfer=untouched && !natural?borrowSilence(plan,scene,voiceDuration):null;
   if (transfer) plan.scenes.forEach((s,i)=>{s.duration=transfer.durations[i];});
   const fit=natural || speechFit(scene,voiceDuration,session.promptDuration);
@@ -1961,7 +1968,8 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
     alignCorrection(scene);
   }
   const changes=previous.templatePacing && natural?[...timedTemplateFiles(files,plan)]:
-    !fit.conflict && !usage.voicePending?[...voicedFiles(files,plan)]:[[MANIFEST,JSON.stringify(plan)]];
+    !fit.conflict?[...voicedFiles(files,plan,{retime:replacing && extra>0,complete:!usage.voicePending})]:
+    [[MANIFEST,JSON.stringify(plan)]];
   for (const key of ["inputTokens", "cachedInputTokens", "outputTokens"]) usage[key] += tokens[key];
   return commitReceipt(userId, session, run, fence, previous, {
     audioMs:Math.round(voiceDuration*1000),billingUnit:voice.meter?.unit || "clip",billingRate:voice.meter?.rate ?? fixedCost,
@@ -2617,7 +2625,8 @@ async function projectView(session,run,latest,files,version,compact=false) {
     sources[MANIFEST]=JSON.stringify(filmSpec(previewPlan));
     delete sources[OLD_TIMELINE];
   }
-  const result = { id: latest.id,manuscriptMode:plan?.manuscript?.mode,notices,hasScore,arrangement:plan?.arrangement,manualScore:!!plan?.manualScore,templatePacing:!!(run.tokenUsage?.template && plan?.autoDuration && plan.arrangement),voiceSuggestion:plan?.voiceSuggestion,directionTone:plan?.directionTone,locks:plan?.locks || [],bed:plan?.bed,fxVolume:plan?.fxVolume ?? 1,voiceVolume:plan?.voiceVolume ?? 1,
+  const result = { id: latest.id,autoDuration:!!plan?.autoDuration,speechGapMs:plan?.speechGapMs,
+    manuscriptMode:plan?.manuscript?.mode,notices,hasScore,arrangement:plan?.arrangement,manualScore:!!plan?.manualScore,templatePacing:!!(run.tokenUsage?.template && plan?.autoDuration && plan.arrangement),voiceSuggestion:plan?.voiceSuggestion,directionTone:plan?.directionTone,locks:plan?.locks || [],bed:plan?.bed,fxVolume:plan?.fxVolume ?? 1,voiceVolume:plan?.voiceVolume ?? 1,
     speechReview:!!plan?.speechReview,speechFade:plan?.speechFade,speechStart:plan?.speechStart,speechDuration:plan?.speechDuration,speechSourceOffset:plan?.speechSourceOffset,speechTempo:plan?.speechTempo,musicDuration:plan?.musicDuration, ...(version ? {version,width,height,duration:session.promptDuration,ratio:session.promptRatio,
     createdAt:run.createdAt,operation:run.tokenUsage?.operation,channel:run.tokenUsage?.channel,credits:run.tokenUsage?.credits} : {}), scenes, mode, score: projectScore(files, session.promptDuration), scoreVolume: plan?.scoreVolume ?? 1, title: plan?.title, style: plan?.style, captions: captionMode(plan), music: plan?.music || null, musicAsset:plan?.musicAsset || null, speechAsset:plan?.speechAsset || null, effects:plan?.effects !== false, originalMusic:plan?.originalMusic !== false, volume: plan?.volume ?? 0.18,
     sources };

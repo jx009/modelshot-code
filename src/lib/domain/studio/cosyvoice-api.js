@@ -1,5 +1,6 @@
 import {AppError,readBytes} from "../../http.js";
 import {COSY_MODELS} from "../../studio/cosyvoice.js";
+import {cosyDelivery} from "./cosyvoice-prosody.js";
 
 const unavailable=()=>new AppError("PERSONAL_VOICE_PROVIDER",502);
 const invalid=()=>new AppError("VOICE_RESULT_INVALID",502);
@@ -91,7 +92,7 @@ export async function cosySpeech(config,{text,voice,speed=1,signal,onReceipt,onW
     response=await fetcher(endpoint(config)+"SpeechSynthesizer",{
       method:"POST",redirect:"error",cache:"no-store",signal,
       headers:{...headers(config),"X-DashScope-SSE":"enable"},
-      body:JSON.stringify({model:config.model,input:{text,voice:personal.speaker,format:"mp3",sample_rate:24000,
+      body:JSON.stringify({model:config.model,input:{...cosyDelivery(text),voice:personal.speaker,format:"mp3",sample_rate:24000,
         rate:speed,word_timestamp_enabled:true}}),
     });
   } catch {throw new AppError("SPEECH_NETWORK_ERROR",503,true);}
@@ -126,7 +127,9 @@ export async function cosySpeech(config,{text,voice,speed=1,signal,onReceipt,onW
     }
     for (const w of Array.isArray(sentence?.words)?sentence.words:[]) {
       if (typeof w?.text==="string" && Number.isFinite(w.end_time)) {
-        words.set([sentence.index,w.begin_index ?? w.begin_time].join(":"),{word:w.text,endTime:w.end_time/1000});
+        words.set([sentence.index,w.begin_index ?? w.begin_time].join(":"),{
+          word:w.text,beginTime:Number.isFinite(w.begin_time)?w.begin_time/1000:undefined,endTime:w.end_time/1000,
+        });
       }
     }
     if (finish_reason==="stop") {

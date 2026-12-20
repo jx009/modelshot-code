@@ -428,3 +428,107 @@
 @media(min-width:821px) and (max-width:1160px) {
   .an-work[data-tool-open=true] .vs-output-alert {display:block;}
 }
+
+/* Keep a full-width scrubber and one row of controls in the phone editor. */
+.an-work[data-creating=false] .an-player[data-compact=true] {
+  padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background:var(--bg-card);
+}
+.an-work[data-creating=false] .an-player[data-compact=true] .an-stage {padding:5px;}
+.an-work .an-player[data-compact=true]:is(:fullscreen,[data-expanded=true]) {padding-top:env(safe-area-inset-top);}
+.an-work .an-player[data-compact=true]:is(:fullscreen,[data-expanded=true]) .an-stage {padding:0;background:#090909;}
+.an-work .an-player[data-compact=true] .vs-preview-seek {
+  display:flex;align-items:center;gap:10px;flex:none;height:28px;margin:0 13px;
+  color:var(--secondary-text);font-size:11px;font-variant-numeric:tabular-nums;
+}
+.an-work .vs-preview-seek input {
+  flex:1;min-width:0;height:100%;touch-action:pan-y;accent-color:var(--primary);background:transparent;
+}
+@supports selector(input::-webkit-slider-thumb) {
+  .an-work .vs-preview-seek input {
+    appearance:none;
+    background:linear-gradient(to right,var(--primary) var(--played),var(--divider-strong) var(--played)) center / 100% 4px no-repeat;
+  }
+  .an-work .vs-preview-seek input::-webkit-slider-thumb {
+    appearance:none;width:14px;height:14px;border-radius:50%;background:var(--primary);
+    box-shadow:0 0 0 2px var(--bg-card);
+  }
+  .an-work .vs-preview-seek input:active::-webkit-slider-thumb {transform:scale(1.2);}
+}
+.an-work[data-creating=false] .an-player[data-compact=true] .an-transport {
+  flex:none;flex-wrap:nowrap;justify-content:space-evenly;gap:0;padding:0 5px 5px;
+  min-height:45px;border-top:0;
+}
+.an-work .an-player[data-compact=true] .an-transport>:is(.an-end,.vs-control-gap) {display:none;}
+.an-work .an-player[data-compact=true] .an-transport>button,
+.an-work .an-player[data-compact=true] .an-transport>.an-fly>summary {
+  height:40px;min-height:40px;min-width:40px;padding:0 3px;gap:4px;
+}
+.an-work .an-player[data-compact=true] .an-transport>.an-play {width:40px;}
+.an-work .an-player[data-compact=true] .an-transport>.vs-previous {order:-1;}
+.an-work .an-player[data-compact=true] .an-transport>.vs-clock time {margin:0;font-size:12px;}
+.an-work .an-player[data-compact=true] .an-transport>.vs-time-entry {width:70px;padding:2px;font-size:16px;}
+.an-work .an-player[data-compact=true] .vs-show-tracks[aria-expanded=true] {color:var(--primary);background:var(--primary-muted);}
+.an-work .an-player[data-compact=true] .vs-play-options>summary :is(span,svg:last-child) {display:none;}
+.an-work .an-player[data-compact=true] .vs-play-options .an-pop {
+  width:min(272px,calc(100vw - 24px));padding:8px;gap:3px;overscroll-behavior:contain;
+}
+.an-work .vs-play-options .an-pop>label,.an-work .vs-play-options .an-pop>button {
+  display:flex;gap:8px;align-items:center;min-height:41px;padding:4px 10px;font-size:13px;
+}
+.an-work .vs-play-options .an-pop>label {justify-content:space-between;}
+.an-work .vs-play-options .an-pop select {max-width:65%;min-height:36px;background:var(--bg-card-hover);text-align:end;}
+.an-work .vs-play-options .an-pop input {width:18px;height:18px;}
+.an-work .vs-preview-checks {
+  flex:none;max-height:22dvh;overflow:auto;overscroll-behavior:contain;
+  border-top:1px solid var(--divider);padding:0 13px;color:var(--secondary-text);font-size:12px;
+}
+.an-work .vs-preview-checks summary {line-height:34px;cursor:pointer;}
+.an-work .vs-preview-checks [role=status] {padding:4px 0 10px;line-height:1.5;}
+.an-work .vs-preview-checks button {min-height:32px;}
+.an-work .an-player[data-compact=true]>.an-timeline-wrap {border-top:1px solid var(--divider);}
+.an-work .an-player[data-compact=true]>.vs-track-resize {height:14px;}
+.an-work .an-player[data-compact=true]>.an-timeline-wrap .an-timeline {--ticks:35px;--clip:48px;padding:2px 5px 8px;gap:4px;}
+@container transport (max-width:389px) {
+  .an-transport .vs-show-tracks span {display:none;}
+}
+@container transport (max-width:359px) {
+  .an-work .an-player[data-compact=true] .an-transport>button,
+  .an-work .an-player[data-compact=true] .an-transport>.an-fly>summary {min-width:clamp(30px,10.5cqi,37px);padding-inline:1px;}
+  .an-work .an-player[data-compact=true] .an-transport>.vs-clock time {font-size:11px;}
+  .an-work .an-player[data-compact=true] .an-transport>.vs-time-entry {width:61px;}
+}
+@media (max-width:820px) {
+  .an-work[data-creating=false][data-preview=true]:has(.an-player[data-compact=true]) .an-toolbar {
+    flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:3px 7px;
+  }
+  .an-work[data-creating=false][data-preview=true]>.an-mobile {padding:2px 7px;}
+  .an-work[data-creating=false][data-preview=true]>.vs-rail {padding:1px 4px;}
+}
+/* A short mobile viewport can lose most of the stage to the site banner.
+   The announcement observer restores its space on leaving the canvas. */
+@media (max-width:1024px) and (max-height:590px) {
+  body:has(.an-work[data-preview=true]>.an-output .an-player[data-compact=true]) :is(.site-announcement,.announcement-spacer) {display:none;}
+  .an-work[data-creating=false] .an-player[data-compact=true]:not(:fullscreen,[data-expanded=true]) .an-stage {padding:2px;}
+  .an-work .an-player[data-compact=true] .vs-preview-seek {height:24px;}
+  .an-work .vs-preview-checks summary {line-height:29px;}
+}
+@media (max-width:820px) and (max-height:520px) and (orientation:landscape) {
+  .an-work[data-creating=false][data-preview=true]:has(.an-player[data-compact=true]) {
+    --vs-phone-nav:clamp(198px,41vw,310px);
+  }
+  .an-work[data-preview=true]:has(.an-player[data-compact=true])>.an-mobile {
+    position:absolute;inset:0 auto auto 0;width:var(--vs-phone-nav);height:44px;
+  }
+  .an-work[data-preview=true]:has(.an-player[data-compact=true])>.vs-rail {
+    position:absolute;inset:44px auto 0 0;width:56px;flex-direction:column;justify-content:flex-start;
+    border-right:1px solid var(--divider);padding-bottom:env(safe-area-inset-bottom);
+  }
+  .an-work[data-preview=true]:has(.an-player[data-compact=true])>.vs-rail button {
+    flex:none;min-height:38px;width:46px;display:grid;gap:1px;font-size:10px;padding:3px 0;
+  }
+  .an-work[data-preview=true]:has(.an-player[data-compact=true])>.an-output>.an-toolbar {
+    margin-left:var(--vs-phone-nav);height:44px;
+  }
+  .an-work[data-preview=true]:has(.an-player[data-compact=true])>.an-output>.an-desk {margin-left:56px;}
+}

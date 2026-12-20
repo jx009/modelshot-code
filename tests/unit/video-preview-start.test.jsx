@@ -6,13 +6,13 @@ import AnimationPreview from "../../src/components/animation/AnimationPreview.js
 import {soundtrack} from "../../src/lib/video/preview-audio.js";
 
 vi.mock("../../src/components/animation/AnimationTimeline.jsx",()=>({default:()=>null}));
-vi.mock("../../src/components/animation/AnimationWorkspace.jsx",()=>({Flyout:()=>null}));
+vi.mock("../../src/components/animation/AnimationWorkspace.jsx",()=>({Flyout:({children})=>children}));
 vi.mock("../../src/components/animation/DirectorControls.jsx",()=>({Choice:()=>null}));
 
 afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 const voice={kind:"voice",src:"take",start:0,duration:4,volume:1,tempo:1};
-function preview(tracks=[voice],resume=vi.fn(async()=>{})) {
+function preview(tracks=[voice],resume=vi.fn(async()=>{}),props={}) {
   const clips=[],ref=createRef();
   vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
   vi.spyOn(document,"hidden","get").mockReturnValue(false);
@@ -32,17 +32,152 @@ function preview(tracks=[voice],resume=vi.fn(async()=>{})) {
     createMediaStreamDestination() {return {stream:{getTracks:()=>[]}};}
     createGain() {return {connect(){},gain:{value:1,cancelScheduledValues(){},setValueAtTime(value){this.value=value;},linearRampToValueAtTime(){}}};}
     createMediaElementSource(clip) {return {connect(node){clip.gain=node.gain;}};}
-    close() {}
+    async close() {}
   });
-  const {container}=render(<AnimationPreview ref={ref} tracks={tracks} preview="<main/>" duration={8} width={640} height={360} autoPlay={false}/>);
+  const {container}=render(<AnimationPreview ref={ref} tracks={tracks} preview="<main/>" duration={8} width={640} height={360} autoPlay={false} {...props}/>);
   const source=container.querySelector("iframe").contentWindow;
   const post=vi.spyOn(source,"postMessage").mockImplementation(()=>{});
   const report=data=>act(()=>{window.dispatchEvent(new MessageEvent("message",{source,data:{source:"animation-preview",...data}}));});
   report({type:"ready",duration:8,controllable:true});
   const toggle=()=>fireEvent.click(container.querySelector(".an-play"));
   const starts=()=>post.mock.calls.map(([message])=>message).filter(m=>m.type==="play");
-  return {clips,toggle,starts,report,ref};
+  return {clips,toggle,starts,report,ref,post};
 }
+
+function phone(resume) {
+  vi.stubGlobal("matchMedia",()=>({matches:true,addEventListener(){},removeEventListener(){}}));
+  let paint, device;
+  vi.stubGlobal("requestAnimationFrame",fn=>{paint=fn;return 1;});
+  vi.stubGlobal("cancelAnimationFrame",()=>{paint=null;});
+  const run=preview([{...voice,src:"data:audio/wav;base64,AA=="}],resume,{
+    workbench:true, onFrame:vi.fn(),scenes:[{index:1,start:0,duration:4,ready:true},{index:2,start:4,duration:4,ready:true}],
+  });
+  const nodes=[];
+  Object.assign(AudioContext.prototype,{
+    state:"running",
+    decodeAudioData:async()=>({duration:4}),
+    createBufferSource(){
+      device=this;
+      const node={connect(){},disconnect(){},start:vi.fn(),stop:vi.fn(),playbackRate:{}};
+      nodes.push(node);return node;
+    },
+    createGain(){return {context:this,connect(){},disconnect(){},gain:{cancelScheduledValues(){},setTargetAtTime(){},setValueAtTime(){},linearRampToValueAtTime(){}}};},
+  });
+  return {...run,nodes,tick:time=>act(()=>{device.currentTime=time;paint();})};
+}
+
+it("keeps the phone editor on the audio clock when old frame messages arrive, including pause and a manual seek",async()=>{
+  const {toggle,tick,clips,nodes,report,starts,post,ref}=phone();
+  const seek=screen.getByLabelText("Playback position");
+  fireEvent.click(screen.getByLabelText("Show timeline"));
+  expect(screen.getByLabelText("Hide timeline")).toBeTruthy();
+  await act(async()=>toggle());
+  expect(starts()).toEqual([]);
+  expect(clips).toHaveLength(0);
+  expect(nodes).toHaveLength(1);
+  tick(.55);
+  report({type:"time",time:0,playing:false});
+  report({type:"audio-clock",time:.01});
+  expect(ref.current.time()).toBeCloseTo(.525);
+  const paints=()=>post.mock.calls.map(([data])=>data).filter(m=>m.request<0);
+  expect(paints()).toHaveLength(1);
+  report({type:"time",request:paints()[0].request,time:0,playing:false});
+  expect(paints().at(-1).time).toBeCloseTo(.525);
+  toggle();
+  expect(nodes[0].stop).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls.at(-1)[0]).toMatchObject({type:"seek",request:expect.any(Number)});
+  fireEvent.change(seek,{target:{value:"2.5"}});
+  report({type:"time",request:paints().at(-1).request,time:.525,playing:false});
+  expect(ref.current.time()).toBe(2.5);
+  await act(async()=>toggle());
+  expect(nodes[1].start).toHaveBeenCalledWith(expect.any(Number),2.5);
+  fireEvent.change(seek,{target:{value:"3.2"}});
+  expect(nodes[1].stop).toHaveBeenCalledTimes(2);
+  expect(ref.current.time()).toBe(3.2);
+});
+
+it("cancels a phone start during device wake-up and stops output when leaving the page",async()=>{
+  let wake;
+  const resume=vi.fn(async()=>{}).mockImplementationOnce(()=>new Promise(resolve=>{wake=resolve;}));
+  const {toggle,nodes}=phone(resume);
+  toggle();toggle();
+  await act(async()=>wake());
+  expect(nodes).toHaveLength(0);
+  await act(async()=>toggle());
+  expect(nodes).toHaveLength(1);
+  vi.spyOn(document,"hidden","get").mockReturnValue(true);
+  act(()=>document.dispatchEvent(new Event("visibilitychange")));
+  expect(nodes[0].stop).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("Play")).toBeTruthy();
+});
+
+it("ignores intermediate seek responses and references only the frame where a finger lifts",async()=>{
+  const {toggle,ref,post,report}=phone();
+  const seek=screen.getByLabelText("Playback position");
+  seek.setPointerCapture=vi.fn();
+  vi.stubGlobal("PointerEvent",class extends MouseEvent {
+    pointerId=42;isPrimary=true;
+  });
+  await act(async()=>toggle());
+  fireEvent.pointerDown(seek,{button:0});
+  expect(seek.setPointerCapture).toHaveBeenCalledWith(42);
+  fireEvent.change(seek,{target:{value:"1"}});
+  fireEvent.change(seek,{target:{value:"2.5"}});
+  report({type:"time",time:1,playing:false});
+  expect(ref.current.time()).toBe(2.5);
+  fireEvent.pointerUp(seek);
+  const last=post.mock.calls.at(-1)[0];
+  expect(last).toMatchObject({type:"seek",time:2.5});
+  expect(last.request).toBeGreaterThan(0);
+  report({...last,type:"time",playing:false});
+  expect(ref.current.pendingFrame()).toBe(false);
+});
+
+it("bounds a shot loop on the phone audio device before the next image can paint",async()=>{
+  const {toggle,nodes,tick,ref}=phone();
+  await act(async()=>toggle());
+  tick(.55);
+  await act(async()=>fireEvent.change(screen.getByLabelText("Repeat"),{target:{value:"shot"}}));
+  const loop=nodes.at(-1);
+  expect(loop.start).toHaveBeenCalledWith(expect.any(Number),expect.closeTo(.525));
+  expect(loop.stop).toHaveBeenCalledWith(expect.closeTo(4.05));
+  await act(async()=>tick(4.12));
+  expect(nodes.at(-1)).not.toBe(loop);
+  expect(nodes.at(-1).start).toHaveBeenCalledWith(expect.any(Number),0);
+  expect(ref.current.time()).toBe(0);
+});
+
+it("cancels a pending speed change when returning to 1× without restarting old decoders",async()=>{
+  const {toggle,clips,nodes,starts,tick}=phone();
+  await act(async()=>toggle());
+  tick(.55);
+  const speed=screen.getByLabelText("Speed");
+  fireEvent.change(speed,{target:{value:"1.5"}});
+  expect(clips).toHaveLength(1);
+  expect(nodes[0].stop).toHaveBeenCalledTimes(2);
+  await act(async()=>fireEvent.change(speed,{target:{value:"1"}}));
+  await act(async()=>clips[0].ready());
+  expect(clips[0].play).not.toHaveBeenCalled();
+  expect(starts()).toEqual([]);
+  expect(nodes.at(-1).start).toHaveBeenCalledWith(expect.any(Number),expect.closeTo(.525));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("does not re-seek a buffered media element until the outstanding seek settles",async()=>{
+  const {clips}=preview();
+  const bus=soundtrack([voice]);
+  clips[0].ready();
+  bus.sync(1,true,1.5);
+  expect(clips[0].seeks).toEqual([1]);
+  await act(async()=>{});
+  bus.sync(1.5,true,1.5);
+  bus.sync(2,true,1.5);
+  expect(clips[0].seeks).toEqual([1]);
+  clips[0].seeking=false;
+  bus.sync(2.5,true,1.5);
+  expect(clips[0].seeks).toEqual([1,2.5]);
+  bus.close();
+});
 
 it("holds the first frame for both the output device and the opening mix, not later dialogue",async()=>{
   let wake;

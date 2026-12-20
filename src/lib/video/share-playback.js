@@ -36,13 +36,14 @@ function scoreBuffer(context, pcm, offset) {
   return buffer;
 }
 
-function schedule(context, clip, buffer, origin, time) {
-  const { track, start, end } = clip;
+function schedule(context, clip, buffer, origin, time, limit, output) {
+  const { track, start } = clip;
+  const end = Math.min(clip.end, limit);
   const at = Math.max(time, start), when = origin + at;
   // Fitted speech already has its source trim and tempo baked in. Changing
   // AudioBufferSourceNode.playbackRate here would also change the pitch.
   const rate = clip.voiceSource ? 1 : track.tempo || 1;
-  const offset = track.cues || clip.voiceSource ? at - start : musicPosition(track, (at - start) * rate, buffer.duration);
+  const offset = track.cues || track.readPiece || clip.voiceSource ? at - start : musicPosition(track, (at - start) * rate, buffer.duration);
   if (!track.loop && offset >= buffer.duration) return null;
   const node = context.createBufferSource(), gain = context.createGain();
   node.buffer = buffer;
@@ -65,7 +66,7 @@ function schedule(context, clip, buffer, origin, time) {
     gain.gain.setValueCurveAtTime(curve, when, end - at);
   } else gain.gain.value = track.volume;
   node.connect(gain);
-  gain.connect(context.destination);
+  gain.connect(output ? output(context, track) : context.destination);
   node.start(when, offset);
   node.stop(origin + end);
   return () => { node.stop(); node.disconnect(); gain.disconnect(); };
@@ -73,13 +74,13 @@ function schedule(context, clip, buffer, origin, time) {
 
 // The public player has one clock. No media elements, microphone or recording
 // stream. Muted / silent films only need the performance clock.
-export function sharePlayback({ tracks, duration, draw, update }) {
+export function sharePlayback({ tracks, duration, draw, update, output, onEnd }) {
   const lifetime = new AbortController();
   const clips = [], buffers = new Map(), scheduled = new Map();
   for (const track of tracks) {
     if (!track.volume) continue;
-    if (track.cues) {
-      const pcm = synthesize(track, lifetime.signal).catch(() => null);
+    if (track.cues || track.readPiece) {
+      const pcm = track.readPiece ? null : synthesize(track, lifetime.signal).catch(() => null);
       for (let offset = 0; offset * SCORE_RATE < Math.round(track.duration * SCORE_RATE); offset += PIECE) {
         const start = track.start + offset;
         clips.push({ track, start, end: Math.min(start + PIECE, track.start + track.duration), key: { pcm, offset } });
@@ -101,7 +102,7 @@ export function sharePlayback({ tracks, duration, draw, update }) {
   }
   clips.sort((a,b) => a.start - b.start);
   let context, previousSession, frame, attempt = 0, origin = 0, time = 0, nextCheck = 0, readyUntil = duration;
-  let muted = false, state = "paused";
+  let muted = false, state = "paused", limit = duration;
   const audible = () => !muted && clips.length > 0;
   const now = () => audible() ? context.currentTime : performance.now() / 1000;
   const report = (status, error) => {
@@ -125,6 +126,7 @@ export function sharePlayback({ tracks, duration, draw, update }) {
     report("paused", error);
   }
   async function decode({ key, track, voiceSource, start, end }, entry) {
+    if (track.readPiece) return track.readPiece(context, key.offset, end - start);
     if (voiceSource) {
       const source = prepare(voiceSource);
       await source.ready;
@@ -165,15 +167,20 @@ export function sharePlayback({ tracks, duration, draw, update }) {
       time = Math.min(readyUntil, Math.max(time, elapsed));
       // A long paint or GC pause can jump across an entire undecoded line.
       // Restart on its first sample even when the bytes arrived in the gap.
-      if (time === readyUntil && time < duration) {
+      if (time === readyUntil && time < limit) {
         stopSources();
         state = "preparing";
       }
     }
-    if (time >= duration) return pause(duration);
+    if (time >= limit) {
+      // A shot loop can restart on the open device. Do not suspend it
+      // between takes or paint the first frame of an unfinished shot.
+      if (!onEnd?.(limit)) pause(limit);
+      return;
+    }
     if (time >= nextCheck || state === "preparing") {
       nextCheck = time + .08;
-      const upcoming = audible() ? clips.filter(c => c.end > time && c.start <= time + PIECE) : [];
+      const upcoming = audible() ? clips.filter(c => c.end > time && c.start < limit && c.start <= time + PIECE) : [];
       const keep = new Set(upcoming.map(c => c.key));
       for (const clip of upcoming) if (clip.voiceSource) keep.add(clip.voiceSource.key);
       for (const key of buffers.keys()) if (!keep.has(key)) buffers.delete(key);
@@ -184,7 +191,7 @@ export function sharePlayback({ tracks, duration, draw, update }) {
       // Fetch/decode ahead, but only stall for imminent sounds. A slow next
       // sentence must not play late over another sentence or disappear.
       let waiting;
-      readyUntil = audible() ? Math.min(duration, time + PIECE) : duration;
+      readyUntil = audible() ? Math.min(limit, time + PIECE) : limit;
       for (const clip of upcoming) {
         const entry = prepare(clip);
         if (entry.buffer) continue;
@@ -208,7 +215,7 @@ export function sharePlayback({ tracks, duration, draw, update }) {
       for (const clip of upcoming) {
         const buffer = buffers.get(clip.key).buffer;
         if (clip.start < readyUntil && buffer && !scheduled.has(clip)) {
-          scheduled.set(clip, schedule(context, clip, buffer, origin, time));
+          scheduled.set(clip, schedule(context, clip, buffer, origin, time, limit, output));
         }
       }
       report("playing");
@@ -252,6 +259,16 @@ export function sharePlayback({ tracks, duration, draw, update }) {
     } finally { clearTimeout(timeout); }
   }
   return {
+    // The editor can audition one shot or a contiguous, completed section.
+    // Bound the audio nodes themselves, even if painting stalls at the cut.
+    playFrom(start, end = duration, silent = false) {
+      limit = Math.min(duration, end);
+      time = start;
+      muted = silent;
+      if (muted) restDevice();
+      void play();
+    },
+    get time() { return time; },
     toggle() { if (state === "paused") void play(); else pause(); },
     pause: () => pause(),
     seek: value => pause(value),

@@ -1,0 +1,122 @@
+"use client";
+
+import {useRef,useState} from "react";
+import {Check,ChevronDown,LockKeyhole,Sparkles,X} from "lucide-react";
+import {applySuggestions,changeLine,editableRange,scriptIssues} from "@/lib/video/script-editor";
+import {spokenSeconds} from "@/lib/video/manuscript";
+import {planProblem,MAX_FILM_SECONDS} from "@/lib/video/shot-plan";
+import "./script-editor.css";
+
+export default function ScriptEditor({edits,locked,zh,originals,hidden}) {
+  const {history:{rows},update,disabled,suggest,review,automatic,suggesting}=edits;
+  const t=(cn,en)=>zh?cn:en;
+  const [focus,setFocus]=useState(null);
+  const [instruction,setInstruction]=useState("");
+  const [error,setError]=useState("");
+  const [dismissed,dismiss]=useState([]);
+  const fields=useRef(new Map());
+  const toolbar=useRef(null);
+  if (hidden) return null;
+  const index=rows.findIndex(row=>row.shotId===focus?.shotId);
+  const current=rows[index];
+  const active=current && !locked(current) && current.narration===focus.original;
+  const range=active && editableRange(current.narration,focus.start,focus.end)
+    ? {shotId:current.shotId,start:focus.start,end:focus.end}:null;
+  // Never silently widen a selection to a paragraph or the full document.
+  const invalidSelection=focus && (!active || focus.start!==focus.end && !range);
+  const issues=scriptIssues(rows);
+  const seconds=rows.reduce((sum,row)=>sum+(row.narration.trim()?spokenSeconds(row.narration):0),0);
+  const editable=rows.some(row=>!locked(row));
+  const byId=new Map(rows.map(row=>[row.shotId,row]));
+  const proposals=(review?.changes || []).filter(item=>!dismissed.includes(item.shotId));
+  const matches=item=>{
+    const row=byId.get(item.shotId);
+    return row && !locked(row) && row.narration===item.original;
+  };
+  const valid=proposals.filter(matches);
+  const blocked=!!planProblem(rows) || !rows.some(row=>row.narration.trim() && !locked(row));
+  const target=range || (active?{shotId:current.shotId,start:0,end:current.narration.length}:null);
+  function select(row,field) {
+    setFocus({shotId:row.shotId,original:row.narration,start:field.selectionStart,end:field.selectionEnd});
+  }
+  function locate(row) {
+    const field=fields.current.get(row.shotId);
+    field?.focus();
+    field?.scrollIntoView?.({block:"center"});
+  }
+  function apply(items) {
+    const next=applySuggestions(rows,items.filter(matches),automatic,originals);
+    if (!next) return setError(t("采用后将超过 "+MAX_FILM_SECONDS+" 秒，请先精简。","Shorten the script to fit "+MAX_FILM_SECONDS+"s."));
+    setError("");
+    update(next);
+    setFocus(null);
+    dismiss(ids=>ids.concat(items.map(item=>item.shotId)));
+  }
+  const tools=[
+    [t("精简","Shorten"),t("删去重复和空话，保留论据、限定条件和结论。","Remove filler and repetition. Preserve evidence, caveats and conclusions.")],
+    [t("扩写","Expand"),t("把跳步的因果关系讲清楚，只用稿件中已有的信息。","Clarify missing links using facts in the draft.")],
+    [t("口语化","Conversational"),t("改成自然的口头表达，保留作者的口吻和人称。","Use natural speech and preserve the author's voice.")],
+    [t("改写","Rewrite"),t("换一种更清楚的说法，接好前后句，保持原意。","Rephrase for clarity and smooth transitions without changing the meaning.")],
+    [t("优化节奏","Improve pacing"),t("调整开场、长短句和段落衔接，精简重复铺垫，在重点前后留出空间。","Balance sentence length, opening, emphasis and transitions. Cut repeated setup.")]
+  ];
+  const labels={repeat:t("内容重复","Repetition"),dense:t("口播偏快","Too dense"),long:t("句子偏长","Long sentence"),opening:t("开场铺垫较长","Long introduction")};
+  const scope=invalidSelection?t("请重选","Reselect"):range?t("第 "+(index+1)+" 段选区","Selection · ¶"+(index+1)):active?t("第 "+(index+1)+" 段","Paragraph "+(index+1)):t("全文","Entire script");
+  const busy=disabled || suggesting;
+  const cannotAsk=busy || blocked || !!invalidSelection || !!(active && !current.narration.trim());
+  return <section className="vs-script" aria-label={t("稿件编辑","Script editor")}>
+    <div className="vs-script-info">
+      <strong>{t("预计口播 ","Est. speech ")}{Math.ceil(seconds)}s</strong>
+      <span>{automatic?t("改稿后自动估时","Automatic timing"):t("保留分镜时长","Keep shot timings")}</span>
+      {issues.length>0?<details><summary>{t("节奏检查","Pacing")} · {issues.length}<ChevronDown size={13}/></summary>
+        {issues.map(item=><button type="button" key={item.index} onClick={()=>locate(rows[item.index])}>
+          {item.index+1} · {labels[item.type]}{item.other!=null && t("，与第 "+(item.other+1)+" 段相同"," · same as "+(item.other+1))}
+        </button>)}</details>:<span>{t("未发现明显节奏问题","No pacing flags")}</span>}
+    </div>
+    {editable?<div className="vs-script-actions" ref={toolbar} tabIndex={-1}>
+      <div><strong><Sparkles size={14}/>{scope}</strong>
+        {focus && <button type="button" onClick={()=>setFocus(null)}>{t("选全文","Use full script")}</button>}
+        {tools.map(([label,task])=><button key={label} type="button" disabled={cannotAsk} onClick={()=>suggest(task,target)}>{label}</button>)}
+      </div>
+      <div><input aria-label={t("改稿要求","Editing request")} maxLength={1000} value={instruction} disabled={busy}
+        onChange={e=>setInstruction(e.target.value)} placeholder={t("例如，保留亲身经历，把结论提前","Move the conclusion up and keep my personal story")}/>
+        <button type="button" disabled={cannotAsk || !instruction.trim()} onClick={()=>suggest(instruction.trim(),target)}>{t("生成建议","Suggest edits")}</button>
+      </div>
+      <small role="status">{suggesting?t("正在生成建议，原稿已保留…","Drafting suggestions…"):blocked?t("先补齐分镜和旁白，并检查总时长。","Complete the shots and check timing first."):
+        invalidSelection?t("选区已变动、为空或已锁定，请重选可编辑的内容。","This selection changed, is blank or is locked. Select editable text."):
+        active && !current.narration.trim()?t("先写下这段旁白。","Enter narration for this paragraph."):
+        t("点击段落或选中文字后改写。手动编辑免费，AI 建议按用量计费。","Click a paragraph or select text. Manual edits are free. AI edits are billed by usage.")}</small>
+    </div>:<p className="vs-script-notice">{t("原稿已锁定，旁白将逐字保留。","Locked narration will be preserved verbatim.")}</p>}
+    {error && <p role="alert">{error}</p>}
+    {review && !suggesting && <div className="vs-script-review">
+      <div role="status">{review.cancelled?t("已返回手稿","Back to draft"):review.invalid?t("建议格式或范围有误，原稿未变。","Invalid suggestions. Your draft is unchanged."):
+        !review.changes.length?t("暂无修改建议","No changes suggested"):t("待核对 "+proposals.length+" 处",proposals.length+" to review")}
+        {review.cost!=null && <small> · {review.cost} {t("积分","credits")}</small>}
+        {valid.length>1 && <button type="button" disabled={busy} onClick={()=>apply(valid)}>{t("采用全部有效建议","Accept all matching edits")}</button>}
+      </div>
+      {proposals.map(item=><div className="vs-script-diff" key={item.shotId}>
+        <strong>{byId.get(item.shotId)?.title} · {item.reason}</strong>
+        <del>{item.original}</del><ins>{item.updated}</ins>
+        {!matches(item) && <small>{t("原段落已更改，保留手动编辑。","Draft changed. Manual edits preserved.")}</small>}
+        <div><button type="button" disabled={busy || !matches(item)} onClick={()=>apply([item])}><Check size={14}/>{t("采用","Accept")}</button>
+          <button type="button" disabled={busy} onClick={()=>dismiss(ids=>[...ids,item.shotId])}><X size={14}/>{t("忽略","Dismiss")}</button></div>
+      </div>)}
+    </div>}
+    {rows.map((row,i)=><div className="vs-script-line" key={row.shotId} data-current={!!active && index===i}>
+      <span>{String(i+1).padStart(2,"0")} · {row.title} <small>{locked(row) && <LockKeyhole size={13}/>}{row.duration}s
+        {active && index===i && <button type="button" className="vs-script-jump" disabled={cannotAsk} onClick={()=>{
+          toolbar.current?.focus({preventScroll:true});
+          toolbar.current?.scrollIntoView?.({block:"start"});
+        }}><Sparkles size={13}/>{range?t("改选区","Edit selection"):t("改本段","Edit paragraph")}</button>}
+      </small></span>
+      <textarea ref={el=>{if (el) fields.current.set(row.shotId,el);else fields.current.delete(row.shotId);}}
+        value={row.narration} aria-label={t("第 "+(i+1)+" 段旁白","Paragraph "+(i+1))} rows={2} maxLength={400}
+        readOnly={busy || !!locked(row)} onSelect={e=>select(row,e.currentTarget)} onFocus={e=>select(row,e.currentTarget)}
+        onChange={e=>{
+          if (busy || locked(row)) return;
+          const replacement=changeLine(row,e.target.value,automatic,originals);
+          select(replacement,e.currentTarget);
+          update(rows.map(s=>s===row?replacement:s));
+        }}/>
+    </div>)}
+  </section>;
+}

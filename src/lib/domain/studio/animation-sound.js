@@ -1,5 +1,6 @@
 import {includePersonalVoices,bindPersonal} from "./personal-voices.js";
-import {cosyChannel,cosyOffers} from "./cosyvoice-settings.js";
+import {referenceOffers,referenceChannel} from "./voice-plans.js";
+import {REFERENCE_PROVIDER} from "../../studio/voice-plans.js";
 import {displacedPause} from "./cosyvoice-prosody.js";
 import {cosyModel} from "../../studio/cosyvoice.js";
 import {selectedSpeech} from "../../studio/doubao-speech.js";
@@ -58,7 +59,7 @@ export async function animationVoiceLibrary(userId) {
     await includePersonalVoices(offer,userId,JSON.parse(row.config).voiceOptions);
   }
   // A private channel is never a candidate for default narration.
-  return offers.concat(await cosyOffers(userId));
+  return offers.concat(await referenceOffers(userId));
 }
 
 export async function personalChannel(userId) {
@@ -78,8 +79,9 @@ export async function personalChannel(userId) {
 
 async function libraryChannel(voice,userId,inspectSample=false) {
   if (voice.backup) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
-  if (cosyModel(voice.provider)) {
-    const channel=await cosyChannel(voice,userId);
+  if (cosyModel(voice.provider)) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
+  if (voice.provider===REFERENCE_PROVIDER) {
+    const channel=await referenceChannel(voice,userId);
     return inspectSample?{channel,hashed:false}:channel;
   }
   // Resolve credentials from the exact same row used for the approved quote.
@@ -176,9 +178,10 @@ export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
   if (voice?.mode!=="library") throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   const provider=await libraryChannel(voice,userId);
   const model=provider.personalVoice && provider.voiceOptions.protocol==="volc"?"seed-icl-2.0":provider.model;
-  let requestId=null,marks,timing,billedCharacters,words,pauseIssue=false;
+  let requestId=null,marks,timing,billedCharacters,billedMs,words,pauseIssue=false;
   const bytes=await withSpeechSlot(provider,scene.narration,()=>synthesizeSpeech(provider,{
     onWords:value=>{words=value;},
+    onBillingMs:value=>{billedMs=value;},
     onMarks:value=>{marks=value;},onReceipt:id=>{requestId=id;},onUsage:n=>{billedCharacters=n;},text:scene.narration,voice:voice.id,speed:voice.speed ?? 1,
     signal:AbortSignal.timeout(Math.min(timeout,(provider.voiceOptions.timeout||120)*1000)),
   }),undefined,async()=>{
@@ -195,6 +198,6 @@ export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
   if (provider.voiceOptions.protocol==="cosyvoice" && !billedCharacters) {
     billedCharacters=Array.from(scene.narration.trim()).reduce((n,c)=>n+(/\p{Script=Han}/u.test(c)?2:1),0);
   }
-  return {bytes,duration,timing,pauseIssue,requestId,model,speechProvider:provider.name,costUsd,billedCharacters,
-    fixedCost:speechCredits(voice,scene.narration,duration),tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}};
+  return {bytes,duration,timing,pauseIssue,requestId,model,speechProvider:provider.name,costUsd,billedCharacters,billedMs,
+    fixedCost:speechCredits(voice,scene.narration,billedMs?billedMs/1000:duration),tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}};
 }

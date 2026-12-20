@@ -9,6 +9,7 @@ import { advanceRun, recoverRuns } from "../lib/domain/creation/scheduler.js";
 import { POSTER_IMAGE_PIPELINE_VERSION, POSTER_IMAGE_SCHEDULER_HEARTBEAT } from "../lib/creation/contracts/poster-runtime.js";
 import { cleanupExpiredCreationBlobs } from "../lib/domain/creation/blob-maintenance.js";
 import { objectStorage } from "../lib/infra/storage/s3.js";
+import { reconcilePaidVoices } from "../lib/domain/studio/personal-voices.js";
 
 // A separate process: orchestration cannot consume payment/refund slots. This
 // worker submits existing jobs; it does not run Chromium or Office conversion.
@@ -50,6 +51,13 @@ async function maintain() {
     const result = await cleanupExpiredCreationBlobs({ db: prisma, store: objectStorage(), limit: 25, shouldStop: () => stopping || Date.now() - started >= 20000 });
     if (result.failed) console.error(JSON.stringify({ code: "CREATION_BLOB_CLEANUP_PARTIAL", failed: result.failed }));
   } catch { console.error(JSON.stringify({ code: "CREATION_BLOB_CLEANUP_FAILED" })); }
+  try {
+    const stopChecking=()=>stopping || Date.now()-started>=30000;
+    if (!stopChecking()) await reconcilePaidVoices(async userId=>{
+      const {personalChannel}=await import("../lib/domain/studio/animation-sound.js");
+      return personalChannel(userId);
+    },stopChecking);
+  } catch { console.error(JSON.stringify({ code: "PERSONAL_VOICE_RECOVERY_FAILED" })); }
   finally { maintaining = false; }
 }
 const maintenanceTimer = setInterval(maintain, 60000);

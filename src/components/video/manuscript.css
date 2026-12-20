@@ -37,3 +37,24 @@
   .vs-pills .vx-param {gap:4px;padding-inline:9px;}
   .vs-pills .an-submit button {padding-inline:13px;}
 }
+.ms-request {display:flex;flex-direction:column;min-width:0;min-height:0;}
+.ms-request textarea {flex:1;min-height:36px;}
+.ms-add,.ms-add button,.ms-pace {display:flex;align-items:center;gap:6px;color:var(--secondary-text);font-size:13px;}
+.ms-add {flex-wrap:wrap;gap:0 12px;}
+.ms-add button {padding:4px 2px;min-height:36px;cursor:pointer;}
+.ms-pace {justify-content:space-between;border-top:1px solid var(--divider);padding:8px 10px;}
+.ms-pace select {background:var(--bg-elevated);color:var(--primary-text);border:1px solid var(--divider);border-radius:7px;padding:6px;}
+.ms-options button:disabled {opacity:.55;cursor:not-allowed;}
+.ms-requirements {min-width:0;font-weight:500;}
+.ms-requirements small {margin-inline-start:10px;font-weight:400;color:var(--secondary-text);}
+.ms-writing.ms-editor .ms-requirements textarea.ms-note {display:block;width:100%;height:3.8em;min-height:3.8em;line-height:1.5;padding:6px 4px;font:inherit;font-size:15px;font-weight:400;resize:vertical;border-bottom:1px solid var(--divider);}
+.ms-add button:is(:hover,:focus-visible),.ms-writing button:focus-visible {color:var(--primary);}
+.ms-writing :is(.ms-line, .ms-requirements) {overflow-wrap:anywhere;}
+.ms-writing .ms-separate {background:var(--primary-muted);padding:6px 10px;border-radius:8px;}
+.ms-writing .ms-separate button {color:var(--primary);font-weight:500;}
+.ms-writing button,.ms-add button {transition:color .16s,background-color .16s;}
+.ms-add [role="alert"] {color:var(--primary);overflow-wrap:anywhere;}
+@media(max-width:600px) {
+  .ms-pace select,.ms-add button,.ms-writing button {min-height:44px;}
+  .ms-writing.ms-editor .ms-requirements textarea.ms-note,.ms-writing.ms-editor textarea.ms-text {font-size:16px;}
+}

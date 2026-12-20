@@ -3,6 +3,7 @@ import {approvedManuscript,intactManuscript,manuscriptGroups,prepareManuscript,r
 import {editableShots,planSeconds,MAX_FILM_SECONDS} from "../../src/lib/video/shot-plan.js";
 import {pasteLongManuscript,animationBrief,animationQuote,animationDraftError,startAnimation} from "../../src/components/video/animation-creation.js";
 import {api} from "../../src/lib/client-api.js";
+import {importBrief,splitBrief} from "../../src/lib/video/writing-brief.js";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import ManuscriptInput from "../../src/components/video/ManuscriptInput.jsx";
@@ -51,9 +52,39 @@ describe("source text and estimates",()=>{
     expect(edit).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledTimes(1);
   });
+  it("separates directions from the article and budgets only the adaptation",async()=>{
+    const text="大家好，我是小 Love。我的经历只代表个人观察。\n".repeat(180);
+    const notes="帮我基于这篇文章，做一个视频，需要你对这篇文章进行总结，优化后做出来哈，而不是原封不动按照原文";
+    const edit=vi.fn();
+    pasteLongManuscript({preventDefault:vi.fn(),currentTarget:{value:"",selectionStart:0,selectionEnd:0},clipboardData:{getData:()=>notes+"：\n\n"+text}},draft,edit,vi.fn(),true);
+    const brief=briefFor({...edit.mock.calls[0][0],duration:60,manualDuration:true});
+    expect(brief.manuscript).toMatchObject({mode:"guided",level:"summary",text});
+    expect(brief.prepared.error).toBeUndefined();
+    expect(brief.prompt).toBe(notes);
+    expect(brief.seconds).toBe(60);
+    api.mockClear().mockResolvedValueOnce({sessionId:"summary"});
+    await startAnimation(brief,{current:null},"user",{shareSources:true,research:true,autoApprove:true});
+    expect(api.mock.calls[0][1].body).toMatchObject({prompt:notes,storyPass:true,autoApprove:false,research:false});
+    api.mockClear();
+  });
   it("does not silently move a lock when voice settings change boundaries",()=>{
     const brief=briefFor({manuscript:manuscript("第一段。\n第二段。",{mode:"guided",locks:[1]}),lockedRanges:[[0,1]]});
     expect(brief.prepared.error).toBe("locks");
+  });
+  it("keeps multiple requirements together and honors explicit article or outline labels",()=>{
+    for (const notes of ["做一个视频\n时长 2 分钟\n风格要轻松","帮我总结文章\n\n受众：刚入门的同学\n配音用女声"]) {
+      expect(splitBrief(notes)).toBeUndefined();
+      expect(splitBrief(notes+"\n原文：我第一次参加活动。")).toEqual({notes,text:"我第一次参加活动。"});
+    }
+    expect(splitBrief("受众：新手\n正文：短短几句。")).toEqual({notes:"受众：新手",text:"短短几句。"});
+    expect(splitBrief("帮我总结这篇文章：这是正文。")).toEqual({notes:"帮我总结这篇文章",text:"这是正文。"});
+    expect(splitBrief("请把下面这篇文章做成视频：这是正文。")).toEqual({notes:"请把下面这篇文章做成视频",text:"这是正文。"});
+    expect(splitBrief("请做一个视频：介绍中国王朝的历史更替")).toBeUndefined();
+    expect(importBrief("大纲：起因\n经过\n结果",draft).manuscript).toMatchObject({level:"expand",text:"起因\n经过\n结果"});
+    const article="只有这篇新文章。".repeat(60);
+    expect(importBrief(article,draft,article)).toMatchObject({prompt:"",scriptNotes:"",manuscript:{text:article}});
+    const prompt="时长两分钟，语气自然";
+    expect(importBrief(prompt+article,{prompt},article)).toMatchObject({prompt,manuscript:{text:article}});
   });
   it("sends a separate consented source with mandatory review and no web search",async()=>{
     const brief=briefFor({manuscript:manuscript("不要发送这段文字给搜索服务。")});
@@ -105,9 +136,9 @@ describe("approval and changes",()=>{
   });
   it("renders both source modes, comparison and the independent SVG input",()=>{
     const render=brief=>renderToStaticMarkup(createElement(ManuscriptInput,{brief,zh:true},"normal"));
-    expect(render(briefFor({}))).toContain("严格照稿");
+    expect(render(briefFor({}))).toContain("添加原稿");
     expect(render(briefFor({manuscript:manuscript(source.text)}))).toContain("视频原稿");
-    expect(render(briefFor({manuscript:manuscript(source.text,{mode:"guided"})}))).toContain("大纲扩写");
+    expect(render(briefFor({manuscript:manuscript(source.text,{mode:"guided"})}))).toContain("创作要求");
     expect(render(animationBrief("svg",draft,model,[],true))).toBe("normal");
     const guided={...plan,manuscript:{...source,mode:"guided"}};
     const comparison=renderToStaticMarkup(createElement(ManuscriptReview,{plan:guided,scenes:[{...scenes[0],narration:"新版解说词"},scenes[1]],edits:{},zh:true}));

@@ -1,3 +1,5 @@
+import {SEED_AUDIO_MODEL} from "../../studio/voice-plans.js";
+
 // Amounts use millionths of a yuan. Keep sub-cent speech clips intact until
 // after aggregation. Doubao packages and Beijing CosyVoice standard rates.
 const speechMicros=new Map([
@@ -21,7 +23,7 @@ export function videoCostCalls(events,charges,jobs) {
     if (charge) chargesByStep.delete(charge.idempotencyKey);
     const tokens=charge && charge.channelName===e.provider && e.stage!=="voice" ?
       {inputTokens:charge.inputTokens,cachedInputTokens:charge.cachedInputTokens,outputTokens:charge.outputTokens}:null;
-    calls.push({id:e.id,stage:e.stage,model:e.model,provider:e.provider,units:e.units,tokens,
+    calls.push({id:e.id,stage:e.stage,model:e.model,provider:e.provider,units:e.units,tokens,audioMs:e.audioMs,
       requestId:e.requestId,gatewayRequestId:e.gatewayRequestId,gatewayCost:e.gatewayCost,
       at:Math.floor(new Date(e.respondedAt || e.endedAt || e.createdAt).getTime()/1000),
       pending:e.status==="running",usd:e.costUsd});
@@ -48,6 +50,9 @@ export const needsConversion=call=>!call.gatewayCost && call.usd>0 &&
 
 function price(call,billing) {
   if (call.pending) return {source:"pending"};
+  if (isSpeech(call) && call.model===SEED_AUDIO_MODEL && call.audioMs>0) {
+    return {source:"reference",micros:Math.round(call.audioMs*1e6/60000),perMinute:1};
+  }
   const unit=isSpeech(call) && speechMicros.get(call.model?.trim().toLowerCase());
   if (unit && Number.isSafeInteger(call.units) && call.units>0) {
     return {source:"speech",micros:call.units*unit,characters:call.units,perTenThousand:unit/100};

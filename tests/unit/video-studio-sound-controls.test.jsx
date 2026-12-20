@@ -46,45 +46,41 @@ const voicePage={
   enabled:true,channels:[{id:"db",name:"旁白通道",protocol:"volc3",selected:true,revision:"r1",ready:true,rollout:100,voices:[]}],
   cloning:{mode:"off",limit:1,revision:"clone-1",prepaid:0},
 };
-it("saves a separate Alibaba clone route without changing the default narration or returning the key",async()=>{
+const voicePlans={revision:"p1",slotCredits:null,minuteCredits:10,referenceEnabled:false,perUser:3,configured:false};
+it("saves both voice prices without changing system narration or displaying the saved key",async()=>{
   api.mockClear();
-  const cosy={mode:"volc",model:"cosyvoice-v3.5-plus",workspace:"",revision:"",limit:1000,perUser:1,daily:3,credits:1,configured:false,used:0};
-  api.mockResolvedValueOnce({...voicePage,cosy}).mockResolvedValueOnce({count:5}).mockResolvedValueOnce({ok:true})
-    .mockResolvedValueOnce({...voicePage,cosy:{...cosy,mode:"aliyun",configured:true,workspace:"llm-test",revision:"updated"}});
+  api.mockResolvedValueOnce({...voicePage,plans:voicePlans}).mockResolvedValueOnce({ok:true})
+    .mockResolvedValueOnce({...voicePage,plans:{...voicePlans,slotCredits:1250,minuteCredits:17,referenceEnabled:true,configured:true}});
   render(<VoiceLibrary/>);
-  fireEvent.change(await screen.findByLabelText("新建音色使用"),{target:{value:"aliyun"}});
-  fireEvent.change(screen.getByLabelText("百炼业务空间 ID"),{target:{value:"llm-test"}});
-  fireEvent.change(screen.getByLabelText("API Key"),{target:{value:"fixture-key"}});
-  fireEvent.click(screen.getByText("测试连接并查询音色"));
-  await screen.findByText(/当前业务空间查到 5/);
+  fireEvent.change(await screen.findByLabelText("复刻积分 / 个"),{target:{value:"1250"}});
+  fireEvent.change(screen.getByLabelText("配音积分 / 分钟"),{target:{value:"17"}});
+  fireEvent.click(screen.getByLabelText(/启用按分钟配音/));
+  fireEvent.change(screen.getByLabelText("火山方舟 API Key"),{target:{value:"fixture-key"}});
   fireEvent.click(screen.getByText("保存个人音色设置"));
-  await screen.findByText(/当前新建通道 · 阿里云/);
-  expect(api.mock.calls[2][1].body).toMatchObject({mode:"aliyun",workspace:"llm-test",apiKey:"fixture-key",model:cosy.model,credits:1});
-  expect(api.mock.calls[2][1].body).not.toHaveProperty("studioDefault");
-  expect(screen.getByLabelText("API Key").value).toBe("");
+  await screen.findByText(/复刻设置已保存/);
+  expect(api.mock.calls[1][1].body).toMatchObject({referenceEnabled:true,slotCredits:1250,minuteCredits:17,apiKey:"fixture-key"});
+  expect(api.mock.calls[1][1].body).not.toHaveProperty("studioDefault");
+  expect((await screen.findByLabelText("火山方舟 API Key")).value).toBe("");
   expect(screen.getByText("当前指定")).toBeTruthy();
 });
-it("discards unsaved Alibaba credentials and prices when the administrator leaves the route",async()=>{
-  const cosy={mode:"volc",model:"cosyvoice-v3.5-plus",workspace:"",revision:"",limit:1000,perUser:1,daily:3,credits:1,configured:false,used:0};
-  api.mockResolvedValueOnce({...voicePage,cosy}).mockResolvedValueOnce({ok:true})
-    .mockResolvedValueOnce({...voicePage,cosy:{...cosy,mode:"paused"}});
+it("discards the unsaved voice key on disabling reference narration",async()=>{
+  api.mockClear();
+  api.mockResolvedValueOnce({...voicePage,plans:voicePlans}).mockResolvedValueOnce({ok:true}).mockResolvedValueOnce(voicePage);
   render(<VoiceLibrary/>);
-  const select=await screen.findByLabelText("新建音色使用");
-  fireEvent.change(select,{target:{value:"aliyun"}});
-  fireEvent.change(screen.getByLabelText("百炼业务空间 ID"),{target:{value:"llm-wrong"}});
-  fireEvent.change(screen.getByLabelText("API Key"),{target:{value:"discard-key"}});
-  fireEvent.change(screen.getByLabelText("每段配音积分"),{target:{value:"99"}});
-  fireEvent.change(select,{target:{value:"paused"}});
+  const toggle=await screen.findByLabelText(/启用按分钟配音/);
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByLabelText("火山方舟 API Key"),{target:{value:"draft"}});
+  fireEvent.click(toggle);
   fireEvent.click(screen.getByText("保存个人音色设置"));
-  await screen.findByText(/当前新建通道 · 暂停新建/);
-  expect(api.mock.calls.at(-2)[1].body).toMatchObject({mode:"paused",apiKey:"",workspace:"",credits:1});
+  await screen.findByText(/复刻设置已保存/);
+  expect(api.mock.calls[1][1].body).toMatchObject({referenceEnabled:false,apiKey:""});
 });
 it("requires admin consent for automatic allocation and saves without IDs, provider names or API keys",async()=>{
   api.mockClear();
   api.mockResolvedValueOnce(voicePage).mockResolvedValueOnce({ok:true})
     .mockResolvedValueOnce({...voicePage,cloning:{...voicePage.cloning,mode:"postpaid",total:3,free:3}});
   render(<VoiceLibrary/>);
-  fireEvent.click(await screen.findByText("音色复刻"));
+  fireEvent.click(await screen.findByText("火山音色复刻"));
   fireEvent.change(screen.getByLabelText("分配方式"),{target:{value:"postpaid"}});
   const save=screen.getByText("保存复刻设置");
   expect(save.disabled).toBe(true);
@@ -104,7 +100,7 @@ it("allows prepaid admins to paste dedicated IDs and rejects malformed input",as
   api.mockClear();
   api.mockResolvedValueOnce(voicePage).mockResolvedValueOnce({ok:true}).mockResolvedValueOnce(voicePage);
   render(<VoiceLibrary/>);
-  fireEvent.click(await screen.findByText("音色复刻"));
+  fireEvent.click(await screen.findByText("火山音色复刻"));
   fireEvent.change(screen.getByLabelText("分配方式"),{target:{value:"prepaid"}});
   const save=screen.getByText("保存复刻设置"),box=screen.getByRole("textbox");
   fireEvent.change(box,{target:{value:"wrong"}});
@@ -232,7 +228,8 @@ it('does not present a record button before the voice service is enabled',async(
   expect(screen.queryByText("Record")).toBeNull();
 });
 
-async function recordedVoice(zh=true,settings={}) {
+const slot={credits:900,quote:"signed",cost:1},reference={rate:12,revision:"active-v2"};
+async function recordedVoice(zh=true,settings={plans:{slot}}) {
   vi.stubGlobal("navigator",{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[]})}});
   vi.stubGlobal("OfflineAudioContext",vi.fn());
   vi.stubGlobal("MediaRecorder",class {
@@ -250,25 +247,25 @@ async function recordedVoice(zh=true,settings={}) {
   fireEvent.click(screen.getByText(zh?"我的音色":"My voices"));
   fireEvent.click(await screen.findByText(zh?"开始录音":"Record"));
   fireEvent.click(await screen.findByText(zh?/停止录音/:/Stop/));
-  return screen.findByText(zh?"保存音色":"Save voice");
+  return screen.findByText(settings.plans.reference?"免费保存录音":zh?"保存音色":"Save voice");
 }
 
 it("names the platform in consent and discloses the configured processor before saving",async()=>{
-  const save=await recordedVoice(true,{aliyun:true,revision:"active-v2"});
-  const consent=screen.getByRole("checkbox",{name:/同意来塔绘梦复刻音色并保存试听样音.*仅供我的账号使用/});
+  const save=await recordedVoice(true,{plans:{reference,slot}});
+  const consent=screen.getByRole("checkbox",{name:/同意来塔绘梦加密保存录音.*仅供我的账号使用/});
   expect(consent.labels[0].textContent).not.toMatch(/阿里云|火山引擎/);
   const summary=screen.getByText("录音处理说明");
   expect(summary.closest("details").open).toBe(false);
   fireEvent.click(summary);
   expect(summary.closest("details").open).toBe(true);
-  expect(screen.getByText(/阿里云百炼/)).toBeTruthy();
+  expect(screen.getByText(/将录音和文稿发送给火山引擎/)).toBeTruthy();
   expect(consent.checked).toBe(false);
   fireEvent.change(screen.getByRole("textbox"),{target:{value:"我的配音"}});
   fireEvent.click(consent);
   api.mockResolvedValueOnce({voices:[],reason:"personalLimit"});
   await act(async()=>{fireEvent.click(save);});
-  expect(api.mock.calls.at(-1)[1].body).toMatchObject({action:"enroll",consent:"self-aliyun-v1",revision:"active-v2",label:"我的配音"});
-  expect(screen.getByText(/已达到个人音色上限/)).toBeTruthy();
+  expect(api.mock.calls.at(-1)[1].body).toMatchObject({action:"enroll",consent:"reference-v1",credits:0,revision:"active-v2",label:"我的配音"});
+  expect(screen.getByText(/按分钟配音的录音已存满.*可以免费保存新录音/)).toBeTruthy();
 });
 
 it("refreshes the picker after a partial cloud removal and lets the owner retry",async()=>{
@@ -317,10 +314,27 @@ it("voice save validation shows each missing field, focuses the first and submit
   expect(screen.queryByRole("alert")).toBeNull();
   api.mockResolvedValueOnce({voices:[]});
   await act(async()=>{fireEvent.click(save);});
+  expect(api).toHaveBeenCalledTimes(1);
+  await act(async()=>{fireEvent.click(screen.getByText("确认扣除 900 积分"));});
   expect(api).toHaveBeenCalledTimes(2);
-  expect(api.mock.calls[1][1].body).toMatchObject({action:"enroll",label:"我的讲解声",consent:"self-v1",audio:"mock-audio"});
+  expect(api.mock.calls[1][1].body).toMatchObject({action:"enroll",label:"我的讲解声",credits:900,revision:"signed",consent:"slot-v1",audio:"mock-audio"});
 });
 
+it("switching voice plans keeps the recording and requires renewed consent before a purchase",async()=>{
+  await recordedVoice(true,{plans:{slot,reference}});
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"示例"}});
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByText("专属音色"));
+  expect(screen.getByRole("checkbox").checked).toBe(false);
+  expect(screen.getByRole("textbox").value).toBe("示例");
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByText("保存音色"));
+  expect(screen.getByText("确认扣除 900 积分")).toBeTruthy();
+  fireEvent.click(screen.getByText("按分钟配音"));
+  expect(screen.queryByText("确认扣除 900 积分")).toBeNull();
+  expect(screen.getByRole("checkbox").checked).toBe(false);
+  expect(api).toHaveBeenCalledTimes(1);
+});
 it("voice save validation resets errors and consent on retake",async()=>{
   const save=await recordedVoice(false);
   fireEvent.click(screen.getByRole("checkbox",{name:/authorize LetaiDraw/}));

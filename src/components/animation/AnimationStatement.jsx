@@ -12,7 +12,7 @@ const stages = {
   voice: ["配音", "Speech"], research: ["调研", "Research"], visual: ["画面", "Artwork"],
   review: ["自查", "Review"], script: ["脚本", "Script"],
 };
-const rateUnits = { characters: ["100 字", "100 chars"], seconds: ["10 秒", "10 s"], clip: ["段", "clip"] };
+const rateUnits = { characters: ["100 字", "100 chars"], seconds: ["10 秒", "10 s"], minutes:["分钟","min"], clip: ["段", "clip"] };
 const number = value => typeof value === "number" ? value.toLocaleString("en-US", {maximumFractionDigits: 12}) : value;
 const credits = (value, zh) => zh ? `${number(value)} 积分` : `${number(value)} ${value === 1 ? "credit" : "credits"}`;
 

@@ -9,7 +9,7 @@ import MusicBrowser,{songTitle} from "./MusicBrowser";
 import RecordingFit from "./RecordingFit";
 import { musicChoices } from "@/lib/video/audio-library";
 import {scoreLabel,scoreStyleIds} from "@/lib/video/score-styles";
-import { DEFAULT_VOICE_SAMPLE, speechReady, rateLabel, speechCredits,offerTerms } from "@/lib/video/speech-selection";
+import { DEFAULT_VOICE_SAMPLE, speechReady, rateLabel, speechCredits,offerTerms,speechQuote } from "@/lib/video/speech-selection";
 import { Choice, useDecision } from "./DirectorControls";
 
 import { useEffect, useRef, useState } from "react";
@@ -82,7 +82,7 @@ export default function DirectorSound({ refresh,panel, prompt,intent,onAudition,
     }
     const copy=text || DEFAULT_VOICE_SAMPLE;
     const quote=speechCredits(voice,copy);
-    const price=t(`最多 ${quote} 积分`,`up to ${quote} credits`);
+    const price=speechQuote(voice,quote,zh)+(voice.meter?.unit==="minutes"?t("，按变速前实际时长结算",", based on the original generated duration"):"");
     const shortened=text && Array.from(sampleText.trim()).length>Array.from(text).length;
     const scope=shortened?t(`仅试听前 ${Array.from(text).length} 字，不影响成片全文。`,`Sample only the first ${Array.from(text).length} characters. Production uses the full text.`):"";
     if (!await ask([scope,copy,t(`单独生成一段试听，${price}。继续吗？`,`Generate a separate sample? ${price}.`)].filter(Boolean).join("\n"))) return;
@@ -131,7 +131,7 @@ export default function DirectorSound({ refresh,panel, prompt,intent,onAudition,
     {showVoice && speaker && <div className="space-y-2 vs-audition">
       <div className="vt-section-title"><strong>{speaker.label}</strong><small>{automatic?t("自动推荐","Recommended"):provider.tier==="premium"?t("高品质","Premium"):t("标准","Standard")}</small></div>
       <p>{[provider.language,provider.scenarios,provider.region].filter(Boolean).join(" · ")}</p>
-      <div className="vs-sample"><strong>{t("免费样音","Free sample")}</strong>
+      <div className="vs-sample"><strong>{voice.meter?.unit==="minutes"?t("原始录音 · 免费回听","Original recording · free replay"):t("免费样音","Free sample")}</strong>
         <StudioAudio zh={zh} label={speaker.label} src={speaker.sample}/></div>
       {provider.speed && <label className="vs-voice-speed">{t("语速","Speed")} · {voice.speed || 1}× <input type="range" min={.75} max={1.25} step={.05} value={voice.speed || 1} onChange={e=>patch({voice:{...voice,speed:Number(e.target.value)}})}/></label>}
     </div>}
@@ -142,7 +142,8 @@ export default function DirectorSound({ refresh,panel, prompt,intent,onAudition,
       {!guest && [true,false].filter(v=>v?showVoice:showMusic).map(forSpeech => <label key={String(forSpeech)}><Upload size={13}/>{forSpeech ? t("上传旁白","Voice MP3") : t("上传配乐","Music MP3")}<input className="sr-only" type="file" accept="audio/mpeg,.mp3" onChange={e => { void upload(e.target.files[0],forSpeech); e.target.value=""; }}/></label>)}
     </div>
     {showVoice && speaker && available && <p>{rateLabel(voice,zh)}
-      {count > 0 && t(` 共 ${count} 段。`, ` ${count} clips.`)}</p>}
+      {count > 0 && t(` 共 ${count} 段。`, ` ${count} clips.`)}
+      {voice.meter?.unit==="minutes" && t(" 按变速前实际生成时长累计，单独试配另计。"," Billed on total audio before speed changes. Auditions are billed separately.")}</p>}
     {showVoice && spoken && !guest && model && !available && <p role="alert">{t("当前音色不可用，请重新选择已验证的音色。","Choose a verified voice.")}</p>}
     {showVoice && !guest && <AuditionHistory library={library} onRedeem={onAudition} zh={zh} disabled={disabled || busy}/>}
     {sample && <div hidden={!showVoice}><StudioAudio zh={zh} label={t("已生成试听","Generated sample")} data-sample key={sample.id} autoPlay={showVoice} src={assetUrl(sample.id)}/><p>{t(`试听 · ${sample.credits} 积分，重播免费`, `Sample · ${sample.credits} credits, free replay`)}</p></div>}

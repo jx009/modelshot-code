@@ -5,88 +5,52 @@ import {useLocale} from "next-intl";
 import {useAdminReason} from "@/hooks/useAdminReason";
 import {api} from "@/lib/client-api";
 import {DOUBAO_TTS} from "@/lib/studio/doubao-speech";
-import {COSY_MODELS} from "@/lib/studio/cosyvoice";
+import {SEED_AUDIO_MODEL} from "@/lib/studio/voice-plans";
 import {rateLabel} from "@/lib/video/speech-selection";
 
 const control="min-w-0 w-full rounded-lg border border-divider bg-bg-page px-3 py-2 text-sm text-primary-text";
-const limits=[
-  ["limit","本站音色总上限",1,1000],["perUser","每人可保存音色",1,1000],
-  ["daily","每人每日提交次数",1,100],["credits","每段配音积分",0,1000000],
-];
-
-function PersonalRouting({settings,enabled,busy,save}) {
-  const {configured,used,invalid,...saved}=settings;
+function PersonalRouting({settings,enabled,busy,save,cloning,channel}) {
+  const {configured,invalid,...saved}=settings;
   const [form,set]=useState({...saved,apiKey:""});
-  const [probe,result]=useState(""),[testing,test]=useState(false);
-  const ali=form.mode==="aliyun";
-  function edit(name,value) {
-    result("");
-    // Leaving the Alibaba form must not silently submit hidden drafts.
-    set(old=>name==="mode" && value!=="aliyun"?{...saved,mode:value,apiKey:""}:{...old,[name]:value});
-  }
-  const ready=form.workspace && (form.apiKey.trim() || configured && form.workspace===saved.workspace);
-  async function check() {
-    if (testing) return;
-    test(true);result("");
-    try {
-      const {count}=await api("/api/admin/voice-library",{method:"POST",body:form,timeoutMs:40000});
-      result("连接成功，当前业务空间查到 "+count+" 个音色。账号配额由多个模型共享。");
-    } catch {result("未能查询音色。请核对北京地域、业务空间 ID、API Key 和访问权限。");}
-    finally {test(false);}
-  }
-  const status=saved.mode==="aliyun"?"阿里云百炼 · "+(saved.model===COSY_MODELS[0]?"3.5 Plus":"3.5 Flash"):
-    saved.mode==="volc"?"沿用火山设置":"暂停新建";
+  const edit=(name,value)=>set(old=>({...old,[name]:value}));
+  const number=name=>({type:"number",className:control,min:1,step:1,value:form[name]??"",
+    onChange:e=>edit(name,e.target.value===""?null:Number(e.target.value))});
+  const available=cloning?.free>0 && enabled && channel?.ready && channel?.rollout;
   return <section className="min-w-0 rounded-2xl border border-divider bg-bg-card p-4 text-xs leading-5 text-secondary-text">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-sm font-medium text-primary-text">个人音色</h2>
-      <span>当前新建通道 · {status}</span>
-    </div>
-    {invalid?<p role="alert">配置读取失败，已暂停新建。请核对个人音色配置。</p>:
-    <form className="mt-3" onSubmit={e=>{e.preventDefault();if (!busy && !testing) save(form);}}>
-      <fieldset disabled={busy || testing} className="min-w-0 space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid min-w-0 gap-1">新建音色使用
-            <select className={control} value={form.mode} onChange={e=>edit("mode",e.target.value)}>
-              <option value="volc">沿用火山复刻设置</option>
-              <option value="aliyun">阿里云百炼 · 北京</option>
-              <option value="paused">暂停新建，保留已有音色</option>
-            </select>
-          </label>
-          {ali && <label className="grid min-w-0 gap-1">复刻与合成模型
-            <select className={control} value={form.model} onChange={e=>edit("model",e.target.value)}>
-              <option value={COSY_MODELS[0]}>CosyVoice 3.5 Plus</option>
-              <option value={COSY_MODELS[1]}>CosyVoice 3.5 Flash</option>
-            </select>
-          </label>}
+    <h2 className="text-sm font-medium text-primary-text">个人音色与计费</h2>
+    {invalid?<p role="alert">配置读取失败，已暂停新建。请检查个人音色配置。</p>:
+    <form className="mt-3" onSubmit={e=>{e.preventDefault();if (!busy) save(form);}}>
+      <fieldset disabled={busy} className="min-w-0 space-y-4">
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div className="min-w-0 space-y-3">
+            <h3 className="text-sm font-medium text-primary-text">专属音色 · 一次性复刻</h3>
+            <label className="grid min-w-0 gap-1">复刻积分 / 个
+              <input {...number("slotCredits")} max={1000000} placeholder="留空暂停新购，保留已购音色"/>
+            </label>
+            <p>用户确认后扣一次积分，复刻失败原路退回。后续试配和配音按{channel?"「"+channel.name+"」的价格收取，当前为 "+rateLabel(channel,true):"指定的火山旁白通道收费"}。</p>
+            {!available && <p className="text-primary">请在下方「火山音色复刻」中配置可用槽位。</p>}
+          </div>
+          <div className="min-w-0 space-y-3">
+            <label className="flex items-center gap-2 text-sm font-medium text-primary-text">
+              <input type="checkbox" checked={form.referenceEnabled} disabled={!enabled && !form.referenceEnabled}
+                onChange={e=>set(old=>({...old,referenceEnabled:e.target.checked,apiKey:""}))}/>
+              启用按分钟配音 · Seed Audio 1.5
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="grid min-w-0 gap-1">配音积分 / 分钟<input {...number("minuteCredits")} required max={100000}/></label>
+              <label className="grid min-w-0 gap-1">每人可存录音数<input {...number("perUser")} required max={100}/></label>
+            </div>
+            {form.referenceEnabled && <label className="grid min-w-0 gap-1">火山方舟 API Key
+              <input type="password" autoComplete="new-password" maxLength={512} required={!configured}
+                className={control} placeholder={configured?"已加密保存，留空不变":"填写已开通模型的方舟密钥"} value={form.apiKey} onChange={e=>edit("apiKey",e.target.value.trim())}/>
+            </label>}
+            <p className="break-words">免费保存录音，无需槽位。新配音按模型原始输出时长计费，同一版本累计后向上取整到 1 积分。单独试听独立结算。</p>
+            <p className="break-words">{SEED_AUDIO_MODEL} · 参考音频成本约 1 元 / 分钟。关闭后保留录音并暂停使用。</p>
+          </div>
         </div>
-        {ali && <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid min-w-0 gap-1">百炼业务空间 ID
-              <input className={control} required readOnly={!!used} placeholder="填写北京地域的业务空间 ID" value={form.workspace}
-                pattern="[a-z0-9](?:[a-z0-9]|-){0,61}[a-z0-9]" title="请填写业务空间 ID，无需填写域名" onChange={e=>edit("workspace",e.target.value.trim())}/>
-            </label>
-            <label className="grid min-w-0 gap-1">API Key
-              <input type="password" autoComplete="new-password" maxLength={512} required={!configured || form.workspace!==saved.workspace}
-                className={control} placeholder={configured?"已加密保存，留空不变":"填写该业务空间的 API Key"} value={form.apiKey} onChange={e=>edit("apiKey",e.target.value.trim())}/>
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <button className="rounded-lg border border-divider px-3 py-1.5 text-primary-text disabled:opacity-50" type="button" disabled={!ready} onClick={check}>{testing?"查询中…":"测试连接并查询音色"}</button>
-            <span role="status">{probe || "仅查询列表，不创建音色或合成语音。"}</span>
-          </div>
-          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
-            {limits.map(([name,label,min,max])=><label key={name} className="grid min-w-0 gap-1">{label}
-              <input className={control} type="number" required min={min} max={max} step="1" value={form[name]}
-                onChange={e=>edit(name,e.target.value===""?"":Number(e.target.value))}/>
-            </label>)}
-          </div>
-          <p>本站已占用 {used??"未知"} / {saved.limit} 个名额。百炼账号共享 1,000 个名额，其他业务也可能占用。复刻后合成试听样音会产生供应商费用，用户保存和回听样音免费。用新文稿试配和正式配音按段扣积分。</p>
-          {used>0 && <p>已有音色绑定当前业务空间。更换密钥时请使用同一空间，已绑定的音色仍用原模型合成。</p>}
-          {used>=form.limit*.8 && form.limit>0 && <p role="alert" className="text-primary">本站占用已达到所设上限的 80% 或以上，请留意剩余名额。</p>}
-        </>}
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={ali && !enabled} className="rounded-xl bg-primary px-3 py-2 text-primary-btn-text disabled:opacity-40">保存个人音色设置</button>
-          <span>切换通道只影响新建音色。系统旁白和已合成的录音保持不变。</span>
+        <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-3">
+          <button type="submit" className="rounded-xl bg-primary px-3 py-2 text-primary-btn-text disabled:opacity-40">保存个人音色设置</button>
+          <span>原百炼音色已停止新合成。原有视频和录音可继续播放，切换方案需重新录制。</span>
         </div>
       </fieldset>
     </form>}
@@ -114,7 +78,7 @@ function VoiceCloning({data,busy,save}) {
   else if (setup.free==null) status="槽位状态读取失败，请核对数据库迁移后刷新";
   else status=`${setup.mode==="postpaid"?"自动分配":"预付费"} · 剩余 ${setup.free} / ${setup.total} 个名额`;
   return <details className="rounded-2xl border border-divider bg-bg-card px-4 py-3 text-xs leading-5 text-secondary-text">
-    <summary className="cursor-pointer"><strong className="mr-3 text-sm font-medium text-primary-text">{data.cosy?"火山音色复刻":"音色复刻"}</strong>{status}</summary>
+    <summary className="cursor-pointer"><strong className="mr-3 text-sm font-medium text-primary-text">火山音色复刻</strong>{status}</summary>
     {channel && setup && !setup.legacyAuth && !setup.invalid && <div className="mt-3 space-y-3 border-t border-divider pt-3">
       <p>使用当前旁白通道「{channel.name}」和已保存的 API Key。每个通道和模型版本单独管理复刻权限。</p>
       {setup.imported && <p>已识别旧配置中的 {setup.prepaid} 个预购音色。保存后由管理台接管，原有绑定保留。</p>}
@@ -148,12 +112,12 @@ function VoiceCloning({data,busy,save}) {
           </label>
           <p>仅导入同一应用和模型版本下的专用空闲槽位。请勿填入公共音色。已有 ID 将自动去重，切换后暂停使用后付费音色。注册试听样音按字符计费。</p>
           {invalid && <p role="alert">请提供有效的预购音色 ID，单次最多导入 1000 个。</p>}
-        </> : <p>关闭后暂停新建和使用个人音色。已有录音、视频和账号绑定会保留。关闭不会取消火山侧的订阅。</p>}
+        </> : <p>关闭后暂停新建和使用专属音色。已有录音、视频和账号绑定会保留。关闭不会取消火山侧的订阅。</p>}
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" disabled={invalid || (unavailable && mode!=="off")} className="rounded-xl bg-primary px-3 py-2 text-primary-btn-text disabled:opacity-40"
             onClick={()=>save({id:channel.id,channelRevision:channel.revision,revision:setup.revision,mode,
               limit:paid?Number(limit):setup.limit,slots:mode==="prepaid"?slots:[],confirmCharges:paid && consent})}>保存复刻设置</button>
-          <span>{data.cosy && data.cosy.mode!=="volc"?"当前不通过火山新建音色。关闭火山复刻会暂停使用已有火山个人音色。":"保存立即生效。用户可在「音色 → 我的音色 → 录制与复刻」录制本人声音。"}</span>
+          <span>可用槽位和复刻积分均已配置后，用户即可购买专属音色。按分钟配音独立开放。</span>
         </div>
       </fieldset>
     </div>}
@@ -187,7 +151,7 @@ export default function VoiceLibrary() {
       notify(error.code==="PROVIDER_CONFIGURATION_CHANGED"?"当前通道或复刻设置已变更，请刷新后重新确认。":
         error.code==="PERSONAL_VOICE_SLOTS_INVALID"?"请检查 ID 格式，专用槽位不能与公共音色重复。":
         error.code==="PERSONAL_VOICE_WORKSPACE_BOUND"?"已有音色绑定当前业务空间，无法切换。":
-        error.code==="VOICE_NOT_CONFIGURED"?"请检查语音合成工具、通道密钥和业务空间。":"复刻设置保存失败，请刷新核对。");
+        error.code==="VOICE_NOT_CONFIGURED"?"请检查语音合成工具和所选通道的 API Key。":"复刻设置保存失败，请刷新核对。");
     } finally {lock(false);}
   }
   async function activate(channel) {
@@ -215,7 +179,7 @@ export default function VoiceLibrary() {
     </header>
     {message && <p role="status">{message}</p>}
     {!data && !message && <p>正在读取配置…</p>}
-    {data?.cosy && <PersonalRouting settings={data.cosy} enabled={data.enabled} busy={busy} save={saveCloning}/>}
+    {data?.plans && <PersonalRouting settings={data.plans} cloning={data.cloning} channel={data.channels.find(c=>c.selected)} enabled={data.enabled} busy={busy} save={saveCloning}/>}
     {data && <VoiceCloning data={data} busy={busy} save={saveCloning}/>}
     {data && !data.enabled && <p role="alert">语音合成工具已关闭。请先在工具配置中启用 TTS。</p>}
     {data && !data.channels.some(c=>c.selected) && <p role="alert">还没有指定视频旁白。请先配置一个版本，试听并审核所有可见音色，再在这里启用。</p>}

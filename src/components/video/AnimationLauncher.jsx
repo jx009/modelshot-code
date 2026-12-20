@@ -6,7 +6,7 @@ import { rateLabel } from "@/lib/video/speech-selection";
 import { api } from "@/lib/client-api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { animationMessage } from "@/components/animation/messages";
-import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "./animation-creation";
+import { pasteLongManuscript, writePrompt, reviewTypedBrief, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "./animation-creation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Palette, Mic, ArrowUpRight, LoaderCircle, WandSparkles } from "lucide-react";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
@@ -50,7 +50,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const problem = catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
     : animationDraftError(brief, zh) || (voiceUnavailable ? t("当前旁白不可用，请换一个音色或选择无人声。", "Choose another voice or select No voice.") : "");
   const {manuscript}=brief;
-  const manuscriptMode = manuscript?.mode;
+  const manuscriptMode = manuscript?"source":null;
   const previousMode = useRef(null);
   useLayoutEffect(() => {
     const writingMode = manuscriptMode || mode;
@@ -75,7 +75,8 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     router.push(`/video?mode=${mode}`);
   }
   async function create() {
-    if (blocked || submitting.current || !visible) return;
+    if (submitting.current || !visible || busy || reading) return;
+    if (reviewTypedBrief(brief,edit) || blocked) return;
     if (!brief.prompt.trim()) {
       editor.current?.focus();
       setError(t("请先写下视频创意。", "Describe your idea first."));
@@ -108,10 +109,10 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   }
   return <div className="vx-launch">
     <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); onMode(next); }} />
-    <ManuscriptInput key={manuscript?.mode || "free"} {...{brief,zh,edit,reading,setReading}} disabled={busy}>
+    <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading}} disabled={busy}>
       <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,edit,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={4000} value={prompt} disabled={busy}
-      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("写下视频创意，例如用三个镜头讲清耳机如何降噪。有现成稿件可在下方切换创作方式。", "Describe your story. For an existing script, choose Verbatim or Adapt below.")}
-      onChange={event => edit({ prompt: event.target.value })} onKeyDown={event => sendOnEnter(event,create)} />
+      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("描述想做的视频，也可以把创作要求和文章一起粘贴进来…", "Describe your video or paste your instructions and article together…")}
+      onChange={event => svg?edit({prompt:event.target.value}):writePrompt(event.target.value,draft,edit)} onKeyDown={event => sendOnEnter(event,create)} />
     </ManuscriptInput>
     <div className="vx-tools">
       <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>

@@ -142,6 +142,18 @@ export function animationTools(kind, mode, autoSound = false, sharedStage = fals
     autoSound?["content","score"]:["content"]), edit, duration];
   if (mode === "legacy") return [...shared, ...legacy];
   const planner=mode==="plan" && outlining?outline:script;
+  if (mode==="plan" && subjectScope?.summary) {
+    const result=structuredClone(planner);
+    if (outlining) {
+      const beat=result.function.parameters.properties.beats.items;
+      beat.properties.sourceParts={type:"array",minItems:1,maxItems:12,items:{type:"integer",minimum:1},
+        description:"Numbers of the source passages supporting this idea. May overlap or appear in any order."};
+      beat.required.push("sourceParts");
+    } else {
+      result.function.parameters.properties.scenes.items.required.push("beat");
+    }
+    return [result,question,report];
+  }
   const proposal=subjectScope?.survey?surveyTool(planner):planner;
   if (mode === "plan") return [manuscript ? manuscriptTool(proposal) : proposal, question, report];
   return [...shared, ...soundTools, ...(sharedStage?[film]:[]), ...sceneTools(audio), proposal];

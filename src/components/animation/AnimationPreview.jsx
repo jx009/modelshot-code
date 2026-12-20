@@ -1,18 +1,27 @@
 "use client";
 import {frameClock,frameScene} from "@/lib/video/frame-reference";
-import {playableWindow,retainPlayhead} from "@/lib/video/preview-window";
+import {playableWindow,retainPlayhead,timelineLimit} from "@/lib/video/preview-window";
 import {MAX_FILM_SECONDS,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {shotCaptions} from "@/lib/video/animation-director";
 import { Choice } from "./DirectorControls";
 
-import { useCallback, useImperativeHandle, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useImperativeHandle, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { downloadBlob, recordStage, recordingType } from "@/lib/video/export";
 import { Flyout } from "./AnimationWorkspace";
 import AnimationTimeline from "./AnimationTimeline";
+import { mobilePreview } from "@/lib/video/mobile-preview";
 import { soundtrack } from "@/lib/video/preview-audio";
 import { trackVolumes } from "@/lib/video/track-volume";
-import { Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine, LoaderCircle } from "lucide-react";
+import { Ellipsis, Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine, LoaderCircle } from "lucide-react";
 
+const compactQuery = "(max-width: 820px), (max-width: 1024px) and (max-height: 520px) and (pointer: coarse)";
+const compactScreen = () => Boolean(window.matchMedia?.(compactQuery).matches);
+function watchScreen(refresh) {
+  const query = window.matchMedia?.(compactQuery);
+  query?.addEventListener?.("change", refresh);
+  return () => query?.removeEventListener?.("change", refresh);
+}
+const desktop = () => false;
 const clock = seconds => frameClock(seconds).slice(1);
 // 沙箱 iframe 没有同源身份，只能用 "*" 作为目标源；消息里只有播放指令，不含任何用户数据。
 const post = (frame, message) => frame.current?.contentWindow?.postMessage(message, "*");
@@ -20,12 +29,13 @@ const post = (frame, message) => frame.current?.contentWindow?.postMessage(messa
 /**
  * 作品预览与播放控制。
  * preview 是服务端拼好运行时脚本的完整文档，放进只允许脚本、不带 allow-same-origin 的沙箱 iframe；
- * 时间以 iframe 回报的为准，父页面不自己计时。更换文件时由父组件用 key 重建本组件。
+ * 手机常速预览以声音时钟定位画面，录制和变速仍由 iframe 报时。更换文件时由父组件用 key 重建本组件。
  */
-export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false, savedMix, draftMix, onLevel, levelBusy }) {
+export default function AnimationPreview({ ref,workbench=false,loadingAudio=false,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false, savedMix, draftMix, onLevel, levelBusy }) {
   const t = (cn, en) => zh ? cn : en;
   const frame = useRef(null), stage = useRef(null);
   const sequence=useRef(0), requested=useRef(null), scrubbing=useRef(false);
+  const sliderDrag=useRef(null);
   const jump = useRef(retainPlayhead(scenes,initialTime,duration));
   const playingWindow=useRef(null),captureClock=useRef(null);
   const canvas = useRef(null), capture = useRef(null);
@@ -56,24 +66,38 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
   const [fitScale, setScale] = useState(1);
   const [magnification,zoom]=useState(1),[guides,showGuides]=useState(safeArea);
   const scale=fitScale*(recording?1:magnification);
-  const [timelineSize,resizeTimeline]=useState(1);
+  const small=useSyncExternalStore(watchScreen,compactScreen,desktop);
+  const compact=workbench && small;
+  const [timelineOpen,setTimelineOpen]=useState(true);
+  const [mobileTracks,setMobileTracks]=useState(false);
+  const timelineSize=compact ? mobileTracks && !full && !expanded && !recording : timelineOpen;
+  const resizeTimeline=compact ? setMobileTracks : setTimelineOpen;
   const [trackHeight,setTrackHeight]=useState(null);
   const grip=useRef(null), timelineBox=useRef(null);
+  const customTracks=trackHeight!=null;
+  const [state, setState] = useState({ ready: false, controllable: false, total: 0, time: 0, playing: false });
+  const issues=useMemo(()=>compact ? new Set([...(state.overlap ?? []),...(state.overflow ?? [])]).size : 0,
+    [compact,state.overlap,state.overflow]);
   // Leave a usable stage when a tall custom timeline is carried into a short
   // window, a split screen or a phone rotated into landscape.
   useEffect(()=>{
     const root=player.current,box=timelineBox.current;
     if (!root || !box) return;
-    const transport=root.querySelector(":scope > .an-transport");
-    if (!transport) return;
+    const screen=stage.current;
     const measure=()=>{
-      const available=root.clientHeight-transport.offsetHeight-16;
-      box.style.setProperty("--vs-track-limit",`${Math.max(0,Math.floor(available*.58))}px`);
+      const fixed=Array.from(root.children).reduce((sum,child)=>
+        child===box || child===screen || child.classList.contains("vs-track-resize") ? sum : sum+child.offsetHeight,0);
+      const styles=getComputedStyle(root);
+      const available=root.clientHeight-fixed-16-parseFloat(styles.paddingTop || 0)-parseFloat(styles.paddingBottom || 0);
+      const limit=timelineLimit(available,screen.clientWidth*height/width,compact,customTracks);
+      box.style.setProperty("--vs-track-limit",limit+"px");
     };
     const observer=new ResizeObserver(measure);
-    observer.observe(root);observer.observe(transport);measure();
+    observer.observe(root);
+    for (const child of root.children) if (child!==box && child!==screen) observer.observe(child);
+    measure();
     return ()=>observer.disconnect();
-  },[]);
+  },[compact,timelineSize,customTracks,full,expanded,width,height,issues,state.ready,audioError,captureError]);
   const [enterTime,setEnterTime]=useState(false);
   const fit=()=>{
     zoom(1);
@@ -91,10 +115,15 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     playingWindow.current=playableWindow(scenes,start);
     return retainPlayhead(scenes,start,total);
   }
-  const [state, setState] = useState({ ready: false, controllable: false, total: 0, time: 0, playing: false });
   const total = state.total > 0 ? state.total : duration;
   const time = Math.min(state.time, total);
-  const audio = useRef(null), startup=useRef(null);
+  const audio = useRef(null), startup=useRef(null), mobile=useRef(null);
+  const stopMobile=useCallback(()=>{
+    const engine=mobile.current;
+    const at=engine?.active ? engine.time : undefined;
+    engine?.pause();
+    return at;
+  },[]);
   const [preparing,setPreparing]=useState(false);
   const type = state.ready && recordingType(Boolean(tracks?.length));
   const cancelStartup=useCallback(()=>{
@@ -117,11 +146,38 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     bus.listen(monitor.mutes,monitor.solo,mix.ratios);
     return bus;
   }
-  async function startPlayback(start) {
+  function playMobile(start, silent, shot, repeat) {
+    if (audio.current) {
+      audio.current.close();audio.current=null;
+    }
+    post(frame,{type:"audio-clock",enabled:false});
+    post(frame,{type:"pause"});
+    const engine=mobile.current ??= mobilePreview({
+      duration:total,tracks,paint:message=>post(frame,message),nextRequest:()=>++sequence.current,
+      update:view=>{
+        setPreparing(view.state==="preparing");
+        setState(old=>({...old,time:view.time,playing:view.state==="playing"}));
+        if (view.error) setAudioError(true);
+      },
+    });
+    engine.listen(monitor.mutes,monitor.solo,mix.ratios);
+    const limit=playingWindow.current?.end ?? total;
+    engine.play(start,shot?Math.min(limit,shot.start+shot.duration):limit,
+      shot ? shot.start : repeat && !playingWindow.current ? 0 : null,silent);
+  }
+  async function startPlayback(start, rate=speed, shot=range) {
     if (loadingAudio || capture.current || document.hidden || obscured) return;
     cancelStartup();
     requested.current=null;scrubbing.current=false;onFrame?.(null);
     setAudioError(false);
+    const Device=window.AudioContext || window.webkitAudioContext;
+    if (workbench && tracks?.length && rate===1 && Device?.prototype.decodeAudioData &&
+        (small || window.matchMedia?.("(pointer: coarse)").matches)) {
+      try { playMobile(start,muted,shot,loop); }
+      catch { mobile.current?.close();mobile.current=null;setPreparing(false);audioFailed(); }
+      return;
+    }
+    mobile.current?.close();mobile.current=null;setPreparing(false);
     if (tracks?.length && !muted) {
       const controller=new AbortController();
       startup.current={controller,start};
@@ -134,7 +190,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
         setState(current=>({...current,time:start,playing:false}));
       }
       try {
-        await configureAudio(false).prepare(start,speed,{signal:controller.signal,end:playingWindow.current?.end});
+        await configureAudio(false).prepare(start,rate,{signal:controller.signal,end:playingWindow.current?.end});
       } catch {
         if (!controller.signal.aborted) audioFailed();
         return;
@@ -152,6 +208,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
   function toggleMute() {
     setMuted(!muted);
     setAudioError(false);
+    if (mobile.current?.active) { mobile.current.mute(!muted);return; }
     if (!muted) {
       audio.current?.mute(true);
       if (startup.current) {
@@ -166,10 +223,30 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
       } catch {audioFailed();}
     }
   }
-  useEffect(()=>{audio.current?.listen(monitor.mutes,monitor.solo,mix.ratios);},[monitor,mix]);
+  function changeSpeed(value) {
+    const current=mobile.current;
+    const running=state.playing || current?.active || startup.current;
+    const at=current?.active?current.time:startup.current?.start ?? time;
+    setSpeed(value);
+    post(frame,{type:"speed",value});
+    if (running && workbench && tracks?.length && (current?.active || (value===1 || startup.current) &&
+        (small || window.matchMedia?.("(pointer: coarse)").matches))) {
+      void startPlayback(at,value);
+    }
+  }
+  function changeLoop(repeat,shot=null) {
+    setLoop(repeat);setIntervalLoop(shot?.index ?? null);
+    const engine=mobile.current;
+    if (engine?.active) playMobile(engine.time,muted,shot,repeat);
+  }
+  useEffect(()=>{
+    audio.current?.listen(monitor.mutes,monitor.solo,mix.ratios);
+    mobile.current?.listen(monitor.mutes,monitor.solo,mix.ratios);
+  },[monitor,mix]);
   useEffect(() => () => {
     cancelStartup();
     capture.current?.abort();
+    mobile.current?.close();mobile.current=null;
     if (audio.current) {
       post(frame,{type:"pause"});
       audio.current.close();audio.current=null;
@@ -184,11 +261,11 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     if (!tools || player.current.closest('dialog')) return;
     auditions.current=tools;
     const listen=event=>{
-      if (event.target.matches('audio') && !capture.current) {cancelStartup();post(frame,{type:"pause"});}
+      if (event.target.matches('audio') && !capture.current) {cancelStartup();stopMobile();post(frame,{type:"pause"});}
     };
     tools.addEventListener('play',listen,true);
     return ()=>{tools.removeEventListener('play',listen,true);auditions.current=null;};
-  },[cancelStartup]);
+  },[cancelStartup,stopMobile]);
   const started=useEffectEvent(()=>{
     for (const node of auditions.current?.querySelectorAll('audio') || []) node.pause();
     onStart?.();
@@ -212,14 +289,24 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
   });
 
   useEffect(() => {
-    const cancel = () => { if (document.hidden) { cancelStartup(); capture.current?.abort(); post(frame, { type: "pause" }); } };
+    const cancel = event => {
+      if (document.hidden || event.type==="pagehide") {
+        cancelStartup();stopMobile();capture.current?.abort();post(frame,{type:"pause"});
+      }
+    };
     document.addEventListener("visibilitychange", cancel);
-    return () => { document.removeEventListener("visibilitychange", cancel); capture.current?.abort(); };
-  }, [cancelStartup]);
+    window.addEventListener("pagehide",cancel);
+    return () => {
+      document.removeEventListener("visibilitychange", cancel);
+      window.removeEventListener("pagehide",cancel);
+      capture.current?.abort();
+    };
+  }, [cancelStartup,stopMobile]);
 
   async function record(format) {
     if (capture.current) { capture.current.abort(); return; }
-    cancelStartup();
+    cancelStartup();stopMobile();
+    mobile.current?.close();mobile.current=null;
     requested.current=null;scrubbing.current=false;onFrame?.(null);
     const controller = new AbortController();
     capture.current = controller;playingWindow.current=null;
@@ -289,6 +376,8 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     const onMessage = event => {
       const data = event.data;
       if (event.source !== frame.current?.contentWindow || data?.source !== "animation-preview") return;
+      if (data.type==="time" && data.request<0) {mobile.current?.acknowledge(data.request);return;}
+      if (mobile.current?.active && (data.type==="time" || data.type==="audio-clock")) return;
       if (data.type==="audio-clock") {
         if (!requested.current && !scrubbing.current) syncClock(data.time,true);
         return;
@@ -327,7 +416,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     let hidden = !node.clientWidth;
     const observer = new ResizeObserver(([{ contentRect: rect }]) => {
       if (!rect.width || !rect.height) {
-        cancelStartup();
+        cancelStartup();stopMobile();
         post(frame, { type: "pause" });
         capture.current?.abort();
         hidden = true;
@@ -341,14 +430,14 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [width, height,cancelStartup]);
+  }, [width, height,cancelStartup,stopMobile]);
 
   const startRequested=useEffectEvent(request=>{
     if (Number.isFinite(request.time)) {
       setIntervalLoop(null);
       const start=retainPlayhead(scenes,request.time,total);
       playingWindow.current=playableWindow(scenes,start);
-      void startPlayback(start);
+      void startPlayback(start,speed,null);
     } else void startPlayback(playFrom(time));
   });
   const played=useRef(null);
@@ -359,13 +448,15 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
   },[playRequest,loadingAudio,obscured,state.controllable,onPlayed]);
   function position(message,reference,focus=false) {
     cancelStartup();
+    const stopped=stopMobile();
+    if (message.type==="pause" && stopped!=null) message={type:"seek",time:stopped};
     const request=reference && onFrame && state.controllable && !capture.current ? ++sequence.current : null;
     requested.current=request ? {id:request,focus} : null;
     post(frame,request?{...message,request}:message);
   }
   const toggle = () => {
     scrubbing.current=false;
-    if (state.playing || startup.current) position({type:"pause"},true);
+    if (state.playing || startup.current || mobile.current?.active) position({type:"pause"},true);
     else void startPlayback(playFrom(time));
   };
   const seek = (value,reference=false,drag=false) => {
@@ -374,13 +465,18 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     value=retainPlayhead(scenes,value,total);
     if (!reference) onFrame?.(null);
     if (range && (value<range.start || value>=range.start+range.duration)) setIntervalLoop(null);
-    setState(current => ({ ...current, time: value, playing: false }));
     position({type:"seek",time:value},reference);
+    setState(current => ({ ...current, time: value, playing: false }));
   };
+  function releaseSlider(event) {
+    if (sliderDrag.current!==event.pointerId) return;
+    sliderDrag.current=null;
+    if (scrubbing.current) seek(event.currentTarget.valueAsNumber,true);
+  }
 
   useEffect(() => {
-    if (obscured) {cancelStartup();scrubbing.current=false;requested.current=null;capture.current?.abort();post(frame, { type: "pause" });}
-  }, [obscured,cancelStartup]);
+    if (obscured) {cancelStartup();stopMobile();scrubbing.current=false;requested.current=null;capture.current?.abort();post(frame, { type: "pause" });}
+  }, [obscured,cancelStartup,stopMobile]);
   useEffect(() => {
     onRecording?.(recording);
     return () => { if (recording) onRecording?.(false); };
@@ -407,7 +503,7 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
       else await player.current.requestFullscreen();
     } catch { setExpanded(!full); }
   }
-  useImperativeHandle(ref, () => ({ seek, pendingFrame:()=>!!(requested.current || scrubbing.current), reference:()=>position({type:"pause"},true), pause:()=>{cancelStartup();post(frame,{type:"pause"});},time:()=>time, record(gif=false) {
+  useImperativeHandle(ref, () => ({ seek, pendingFrame:()=>!!(requested.current || scrubbing.current), reference:()=>position({type:"pause"},true), pause:()=>position({type:"pause"}),time:()=>mobile.current?.active?mobile.current.time:time, record(gif=false) {
     if (type && exportName && state.controllable && !recording && !obscured && (!gif || total<=15)) void record(gif?"image/gif":type);
   } }));
   const partial=playableWindow(scenes,time);
@@ -420,13 +516,35 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
   const playLabel = preparing ? t("正在准备声音，点击取消","Preparing audio. Click to cancel.") : state.playing ? t("暂停", "Pause") : time >= total ? t("重播", "Replay") : t("播放", "Play");
   const playIcon = size => preparing ? <LoaderCircle className="animate-spin" size={size}/> : state.playing ? <Pause size={size} fill="currentColor"/> : <Play size={size} fill="currentColor"/>;
   const soundIssue=t("声音未能启动，请重新播放，或静音预览。","Audio could not start. Try playing again or mute the preview.");
-  return <div ref={player} className="an-player" data-expanded={expanded}>
+  const rewind=<button type="button" data-dismiss onClick={() => seek(0,true)} disabled={disabled} aria-label={t("回到开头", "Back to start")}><RotateCcw size={15}/>{compact && t("回到开头","Back to start")}</button>;
+  const cuts=onSplice && active && !full && !expanded && <>
+    <button type="button" disabled={disabled || active.locked || active.captionsLocked}
+      title={t("在播放头处拆分，切点两侧各留至少 0.5 秒","Cut at the playhead. Leave at least 0.5s per side.")}
+      data-dismiss onClick={()=>{seek(time);onSplice(active,"split",time);}}>{t("拆分","Split")}</button>
+    <button type="button" disabled={disabled || active.locked || active.captionsLocked || !scenes[active.index]}
+      data-dismiss onClick={()=>{seek(time);onSplice(active,"merge",time);}}>{t("合并下一镜","Join next")}</button>
+  </>;
+  const editFrame=active && onEdit && !full && !expanded && <button type="button" data-dismiss className="vs-edit-frame" title={t("引用当前帧修改","Edit this frame")} disabled={disabled} aria-label={t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)} onClick={() => onFrame?position({type:"pause"},true,true):onEdit(active.index)}><PencilLine size={14}/><span className={compact?undefined:"an-wide"}>{t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)}</span></button>;
+  const soundButton=tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启预览声音", "Unmute preview") : t("预览静音", "Mute preview")} title={t("仅影响试听，不影响导出", "Preview only, exports keep the mix")} disabled={disabled} onClick={toggleMute}>{muted ? <VolumeX size={16}/> : <Volume2 size={16}/>}{muted && <span className="an-wide">{t("开启声音", "Sound on")}</span>}</button>;
+  const speeds=[0.5, 1, 1.5, 2].map(n => <option key={n} value={n}>{n}×</option>);
+  const backgrounds=<><option value="white">{t("浅色", "Light")}</option><option value="#15171c">{t("深色", "Dark")}</option><option value="grid">{t("透明网格", "Grid")}</option></>;
+  const checks=<>
+    {state.overlap?.length>0 && !demo && <div role="status" className="flex flex-wrap gap-2 text-xs text-secondary-text">
+      <span>{t(`第 ${state.overlap.join("、")} 镜字幕可能遮挡画面文字，请复核。`,`Captions may cover text in shots ${state.overlap.join(", ")}.`)}</span>
+      {onMix && <button type="button" disabled={recording} className="text-primary" onClick={()=>{const i=state.overlap[0];onSelectScene?.(i);onMix(i,"text");}}>{t("调整字幕位置","Move captions")}</button>}
+    </div>}
+    {state.overflow?.length > 0 && <div role="status" className="flex flex-wrap gap-2 text-xs text-secondary-text">
+      <span>{t(`画面检查发现第 ${state.overflow.join("、")} 镜的文字可能超出画布。`, `Text may be clipped in scenes ${state.overflow.join(", ")}.`)}</span>
+      {onEdit && <button type="button" disabled={recording} className="text-primary" onClick={() => onEdit(state.overflow[0], true)}>{t("填写修复要求", "Draft a repair request")}</button>}
+    </div>}
+  </>;
+  return <div ref={player} className="an-player" data-compact={compact} data-expanded={expanded}>
     <div ref={stage} className="an-stage" data-pan={!recording && magnification>1}>
       <div ref={canvas} style={{ flex:"none", minWidth:0, minHeight:0, width: width * scale, height: height * scale, background: background === "grid" ? "repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 / 20px 20px" : background }} className="relative overflow-hidden shadow-lg">
         {(onMix || onVectorPick) && !full && !expanded && !recording && !obscured && <button type="button" className="an-pick-layer" disabled={disabled}
           aria-label={onVectorPick?t("点选矢量图形，回车选择画布中央的图形","Pick a vector shape. Enter picks the center."):t("点选文字、图片或字幕，回车编辑当前镜头","Pick text, artwork or captions. Enter edits this shot")}
           onClick={e=>{
-            cancelStartup();
+            cancelStartup();stopMobile();
             if (!e.detail) {if (onVectorPick) post(frame,{type:"pick",x:width/2,y:height/2});else if (active) onMix(active.index,"label");return;}
             const rect=e.currentTarget.getBoundingClientRect();
             post(frame,{type:"pick",x:(e.clientX-rect.left)*width/rect.width,y:(e.clientY-rect.top)*height/rect.height});
@@ -437,11 +555,23 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
     </div>
 
     {partial && <p role="status" className="text-xs text-secondary-text">{t(`已完成片段 ${partial.start.toFixed(1)}–${partial.end.toFixed(1)} 秒 · 未完成处自动暂停`,`Saved range ${partial.start.toFixed(1)}–${partial.end.toFixed(1)}s · pauses at unfinished shots`)}</p>}
+    {compact && <div className="vs-preview-seek">
+      <input aria-label={t("播放进度","Playback position")} aria-valuetext={frameClock(time)} type="range" min={0} max={total} step={.01} disabled={disabled}
+        style={{"--played":(total>0?time/total*100:0)+"%"}} value={time}
+        onPointerDown={event=>{
+          if (!event.isPrimary || event.button!==0) return;
+          sliderDrag.current=event.pointerId;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onLostPointerCapture={releaseSlider} onPointerCancel={releaseSlider} onPointerUp={releaseSlider}
+        onChange={event=>seek(event.target.valueAsNumber,false,sliderDrag.current!=null)}/>
+      <time>{frameClock(total).split(".")[0]}</time>
+    </div>}
     <div className="an-transport" role="group" aria-label={t("播放与剪辑","Playback and editing")}>
-      <button type="button" onClick={() => seek(0,true)} disabled={disabled} aria-label={t("回到开头", "Back to start")}><RotateCcw size={15}/></button>
+      {!compact && rewind}
       <button type="button" className="an-play" onClick={toggle} disabled={disabled} aria-label={playLabel} title={playLabel}>{playIcon(15)}</button>
-      {scenes.length>1 && !demo && <>
-        <button type="button" disabled={disabled || !scenes[(active?.index || 1)-2]?.ready} aria-label={t("上一镜","Previous shot")} onClick={()=>jumpShot(-1)}><SkipBack size={15}/></button>
+      {scenes.length>1 && !demo && !(compact && recording) && <>
+        <button type="button" className="vs-previous" disabled={disabled || !scenes[(active?.index || 1)-2]?.ready} aria-label={t("上一镜","Previous shot")} onClick={()=>jumpShot(-1)}><SkipBack size={15}/></button>
         <button type="button" disabled={disabled || !scenes[active?.index]?.ready} aria-label={t("下一镜","Next shot")} onClick={()=>jumpShot(1)}><SkipForward size={15}/></button>
       </>}
       {enterTime ? <input autoFocus className="vs-time-entry" type="number" min="0" max={total} step="0.01" defaultValue={time.toFixed(2)} aria-label={t("跳转到秒","Seek to second")}
@@ -449,23 +579,21 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
           if (e.key==="Escape") {e.stopPropagation();setEnterTime(false);}
           if (e.key==="Enter" && e.target.value && e.target.reportValidity()) {seek(e.target.valueAsNumber,true);setEnterTime(false);}
         }}/> : <button className="vs-clock" type="button" disabled={disabled} title={t("输入秒数定位","Enter seconds to seek")} onClick={()=>{position({type:"pause"},state.playing);setEnterTime(true);}}>
-        <time>{frameClock(time)}<span> / {clock(total)}</span></time>
+        <time>{frameClock(time)}{!compact && <span> / {clock(total)}</span>}</time>
       </button>}
+      {compact && soundButton}
+      {!compact && <>
       <i className="vs-control-gap"/>
-      {onSplice && active && !full && !expanded && <Flyout up label={t("剪辑","Edit")} icon={<Scissors size={15}/>}>
-        <button type="button" disabled={disabled || active.locked || active.captionsLocked}
-          title={t("在播放头处拆分，切点两侧各留至少 0.5 秒","Cut at the playhead. Leave at least 0.5s per side.")}
-          data-dismiss onClick={()=>{seek(time);onSplice(active,"split",time);}}>{t("拆分","Split")}</button>
-        <button type="button" disabled={disabled || active.locked || active.captionsLocked || !scenes[active.index]}
-          data-dismiss onClick={()=>{seek(time);onSplice(active,"merge",time);}}>{t("合并下一镜","Join next")}</button>
+      {cuts && <Flyout up label={t("剪辑","Edit")} icon={<Scissors size={15}/>}>
+        {cuts}
       </Flyout>}
       <Flyout up label={range?t("单镜循环","Loop shot"):loop?t("全片循环","Loop film"):t("循环","Loop")} icon={<Repeat size={15} className={range || loop?"text-primary":undefined}/>}>
-        <button data-dismiss type="button" disabled={recording} aria-pressed={!loop && !range} onClick={()=>{setLoop(false);setIntervalLoop(null);}}>{t("播放一次","Play once")}</button>
-        <button data-dismiss type="button" disabled={recording} aria-pressed={loop} onClick={()=>{setIntervalLoop(null);setLoop(true);}}>{t("循环全片","Loop film")}</button>
-        {active?.ready && !demo && <button data-dismiss type="button" disabled={disabled} aria-pressed={!!range} onClick={()=>{setLoop(false);setIntervalLoop(active.index);}}>{t(`循环第 ${active.index} 镜`,`Loop shot ${active.index}`)}</button>}
+        <button data-dismiss type="button" disabled={recording} aria-pressed={!loop && !range} onClick={()=>changeLoop(false)}>{t("播放一次","Play once")}</button>
+        <button data-dismiss type="button" disabled={recording} aria-pressed={loop} onClick={()=>changeLoop(true)}>{t("循环全片","Loop film")}</button>
+        {active?.ready && !demo && <button data-dismiss type="button" disabled={disabled} aria-pressed={!!range} onClick={()=>changeLoop(false,active)}>{t(`循环第 ${active.index} 镜`,`Loop shot ${active.index}`)}</button>}
       </Flyout>
-      {tracks?.length > 0 && <button type="button" aria-label={muted ? t("开启预览声音", "Unmute preview") : t("预览静音", "Mute preview")} title={t("仅影响试听，不影响导出", "Preview only, exports keep the mix")} disabled={disabled} onClick={toggleMute}>{muted ? <VolumeX size={16}/> : <Volume2 size={16}/>}{muted && <span className="an-wide">{t("开启声音", "Sound on")}</span>}</button>}
-      <Choice zh={zh} value={speed} aria-label={t("播放速度", "Playback speed")} disabled={recording} onChange={event => { const value = Number(event.target.value); setSpeed(value); post(frame, { type: "speed", value }); }}>{[0.5, 1, 1.5, 2].map(n => <option key={n} value={n}>{n}×</option>)}</Choice>
+      {soundButton}
+      <Choice zh={zh} value={speed} aria-label={t("播放速度", "Playback speed")} disabled={recording} onChange={event=>changeSpeed(Number(event.target.value))}>{speeds}</Choice>
       {!demo && !recording && <Flyout up label={magnification===1?t("适应","Fit"):`${Math.round(magnification*100)}%`} icon={<Scan size={15}/>}>
         <div className="an-shot-tools">
           {[.5,.75,1,1.25,1.5,2,3].map(value=><button type="button" key={value} aria-pressed={value===magnification} data-dismiss onClick={()=>value===1?fit():zoom(value)}>{value===1?t("适应画布","Fit canvas"):`${value*100}%`}</button>)}
@@ -473,10 +601,28 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
         <label><input type="checkbox" checked={guides} onChange={event=>showGuides(event.target.checked)}/> {t("显示 6% 安全区","Show 6% safe area")}</label>
         <p>{t("仅影响预览，不会写入导出。","Preview only. Exports stay unchanged.")}</p>
       </Flyout>}
-      <button type="button" title={timelineSize?t("收起时间轴","Hide timeline"):t("展开时间轴","Show timeline")} aria-label={timelineSize?t("收起时间轴","Hide timeline"):t("展开时间轴","Show timeline")} aria-expanded={!!timelineSize} onClick={()=>resizeTimeline(n=>n?0:1)}><PanelBottom size={15}/></button>
+      </>}
+      {(!compact || (!expanded && !full && !recording)) && <button className="vs-show-tracks" type="button" title={timelineSize?t("收起时间轴","Hide timeline"):t("展开时间轴","Show timeline")} aria-label={timelineSize?t("收起时间轴","Hide timeline"):t("展开时间轴","Show timeline")} aria-expanded={!!timelineSize} onClick={()=>resizeTimeline(open=>!open)}><PanelBottom size={16}/>{compact && <span>{t("时间轴","Tracks")}</span>}</button>}
       <div className="an-end" />
-      {svg && <Choice zh={zh} aria-label={t("预览背景", "Preview background")} disabled={recording} value={background} onChange={event => setBackground(event.target.value)}><option value="white">{t("浅色", "Light")}</option><option value="#15171c">{t("深色", "Dark")}</option><option value="grid">{t("透明网格", "Grid")}</option></Choice>}
-      {active && onEdit && !full && !expanded && <button type="button" className="vs-edit-frame" title={t("引用当前帧修改","Edit this frame")} disabled={disabled} aria-label={t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)} onClick={() => onFrame?position({type:"pause"},true,true):onEdit(active.index)}><PencilLine size={14}/><span className="an-wide">{t(`修改第 ${active.index} 镜`, `Edit scene ${active.index}`)}</span></button>}
+      {!compact && svg && <Choice zh={zh} aria-label={t("预览背景", "Preview background")} disabled={recording} value={background} onChange={event => setBackground(event.target.value)}>{backgrounds}</Choice>}
+      {!compact && editFrame}
+      {compact && <Flyout up className="vs-play-options" label={t("播放与剪辑选项","Playback options")} icon={<Ellipsis size={18}/>}>
+        <label>{t("播放速度","Speed")}<select value={speed} disabled={recording} onChange={e=>changeSpeed(Number(e.target.value))}>{speeds}</select></label>
+        <label>{t("循环","Repeat")}<select disabled={recording} value={range?"shot":loop?"film":"off"}
+          onChange={e=>changeLoop(e.target.value==="film",e.target.value==="shot"?active:null)}>
+          <option value="off">{t("播放一次","Play once")}</option>
+          <option value="film">{t("循环全片","Loop film")}</option>
+          {active?.ready && <option value="shot">{t(`循环第 ${active.index} 镜`,`Loop shot ${active.index}`)}</option>}
+        </select></label>
+        <label>{t("画布缩放","Zoom")}<select value={magnification} disabled={recording} onChange={e=>Number(e.target.value)===1?fit():zoom(Number(e.target.value))}>
+          {[.5,.75,1,1.25,1.5,2,3].map(n=><option key={n} value={n}>{n===1?t("适应画布","Fit"):n*100+"%"}</option>)}
+        </select></label>
+        {svg && <label>{t("预览背景","Background")}<select value={background} onChange={e=>setBackground(e.target.value)}>{backgrounds}</select></label>}
+        <label>{t("显示安全区","Safe area")}<input type="checkbox" checked={guides} onChange={e=>showGuides(e.target.checked)}/></label>
+        {rewind}
+        {editFrame}
+        {cuts}
+      </Flyout>}
       {recording && <button type="button" onClick={() => capture.current?.abort()}>{t("取消录制", "Cancel")}</button>}
       <button type="button" disabled={recording} aria-label={full || expanded ? t("退出全屏", "Exit fullscreen") : t("全屏", "Fullscreen")} onClick={toggleFull}>{full || expanded ? <Minimize size={16}/> : <Maximize size={16}/>}</button>
     </div>
@@ -491,20 +637,17 @@ export default function AnimationPreview({ ref,loadingAudio=false,onFrame,autoPl
         e.preventDefault();setTrackHeight(Math.max(84,Math.min(window.innerHeight*.48,timelineBox.current.offsetHeight+(e.key==="ArrowUp"?24:-24))));
       }}/>}
     <div ref={timelineBox} hidden={!timelineSize} className="an-timeline-wrap" data-size={trackHeight>300?2:1} style={trackHeight?{height:trackHeight,maxHeight:"min(48dvh,var(--vs-track-limit,48dvh))"}:undefined}>
-      <AnimationTimeline {...{ monitor,setMonitor,locks,scenes, total, time, active, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, onSelectScene, svg }}
+      {(!compact || timelineSize) && <AnimationTimeline deferWaveforms={compact && (state.playing || preparing)} {...{ monitor,setMonitor,locks,scenes, total, time, active, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, onSelectScene, svg }}
         volume={{saved,levels:mix.levels,change:changeLevel,editable:!!onLevel,busy:levelBusy || recording || loadingAudio}}
-        onLane={full || expanded || recording ? null : onLane} editTimeline={full || expanded || recording ? null : editTimeline} disabled={disabled} onMix={full || expanded || recording ? null : onMix} />
+        onLane={full || expanded || recording ? null : onLane} editTimeline={full || expanded || recording ? null : editTimeline} disabled={disabled} onMix={full || expanded || recording ? null : onMix} />}
     </div>
     {audioError && <p role="alert" className="text-xs text-secondary-text">{soundIssue}</p>}
     {captureError && <p role="alert" className="text-xs text-secondary-text">{t("录制不完整，未保存。请共享当前标签页、保持画面可见并核对声音，或用云端导出。", "Incomplete capture was discarded. Share this tab, keep it visible and check audio, or export on the server.")}</p>}
-    {state.overlap?.length>0 && !demo && <div role="status" className="flex flex-wrap gap-2 text-xs text-secondary-text">
-      <span>{t(`第 ${state.overlap.join("、")} 镜字幕可能遮挡画面文字，请复核。`,`Captions may cover text in shots ${state.overlap.join(", ")}.`)}</span>
-      {onMix && <button type="button" disabled={recording} className="text-primary" onClick={()=>{const i=state.overlap[0];onSelectScene?.(i);onMix(i,"text");}}>{t("调整字幕位置","Move captions")}</button>}
-    </div>}
-    {state.overflow?.length > 0 && <div role="status" className="flex flex-wrap gap-2 text-xs text-secondary-text">
-      <span>{t(`画面检查发现第 ${state.overflow.join("、")} 镜的文字可能超出画布。`, `Text may be clipped in scenes ${state.overflow.join(", ")}.`)}</span>
-      {onEdit && <button type="button" disabled={recording} className="text-primary" onClick={() => onEdit(state.overflow[0], true)}>{t("填写修复要求", "Draft a repair request")}</button>}
-    </div>}
+    {!compact ? checks : !full && !expanded && issues>0 &&
+      <details className="vs-preview-checks">
+        <summary>{t("画面检查","Review layout")} · {t(`${issues} 镜待复核`,`${issues} shots to check`)}</summary>
+        {checks}
+      </details>}
     {state.ready && !state.controllable && <p className="text-xs text-secondary-text">{t("这个版本没有可控制的时间轴（可能是脚本出错或动画库未加载），播放控制不可用。可以让 Agent 检查并修复。", "This version exposes no controllable timeline (a script error or the animation library failed to load), so playback controls are unavailable. Ask the agent to fix it.")}</p>}
   </div>;
 }

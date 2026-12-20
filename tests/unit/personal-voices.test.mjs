@@ -2,7 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {doubaoPreset,DOUBAO_TTS} from "../../src/lib/studio/doubao-speech.js";
 import {prisma} from "../../src/lib/prisma.js";
 import {chooseSpeech} from "../../src/lib/video/speech-selection.js";
-import {bindPersonal,includePersonalVoices,enrollVoice,removePersonal,personalList,inspectPersonal} from "../../src/lib/domain/studio/personal-voices.js";
+import {bindPersonal,includePersonalVoices,enrollVoice,removePersonal,personalList,inspectPersonal,reconcilePaidVoices} from "../../src/lib/domain/studio/personal-voices.js";
 import {personalVoiceStatus,voiceSettings,saveVoiceSettings} from "../../src/lib/domain/studio/personal-voice-settings.js";
 import {speechFingerprint} from "../../src/lib/domain/studio/speech-proof.js";
 import {voiceRequest,privateDemo,checkRecording} from "../../src/lib/domain/studio/personal-voice-provider.js";
@@ -10,12 +10,14 @@ import {synthesizeSpeech} from "../../src/lib/domain/studio/voice.js";
 import {personalChannel} from "../../src/lib/domain/studio/animation-sound.js";
 import {GET,PATCH} from "../../src/app/api/admin/voice-library/route.js";
 import {requireAdmin} from "../../src/lib/admin-auth.js";
+import {slotQuote} from "../../src/lib/domain/studio/voice-plans.js";
 
 vi.mock("../../src/lib/admin-auth.js",()=>({requireAdmin:vi.fn()}));
 vi.mock("../../src/lib/crypto.js",()=>({decryptSecret:vi.fn(value=>value==="fixture"?"test-voice-key":null)}));
 vi.mock("../../src/lib/prisma.js",()=>({prisma:{
   $transaction:vi.fn(),$queryRaw:vi.fn(),
-  user:{findUnique:vi.fn()},adminAuditLog:{findUnique:vi.fn(),create:vi.fn()},
+  user:{findUnique:vi.fn(),updateMany:vi.fn(),update:vi.fn()},adminAuditLog:{findUnique:vi.fn(),create:vi.fn()},
+  creditLot:{findMany:vi.fn(),update:vi.fn()},creditTransaction:{create:vi.fn(),findUnique:vi.fn()},
   systemConfig:{findUnique:vi.fn(),upsert:vi.fn()},modelProvider:{findUnique:vi.fn(),findMany:vi.fn()},studioToolConfig:{findUnique:vi.fn()},
   personalVoice:{findFirst:vi.fn(),findUnique:vi.fn(),findMany:vi.fn(),count:vi.fn(),updateMany:vi.fn(),create:vi.fn()},
 }}));
@@ -32,6 +34,10 @@ const recording=()=>{
 };
 beforeEach(()=>{
   prisma.systemConfig.findUnique.mockResolvedValue(null);
+  prisma.user.findUnique.mockResolvedValue({id:"alice",credits:2000,status:"active"});
+  prisma.creditLot.findMany.mockResolvedValue([{id:"purchased",remaining:2000,reserved:0}]);
+  prisma.user.updateMany.mockResolvedValue({count:1});
+  prisma.personalVoice.updateMany.mockResolvedValue({count:1});
   vi.stubEnv("PERSONAL_VOICE_PROVIDER","voice");
   vi.stubEnv("PERSONAL_VOICE_SLOTS",speaker);
 });
@@ -68,7 +74,7 @@ async function configured(protocol="volc3",legacy=false) {
     vi.stubEnv("PERSONAL_VOICE_PROVIDER","");
     vi.stubEnv("PERSONAL_VOICE_SLOTS","");
   }
-  const db=new Map();
+  const db=new Map([["video.voice.plans",{value:JSON.stringify(prices)}]]);
   prisma.systemConfig.findUnique.mockImplementation(async({where})=>db.get(where.key));
   prisma.systemConfig.upsert.mockImplementation(async({create})=>{db.set(create.key,create);});
   const c={...channel(protocol),updatedAt:new Date("2026-01-01T00:00:00Z")};
@@ -158,6 +164,11 @@ it("imports prepaid IDs, preserves legacy assignments and never falls back to en
   await expect(bindPersonal(c,"alice",id)).rejects.toThrow("ANIMATION_LIBRARY_CHANGED");
 });
 
+const prices={revision:"slot-price",slotCredits:960,referenceEnabled:false,minuteCredits:12,perUser:2};
+async function purchase(c) {
+  const {quote,credits}=slotQuote(prices,c,await voiceSettings(c.name,c.voiceOptions));
+  return {consent:"slot-v1",revision:quote,credits};
+}
 it.each(["volc","volc3"])("registers and queries a private custom voice with the selected %s key and no env",async protocol=>{
   const {c,input}=await configured(protocol);
   await saveVoiceSettings(prisma,input);
@@ -172,7 +183,7 @@ it.each(["volc","volc3"])("registers and queries a private custom voice with the
   });
   vi.stubGlobal("fetch",fetcher);
   const audio=recording();audio.fill(6,44);
-  await enrollVoice("alice",c,{key:"new-request",audio:audio.toString("base64"),language:0,label:"Mine",consent:"self-v1"});
+  await enrollVoice("alice",c,{key:"new-request",audio:audio.toString("base64"),language:0,label:"Mine",...await purchase(c)});
   const row=prisma.personalVoice.create.mock.calls[0][0].data;
   expect(row.speaker).toMatch(/^LTclone[a-f0-9]{32}$/);
   expect(fetcher).toHaveBeenCalledTimes(1);
@@ -200,7 +211,7 @@ it.each(["volc","volc3"])("registers and queries a private custom voice with the
   prisma.personalVoice.findMany.mockResolvedValue([{...row,state:"ready"}]);
   prisma.personalVoice.count.mockResolvedValue(2);
   const list=await personalList("alice",c);
-  expect(list).toEqual({voices:[{id:row.id,label:"Mine",state:"ready"}],reason:"full"});
+  expect(list).toMatchObject({voices:[{id:row.id,label:"Mine",state:"ready"}],reason:"full"});
   expect(JSON.stringify(list)).not.toContain(row.speaker);
 });
 
@@ -213,13 +224,15 @@ it("reconciles a registration timeout by looking up the original ID without rese
   const fetcher=vi.fn().mockResolvedValueOnce(new Response("",{status:408}));
   vi.stubGlobal("fetch",fetcher);
   const audio=recording();audio.fill(6,44);
-  const clip={key:"same-upload",audio:audio.toString("base64"),language:0,label:"Narrator",consent:"self-v1"};
+  const clip={key:"same-upload",audio:audio.toString("base64"),language:0,label:"Narrator",...await purchase(c)};
   await enrollVoice("alice",c,clip);
   const row=prisma.personalVoice.create.mock.calls[0][0].data;
   expect(prisma.personalVoice.updateMany.mock.calls[0][0].data.state).toBe("training");
   prisma.personalVoice.findUnique.mockResolvedValue(row);
   await enrollVoice("alice",c,clip);
   prisma.personalVoice.findFirst.mockResolvedValue({...row,state:"training",createdAt:new Date()});
+  expect(prisma.creditTransaction.create).toHaveBeenCalledTimes(1);
+  expect(prisma.creditTransaction.create.mock.calls[0][0].data).toMatchObject({amount:-960,businessKey:"voice-slot:"+row.id});
   fetcher.mockResolvedValueOnce(Response.json({speaker_id:row.speaker,status:2}));
   await inspectPersonal("alice",c,row.id);
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -227,12 +240,87 @@ it("reconciles a registration timeout by looking up the original ID without rese
   expect(prisma.personalVoice.updateMany.mock.calls.at(-1)[0].data.state).toBe("ready");
 });
 
+it("rejects changed slot terms and restores the original credit lot exactly once on failure",async()=>{
+  const {c,input}=await configured();
+  await saveVoiceSettings(prisma,input);
+  prisma.personalVoice.count.mockResolvedValue(0);
+  prisma.personalVoice.create.mockImplementation(async({data})=>data);
+  prisma.personalVoice.findFirst.mockResolvedValue({id});
+  prisma.personalVoice.updateMany.mockResolvedValueOnce({count:1}).mockResolvedValueOnce({count:1}).mockResolvedValue({count:0});
+  prisma.creditTransaction.findUnique.mockResolvedValue({id:"debit",userId:"alice",amount:-960});
+  const fetcher=vi.fn().mockResolvedValue(new Response("",{status:422}));
+  vi.stubGlobal("fetch",fetcher);
+  const audio=recording();audio.fill(6,44);
+  const clip={key:"same-upload",audio:audio.toString("base64"),language:0,label:"Narrator",...await purchase(c)};
+  for (const modified of [{credits:0},{revision:"old"},{consent:"self-v1"}]) {
+    await expect(enrollVoice("alice",c,{...clip,...modified})).rejects.toThrow("PERSONAL_VOICE_CHANGED");
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(prisma.creditTransaction.create).not.toHaveBeenCalled();
+  await enrollVoice("alice",c,clip);
+  const row=prisma.personalVoice.create.mock.calls[0][0].data;
+  expect(prisma.creditTransaction.create.mock.calls.map(([{data}])=>data.amount)).toEqual([-960,960]);
+  expect(prisma.personalVoice.updateMany.mock.invocationCallOrder[0]).toBeLessThan(fetcher.mock.invocationCallOrder[0]);
+  expect(prisma.personalVoice.updateMany.mock.calls[1][0].where).toMatchObject({state:"training",id:row.id});
+  expect(prisma.creditLot.update.mock.calls.at(-1)[0]).toEqual({where:{id:"purchased"},data:{remaining:{increment:960}}});
+  expect(prisma.creditTransaction.create.mock.calls[1][0].data).toMatchObject({sourceTransactionId:"debit",businessKey:"refund:voice-slot:"+row.id});
+  prisma.personalVoice.findUnique.mockResolvedValue(row);
+  await enrollVoice("alice",c,clip);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(prisma.creditTransaction.create).toHaveBeenCalledTimes(2);
+});
+
+it.each(["ready","failed","network","expired"])("reconciles a paid voice after closing the browser (%s)",async outcome=>{
+  const {c}=await configured("volc",true);
+  const expired=outcome==="expired" || outcome==="ready";
+  const row={userId:"alice",id,state:"training",speaker,consentVersion:"slot-v1",
+    createdAt:new Date(Date.now()-(expired?25*3600000:300000)),updatedAt:new Date(Date.now()-180000),
+    slotPayment:{credits:960,allocations:[{lotId:"purchased",amount:960}]}};
+  prisma.personalVoice.findMany.mockResolvedValue([row]);
+  prisma.personalVoice.findFirst.mockResolvedValue(row);
+  let state=row.state;
+  prisma.personalVoice.updateMany.mockImplementation(async ({where,data})=>{
+    if (where.state!==state) return {count:0};
+    state=data.state || state;
+    return {count:1};
+  });
+  prisma.creditTransaction.findUnique.mockResolvedValue({id:"charge",userId:"alice",amount:-960});
+  const fetcher=vi.fn(async()=>{
+    if (["network","expired"].includes(outcome)) throw new Error("offline");
+    return Response.json({speaker_id:speaker,status:outcome==="ready"?2:3});
+  });
+  vi.stubGlobal("fetch",fetcher);
+  await personalList("alice",c);
+  expect(prisma.personalVoice.updateMany).not.toHaveBeenCalled();
+  await reconcilePaidVoices(async()=>c);
+  expect(state).toBe(outcome==="ready"?"ready":outcome==="network"?"training":"failed");
+  if (state!=="training") await reconcilePaidVoices(async()=>c);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0][0]).toMatch(/get_voice$/);
+  expect(prisma.creditTransaction.create).toHaveBeenCalledTimes(state==="failed"?1:0);
+  if (state==="failed") expect(prisma.creditTransaction.create.mock.calls[0][0].data).toMatchObject({amount:960,type:"refund"});
+});
+
+it("blocks slot enrollment before upload when credits are insufficient",async()=>{
+  const {c,input}=await configured();
+  await saveVoiceSettings(prisma,input);
+  prisma.personalVoice.count.mockResolvedValue(0);
+  prisma.creditLot.findMany.mockResolvedValue([{id:"low",remaining:10,reserved:0}]);
+  prisma.user.findUnique.mockResolvedValue({id:"alice",credits:10,status:"active"});
+  const audio=recording();audio.fill(6,44);
+  const fetcher=vi.fn();
+  vi.stubGlobal("fetch",fetcher);
+  await expect(enrollVoice("alice",c,{key:"poor",audio:audio.toString("base64"),...await purchase(c)})).rejects.toThrow("INSUFFICIENT_CREDITS");
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(prisma.personalVoice.create).not.toHaveBeenCalled();
+});
+
 it("hides failed attempts without counting them as previously assigned voices",async()=>{
   prisma.personalVoice.updateMany.mockResolvedValueOnce({count:0}).mockResolvedValueOnce({count:1});
   await removePersonal("alice",id);
   expect(prisma.personalVoice.updateMany.mock.calls[1][0]).toEqual({where:{userId:"alice",id,state:"failed",label:{not:""}},data:{label:""}});
   prisma.personalVoice.findMany.mockResolvedValue([]);
-  expect(await personalList("alice",null)).toEqual({voices:[],reason:"disabled"});
+  expect(await personalList("alice",null)).toMatchObject({voices:[],reason:"disabled"});
   expect(prisma.personalVoice.findMany.mock.calls[0][0].where.label).toEqual({not:""});
 });
 

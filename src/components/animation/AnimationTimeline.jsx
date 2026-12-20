@@ -38,10 +38,13 @@ async function decodeTrack(track, signal,small) {
   }
 }
 
-function usePeaks(tracks) {
+function usePeaks(tracks, deferred) {
   const [peaks, setPeaks] = useState({});
+  const decoded=useRef({tracks:null,indices:new Set()});
   useEffect(() => {
-    if (!tracks?.length || !window.OfflineAudioContext || document.hidden) return;
+    if (deferred || !tracks?.length || !window.OfflineAudioContext || document.hidden) return;
+    if (decoded.current.tracks!==tracks) decoded.current={tracks,indices:new Set()};
+    const {indices}=decoded.current;
     const small=window.matchMedia("(max-width: 1023px)").matches;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -49,7 +52,7 @@ function usePeaks(tracks) {
       // buffer go before the next source. Prioritize speech on mobile.
       const sources=new Map();
       for (const [index,track] of tracks.entries()) {
-        if (!track.src) continue;
+        if (!track.src || indices.has(index)) continue;
         if (!sources.has(track.src)) sources.set(track.src,[]);
         sources.get(track.src).push({track,index});
       }
@@ -61,13 +64,14 @@ function usePeaks(tracks) {
         for (const {track,index} of cells) {
           batch[index]=waveform(buffer.getChannelData(0),buffer.sampleRate,track.duration*(track.tempo || 1),track.loop,
             small?48:track.loop || track.kind==="score"?256:72,track.offset || 0,track.region);
+          indices.add(index);
         }
         setPeaks(current=>({...current,...batch}));
         if (small) await new Promise(resolve=>setTimeout(resolve,60));
       }
     },small?800:300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [tracks]);
+  }, [tracks,deferred]);
   return peaks;
 }
 
@@ -80,8 +84,8 @@ const Bars = memo(function Bars({ peaks, label }) {
 
 const seconds = value => `${Number(value.toFixed(1))}s`;
 
-export default function AnimationTimeline({ locks=[],onLane,monitor, setMonitor, volume, scenes, total, time, active, disabled, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, editTimeline, onSelectScene, onMix, svg }) {
-  const peaks = usePeaks(tracks);
+export default function AnimationTimeline({ deferWaveforms=false, locks=[],onLane,monitor, setMonitor, volume, scenes, total, time, active, disabled, tracks, width, height, sources, pictures, captions, seek, zh, selectedScene, selectedIds, editTimeline, onSelectScene, onMix, svg }) {
+  const peaks = usePeaks(tracks,deferWaveforms);
   const [manualZoom,setZoom]=useState(null);
   const strip = useRef(null), dragging=useRef(false);
   const [trackWidth,measure]=useState(0);

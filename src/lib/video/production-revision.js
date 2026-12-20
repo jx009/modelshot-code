@@ -19,10 +19,15 @@ export function revisionImpact(shots,edit,previous={}) {
   if (redraw.size && (edit.original || edit.description!==target.description || edit.narration!=null || edit.title!=null || edit.transition!=null || edit.composition!=null)) return null;
   const speech=narration!==(target.narration || '');
   if (speech && target.verbatim && !edit.reviseSource) return null;
-  const visual=(speech && !!target.sourcePart) || edit.description!==target.description || title!==target.title || composition!==(target.composition || 'auto');
+  const visual=(edit.retake?edit.retake.visual:speech && !!target.sourcePart) || edit.description!==target.description || title!==target.title || composition!==(target.composition || 'auto');
   if (!redraw.size && !visual && !speech && transition===(target.transition || 'cut')) return null;
   const pending=shots.filter(s=>!s.ready || redraw.has(s.shotId) || visual && target.shotId===s.shotId || previous.pendingVisuals?.includes(s.index)).map(s=>s.index);
-  const missing=previous.recordingEnabled && !previous.waived?shots.filter(s=>s.shotId===target.shotId?narration.trim() && (speech || !s.voiceId):s.narration?.trim() && !s.voiceId):[];
+  // A chat correction authorizes a quote for one shot only. Missing voice
+  // clips elsewhere in a finished project do not expand that scope.
+  if (edit.retake && (!source || !target.ready || !speech || !narration.trim() || redraw.size ||
+      title!==target.title || transition!==(target.transition || "cut") || composition!==(target.composition || "auto") ||
+      pending.some(index=>index!==target.index) || visual!==edit.retake.visual)) return null;
+  const missing=edit.retake?[target]:previous.recordingEnabled && !previous.waived?shots.filter(s=>s.shotId===target.shotId?narration.trim() && (speech || !s.voiceId):s.narration?.trim() && !s.voiceId):[];
   return {target,description:edit.description,retakes:retakes.map(s=>s.index),pending,missing:missing.map(s=>s.index),speech,visual,narration,title,transition,composition};
 }
 
@@ -54,6 +59,7 @@ export function applyRevision(plan,impact,edit) {
   if (impact.composition==='auto') delete scene.composition;
   else scene.composition=impact.composition;
   if (impact.speech) {
+    delete scene.sourceParts;
     if (scene.verbatim) {
       const updated=reviseManuscript(plan.manuscript,scene,impact.narration);
       if (!edit.reviseSource || !updated) throw new Error("Cannot revise this manuscript range");

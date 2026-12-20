@@ -15,7 +15,7 @@ import Modal from "@/components/ui/Modal";
 import {api,requestKey} from "@/lib/client-api";
 import {Choice,useDecision} from "./DirectorControls";
 import {AuditionChoices,useAuditions} from "./AuditionChoices";
-import {chooseSpeech,speechCredits,rateLabel,offerTerms} from "@/lib/video/speech-selection";
+import {chooseSpeech,speechCredits,rateLabel,offerTerms,speechQuote} from "@/lib/video/speech-selection";
 import {soundtrack} from "@/lib/video/animation-media";
 import {animationMessage} from "./messages";
 import {serverProduction} from "../video/animation-creation";
@@ -98,7 +98,13 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
   const [saved,favorite]=useVoiceShelf(catalog?.account,"saved"),[recent,remember]=useVoiceShelf(catalog?.account,"recent");
   const options=voiceOptions(catalog?.voices,zh);
   const suggestion=voiceSuggestion(catalog?.voices,file.voiceSuggestion);
-  const [chosen,select]=useState(()=>initialVoice || (suggestion?`${suggestion.provider}:${suggestion.id}`:null)), [speed,setSpeed]=useState(1), [filter,setFilter]=useState("all"), [query,search]=useState("");
+  const original=correction && file.scenes.find(s=>s.shotId===correction.shotId);
+  const [chosen,select]=useState(()=>initialVoice || (suggestion?`${suggestion.provider}:${suggestion.id}`:null));
+  const [speed,setSpeed]=useState(()=>{
+    const prior=original?.speaker || (correction && run.usage.recording);
+    return prior && initialVoice===`${prior.provider}:${prior.id}` && prior.speed>=.75 && prior.speed<=1.25 ? prior.speed : 1;
+  });
+  const [filter,setFilter]=useState("all"), [query,search]=useState("");
   const [userSelected,markSelected]=useState(!!initialVoice);
   const [facets,refine]=useState({language:"",trait:"",scene:""});
   const [badSamples,unavailable]=useState([]);
@@ -106,11 +112,10 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
   const [samples,setSamples]=useState({});
   const requests=useRef(new Map()),panel=useRef(null);
   const recovery=run.status==="paused";
-  const original=correction && file.scenes.find(s=>s.shotId===correction.shotId);
   const shots=correction?(original?[{...original,narration:correction.text,voiceTiming:undefined,voiceDuration:undefined,voiceOffset:0}]:[]):file.scenes.filter(s=>s.narration?.trim() && (!recovery || !s.voiceId && (!run.usage.voiceTargets || run.usage.voiceTargets.includes(s.shotId))));
   const [index,locate]=useState(current || shots[0]?.index);
   const scene=shots.find(s=>s.index===index) || shots[0];
-  const [scope,changeScope]=useState(recovery?"missing":preferredScope?preferredScope:initialShots.length>1?"selection":current?"shot":shots.some(s=>!s.voiceId)?"missing":"all");
+  const [scope,changeScope]=useState(correction?"shot":recovery?"missing":preferredScope || "all");
   const [selected,check]=useState(()=>initialShots.filter(id=>shots.some(s=>s.shotId===id)));
   const targets=shots.filter(s=>scope==="all" || (scope==="missing" && !s.voiceId) || (scope==="shot" && s===scene) || (scope==="selection" && selected.includes(s.shotId)));
   const speaker=options.find(v=>!badSamples.includes(v.sample) && v.key===chosen && (!file.voiceSuggestion || chosen!==`${file.voiceSuggestion.provider}:${file.voiceSuggestion.id}` || suggestion || userSelected));
@@ -147,7 +152,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
   const visible=availableOptions.filter(v=>dimensions.every(([key,,values])=>!facets[key] || values(v).includes(facets[key])) && (filter==="all" || v.p.tier===filter || filter==="recent" && recent.includes(v.key) || filter==="saved" && saved.includes(v.key)) &&
     [v.label,v.traits,v.p.language,v.p.scenarios].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   async function audition() {
-    if (!voice || !text || disabled || !await ask(`${text}\n${t(`仅试听以上文稿，最多 ${previewCost} 积分。已生成的试听可免费重播。`,`Audition this text for up to ${previewCost} credits. Replays are free.`)}`)) return;
+    if (!voice || !text || disabled || !await ask(`${text}\n${t(`仅试听以上文稿，${speechQuote(voice,previewCost,true)}。已生成的试听可免费重播。`,`Audition this text for ${speechQuote(voice,previewCost,false)}. Replays are free.`)}`)) return;
     setProcessing(true);setError("");
     try {
       if (!requests.current.has(sampleKey)) requests.current.set(sampleKey,requestKey());
@@ -159,21 +164,24 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
   async function generate() {
     if (checking || !speaker || !targets.length || disabled) return;
     const indices=targets.map(s=>s.index).join(", ");
-    const message=correction?t(`仅第 ${indices} 镜，按以下新稿重录并对齐字幕，保留画面、配乐和其他镜头。\n${correction.text}\n${speaker.label} · ${rateLabel(voice,zh)}，最多 ${amount} 积分。原版保留，放弃候选不退已完成的费用。`,`Re-record shot ${indices} only and align captions. Keep artwork, music and other shots.\n${correction.text}\n${speaker.label} · ${rateLabel(voice,zh)}, up to ${amount} credits. Original preserved; completed work remains billed.`):t(`第 ${indices} 镜，共 ${targets.length} 段，${speaker.label} · ${rateLabel(voice,zh)}，共计最多 ${amount} 积分。保留画面、配乐与手工字幕。${recovery?"只更新缺段音色，确认后仍处于暂停状态。":"已有声音保留在原版；放弃候选不退回已完成的服务费用。"}`,`Shots ${indices}: ${rateLabel(voice,zh)}. Up to ${amount} credits. Keep visuals, music and manual captions. ${recovery?"Change the missing clips only. The project stays paused.":"The original remains available. Completed work is billed even if discarded."}`);
+    const price=speechQuote(voice,amount,zh);
+    const message=correction?t(`仅第 ${indices} 镜，按以下新稿重录并对齐字幕，保留画面、配乐和其他镜头。\n${correction.text}\n${speaker.label} · ${rateLabel(voice,zh)}，${price}。原版保留，放弃候选不退已完成的费用。`,`Re-record shot ${indices} only and align captions. Keep artwork, music and other shots.\n${correction.text}\n${speaker.label} · ${rateLabel(voice,zh)}, ${price}. Original preserved; completed work remains billed.`):t(`第 ${indices} 镜，共 ${targets.length} 段，${speaker.label} · ${rateLabel(voice,zh)}，${price}。保留画面、配乐与手工字幕。${recovery?"只更新缺段音色，确认后仍处于暂停状态。":"已有声音保留在原版；放弃候选不退回已完成的服务费用。"}`,`Shots ${indices}: ${rateLabel(voice,zh)}. ${price}. Keep visuals, music and manual captions. ${recovery?"Change the missing clips only. The project stays paused.":"The original remains available. Completed work is billed even if discarded."}`);
     const impact=t(`替换已有录音 ${overwrite} 段，补录 ${targets.length-overwrite} 段。`,`Replace ${overwrite} existing takes and record ${targets.length-overwrite} missing takes.`);
     const timing=file.templatePacing && !correction && targets.length===file.scenes.length?
       t("整片首次配音将按录音长度调整各镜画面、字幕和配乐，保留原版。","The first full narration will time motion, captions and music to the recordings. The original stays available."):
-      !correction && revoicePlan && remaining.some(s=>canExtendVoice(file,s))?
+      (revoicePlan || correction && !correction.cues) && remaining.some(s=>canExtendVoice(file,s))?
         t("自动时长会让画面跟随新配音，保留所选语速和手动留白。","Auto timing adjusts eligible shots to the new takes and keeps your selected speed and manual pauses."):
       longLines.length?t(`第 ${longLines.map(s=>s.index).join("、")} 镜可能超时。超长录音会先保存，再由你选择调速或顺延，不自动裁剪。`,`Shots ${longLines.map(s=>s.index).join(", ")} may run long. Choose timing after recording. No automatic trimming.`):"";
     const reuseText=choices.filter(c=>reused.some(r=>r.shotId===c.shotId)).map(c=>
       c.extend<0?t(`第 ${c.index} 镜（原速，画面缩短 ${-c.extend} 秒）`,`Shot ${c.index} (1×, shorten by ${-c.extend}s)`):
       c.extend?t(`第 ${c.index} 镜（原速，画面延长 ${c.extend} 秒）`,`Shot ${c.index} (1×, extend by ${c.extend}s)`):`${c.index} (${c.tempo}×)`).join(", ");
-    const reuseNote=reused.length?t(`复用整镜试听：${reuseText}，0 积分。需要新合成 ${remaining.length} 段，最多 ${amount} 积分。复用失败时停止，不自动转为付费合成。`,`Reuse full samples: ${reuseText} for free. ${remaining.length} new takes for up to ${amount} credits. No paid fallback if reuse fails.`):"";
+    const reuseNote=reused.length?t(`复用整镜试听：${reuseText}，0 积分。需要新合成 ${remaining.length} 段，${price}。复用失败时停止，不自动转为付费合成。`,`Reuse full samples: ${reuseText} for free. ${remaining.length} new takes for ${price}. No paid fallback if reuse fails.`):"";
     const notice=!recovery && matching?.error?t("试听记录暂时无法核对，此次将按新录音计费。","Sample lookup failed. This request will be billed as new recordings."):!recovery && choices.length && !reused.length?t("未选中复用，此次将重新合成并计费。","Reuse not selected. All selected takes will be synthesized and billed."):"";
     const summary=recovery && reused.length?t(`仅处理第 ${indices} 镜缺失的旁白。所有已录声音保留，不自动继续收费。全部补齐后返回待确认或暂停的工程。`,`Only fill missing narration in shots ${indices}. Keep all existing takes. No automatic resume. Return to the project to review or continue.`):reused.length?t(`为第 ${indices} 镜创建候选版。保留画面、配乐和原版。${correction?`同步更正讲稿与字幕：${correction.text}`:""}`,`Create a candidate for shots ${indices}. Keep artwork, score and original. ${correction?`Update script and captions: ${correction.text}`:""}`):message;
     const offer=!recovery && remaining.length>0 && serverProduction(catalog);
-    const choice=await ask([summary,impact,reuseNote,notice,timing].filter(Boolean).join("\n"),title,
+    const minuteNote=remaining.length && voice.meter?.unit==="minutes"?t(`${rateLabel(voice,true)}。按变速前新生成的人声时长累计，向上取整到 1 积分。回听和复用不收费。`,
+      `${rateLabel(voice,false)}. Original generated audio duration is totaled before rounding up to whole credits. Replays and reuse are free.`):"";
+    const choice=await ask([summary,minuteNote,impact,reuseNote,notice,timing].filter(Boolean).join("\n"),title,
       offer?t("关页后继续制作并计费","Continue and bill in background"):undefined,
       undefined,offer?t("仅本页制作","Run in this tab"):undefined);
     if (!choice) return;
@@ -205,7 +213,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
         <div className="an-voice-list">{visible.map(v=><article key={v.key} data-active={v===speaker}>
           <button type="button" aria-pressed={v===speaker} disabled={disabled} onClick={()=>pickSpeaker(v)}><b>{v.label}</b><span>{v.p.language} · {rateLabel(v.p,zh)}</span><small>{[v.traits,v.p.scenarios].filter(Boolean).join(" · ")}</small></button>
           <button type="button" className="an-voice-star" aria-label={t("收藏","Save")} aria-pressed={saved.includes(v.key)} onClick={()=>favorite(v.key,saved.includes(v.key))}><Bookmark size={15} fill={saved.includes(v.key)?"currentColor":"none"}/></button>
-          {badSamples.includes(v.sample)?<small role="status">{t("样音暂不可用，请刷新后重试","Sample unavailable. Refresh to retry.")}</small>:<StudioAudio zh={zh} src={v.sample} onError={()=>{if (!v.personal) unavailable(old=>old.includes(v.sample)?old:[...old,v.sample]);}} label={`${v.label} · ${t("免费样音","Free sample")}`}/>}
+          {badSamples.includes(v.sample)?<small role="status">{t("样音暂不可用，请刷新后重试","Sample unavailable. Refresh to retry.")}</small>:<StudioAudio zh={zh} src={v.sample} onError={()=>{if (!v.personal) unavailable(old=>old.includes(v.sample)?old:[...old,v.sample]);}} label={`${v.label} · ${v.p.meter?.unit==="minutes"?t("原始录音 · 免费回听","Original recording · free replay"):t("免费样音","Free sample")}`}/>}
         </article>)}</div>
         {!visible.length && <p>{t("没有匹配的已验证音色。","No matching verified voices.")}</p>}
         <button type="button" className="text-primary" disabled={disabled} onClick={()=>{unavailable([]);refresh();}}>{t("刷新音色和价格","Refresh offers")}</button>
@@ -230,7 +238,7 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
         <CompareVoice {...{file,sample,zh}} scene={original || scene} line={correction?null:line}/>
         {!recovery && !correction && openMedia && <div className="an-shot-tools">{[["voice","上传录音与混音","Recordings & mix"],["music","背景音乐","Music"],["effects","音效","Effects"]].map(([lane,cn,en])=><button key={lane} type="button" disabled={disabled} onClick={()=>openMedia(scene?.index || current || 1,lane)}>{t(cn,en)}</button>)}</div>}
         {p?.speed && <label>{t("语速","Speed")} · {speed}× <input type="range" min={.75} max={1.25} step={.05} value={speed} onChange={e=>setSpeed(Number(e.target.value))}/></label>}
-        {!sample && <button className="text-primary" type="button" disabled={!speaker || disabled || !text || checking} onClick={audition}>{whole?t("试听整镜文稿","Audition full shot"):t("用这句试听","Audition this line")} {speaker && `· ≤ ${previewCost} ${t("积分","credits")}`}</button>}
+        {!sample && <button className="text-primary" type="button" disabled={!speaker || disabled || !text || checking} onClick={audition}>{whole?t("试听整镜文稿","Audition full shot"):t("用这句试听","Audition this line")} {speaker && `· ${speechQuote(voice,previewCost,zh)}`}</button>}
         <div className="an-shot-tools">{[["shot","本镜","Shot"],["selection","已选镜头","Selected"],["all","全片","All"],["missing","仅补缺失","Missing"]].filter(([id])=>correction?id==="shot":!recovery || id==="missing").map(([id,cn,en])=><button key={id} type="button" aria-pressed={scope===id} onClick={()=>changeScope(id)}>{t(cn,en)}</button>)}</div>
         {scope==="selection" && shots.map(s=><label key={s.shotId}><input type="checkbox" checked={selected.includes(s.shotId)} onChange={e=>check(e.target.checked?[...selected,s.shotId]:selected.filter(id=>id!==s.shotId))}/> {s.index} · {s.title}</label>)}
         <AuditionChoices {...lookup} {...{zh,disabled}}/>
@@ -239,7 +247,8 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
         {file.locks?.includes("voice") && <p role="alert">{t("人声轨已锁定，请先在时间轴解锁。","Unlock the voice track in the timeline first.")}</p>}
         {file.speechAsset && <p role="alert">{t("请先处理整轨录音，不能与逐镜配音重叠。","Remove full-track narration before adding clips.")}</p>}
         {error && <p role="alert">{error}</p>}
-        {speaker && <p>{speaker.label} · {reused.length>0 && t(`复用 ${reused.length} 段 · 新录 `,`Reuse ${reused.length} · record `)}{remaining.length} {t("段","clips")} · ≤ {amount} {t("积分","credits")} · {t("保留画面与配乐","Visuals and music kept")}</p>}
+        {voice?.meter?.unit==="minutes" && <p>{rateLabel(voice,zh)} · {t("按变速前新配音的总时长结算，单独试配另计。","Based on the original duration of new recordings. Separate auditions are billed independently.")}</p>}
+        {speaker && <p>{speaker.label} · {reused.length>0 && t(`复用 ${reused.length} 段 · 新录 `,`Reuse ${reused.length} · record `)}{remaining.length} {t("段","clips")} · {speechQuote(voice,amount,zh)} · {t("保留画面与配乐","Visuals and music kept")}</p>}
         <button type="button" className="an-primary-action" disabled={disabled || checking || !speaker || !targets.length || !!overLimit?.length || !!file.speechAsset || file.locks?.includes("voice")} onClick={generate}>{recovery?reused.length?t("复用试听并更新缺段","Use samples for missing takes"):t("替换剩余音色","Change remaining voice"):t("生成候选版","Produce candidate")}</button>
       </section>
     </div>

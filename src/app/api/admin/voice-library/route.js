@@ -6,7 +6,7 @@ import {auditedOperation} from "@/lib/domain/identity/admin-operation";
 import {isDoubaoChannel} from "@/lib/studio/doubao-speech";
 import {currentProofs,proofUrl,speechPublished,visibleVoices} from "@/lib/domain/studio/speech-proof";
 import {personalVoiceStatus,saveVoiceSettings} from "@/lib/domain/studio/personal-voice-settings";
-import {cosyInput,cosyStatus,probeCosy,saveCosySettings} from "@/lib/domain/studio/cosyvoice-settings";
+import {plansInput,plansStatus,savePlans} from "@/lib/domain/studio/voice-plans";
 
 // The overview reads local reservations only. It never calls the supplier.
 export async function GET(request) {
@@ -33,7 +33,7 @@ export async function GET(request) {
     const current=channels.find(channel=>channel.selected);
     const row=current && rows.find(item=>item.id===current.id);
     const cloning=row ? await personalVoiceStatus(row.name,JSON.parse(row.config).voiceOptions) : null;
-    return Response.json({enabled:tool?.isEnabled!==false,channels,cloning,cosy:await cosyStatus()},{headers:{"Cache-Control":"private,no-store"}});
+    return Response.json({enabled:tool?.isEnabled!==false,channels,cloning,plans:await plansStatus()},{headers:{"Cache-Control":"private,no-store"}});
   } catch(error) {return errorResponse(error);}
 }
 
@@ -47,23 +47,14 @@ export async function PATCH(request) {
   try {
     const auth=await requireAdmin(request,"root");
     if (auth.response) return auth.response;
-    const input=await readJson(request,z.union([settingsInput,cosyInput.extend({reason:z.string().trim().min(3).max(500)})]),80*1024);
-    if ("workspace" in input) {
-      const result=await auditedOperation(auth.user.id,request.headers.get("idempotency-key"),"UPDATE_COSYVOICE",
-        input,tx=>saveCosySettings(tx,input),prisma,"root");
+    const input=await readJson(request,z.union([settingsInput,plansInput.extend({reason:z.string().trim().min(3).max(500)})]),80*1024);
+    if ("minuteCredits" in input) {
+      const result=await auditedOperation(auth.user.id,request.headers.get("idempotency-key"),"UPDATE_VOICE_PLANS",
+        input,tx=>savePlans(tx,input),prisma,"root");
       return Response.json(result,{headers:{"Cache-Control":"private,no-store"}});
     }
     const result=await auditedOperation(auth.user.id,request.headers.get("idempotency-key"),"UPDATE_VOICE_CLONING",
       input,tx=>saveVoiceSettings(tx,input),prisma,"root");
     return Response.json(result,{headers:{"Cache-Control":"private,no-store"}});
-  } catch(error) {return errorResponse(error);}
-}
-
-export async function POST(request) {
-  try {
-    const auth=await requireAdmin(request,"root");
-    if (auth.response) return auth.response;
-    const input=await readJson(request,cosyInput);
-    return Response.json(await probeCosy(input),{headers:{"Cache-Control":"private,no-store"}});
   } catch(error) {return errorResponse(error);}
 }

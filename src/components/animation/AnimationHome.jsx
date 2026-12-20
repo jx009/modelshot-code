@@ -14,7 +14,7 @@ import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
 import { narrationCapacity } from "@/lib/video/animation-director";
-import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "@/components/video/animation-creation";
+import { pasteLongManuscript, writePrompt, reviewTypedBrief, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "@/components/video/animation-creation";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
@@ -118,6 +118,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     event.preventDefault();
     if (guest) { auth.open(); return; }
     if (submitting.current || busy || uploading || processing || !selected || !prompt.trim()) return;
+    if (reviewTypedBrief(brief,update)) return;
     const problem = animationDraftError(brief, zh);
     if (problem) return setError(problem);
     if (voiceUnavailable) {setPanel("voice");return;}
@@ -165,7 +166,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const palette = svg ? null : styles.find(item => item.id === style);
   const example = animationExample(kind, subject, zh);
   function useExample() {
-    update({ ...(manuscript?{manuscript:{...manuscript,mode:""}}:{}), prompt: draft.prompt ? `${draft.prompt}\n${example}`.slice(0,4000) : example });
+    const value=draft.prompt ? `${draft.prompt}\n${example}`.slice(0,4000) : example;
+    update({prompt:value,...(manuscript?{scriptNotes:value}:{})});
     setMobilePreview(false);closePanel();
     requestAnimationFrame(() => editor.current?.focus());
   }
@@ -260,8 +262,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <h1>{t("想做一部怎样的","What will your next ")}<em>{svg?t("动画","animation"):t("视频","film")}</em>{t("？"," be?")}</h1>
         <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing || uploading} onMode={next => { closePanel();setError(""); setAutoApprove(false); setResearch(false); onMode(next); }} />
         <form className="an-composer" onSubmit={create}>
-        <ManuscriptInput key={manuscript?.mode || "free"} {...{brief,zh}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
-          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,update,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={4000} required={!guest} value={prompt} disabled={busy} onChange={event => update({ prompt: event.target.value })} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("写下视频创意。有现成稿件，可选择严格照稿或沿主线优化。", "Describe your film. For an existing script, choose Verbatim or Adapt below.")} />
+        <ManuscriptInput key={kind} {...{brief,zh}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
+          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,update,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={4000} required={!guest} value={draft.prompt} disabled={busy || uploading} onChange={event => svg ? update({ prompt: event.target.value }) : writePrompt(event.target.value,draft,update)} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("描述你想做的视频，也可以把要求和文章一起粘贴进来…", "Describe the video or paste your instructions and article together…")} />
         </ManuscriptInput>
           <div className="vs-pills">
             <button type="button" aria-label={t("素材","Media")} onClick={()=>setPanel("assets")}><FileUp size={15}/>{[material,reference,svg && upload].filter(Boolean).length || ""}</button>

@@ -6,18 +6,27 @@ import { animationEstimate, animationStyles, styleBrief } from "@/lib/video/anim
 import { filmSeconds, MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot-plan";
 import { chooseSpeech, speechReady, speechTotal } from "@/lib/video/speech-selection";
 
+import {pasteBrief,importBrief} from "@/lib/video/writing-brief";
 // Intercept before the browser clips pasted text to the freeform maxlength.
-export function pasteLongManuscript(event, draft, edit, report, zh) {
-  const {value,selectionStart,selectionEnd}=event.currentTarget;
-  const pasted=event.clipboardData.getData("text/plain");
-  const text=value.slice(0,selectionStart)+pasted+value.slice(selectionEnd);
-  if (!pasted || text.length<=4000) return;
-  event.preventDefault();
-  if (draft.manuscript?.text) {
-    report(zh?"已保留之前的稿件。请切换到稿件模式再粘贴长文。":"Your existing manuscript is safe. Switch to a manuscript mode to paste long text.");
-    return;
-  }
-  edit({manuscript:{mode:"exact",text,name:"",level:"rewrite",locks:[]}});
+export const pasteLongManuscript=pasteBrief;
+
+export function writePrompt(value,draft,edit) {
+  // IME composition and ordinary typing must not move focus to a new field.
+  // Paste is handled before maxlength. Autofill may insert a complete brief.
+  const patch=value.length-(draft.prompt?.length || 0)>10 && importBrief(value,draft);
+  if (patch && !draft.manuscript?.text) edit(patch);
+  else edit({prompt:value});
+}
+
+// A brief entered character by character (including IME input) stays focused.
+// If it contains a script, show both fields and the revised quote before sending.
+export function reviewTypedBrief(brief,edit) {
+  const {kind,manuscript,draft}=brief;
+  if (kind!=="html" || manuscript || draft.keepPrompt===draft.prompt) return false;
+  const patch=importBrief(draft.prompt,draft);
+  if (!patch) return false;
+  edit(patch);
+  return true;
 }
 
 // Both entry points must quote and submit the same model, voice and timing.
@@ -25,13 +34,18 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
   const { duration, manualDuration, material, autoSound = true, audio, style: preset = "", direction: custom = "" } = draft;
   const html = kind === "html";
   const manuscript=html && draft.manuscript?.mode ? draft.manuscript : null;
-  const prompt = manuscript ? draft.scriptNotes?.trim() || (manuscript.mode==="exact"
+  const summary=manuscript?.level==="summary" && manuscript.mode==="guided";
+  const goal=manuscript ? draft.scriptNotes?.trim() || (manuscript.mode==="exact"
     ? (zh?"严格按原稿制作视频":"Use my script verbatim")
-    : (zh?"沿原稿主线优化并制作视频":"Adapt my manuscript in order")) : draft.prompt;
+    : summary ? (zh?"根据原文提炼重点，改编成连贯的口播视频":"Summarize the source as a connected spoken script")
+      : (zh?"沿原稿主线优化并制作视频":"Adapt my manuscript in order")) : draft.prompt;
+  const pace=html && ({calm:zh?"舒缓讲述，给重点和画面留白":"Calm pacing with space around key ideas",
+    brisk:zh?"紧凑明快，减少铺垫，保持自然语速":"Brisk pacing, concise setup, natural speech rate"})[draft.pace];
+  const prompt=pace && goal.trim()?goal.trim()+"\n"+pace:goal;
   const intent = directBrief(prompt);
   const automatic = html && !manualDuration;
   let seconds = automatic ? intent.seconds : html ? filmSeconds(duration) : Math.min(MAX_SVG_SECONDS, Math.round(filmSeconds(duration)));
-  const storyPass = html && !manuscript && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds >= 30));
+  const storyPass = summary || (html && !manuscript && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds >= 30)));
   const preferredSound = { ...soundDefaults(prompt, autoSound), ...audio };
   const sound = { ...preferredSound, voice: chooseSpeech(preferredSound.voice, library, manuscript?.text || prompt, zh) };
   const prepared=manuscript && prepareManuscript(manuscript,{
@@ -56,7 +70,7 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
 export function animationQuote({ kind, draft, seconds, model, sound, storyPass, prepared }) {
   const html = kind === "html";
   const source=prepared?.source;
-  const count = source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
+  const count = source?.level==="summary" ? plannedShots("",seconds) : source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
     : html ? plannedShots(draft.prompt, seconds) : 1;
   const clips = html && generatedSpeech(sound) ? count : 0;
   const libraryVoice = sound.voice.mode === "library";
@@ -71,7 +85,8 @@ export function animationQuote({ kind, draft, seconds, model, sound, storyPass, 
   return { count, clips, libraryVoice, recheck, costs };
 }
 
-export function animationDraftError({ tooLong, draft, model, prepared, manuscript }, zh) {
+export function animationDraftError({ tooLong, draft, model, prepared, manuscript, prompt }, zh) {
+  if (prompt?.trim().length>4000) return zh?"创作要求过长，请精简后重试。":"Please shorten the creative instructions.";
   if (prepared?.error) {
     const estimate=Math.ceil(prepared.estimated);
     if (prepared.error==="duration") return zh ? `原稿预计需要 ${estimate} 秒。请切换为自动时长或延长视频，原稿会完整保留。` : `Allow about ${estimate}s to keep the full script. Choose automatic or a longer duration.`;

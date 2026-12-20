@@ -59,6 +59,7 @@ export async function accountRecords(userId, { page = 1, tab = "all" } = {}, db)
       // the same business key once the refund prefix has been removed.
       const key = businessKey?.replace(/^refund:/, "");
       const operation = key?.startsWith("animation:mp4:") ? "animation-mp4"
+        : key?.startsWith("voice-slot:") ? "voice-slot"
         : key?.startsWith("animation:sample:") ? "animation-sample"
         : key?.startsWith("animation:") ? "animation-production"
         : snapshot.animationRunId ? (snapshot.tool === "tts" ? "animation-speech" : "animation-media")

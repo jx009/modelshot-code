@@ -8,6 +8,7 @@ const VIDEO_DETAILS = {
   "animation-media": ["生成素材", "Generated media"],
 };
 const ACTIVITIES = {
+  "voice-slot": ["专属音色复刻", "Dedicated voice cloning"],
   generate: ["生图", "Image generation"],
   "studio-optimize": ["提示词优化", "Prompt optimization"],
   "studio-plan": ["创作规划", "Creative planning"],

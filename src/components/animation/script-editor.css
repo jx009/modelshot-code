@@ -1,0 +1,50 @@
+.vs-script {
+  max-width: 780px;
+  margin: 12px auto 36px;
+  overflow-wrap: anywhere;
+  color: var(--primary-text);
+  font-size: 13px;
+  container-type: inline-size;
+}
+.vs-script-info, .vs-script-actions > div, .vs-script button, .vs-script summary, .vs-script strong, .vs-script-line > span, .vs-script-line small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.vs-script-info { gap: 8px 16px; padding-block: 10px; }
+.vs-script-info > span, .vs-script small, .vs-script-line > span, .vs-script-notice { color: var(--secondary-text); font-size: 12px; }
+.vs-script-actions, .vs-script-review { padding: 12px; background: color-mix(in srgb, currentColor 4%, transparent); border-radius: 12px; }
+.vs-script-actions { position: sticky; top: 0; z-index: 1; background: var(--bg-card); border: 1px solid var(--divider); }
+.vs-script-actions > div + div { margin: 8px 0 5px; }
+.vs-script-actions strong, .vs-script ins, .vs-script summary { color: var(--primary); }
+.vs-script button, .vs-script summary { min-height: 32px; padding: 5px 9px; border-radius: 8px; cursor: pointer; }
+.vs-script button { background: color-mix(in srgb, currentColor 6%, transparent); display: inline-flex; }
+.vs-script button:is(:hover,:focus-visible):enabled { background: var(--primary-muted); color: var(--primary); }
+.vs-script button:disabled { opacity: .5; cursor: default; }
+.vs-script-actions input, .vs-script-line textarea { min-width: 0; background: transparent; outline: none; border-radius: 6px; }
+.vs-script-actions input { flex: 1; border: 1px solid var(--divider); padding: 8px 10px; }
+.vs-script-actions input:focus { border-color: var(--primary); }
+.vs-script-line { display: block; padding: 15px 12px; border-bottom: 1px solid var(--divider); scroll-margin-top: 200px; }
+.vs-script-line > span { justify-content: space-between; margin-bottom: 4px; }
+.vs-script-line[data-current=true], .vs-script-line:focus-within { box-shadow: inset 2px 0 var(--primary); background: color-mix(in srgb, var(--primary) 4%, transparent); }
+.vs-script-line textarea { width: 100%; display: block; resize: vertical; font-size: 16px; line-height: 1.85; field-sizing: content; min-height: 2lh; max-height: 36vh; scroll-margin-top: 220px; }
+.vs-script-review { margin-top: 10px; }
+.vs-script-review button { margin: 5px; }
+.vs-script-diff { padding-top: 12px; margin-top: 8px; border-top: 1px solid var(--divider); }
+.vs-script-diff del, .vs-script-diff ins { display: block; margin-top: 6px; white-space: pre-wrap; font-size: 15px; line-height: 1.75; }
+.vs-script-diff del { color: var(--secondary-text); }
+.vs-script-diff ins { text-decoration: none; }
+.vs-script .vs-script-jump { display: none; }
+@container (max-width: 510px) {
+  .vs-script .vs-script-jump { display: inline-flex; color: var(--primary); }
+  .vs-script-line > span { min-height: 38px; }
+  .vs-script-actions { position: static; padding: 8px; }
+  .vs-script-actions input { font-size: 16px; }
+  .vs-script button { min-height: 38px; }
+  .vs-script-line { padding: 12px 8px; }
+}
+@media (max-height: 580px) {
+  .vs-script-actions { position: static; }
+  .vs-script .vs-script-jump { display: inline-flex; color: var(--primary); }
+}

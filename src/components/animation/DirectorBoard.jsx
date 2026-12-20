@@ -1,6 +1,7 @@
 "use client";
 
 import ManuscriptReview from "./ManuscriptReview";
+import ScriptEditor from "./ScriptEditor";
 import {lockedPart} from "@/lib/video/manuscript";
 import {scoreLabel} from "@/lib/video/score-styles";
 import {storyReview} from "@/lib/video/film-story.js";
@@ -13,7 +14,7 @@ import { useMemo, useState } from "react";
 import { downloadBlob } from "@/lib/video/export";
 import { editorPlan, filmSpec, SPEC_FILE } from "@/lib/video/film-spec";
 import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText, MessageSquareText, LockKeyhole } from "lucide-react";
-import { directBrief, narrationFits } from "@/lib/video/animation-director";
+import { directBrief } from "@/lib/video/animation-director";
 import { Poster } from "./AnimationTimeline";
 import { LogTime } from "./ProductionTime";
 
@@ -28,6 +29,7 @@ export function productionPhase(run, session, zh) {
   const { phase, targets = [], shots } = run.progress || {};
   const numbers = targets.join(zh ? "、" : ", ");
   if (phase==="retry") return t("进度已保存，稍后自动重试","Progress saved. Retrying shortly.");
+  if (run.usage?.suggesting) return t("正在生成改稿建议","Preparing script suggestions");
   if (phase==="research") return t("查找资料与出处", "Researching sources");
   if (phase==="voice") return numbers ? t(`正在为第 ${numbers} 镜配音`, `Recording shot ${numbers}`) : t("正在录制解说词", "Recording narration");
   if (phase==="review") return t("检查关键帧与文字排版", "Reviewing frames and type");
@@ -42,15 +44,6 @@ export function productionPhase(run, session, zh) {
   }
   if (phase==="preparing") return t("正在准备下一步","Preparing the next step");
   return t("正在同步制作进度","Syncing production progress");
-}
-
-function CopyLine({ scene, i, editCopy, t }) {
-  const long = !narrationFits(scene.narration || "", scene.duration);
-  if (!editCopy) return <p>{scene.narration}</p>;
-  return <label className="an-spoken-copy" data-long={long}>
-    <span><Mic size={13}/>{t("解说词", "Narration")} · {scene.duration}s {long && t("建议精简", "Shorten this line")}</span>
-    <textarea aria-label={t(`第 ${i+1} 镜解说词`, `Shot ${i+1} narration`)} rows={3} value={scene.narration || ""} maxLength={400} onChange={event => editCopy(i,event.target.value)}/>
-  </label>;
 }
 
 function ReviewSummary({scenes,zh,references,story}) {
@@ -92,8 +85,10 @@ function ShotNotes({scene,references,zh,story}) {
   </details>;
 }
 
-export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, editCopy, run, onJump, edits,revise,selectedIds=[],selectShot,selectReady=true,fill,startFill,chatShot,multi }) {
-  const [transcript, setTranscript] = useState(false);
+export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, run, onJump, edits,revise,selectedIds=[],selectShot,selectReady=true,fill,startFill,chatShot,multi }) {
+  const [tab, setTranscript] = useState(null);
+  const writing=edits && !edits.finished;
+  const transcript=tab ?? Boolean(writing && (edits.review || edits.suggesting || plan?.manuscript?.level==="summary"));
   const t = (a, b) => zh ? a : b;
   const history = directBrief(session.messages[0]?.text).history;
   const references=run.usage.sources || [];
@@ -102,7 +97,10 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   const brief=stored?.story || stored?.scenes.length ? stored : plan;
   const originals=new Map(brief?.scenes.map(s=>[s.shotId,s]));
   const source=brief?.manuscript;
-  const lockCopy=row=>source && lockedPart(source,originals.get(row.shotId)?.sourcePart);
+  const lockCopy=row=>{
+    const prior=originals.get(row.shotId);
+    return !!(prior?.verbatim || prior?.locked || prior?.captionsLocked || source && lockedPart(source,prior?.sourcePart));
+  };
   const direction=brief?.visualDirection;
   function withNotes(row) {
     const prior=originals.get(row.shotId);
@@ -131,7 +129,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       <h2>{file?.title || plan?.title || session.name}</h2>
       {brief?.premise && <p className="an-premise">{brief.premise}</p>}
       {source && <ManuscriptReview plan={brief} {...{scenes,edits,zh}}/>}
-      {brief?.story && <details className="an-board-style" open={!ready}>
+      {brief?.story && <details className="an-board-style" open={!ready && !transcript}>
         <summary>{t("内容编排","Story")} · {brief.story.question}</summary>
         {brief.partial && <p role="status">{t(`已保存 ${brief.scenes.length} 镜草稿`,`${brief.scenes.length} draft shots saved`)}</p>}
         {brief.story.coverage?.length>0 && <p>{t("覆盖范围","Coverage")} · {brief.story.coverage.join(zh?"、":" · ")}</p>}
@@ -167,9 +165,9 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       <div className="an-sequence" aria-hidden>{scenes.map((scene, i) => <i key={i} style={{ flexGrow: scene.duration }} data-ready={!!saved(scene)} data-active={active.has(i+1)}/>)}</div>
       {scenes.length > 0 && <div className="an-board-tabs">
         <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}><Clapperboard size={14}/>{t("分镜卡", "Shots")}</button>
-        <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}><FileText size={14}/>{t("逐字稿", "Transcript")}</button>
+        <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}><FileText size={14}/>{writing?t("稿件编辑","Script editor"):t("逐字稿", "Transcript")}</button>
       </div>}
-      {edits && !edits.finished && <ReviewSummary zh={zh} scenes={scenes.map(withNotes)} references={references} story={brief?.story}/>}
+      {writing && !transcript && <ReviewSummary zh={zh} scenes={scenes.map(withNotes)} references={references} story={brief?.story}/>}
       {edits && <div className="an-shot-editor-bar">
         <ShotToolbar {...edits} zh={zh}/>
         {!edits.finished && edits.reviewPrice && <button type="button" className="an-primary-action" disabled={edits.disabled} onClick={edits.reviewPrice}>{t("核对声音和费用 →","Review audio & pricing →")}</button>}
@@ -180,12 +178,13 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         </div>}
       </div>}
     </header>
-    {transcript && scenes.length ? <div className="an-manuscript" onPlayCapture={event => {
+    {writing && (transcript || edits.review) && <div hidden={!transcript}><ScriptEditor key={edits.review?.id || edits.history.id} edits={edits} originals={originals} locked={lockCopy} zh={zh} hidden={!transcript}/></div>}
+    {transcript && writing ? null : transcript && scenes.length ? <div className="an-manuscript" onPlayCapture={event => {
       for (const node of event.currentTarget.querySelectorAll("audio")) if (node !== event.target) node.pause();
     }}>
       {scenes.map((scene,i) => <article key={scene.shotId || i}>
         <div><time>{clock(start[i])}</time><h3>{scene.title}</h3></div>
-        <div><CopyLine {...{scene,i,t}} editCopy={lockCopy(scene)?null:editCopy}/>
+        <div><p>{scene.narration}</p>
           {file && (scene.voiceId || file.speechAsset) && <TakePlayer scene={{...scene,start:start[i]}} file={file} zh={zh}/>}
         </div>
       </article>)}
@@ -211,7 +210,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
           </div>
           <div className="an-copy">{edits && <>
             {edits.finished && <label className="an-lock"><input type="checkbox" disabled={edits.disabled} checked={!!scene.locked} onChange={e=>edits.update(edits.history.rows.map((row,k)=>k===i ? {...row,locked:e.target.checked} : row))}/>{t("锁定位置和画面","Lock position & visuals")}</label>}
-            <ShotFields {...edits} bound={!!brief?.manuscript && !edits.finished} verbatim={!!lockCopy(scene)} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
+            <ShotFields {...edits} originals={originals} bound={!!brief?.manuscript && brief.manuscript.level!=="summary" && !edits.finished} verbatim={!!lockCopy(scene)} references={references} rows={edits.history.rows} i={i} zh={zh} locked={scene.locked}/>
           </>}
           {!edits && <h3>{scene.title}</h3>}
           {fillable && <button type="button" className="an-fill-shot" disabled={fill.disabled} onClick={()=>startFill([fillable])}>

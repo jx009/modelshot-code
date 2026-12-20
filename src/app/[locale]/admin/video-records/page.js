@@ -103,11 +103,11 @@ function CostAmount({entry,costs}) {
   if (!cost) return "—";
   if (cost.source==="pending") return "进行中";
   if (cost.source==="unknown") return costs.status==="loading"?"核对中":"待核对";
-  const label={gateway:"New API 消费",legacy:"历史匹配估算",recorded:"原记录",speech:entry.model?.startsWith("cosyvoice-")?"百炼刊例价估算":"资源包估算"}[cost.source];
+  const label={gateway:"New API 消费",legacy:"历史匹配估算",recorded:"原记录",reference:"参考配音 · 1 元 / 分钟估算",speech:entry.model?.startsWith("cosyvoice-")?"百炼刊例价估算":"资源包估算"}[cost.source];
   return <div className="tabular-nums">
     <strong>{cost.micros==null?`US$ ${cost.usd}`:yuan(cost.micros)}</strong>
     <div className="text-secondary-text">{label}</div>
-    {cost.source==="speech"?<div className="text-secondary-text">{cost.perTenThousand.toFixed(2)} 元 / 万{entry.model?.startsWith("cosyvoice-")?"计费字符":"字"}</div>:
+    {cost.source==="reference"?null:cost.source==="speech"?<div className="text-secondary-text">{cost.perTenThousand.toFixed(2)} 元 / 万{entry.model?.startsWith("cosyvoice-")?"计费字符":"字"}</div>:
       cost.rate?<div className="text-secondary-text">US$ {Number(cost.usd.toFixed(8))} × {cost.rate}</div>:<div>缺少换算率</div>}
   </div>;
 }
@@ -148,7 +148,7 @@ function Usage({entry:e,costs}) {
   if (e.stage==="export") return "MP4";
   if (e.stage==="reuse") return "复用";
   return <>{e.units!=null && `${e.units} ${e.model?.startsWith("cosyvoice-")?"计费字符":e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
-    {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
+    {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="minutes"?"分钟":e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
 }
 const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿"};
 const traceIssues={
@@ -298,7 +298,7 @@ function SampleRecords({filters,lookupSample}) {
     <Table columns={["时间","账号 ID","试听 / 请求 ID","通道 / 模型 / 音色","状态 / 错误","提交时间","文稿 / 实际时长","计价方式","实际扣费 / 待取回","流水","成本 USD","直接复用版本"]} rows={report.items.map(r=>[
       date(r.createdAt),r.userId,<span key="id">{r.id}<br/>{r.requestId}</span>,`${r.provider} / ${r.model || missing} / ${r.voice}`,[statuses[r.status]||r.status,r.errorCode].filter(Boolean).join(" · "),
       r.submittedAt?date(r.submittedAt):missing,`${r.characters??missing} 字 / ${r.audioMs==null?missing:`${(r.audioMs/1000).toFixed(3)}s`}`,
-      r.billingUnit==="tokens"?"按 token":r.billingUnit?`${r.billingRate??missing} 积分 / ${{characters:"100 字",seconds:"10 秒",clip:"段"}[r.billingUnit]||r.billingUnit}`:missing,
+      r.billingUnit==="tokens"?"按 token":r.billingUnit?`${r.billingRate??missing} 积分 / ${{characters:"100 字",seconds:"10 秒",minutes:"分钟",clip:"段"}[r.billingUnit]||r.billingUnit}`:missing,
       `${r.amount!=null?-r.amount:r.credits===0?0:missing} / ${r.status==="held"?r.credits:0}`,r.transaction,r.costUsd??missing,r.reusedVersions?<button type="button" className="text-primary" key="uses" onClick={()=>lookupSample(r.id)}>{r.reusedVersions} 个版本 · 查看</button>:0])}/>
     <div className="an-shot-tools"><button className={button} type="button" disabled={page<=1} onClick={()=>turn(n=>n-1)}>上一页</button> 第 {page} 页 <button className={button} type="button" disabled={!report.more} onClick={()=>turn(n=>n+1)}>下一页</button> <button className={button} type="button" onClick={reload}>刷新</button></div>
   </section>;

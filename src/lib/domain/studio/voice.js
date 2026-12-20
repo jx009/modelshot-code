@@ -1,5 +1,6 @@
 import {validSlot,customSpeaker} from "./personal-voice-provider.js";
 import {cosySpeech} from "./cosyvoice-api.js";
+import {seedSpeech} from "./seed-audio.js";
 import { isDoubaoChannel } from "../../studio/doubao-speech.js";
 import { randomUUID, sign } from "node:crypto";
 import { AppError, readBytes } from "../../http.js";
@@ -126,7 +127,10 @@ function volcAudio(data,v3,input,onMarks) {
   return Buffer.concat(parts,bytes);
 }
 
-export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onReceipt,onMarks,onUsage,onWords},{fetcher=fetch}={}) {
+export async function synthesizeSpeech(channel,{text,voice,signal,speed=1,onReceipt,onMarks,onUsage,onWords,onBillingMs},{fetcher=fetch}={}) {
+  if (channel?.voiceOptions?.protocol==="seed-audio") {
+    return seedSpeech(channel,{text,voice,signal,speed,onReceipt,onBillingMs},fetcher);
+  }
   if (channel?.voiceOptions?.protocol==="cosyvoice") {
     const input=String(text || "").trim();
     return cosySpeech(channel,{text:input,voice,signal,speed,onReceipt,onUsage,onWords:words=>{

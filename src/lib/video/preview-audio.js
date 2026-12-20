@@ -172,8 +172,9 @@ export function soundtrack(tracks, onFailure) {
         const position=musicPosition(node,(time-start)*tempo,audio.duration);
         setMixGain(node,time,speed,context.currentTime);
         if (!loop && position >= audio.duration) { node.starting=null;audio.pause();continue; }
-        // Don't keep seeking a decoder whose first play() is still pending.
-        if (node.starting) continue;
+        // A seek drops decoded frames. Never restart one in progress or
+        // chase the picture while a variable-speed decoder is buffering.
+        if (node.starting || audio.seeking || (!audio.paused && audio.readyState<3)) continue;
         // Assigning currentTime even at zero can invalidate the buffer we just
         // prepared. Allow one paint of clock jitter on the first report.
         const tolerance=audio.paused ? (node.cued===audio.currentTime ? .025*speed*tempo : .001) : .2;

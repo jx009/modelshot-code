@@ -20,7 +20,7 @@ async function readVersion(db,id) {
   const owner=(run || video).userId;
   const events=run?await db.videoOperation.findMany({where:{runId:id,stage:{notIn:["export","reuse"]}},
     orderBy:[{createdAt:"asc"},{id:"asc"}],take:maxEvents+1,
-    select:{id:true,runId:true,step:true,stage:true,provider:true,model:true,units:true,credits:true,
+    select:{id:true,runId:true,step:true,stage:true,provider:true,model:true,units:true,audioMs:true,credits:true,
       requestId:true,gatewayRequestId:true,gatewayCost:true,costUsd:true,status:true,submittedAt:true,respondedAt:true,endedAt:true,createdAt:true}}):[];
   const charges=run?await db.animationCharge.findMany({where:{runId:id,userId:owner},orderBy:{createdAt:"asc"},take:maxEvents,
     select:{channelName:true,idempotencyKey:true,inputTokens:true,cachedInputTokens:true,outputTokens:true}}):[];

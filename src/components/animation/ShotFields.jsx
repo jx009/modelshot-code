@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Redo2, Scissors, Trash2, 
 import { requestKey } from "@/lib/client-api";
 import { MAX_FILM_SECONDS,TIMELINE_SLOTS, cutScript, joinScript, moveShot, planProblem, planSeconds } from "@/lib/video/shot-plan";
 import { narrationFits } from "@/lib/video/animation-director";
+import {changeLine} from "@/lib/video/script-editor";
 import { Choice } from "./DirectorControls";
 
 export function ShotToolbar({history, travel, zh, disabled,finished}) {
@@ -19,7 +20,7 @@ export function ShotToolbar({history, travel, zh, disabled,finished}) {
   </div>;
 }
 
-export default function ShotFields({rows,i,update,zh,bound=false,verbatim=false,finished=false,disabled=false,locked=false,references=[]}) {
+export default function ShotFields({rows,i,update,zh,bound=false,verbatim=false,finished=false,disabled=false,locked=false,references=[],automatic=false,originals}) {
   const row=rows[i], next=rows[i+1], full=rows.length>=TIMELINE_SLOTS;
   const t=(cn,en)=>zh?cn:en;
   const patch=fields=>{
@@ -65,7 +66,7 @@ export default function ShotFields({rows,i,update,zh,bound=false,verbatim=false,
       </Choice>
     </div>
     {!finished && <><label>{verbatim?t("解说词 · 原文已锁定","Narration · locked"):t("解说词","Narration")} · {row.narration.length} {long && <strong>{verbatim?t("请延长时长","Extend shot"):t("建议精简","Shorten this line")}</strong>}
-      <textarea readOnly={verbatim} rows={3} maxLength={400} value={row.narration} onChange={e=>patch({narration:e.target.value})}/></label>
+      <textarea readOnly={verbatim} rows={3} maxLength={400} value={row.narration} onChange={e=>{if (!verbatim) replace(1,changeLine(row,e.target.value,automatic,originals));}}/></label>
       {!bound && <div className="an-shot-tools">
         <button type="button" disabled={full} onClick={()=>replace(1,row,{shotId:requestKey(),title:"",description:"",narration:"",duration:5,transition:"cut"})}><Plus size={13}/>{t("插入","Insert")}</button>
         <button type="button" disabled={full || row.duration<1} onClick={()=>replace(1,...cutScript(row,requestKey()))}><Scissors size={13}/>{t("拆分","Split")}</button>

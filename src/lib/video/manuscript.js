@@ -69,6 +69,15 @@ export function prepareManuscript(input, {duration, capacity, limit = 400} = {})
   const {text, name, mode, level = "rewrite", locks = []} = input;
   if (!text || text.length > MANUSCRIPT_LIMIT || !text.trim() || text.includes("\0") || /[\uD800-\uDFFF]/u.test(text)) return {error:"text"};
   const reading=readingTime(text);
+  if (level==="summary") {
+    // A source passage is evidence. Its unabridged reading time and number of
+    // paragraphs must never consume the limits reserved for recorded shots.
+    if (mode!=="guided" || locks.length) return {error:"locks"};
+    const parts=divide(text,36,text.split(/\r?\n/u).length<=160,400);
+    if (!parts.length) return {error:"text"};
+    const estimated=millis(Math.min(MAX_FILM_SECONDS,Math.max(1,reading*.42)));
+    return {source:{mode,text,name,level,locks:[],parts},estimated,seconds:duration ?? estimated};
+  }
   if (reading > MAX_FILM_SECONDS) return {error:"capacity",estimated:reading};
   const max = Math.min(400, Math.max(2,limit));
   let parts = divide(text, 10, true, max);
@@ -141,6 +150,19 @@ export function restorePart(rows, proposals, group, original) {
 export function approvedManuscript(plan, rows) {
   const {manuscript:source, scenes} = plan;
   const originals = new Map(scenes.map(row => [row.shotId,row]));
+  if (source.level==="summary") {
+    if (source.mode!=="guided" || source.locks.length || !rows.length ||
+        new Set(rows.map(row=>row.shotId)).size!==rows.length || rows.some(row=>!row.narration?.trim() || row.narration.length>400)) return null;
+    // Summaries can be reordered, cut, joined and rewritten by the author.
+    // Never attribute a new claim to a paragraph just because its slot survived.
+    return rows.map(row=>{
+      const original=originals.get(row.shotId);
+      const copy={...row};
+      delete copy.sourceParts;
+      if (original?.sourceParts && row.narration.trim()===original.narration.trim()) copy.sourceParts=original.sourceParts;
+      return copy;
+    });
+  }
   const result = [];
   const order = new Map(scenes.map((row,i)=>[row.shotId,i]));
   let previous = 0, index = -1;

@@ -4,7 +4,7 @@ import {requestKey} from "@/lib/client-api";
 import {revisionImpact} from "@/lib/video/production-revision";
 import {compositions} from "@/lib/video/shot-composition";
 import {narrationFits} from "@/lib/video/animation-director";
-import {speechTotal} from "@/lib/video/speech-selection";
+import {speechTotal,speechQuote} from "@/lib/video/speech-selection";
 import Modal from "@/components/ui/Modal";
 import {Choice} from "./DirectorControls";
 import {animationMessage} from "./messages";
@@ -55,7 +55,7 @@ export function PendingRevision({run,file,resolve,busy,zh}) {
   const edit=run.pendingEdit;
   const impact=revisionImpact(file?.scenes || [],edit,run.usage);
   const waiting=busy || run.busy || !!run.usage.pendingCost;
-  const speaker=run.usage.recording;
+  const speaker=edit.retake?.voice || run.usage.recording;
   const missing=impact?.missing.map(i=>i===impact.target.index?{narration:impact.narration}:file.scenes[i-1]) || [];
   const calls=impact && (impact.pending.length || missing.length);
   return <div className="an-script-note">
@@ -66,7 +66,7 @@ export function PendingRevision({run,file,resolve,busy,zh}) {
       {impact.transition!==(impact.target.transition || 'cut') && <p>{t("新转场：","New transition: ")}{impact.transition}</p>}
       <p>{impact.pending.length?t(`制作画面：第 ${impact.pending.join("、")} 镜，其余画面不变。`,`Draw shots ${impact.pending.join(", ")} only.`):t("保留全部原画面。","Keep all artwork.")}</p>
       <p>{missing.length?t(`录制旁白：第 ${impact.missing.join("、")} 镜。`,`Record shots ${impact.missing.join(", ")}. `):t("保留已有录音，不重新配音。","Keep all saved speech without re-recording.")}
-        {!!missing.length && (speaker?t(`配音最多 ${speechTotal(speaker,missing)} 积分。`,`Speech: up to ${speechTotal(speaker,missing)} credits.`):t("按当前模型实际用量计费。","Token pricing applies."))}</p>
+        {!!missing.length && (speaker?t("配音","Speech · ")+speechQuote(speaker,speechTotal(speaker,missing),zh):t("按当前模型实际用量计费。","Token pricing applies."))}</p>
       <p>{calls?t("先保存为暂停的新版，不自动扣费。恢复前确认费用。","Save a paused version. Review costs before resuming."):t("只更新本地编排，另存新版，0 积分。","Only the arrangement changes. Save as a new version for free.")}</p>
     </>:file?<p role="alert">{animationMessage("ANIMATION_REVISION_STALE",zh)}</p>:null}
     {run.usage.pendingCost>0?<p>{t("先结算已返回的结果，修订会保留。","Release the held result first. The revision is saved.")}</p>:run.usage.timing?<p>{t("先处理超长录音，再核对本次修订。","Resolve the long recording before applying changes.")}</p>:null}

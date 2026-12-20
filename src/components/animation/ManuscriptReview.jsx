@@ -15,6 +15,21 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
   const covered=groups.filter(group=>group.rows.some(row=>current.get(row.shotId)?.narration?.trim())).length;
   const original=intactManuscript(source,plan.scenes);
   const saved=(text)=>downloadBlob(new Blob([text],{type:"text/plain;charset=utf-8"}),"manuscript.txt");
+  if (source.level==="summary") {
+    const initial=new Map(plan.scenes.map(s=>[s.shotId,s]));
+    return <details className="ms-review"><summary>{t("总结改编 · 对照原文","Adaptation · check sources")}</summary>
+      <div className="ms-line"><small>{t("可合并、删减和调整顺序。段落对应仅供核对，个人经验和数字请自行确认。","Review the source passages, including numbers and personal claims.")}</small>
+        <button type="button" onClick={()=>saved(source.text)}>{t("下载原文","Download article")}</button></div>
+      <div className="ms-scroll">{scenes.map((row,i)=>{
+        const before=initial.get(row.shotId);
+        const refs=row.narration===before?.narration?before?.sourceParts:null;
+        return <div className="ms-pair" key={row.shotId}><b>{i+1} · {row.title}</b>
+          <div className="ms-compare"><div>{refs?.length?refs.map(n=><span key={n}>{t("原文","Source")} {n} · {groups[n-1]?.original}</span>):t("已编辑，请重新核对","Edited · check source again")}</div>
+            <div>{row.narration}</div></div></div>;
+      })}</div>
+      <details><summary>{t("查看完整原文","Full article")}</summary><div className="ms-scroll ms-original">{source.text}</div></details>
+    </details>;
+  }
   return <section className="ms-review" aria-label={t("原稿核对","Manuscript review")}>
     <div className="ms-line">
       <b>{exact?t("严格照稿","Verbatim"):t("沿主线优化","Adapted")} · {exact && original?t("已逐字核对","Text matched"):

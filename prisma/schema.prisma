@@ -1148,9 +1148,12 @@ model PersonalVoice {
   label String
   state String
   consentVersion String
+  referenceEnc String? @db.Text
+  slotPayment Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([userId, state])
+  @@index([consentVersion, state, updatedAt])
 }
 
 model SpeechCapacity {

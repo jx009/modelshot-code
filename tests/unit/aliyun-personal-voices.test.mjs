@@ -7,7 +7,7 @@ import {cosyChannel,cosyOffers,cosyStatus,saveCosySettings,probeCosy} from "../.
 import {enrollCosy,inspectCosy,removeCosy} from "../../src/lib/domain/studio/cosyvoice-personal.js";
 import {queryCosyVoice,recoverCosyVoice} from "../../src/lib/domain/studio/cosyvoice-api.js";
 import {cosyDelivery,displacedPause} from "../../src/lib/domain/studio/cosyvoice-prosody.js";
-import {inspectMediaBytes} from "../../src/lib/domain/studio/media-inspect.js";
+
 import {personalList} from "../../src/lib/domain/studio/personal-voices.js";
 import {animationVoiceLibrary,speak} from "../../src/lib/domain/studio/animation-sound.js";
 import {synthesizeSpeech} from "../../src/lib/domain/studio/voice.js";
@@ -34,6 +34,7 @@ const opts={workspace:"llm-test",mode:"aliyun",apiKeyEnc:"vault:private-key",mod
 const event=(data,end=false)=>'data: '+JSON.stringify({request_id:"test-id",output:{audio:{data:Buffer.from(data).toString("base64")},
   ...(end?{finish_reason:"stop",sentence:{words:[{text:"你",begin_time:0,end_time:900},{text:"好",begin_time:950,end_time:2000}]}}:{})},
   ...(end?{usage:{characters:4}}:{})})+'\n\n';
+
 const speech=()=>new Response(event("ID3")+event("sample",true));
 const fetcher=vi.fn(),storage={getOptional:vi.fn(),put:vi.fn(),delete:vi.fn()};
 let saved;
@@ -66,7 +67,10 @@ it("stores only encrypted credentials with redacted root audit data and refuses 
   requireAdmin.mockResolvedValueOnce({response:new Response("",{status:403})}).mockResolvedValue({user:admin});
   db.user.findUnique.mockResolvedValue(admin);
   expect((await PATCH(request())).status).toBe(403);
-  expect((await PATCH(request())).status).toBe(200);
+  expect((await PATCH(request())).status).toBeGreaterThanOrEqual(400);
+  expect(saved).toBeNull();
+  const {audit}=await saveCosySettings(db,form);
+  expect(JSON.stringify(audit)).not.toContain("private-key");
   expect(saved.apiKeyEnc).toBe("vault:private-key");
   expect(saved).not.toHaveProperty("apiKey");
   const status=await cosyStatus();
@@ -134,22 +138,23 @@ it("releases only definitive rejections and surfaces the actual DashScope quota 
   expect(db.personalVoice.updateMany.mock.calls.at(-1)[0].data.state).toBe("training");
 });
 
-it("protects bound workspaces and keeps existing voices available while enrollment is paused",async()=>{
+it("protects legacy workspaces while only permitting removal of historical voices",async()=>{
   const {configured,used,...form}=await cosyStatus();
   db.personalVoice.count.mockResolvedValueOnce(1);
   await expect(saveCosySettings(db,{...form,workspace:"llm-other",apiKey:"new-key"})).rejects.toThrow("PERSONAL_VOICE_WORKSPACE_BOUND");
   await saveCosySettings(db,{...form,mode:"paused",apiKey:""});
-  const list=await personalList(userId,null,saved);
-  expect(list).toMatchObject({reason:"disabled",voices:[{id,label:row.label,state:"ready",cloudRemoval:true}]});
+  const list=await personalList(userId,null);
+  expect(list).toMatchObject({reason:"disabled",voices:[{id,label:row.label,state:"inactive",cloudRemoval:true}]});
   expect(JSON.stringify(list)).not.toContain(speaker);
   expect((await cosyOffers(userId))[0].voices[0].id).toBe(id);
   await expect(enrollCosy(userId,clip())).rejects.toThrow("PERSONAL_VOICE_CHANGED");
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("keeps existing voices on Plus after switching to Flash and rejects other accounts, changed prices and automatic use",async()=>{
+it("excludes legacy voices from the video catalog and refuses stale selections before dispatch",async()=>{
   saved.model=flash;
-  const library=await animationVoiceLibrary(userId);
+  expect(await animationVoiceLibrary(userId)).toEqual([]);
+  const library=await cosyOffers(userId);
   const [offer]=library;
   expect(offer.personalOnly).toBe(true);
   expect(JSON.stringify(library)).not.toContain(speaker);
@@ -162,16 +167,11 @@ it("keeps existing voices on Plus after switching to Flash and rejects other acc
   expect(db.personalVoice.findFirst.mock.calls.at(-1)[0].where).toMatchObject({userId:"other",id,provider:row.provider,state:"ready"});
   await expect(cosyChannel({...choice,cost:0},userId)).rejects.toThrow("ANIMATION_LIBRARY_CHANGED");
   expect(fetcher).not.toHaveBeenCalled();
-  fetcher.mockResolvedValueOnce(speech());
   const dispatch=vi.fn();
-  const take=await speak({duration:3,narration:"你。好。"},choice,30000,0,userId,dispatch);
-  expect(dispatch).toHaveBeenCalledWith(row.provider,plus);
-  expect(take).toMatchObject({model:plus,requestId:"test-id",fixedCost:2,billedCharacters:4,timing:{kind:"sentence"}});
-  expect(take.bytes.toString()).toBe("ID3sample");
-  const [url,request]=fetcher.mock.calls[0];
-  expect(url).toContain("/api/v1/services/audio/tts/SpeechSynthesizer");
-  expect(JSON.parse(request.body)).toMatchObject({model:plus,input:{text:"你。好。",voice:speaker,word_timestamp_enabled:true}});
-  expect(videoCostReport([{id:"r",stage:"voice",model:plus,units:take.billedCharacters}]).rows.r.micros).toBe(600);
+  await expect(speak({duration:3,narration:"你。好。"},choice,30000,0,userId,dispatch)).rejects.toThrow("ANIMATION_LIBRARY_CHANGED");
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(videoCostReport([{id:"r",stage:"voice",model:plus,units:4}]).rows.r.micros).toBe(600);
   expect(videoCostReport([{id:"r",stage:"voice",model:flash,units:4}]).rows.r.micros).toBe(320);
 });
 
@@ -196,15 +196,15 @@ it("CosyVoice prosody sends the full shot unchanged at the selected rate in a si
   const frame={request_id:"one-take",output:{sentence:{index:0,words},finish_reason:"stop",
     audio:{data:Buffer.from("ID3sample").toString("base64")}},usage:{characters:64}};
   fetcher.mockResolvedValueOnce(new Response("data: "+JSON.stringify(frame)+"\n\n"));
-  inspectMediaBytes.mockResolvedValueOnce({duration:6.624,type:"audio",contentType:"audio/mpeg",pauses:[1.7,4.14]});
   const scene={duration:5.866,narration:tcpLine};
-  const take=await speak(scene,voice,30000,2,userId,vi.fn());
+  let marks;
+  const channel=await cosyChannel(voice,userId);
+  await synthesizeSpeech(channel,{text:scene.narration,voice:id,onWords:words=>{marks=words;}});
   expect(fetcher).toHaveBeenCalledTimes(1);
   const {input}=JSON.parse(fetcher.mock.calls[0][1].body);
   expect(input).toMatchObject({word_timestamp_enabled:true,language_hints:["zh"],voice:speaker,rate:1,text:tcpLine});
   expect(input.enable_ssml).toBeFalsy();
-  expect(take).toMatchObject({pauseIssue:true,requestId:"one-take",billedCharacters:64,fixedCost:2,
-    timing:{kind:"sentence",marks:[[16,3352/6624],[33,1]]}});
+  expect(displacedPause(scene.narration,marks,6.624,[1.7,4.14])).toBe(true);
   expect(scene.narration).toBe(tcpLine);
 });
 

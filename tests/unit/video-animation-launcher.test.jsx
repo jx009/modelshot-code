@@ -17,7 +17,7 @@ vi.mock("@/components/video/FrameParameters", () => ({
   FilmParameter: ({ variant, children }) => variant === "writing" ? children(() => {}) : null,
 }));
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); api.mockReset(); vi.clearAllMocks(); });
 
 async function open(mode = "Verbatim", enabled = true) {
   vi.stubGlobal("scrollTo", vi.fn());
@@ -72,4 +72,55 @@ it("does not enable background billing when disabled on the server", async () =>
   fireEvent.click(start);
   await waitFor(() => expect(push).toHaveBeenCalledOnce());
   expect(api.mock.calls[1][1].body.background).toBe(false);
+});
+
+it("lets the writer split mixed copy inside the script box while preserving manual instructions",async()=>{
+  const {editor}=await open("Summarize");
+  const notes=screen.getByLabelText("Production notes");
+  fireEvent.change(notes,{target:{value:"面向初学者"}});
+  fireEvent.change(editor,{target:{value:"帮我总结这篇文章：\n\n我学画画时犯过一个错误。"}});
+  expect(editor.value).toContain("帮我总结");
+  fireEvent.click(screen.getByRole("button",{name:"Separate instructions"}));
+  expect(notes.value).toBe("面向初学者\n帮我总结这篇文章");
+  expect(editor.value).toBe("我学画画时犯过一个错误。");
+  expect(api).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button",{name:/Verbatim/}));
+  fireEvent.change(editor,{target:{value:"帮我总结这篇文章：\n\n我学画画时犯过一个错误。"}});
+  expect(screen.queryByText("Separate instructions")).toBeNull();
+  expect(editor.value).toContain("帮我总结");
+});
+
+it("lets the author review a typed brief before starting and undo the split",async()=>{
+  const {start}=await open();
+  fireEvent.click(screen.getByRole("button",{name:"Remove script"}));
+  const field=screen.getByLabelText("Video prompt");
+  const brief="请总结下文\n原文：非常短的经历。";
+  for (const c of brief) fireEvent.change(field,{target:{value:field.value+c}});
+  expect(screen.getByLabelText("Video prompt")).toBe(field);
+  fireEvent.click(start);
+  expect(screen.getByLabelText("Manuscript").value).toBe("非常短的经历。");
+  expect(api).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button",{name:"Use all as instructions"}));
+  expect(screen.getByLabelText("Video prompt").value).toContain("非常短的经历。");
+  fireEvent.click(start);
+  await waitFor(()=>expect(push).toHaveBeenCalledOnce());
+  expect(api.mock.calls[1][1].body.manuscript).toBeUndefined();
+});
+
+it("splits pasted instructions, keeps both fields when changing the goal and never reads the instructions",async()=>{
+  await open();
+  fireEvent.click(screen.getByRole("button",{name:"Remove script"}));
+  const notes="帮我把这篇文章做成视频，总结优化，而不是原封不动按照原文";
+  const text="大家好，我是小 Love。我的经历只代表个人观察。";
+  fireEvent.paste(screen.getByLabelText("Video prompt"),{clipboardData:{getData:()=>notes+"：\n\n"+text}});
+  const field=screen.getByLabelText("Production notes");
+  expect(field.value).toBe(notes);
+  expect(screen.getByLabelText("Manuscript").value).toBe(text);
+  fireEvent.change(field,{target:{value:"严格按稿，一字不改。"}});
+  expect(screen.getByLabelText("Production notes")).toBe(field);
+  fireEvent.change(field,{target:{value:notes}});
+  expect(screen.getByLabelText("Manuscript").value).toBe(text);
+  fireEvent.click(screen.getByRole("button",{name:"Start creating"}));
+  await waitFor(()=>expect(push).toHaveBeenCalledOnce());
+  expect(api.mock.calls[1][1].body).toMatchObject({prompt:notes,storyPass:true,autoApprove:false,manuscript:{text,level:"summary"}});
 });

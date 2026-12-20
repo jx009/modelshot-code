@@ -26,7 +26,8 @@ const shotId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 const shot = z.object({shotId,title:z.string().trim().min(1).max(80),duration:z.number().min(MIN_SHOT_SECONDS).max(MAX_FILM_SECONDS),transition:z.enum(["slide","fade","cut"])}).strict();
 const composition=z.enum(compositions.map(([key])=>key)).optional();
 const guidance={intent:z.string().trim().max(120).optional(),handoff:z.string().trim().max(100).optional(),sources:z.array(z.number().int().min(1).max(6)).max(6).optional()};
-const script = z.array(shot.extend({...guidance,composition,description:z.string().trim().min(1).max(500),narration:z.string().trim().max(400)}).strict()).min(1).max(TIMELINE_SLOTS);
+const scriptRow = shot.extend({...guidance,composition,description:z.string().trim().min(1).max(500),narration:z.string().trim().max(400)}).strict();
+const script = z.array(scriptRow).min(1).max(TIMELINE_SLOTS);
 const captionStyle=z.object({font:z.enum(["system-ui","serif","monospace","sans-serif"]),size:z.number().int().min(16).max(80),bottom:z.number().min(2).max(86),
   color:z.string().regex(/^#[0-9a-f]{6}$/i),background:z.enum(["transparent","#000000aa","#000000","#ffffffcc"]),stroke:z.number().min(0).max(5)}).strict();
 const subtitles=z.array(z.object({style:captionStyle.optional(),start:z.number().nonnegative(),end:z.number().positive(),text:z.string().trim().min(1).max(400)}).strict()).max(48);
@@ -51,7 +52,7 @@ const layers=z.array(z.discriminatedUnion("type",[
     size:z.number().int().min(12).max(152),align:z.enum(["left","center","right"]),bold:z.boolean()}).strict(),
 ])).max(12);
 const voiceId = z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/);
-const libraryVoice=z.object({ mode:z.literal("library"),meter:z.object({unit:z.enum(["characters","seconds"]),rate:z.number().int().min(1).max(100000)}).strict().optional(), id:voiceId, speed:z.number().min(.75).max(1.25).optional(), provider:z.string().min(1).max(128), quote:terms, cost:z.number().int().min(0).max(1000000) }).strict();
+const libraryVoice=z.object({ mode:z.literal("library"),meter:z.object({unit:z.enum(["characters","seconds","minutes"]),rate:z.number().int().min(1).max(100000)}).strict().optional(), id:voiceId, speed:z.number().min(.75).max(1.25).optional(), provider:z.string().min(1).max(128), quote:terms, cost:z.number().int().min(0).max(1000000) }).strict();
 const sound = z.object({
   scoreStyle:z.enum(scoreStyleIds).optional(),
   voice: z.discriminatedUnion("mode", [
@@ -103,13 +104,19 @@ const remix=z.object({variant:motifVariables.optional(),title:z.string().trim().
 }).strict();
 const reuse=z.array(z.object({shotId,id:z.string().regex(/^[a-f0-9]{32}$/),audioMs:z.number().int().positive().max(46000),tempo:z.number().min(1).max(1.25)}).strict()).min(1).max(TIMELINE_SLOTS).optional();
 const manuscript=z.object({
-  mode:z.enum(["exact","guided"]),level:z.enum(["polish","rewrite","expand"]),
+  mode:z.enum(["exact","guided"]),level:z.enum(["polish","rewrite","expand","summary"]),
   name:z.string().max(100),text:z.string().min(1).max(MANUSCRIPT_LIMIT).refine(s=>!!s.trim() && !s.includes("\0")),
   locks:z.array(z.number().int().positive()).max(TIMELINE_SLOTS),
   ranges:z.array(z.tuple([z.number().int().nonnegative(),z.number().int().positive()])).max(TIMELINE_SLOTS),
   consent:z.literal(true)
 }).strict();
 const schemas = {
+  suggest:z.object({...control,text:z.string().trim().min(1).max(1000),
+    // Preserve the exact UTF-16 offsets selected in the editor.
+    rows:z.array(scriptRow.extend({narration:z.string().max(400)})).min(1).max(TIMELINE_SLOTS),
+    range:z.object({shotId,start:z.number().int().min(0).max(399),end:z.number().int().min(1).max(400)}).strict().optional()
+  }).strict(),
+  returnToScript:z.object(control).strict(),
   design:z.object({...control,design}).strict(),
   draft:z.object({sessionId,runId:sessionId,revision:control.revision,cursor:sessionId.nullable().optional(),
     payload:z.object({script:z.boolean(),rows:z.array(draftRow).min(1).max(TIMELINE_SLOTS).nullable(),mix:draftMix.nullable(),index:z.number().int().min(0).max(TIMELINE_SLOTS-1)}).strict().nullable().optional()}).strict(),
@@ -121,7 +128,7 @@ const schemas = {
   create: z.object({manuscript:manuscript.optional(),storyPass:z.boolean().optional(),recommended:z.boolean().optional(),material:z.object({text:z.string().trim().min(1).max(12000),name:z.string().max(100),consent:z.literal(true)}).strict().optional(),design:design.optional(),reference:z.object({id:sessionId,consent:z.literal(true),role:z.enum(["style","subject"])}).strict().optional(), flexible:z.boolean().optional(), sound:sound.optional(), kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().refine(validFilmSeconds), prompt: z.string().trim().min(1).max(4000),
     direction: z.string().trim().max(360).optional(), style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), autoSound: z.boolean().optional(), nativeVoice: z.literal(false).optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
     .strict().refine(value => value.kind === "svg" ? !value.manuscript && !value.storyPass && Number.isInteger(value.duration) && value.duration<=MAX_SVG_SECONDS
-      : !value.svg && (!value.manuscript || (!value.autoApprove && !value.storyPass && !value.research))),
+      : !value.svg && (!value.manuscript || (!value.autoApprove && Boolean(value.storyPass)===(value.manuscript.level==="summary") && !value.research))),
   vector:z.object({...control,score:z.boolean().optional(),checkOnly:z.boolean().optional(),source:z.string().min(1).max(300000),ratio:z.enum(ANIMATION_RATIOS),duration:z.number().int().min(1).max(MAX_SVG_SECONDS)}).strict(),
   legacyCopy:z.object({...control,zh:z.boolean(),previewOnly:z.boolean().optional()}).strict(),
   vectorCopy:z.object({...control,narration:z.string().trim().min(1).max(400),zh:z.boolean()}).strict(),
@@ -154,6 +161,7 @@ const schemas = {
   feedback: z.object({ ...cursor, rating: z.number().int().min(1).max(5).optional(), favorite: z.boolean().optional(), share: z.union([z.boolean(), z.literal("status")]).optional() }).strict(),
   mix:mixSchema,
   stageEdit:z.object({...cursor,shotId,reviseSource:z.literal(true).optional(),redraw:z.array(shotId).min(1).max(TIMELINE_SLOTS).optional(),description:z.string().trim().min(1).max(500),base:z.string().max(500),nonce:shotId,
+    retake:z.object({voice:libraryVoice,visual:z.boolean(),revision:control.revision,model:z.string().min(1).max(128),terms}).strict().optional(),
     original:z.object({title:z.string().max(80),narration:z.string().max(400),transition:shot.shape.transition,composition:z.string().max(16)}).strict().optional(),
     title:shot.shape.title.optional(),narration:z.string().trim().max(400).optional(),transition:shot.shape.transition.optional(),composition:z.enum(["auto",...compositions.map(([key])=>key)]).optional(),
   }).strict().refine(v=>v.original || [v.title,v.narration,v.transition,v.composition].every(k=>k===undefined)),
@@ -174,7 +182,7 @@ export async function POST(request) {
     const action = new URL(request.url).searchParams.get("action");
     if (!Object.hasOwn(schemas, action || "")) throw new AppError("INVALID_ACTION", 400);
     const user = await authorize(!["pause", "cancel", "feedback", "rename", "projectCopy", "draft", "heard", "design", "redeem"].includes(action));
-    const maxBytes=["create","vector","draft","message","mix","auditionMatches"].includes(action) ? 1024 * 1024 :
+    const maxBytes=["create","vector","draft","message","suggest","mix","auditionMatches"].includes(action) ? 1024 * 1024 :
       ["arrange","narrate","reframe"].includes(action) ? 196608 : 32768;
     const data = await readJson(request, schemas[action],maxBytes);
     if (action==="auditionMatches") {
@@ -237,7 +245,7 @@ export async function POST(request) {
     } else if (action === "message") {
       await rateLimit("animation-message", user.id, 120, 3600);
       await postAnimationMessage(user.id, data);
-    } else if (["pause", "resume", "cancel", "settle", "director", "limits", "candidate", "heard", "design", "replaceVoice", "stageEdit", "resolveEdit", "fillShots", "timing"].includes(action)) {
+    } else if (["suggest", "returnToScript", "pause", "resume", "cancel", "settle", "director", "limits", "candidate", "heard", "design", "replaceVoice", "stageEdit", "resolveEdit", "fillShots", "timing"].includes(action)) {
       await rateLimit("animation-control", user.id, 120, 3600);
       await controlAnimation(user.id, data, action);
     } else {

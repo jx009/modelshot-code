@@ -1,3 +1,13 @@
+// On a phone the initial track view should leave room for a fitted picture
+// and at least a ruler + a clip. The resize handle can deliberately trade
+// more of the stage for additional lanes.
+export function timelineLimit(available, fittedHeight, compact, custom) {
+  const maximum = Math.max(0, Math.floor(available * .58));
+  if (!compact || custom) return maximum;
+  const reserve = Math.max(available * .55, fittedHeight + 10);
+  return Math.min(maximum, Math.max(96, Math.floor(available - reserve)));
+}
+
 // Contiguous saved intervals only. A missing shot is not a black video clip;
 // its audio must not play as though the missing visual were delivered.
 export function playableWindow(scenes,time) {

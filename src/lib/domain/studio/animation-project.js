@@ -24,7 +24,7 @@ import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
 import { patchDrawing, rejectedDrawing } from "./animation-visual-turn.js";
 import {intactManuscript} from "../../video/manuscript.js";
-import {bindManuscript,attachManuscript} from "./manuscript-plan.js";
+import {bindManuscript,attachManuscript,summarySource} from "./manuscript-plan.js";
 
 const SVG_SCORE = "score.json";
 export const MANIFEST = SPEC_FILE;
@@ -290,7 +290,10 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const target=session.direction?.requestedShots;
         const maxIdeas=target && target<=capacity?target:capacity;
         requireValue(story.beats.length<=maxIdeas,"Use at most "+maxIdeas+" ideas for this brief. Combine related points.");
-        write(MANIFEST,JSON.stringify({draft:true,orientation:orientationFor(session.promptRatio),story,scenes:[]}));
+        const source=readPlan(current,true)?.manuscript;
+        requireValue(!source || source.level==="summary","Only summary manuscripts can use the editorial planner");
+        const manuscript=source?summarySource(source,story,args,session.direction,session.promptDuration):undefined;
+        write(MANIFEST,JSON.stringify({draft:true,orientation:orientationFor(session.promptRatio),story,scenes:[],manuscript}));
         out.planned=true;
         out.note=story.question+"\n"+story.takeaway;
         reply({ok:true,beats:story.beats.length});
@@ -459,7 +462,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           const additions=args.scenes.map(s=>({...s,description:s?.visualSummary ?? s?.description,
             duration:s?.durationSec ?? s?.duration,narration:s?.scriptText ?? s?.narration}));
           const proposal={...args,scenes:[...prior,...additions]};
-          if (source) bindManuscript(source,proposal.scenes,partial,session.direction,session.promptDuration);
+          if (source) bindManuscript(source,proposal.scenes,partial,session.direction,session.promptDuration,story);
           if (prior.length) {
             // Resume only the already validated plan. Never replay raw model
             // arguments or let a continuation silently change earlier shots.
@@ -601,6 +604,7 @@ export function publicUsage(usage = {}) {
   const recording=selected?.mode==="library"?{id:selected.id,provider:selected.provider,cost:selected.cost,meter:selected.meter,speed:selected.speed || 1}:null;
   const ref=usage?.frameRef;
   return {...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
+    ...(usage?.copyRequest?{suggesting:true}:{}),
     ...(usage?.visualRecovery?.draft?{repairingShot:usage.visualRecovery.index}:{}),
     ...(typeof usage?.style==="string"?{style:usage.style}:{}),design:usage?.design,heard:usage?.heard || [],fullNarration:fullNarration(usage),speech:Boolean(usage?.nativeVoice || fullNarration(usage)), reviewed:usage?.reviewed || 0, inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voiceLead, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources: cleanSources(sources), researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
 }

@@ -109,8 +109,8 @@ function Recorder({zh,save,busy,onListen,aliyun}) {
         {showNameError && <span id={fieldId+"-name"} className="pv-field-error" role="alert">{nameError}</span>}
         <label className="pv-consent"><input ref={consentInput} type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}
           aria-required="true" aria-invalid={showConsentError} aria-describedby={showConsentError?fieldId+"-consent":undefined}/>
-          {aliyun?t("我确认录音为本人声音，同意来塔绘梦通过第三方服务复刻音色并保存试听样音。音色仅供我的账号使用。","This is my own voice. I authorize LetaiDraw to use a third-party service to clone my voice for my account only and to store a preview sample."):
-            t("我确认录音为本人声音，同意来塔绘梦通过第三方服务复刻音色。音色仅供我的账号使用。","This is my own voice. I authorize LetaiDraw to use a third-party service to clone my voice for my account only.")}</label>
+          {aliyun?t("我确认录音为本人声音，同意来塔绘梦复刻音色并保存试听样音。音色仅供我的账号使用。","This is my own voice. I authorize LetaiDraw to clone my voice and save a preview sample. Only my account can use this voice."):
+            t("我确认录音为本人声音，同意来塔绘梦复刻音色。音色仅供我的账号使用。","This is my own voice. I authorize LetaiDraw to clone my voice. Only my account can use this voice.")}</label>
         {showConsentError && <span id={fieldId+"-consent"} className="pv-field-error" role="alert">
           {t("请勾选上方授权，确认使用本人录音。","Check the box above to consent to using your recording.")}</span>}
         <details className="pv-processing">

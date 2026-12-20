@@ -255,7 +255,7 @@ async function recordedVoice(zh=true,settings={}) {
 
 it("names the platform in consent and discloses the configured processor before saving",async()=>{
   const save=await recordedVoice(true,{aliyun:true,revision:"active-v2"});
-  const consent=screen.getByRole("checkbox",{name:/同意来塔绘梦.*保存试听样音.*仅供我的账号使用/});
+  const consent=screen.getByRole("checkbox",{name:/同意来塔绘梦复刻音色并保存试听样音.*仅供我的账号使用/});
   expect(consent.labels[0].textContent).not.toMatch(/阿里云|火山引擎/);
   const summary=screen.getByText("录音处理说明");
   expect(summary.closest("details").open).toBe(false);
@@ -289,7 +289,7 @@ it("refreshes the picker after a partial cloud removal and lets the owner retry"
 
 it("voice save validation shows each missing field, focuses the first and submits only after correction",async()=>{
   const save=await recordedVoice();
-  const name=screen.getByRole("textbox"),consent=screen.getByRole("checkbox",{name:/同意来塔绘梦.*仅供我的账号使用/});
+  const name=screen.getByRole("textbox"),consent=screen.getByRole("checkbox",{name:/同意来塔绘梦复刻音色.*仅供我的账号使用/});
   expect(consent.labels[0].textContent).not.toMatch(/阿里云|火山引擎|保存试听样音/);
   fireEvent.click(screen.getByText("录音处理说明"));
   expect(screen.getByText(/火山引擎/)).toBeTruthy();

@@ -39,7 +39,24 @@ export default function AccountRecords({ initialTab = "usage", onClose, onRechar
     <div className="ma-toolbar"><nav aria-label={zh ? "记录类型" : "Record type"}>{[["usage", "使用记录", "Usage history"], ["orders", "购买记录", "Purchases"]].map(([id, cn, en]) => <button key={id} aria-pressed={tab === id} onClick={() => { setTab(id); setPage(1); }}>{zh ? cn : en}</button>)}</nav>{data?.usage && <span className="ma-balance"><CreditIcon size={17} /><span className="ma-balance-label">{zh ? "可用积分" : "Available"}</span><strong>{Number(data.usage.credits).toLocaleString(locale)}</strong></span>}</div>
     <div className="ma-scroll" aria-busy={loading}>
       {loading ? <div className="ma-empty" role="status"><LoaderCircle size={24} className="animate-spin" />{zh ? "正在加载记录…" : "Loading records…"}</div> : !userId ? <div className="ma-empty"><History size={28} /><p>{zh ? "登录后查看你的积分记录" : "Sign in to view your credit history"}</p><button onClick={() => onSignIn(tab)}>{zh ? "登录" : "Sign in"}</button></div> : current?.error ? <div className="ma-empty" role="alert"><p>{zh ? "记录加载失败，请重试。" : "Could not load records. Please try again."}</p><button onClick={() => setRetry(value => value + 1)}>{zh ? "重新加载" : "Retry"}</button></div> : <>
-        <table className={tab === "orders" ? "ma-orders" : "ma-usage"}><thead><tr>{(tab === "orders" ? zh ? ["时间", "充值金额", "到账积分", "状态"] : ["Date", "Amount paid", "Credits received", "Status"] : zh ? ["时间", "类型", "积分变动", "说明"] : ["Date", "Activity", "Change", "Details"]).map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id}><td><RecordDate value={row.createdAt} locale={locale} /></td>{tab === "orders" ? <><td className="ma-money">{formatMoney(row.amountMinor, row.currency, locale)}</td><td className="ma-credit">{["paid", "refunded"].includes(row.status) ? Number(row.creditedCredits || 0).toLocaleString(locale) : "—"}</td><td><span className="ma-status" data-status={row.status}>{orderStatus(row, locale)}</span></td></> : <><td className="ma-activity">{recordType(row, locale)}</td><td className="ma-change" data-positive={row.amount > 0}>{row.amount > 0 ? "+" : ""}{row.amount.toLocaleString(locale)}<small>{row.channel === "subscription" ? zh ? "额度" : "quota" : zh ? "积分" : "credits"}</small></td><td className="ma-detail">{recordDetail(row, locale)}</td></>}</tr>)}</tbody></table>
+        <table className={tab === "orders" ? "ma-orders" : "ma-usage"}>
+          <thead><tr>{(tab === "orders" ? zh ? ["时间", "充值金额", "到账积分", "状态"] : ["Date", "Amount paid", "Credits received", "Status"] : zh ? ["时间", "类型", "积分变动", "说明"] : ["Date", "Activity", "Change", "Details"]).map(label => <th key={label}>{label}</th>)}</tr></thead>
+          <tbody>{rows.map(row => <tr key={row.id}>
+            <td><RecordDate value={row.createdAt} locale={locale} /></td>
+            {tab === "orders" ? <>
+              <td className="ma-money">{formatMoney(row.amountMinor, row.currency, locale)}</td>
+              <td className="ma-credit">{["paid", "refunded"].includes(row.status) ? Number(row.creditedCredits || 0).toLocaleString(locale) : "—"}</td>
+              <td><span className="ma-status" data-status={row.status}>{orderStatus(row, locale)}</span></td>
+            </> : <>
+              <td className="ma-activity">{recordType(row, locale)}</td>
+              <td className="ma-change" data-positive={row.amount > 0}>{row.amount > 0 ? "+" : ""}{row.amount.toLocaleString(locale)}<small>{row.channel === "subscription" ? zh ? "额度" : "quota" : zh ? "积分" : "credits"}</small></td>
+              <td className="ma-detail">
+                {row.production?.title && <span className="ma-project" title={row.production.title}>{row.production.title}</span>}
+                {recordDetail(row, locale)}
+              </td>
+            </>}
+          </tr>)}</tbody>
+        </table>
         {!rows.length && <div className="ma-empty"><History size={28} /><p>{tab === "orders" ? zh ? "还没有充值记录" : "No purchases yet" : zh ? "还没有积分变动" : "No credit activity yet"}</p></div>}
       </>}
     </div>

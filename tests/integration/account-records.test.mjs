@@ -31,6 +31,46 @@ it("filters zero ledger entries before pagination and keeps the original audit r
   expect(await f.db.creditTransaction.count({ where: { userId: user.id } })).toBe(64);
 });
 
+it("sums interleaved production steps before paging and keeps refunds, exports and auditions separate", async () => {
+  const user = await f.user(), other = await f.user();
+  const session = await f.db.animationSession.create({ data: {
+    userId: user.id, name: "TCP 三次握手", kind: "html",
+    runs: { create: [3, 4].map(version => ({ userId: user.id, version, tokenUsage: { operation: "revoice" } })) },
+  }, include: { runs: { orderBy: { version: "asc" } } } });
+  try {
+    const [prior, latest] = session.runs;
+    const charge = (businessKey, n, amount = -1) => ({
+      userId: user.id, type: "consume", channel: "credits", amount, businessKey, createdAt: new Date(1700000000000 + 1000 * n),
+    });
+    const rows = [
+      ...Array.from({ length: 29 }, (_, i) => charge(null, 100 + i, -2)),
+      ...Array.from({ length: 8 }, (_, i) => charge(`animation:${latest.id}:${i}`, i * 2)),
+      ...Array.from({ length: 8 }, (_, i) => charge(`animation:${prior.id}:${i}`, i * 2 - 1)),
+      { ...charge(`refund:animation:${prior.id}:1`, 12, 1), type: "refund" },
+      charge(`animation:mp4:${randomUUID()}`, 10, -4),
+      charge(`animation:sample:${randomUUID()}`, 8, -2),
+      charge(`animation:${latest.id}:8`, 180, 0),
+      { ...charge(`animation:${latest.id}:9`, 200, -500), userId: other.id },
+    ];
+    await f.db.creditTransaction.createMany({ data: rows });
+    const first = await accountRecords(user.id, { tab: "usage" }, f.db);
+    const second = await accountRecords(user.id, { tab: "usage", page: 2 }, f.db);
+    expect(first.transactions).toHaveLength(30);
+    expect(first.pagination.usage.hasMore).toBe(true);
+    expect(second.pagination.usage.hasMore).toBe(false);
+    const history = [first.transactions.at(-1), ...second.transactions];
+    expect(history.map(r => r.amount)).toEqual([-8, -8, 1, -4, -2]);
+    expect(history[0]).toMatchObject({ createdAt: charge(null, 14).createdAt,
+      production: { title: session.name, version: 4, voiceOnly: true, steps: 8 } });
+    expect(history[1].production.version).toBe(3);
+    expect(history.slice(2).map(r => r.operation)).toEqual(["animation-production", "animation-mp4", "animation-sample"]);
+    expect(JSON.stringify(history)).not.toContain(latest.id);
+    expect(await f.db.creditTransaction.count({ where: { userId: user.id } })).toBe(rows.length - 1);
+  } finally {
+    await f.db.animationSession.delete({ where: { id: session.id } });
+  }
+});
+
 it("resolves specific tools and language operations without exposing task content or other users' tasks", async () => {
   const user = await f.user(), other = await f.user();
   const kinds = [

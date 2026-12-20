@@ -45,6 +45,14 @@ export function recordType(row, locale) {
 
 export function recordDetail(row, locale) {
   const zh = locale === "zh";
+  if (row.operation === "animation-production" && row.type === "consume" && row.production) {
+    const { steps, voiceOnly, version } = row.production;
+    const count = steps.toLocaleString(locale);
+    const label = zh
+      ? (voiceOnly ? `配音 ${count} 次` : `制作 ${count} 步`)
+      : `${count} ${voiceOnly ? "voice take" : "production step"}${steps === 1 ? "" : "s"}`;
+    return version ? `V${version} · ${label}` : label;
+  }
   const details = {
     consume: zh ? "已完成扣费" : "Charge completed",
     refund: zh ? "积分已退回" : "Credits returned",

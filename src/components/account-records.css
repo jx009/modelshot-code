@@ -25,6 +25,7 @@
 .ma-money,.ma-credit{font-weight:600;white-space:nowrap}
 .ma-activity{font-weight:500;min-width:84px}
 .ma-dialog .ma-detail{color:var(--secondary-text);line-height:1.7;font-size:12px}
+.ma-detail .ma-project{display:block;max-width:min(240px,100%);width:fit-content;margin-inline-start:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--primary-text)}
 .ma-change{white-space:nowrap;font-weight:600}
 .ma-change small{display:block;font-weight:400;font-size:12px;color:var(--secondary-text);margin-top:4px}
 .ma-change[data-positive=true]{color:#5baf84}

@@ -134,9 +134,9 @@ describe("MP4 quote, queue and delivery",()=>{
     expect(owner.credits).toBe(10);
   });
   it("labels the entry in the account ledger without exposing the private key",async()=>{
-    const {transactions}=await accountRecords("owner",{tab:"usage"},{creditTransaction:{findMany:async()=>[
+    const {transactions}=await accountRecords("owner",{tab:"usage"},{$queryRaw:async()=>[
       {type:"consume",amount:-4,businessKey:"animation:mp4:opaque-id"}
-    ]}});
+    ]});
     expect(recordType(transactions[0],"zh")).toBe("视频制作");
     expect(recordDetail(transactions[0],"zh")).toContain("导出 MP4");
     expect(transactions[0]).not.toHaveProperty("businessKey");
@@ -185,7 +185,7 @@ describe("video production credit history",()=>{
       {type:"consume",amount:-1,businessKey:"other:1"},
     ];
     const {transactions}=await accountRecords("owner",{tab:"usage"},{
-      creditTransaction:{findMany:async()=>rows},
+      $queryRaw:async()=>rows,
       tryOn:{findMany:async()=>[{id:"speech",snapshot:{tool:"tts",animationRunId:"old-run"}},{id:"photo",snapshot:{}}]},
     });
     expect(transactions.map(row=>recordType(row,"zh"))).toEqual(["视频制作","视频制作 · 退款","视频制作","视频制作","生图","历史任务"]);
@@ -194,6 +194,29 @@ describe("video production credit history",()=>{
     expect(recordDetail(transactions[3],"zh")).toContain("单独配音");
     expect(recordType(transactions[1],"en")).toBe("Video production · Refund");
     expect(JSON.stringify(transactions)).not.toMatch(/businessKey|tryOnId|old-run|private-id/);
+  });
+
+  it("paginates usage history after grouping and shows separate voice batches for the same project",async()=>{
+    const rows=Array.from({length:29},(_,i)=>({id:"entry-"+i,type:"grant",channel:"credits",amount:2n}));
+    const batch={type:"consume",channel:"credits",amount:-8n,paidSteps:8,voiceOnly:true,projectName:"  TCP   三次握手  "};
+    rows.push({...batch,id:"latest",businessKey:"animation:private-run:7",version:4},
+      {...batch,id:"prior",businessKey:"animation:other-run:7",version:3},
+      {type:"refund",amount:1n,channel:"credits",businessKey:"refund:animation:other-run:3",id:"return"});
+    const ledger={$queryRaw:vi.fn(async(sql,user,take,skip,owner)=>{
+      expect([user,owner]).toEqual(["owner","owner"]);
+      expect(sql.join("?")).toMatch(/sum\(amount\)[\s\S]+GROUP BY "runId"[\s\S]+LIMIT \? OFFSET \?/i);
+      return rows.slice(skip,skip+take);
+    })};
+    const page=number=>accountRecords("owner",{tab:"usage",page:number},ledger);
+    const first=await page(1),second=await page(2);
+    expect(first.transactions).toHaveLength(30);
+    expect(first.pagination.usage.hasMore).toBe(true);
+    expect(second.pagination.usage.hasMore).toBe(false);
+    const history=[first.transactions.at(-1),...second.transactions];
+    expect(history.map(row=>row.amount)).toEqual([-8,-8,1]);
+    expect(history[0].production).toEqual({version:4,title:"TCP 三次握手",steps:8,voiceOnly:true});
+    expect(history.map(row=>recordDetail(row,"zh"))).toEqual(["V4 · 配音 8 次","V3 · 配音 8 次","制作步骤 · 积分已退回"]);
+    expect(JSON.stringify(history)).not.toMatch(/businessKey|private-run|other-run|tryOnId|tokenUsage/);
   });
 
   it("reconciles versions, refunds, out-of-order steps, linked media and a single export",async()=>{

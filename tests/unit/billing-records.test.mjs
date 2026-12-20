@@ -11,3 +11,13 @@ it("uses specific operations, meaningful refunds and no raw internal reason", ()
   expect(orderStatus({ status: "paid", refundedMinor: 100 }, "zh")).toBe("部分退款");
   expect(orderStatus({ status: "pending" }, "zh")).toBe("待支付");
 });
+
+it("describes grouped usage history by paid steps even when cost and count differ or the project was removed", () => {
+  const row = { operation: "animation-production", type: "consume", amount: -22,
+    production: { steps: 12, voiceOnly: false, version: 1 } };
+  expect(recordType(row, "zh")).toBe("视频制作");
+  expect(recordDetail(row, "zh")).toBe("V1 · 制作 12 步");
+  expect(recordDetail(row, "en")).toBe("V1 · 12 production steps");
+  expect(recordDetail({ ...row, production: { steps: 8 } }, "zh")).toBe("制作 8 步");
+  expect(recordDetail({ ...row, production: { steps: 1, voiceOnly: true, version: 4 } }, "en")).toBe("V4 · 1 voice take");
+});

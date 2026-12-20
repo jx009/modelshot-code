@@ -14,7 +14,8 @@ import { animationStudy } from "./animation-study";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
 import { narrationCapacity } from "@/lib/video/animation-director";
-import { pasteLongManuscript, writePrompt, reviewTypedBrief, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "@/components/video/animation-creation";
+import { MIXED_INPUT_LIMIT } from "@/lib/video/manuscript";
+import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "@/components/video/animation-creation";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
@@ -118,7 +119,6 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     event.preventDefault();
     if (guest) { auth.open(); return; }
     if (submitting.current || busy || uploading || processing || !selected || !prompt.trim()) return;
-    if (reviewTypedBrief(brief,update)) return;
     const problem = animationDraftError(brief, zh);
     if (problem) return setError(problem);
     if (voiceUnavailable) {setPanel("voice");return;}
@@ -133,17 +133,17 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         const price=t(`暂按 ${count} 镜估算，约 ${costs.join("–")} 积分。分镜可调整，按实际用量结算。`,`Estimate based on ${count} shots, ${costs.join("–")} credits. Final shot count and usage may vary.`);
         const flexible=automatic && intent.requested==null && sound.voice.mode!=="upload";
         const details=[flexible?`${ratio} · ${t(`按内容和录音确定时长，当前渲染容量为 ${MAX_FILM_SECONDS} 秒。`,`Timing follows the story and voice. Render capacity is ${MAX_FILM_SECONDS}s.`)}`:`${ratio} · ${seconds}s`,
-          storyPass && t("先策划内容，再写分镜。估价包含一次额外的策划调用，长稿可分批编写，按实际用量计费。","Plan the story before writing shots. Includes one extra planning call. Long scripts may use multiple calls, billed by usage."),
+          brief.writing && t("AI 通读输入、写稿和审稿，再设计分镜。长稿可分批处理，按实际用量计费。","AI reads, writes and reviews before storyboarding. Long scripts may be billed in batches."),
           !storyPass && longScript && t("长稿可能分批编写，每次调用按用量计费。","Long scripts may take several metered calls."),
           clips>narrationCapacity(sound) && t(`当前混音可容纳 ${narrationCapacity(sound)} 段独立配音。可在一镜中连续演示多个动作，或上传整段旁白。`,`This mix can hold ${narrationCapacity(sound)} voice clips. Group actions within shots or use a single uploaded narration.`),
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
           manuscript && t(`把原稿的 ${manuscript.text.length} 个字符发送给 ${selected.label}，按用量计费。先审稿，确认后再录音和制作。`,`Send ${manuscript.text.length} manuscript characters to ${selected.label}. Usage charges apply. Review before recording and production.`),
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
-          autoApprove && t("不再等待审稿，自动继续计费。","Continue billing without a script review."),
+          autoApprove && t("仅创意可自动制作并持续计费。识别到原稿时会等待你审稿。","Topics can continue billing automatically. Source-based drafts wait for review."),
           background && !worker.backgroundReady && t("后台正在重连，关页后将等待服务恢复。","Queued work will resume when the worker reconnects."),
           recheck && t("估价包含关键帧检查和修复后的一次复查，按实际调用计费。","Frame review and one follow-up after repairs are included in the estimate. Only actual calls are billed."),
-          research && t("将创作需求交给搜索服务核实。","The search service will receive the brief."),
+          research && t("仅对单独的创意联网调研，识别到原稿会跳过搜索。","Research topics only. Skip search for source material."),
           pauseAt && t(`本版达到 ${pauseAt} 积分后暂停。`,`Pause this version at ${pauseAt} credits.`)];
         permission = await confirmProduction(ask, { zh, model:selected, price, notes:details,
           title:t("本次制作授权","Production permissions"), accept:t("开始制作","Start"),
@@ -166,7 +166,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const palette = svg ? null : styles.find(item => item.id === style);
   const example = animationExample(kind, subject, zh);
   function useExample() {
-    const value=draft.prompt ? `${draft.prompt}\n${example}`.slice(0,4000) : example;
+    const value=draft.prompt ? `${draft.prompt}\n${example}` : example;
+    if (value.length>(kind==="svg" || manuscript?4000:MIXED_INPUT_LIMIT)) return setError(t("加入示例后会超出长度限制，原输入已保留。","The example would exceed the limit. Input preserved."));
     update({prompt:value,...(manuscript?{scriptNotes:value}:{})});
     setMobilePreview(false);closePanel();
     requestAnimationFrame(() => editor.current?.focus());
@@ -243,7 +244,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           </div>
           <label className="vs-setting-check">
             <input type="checkbox" checked={storyPass} disabled={busy} onChange={e=>setStoryChoice(e.target.checked)}/>
-            <span>{t("先策划内容","Plan the story first")}<small>{t("先确定主题范围、叙事主线和结论，再安排每一镜展示什么。增加一次按用量计费的策划。","Plan the scope, throughline and takeaway before assigning shots. Adds one metered planning call.")}</small></span>
+            <span>{t("独立写稿","Dedicated writing pass")}<small>{t("先梳理内容，再单独写稿。关闭后简单创意可合并这两步，仍会单独审稿。","Plan before writing. When off, simple topics can combine these steps. Review stays separate.")}</small></span>
           </label>
           {selected?.webSearch && <label className="vs-setting-check">
             <input type="checkbox" disabled={busy} checked={research} onChange={event=>setResearch(event.target.checked)}/>
@@ -263,7 +264,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing || uploading} onMode={next => { closePanel();setError(""); setAutoApprove(false); setResearch(false); onMode(next); }} />
         <form className="an-composer" onSubmit={create}>
         <ManuscriptInput key={kind} {...{brief,zh}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
-          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,update,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={4000} required={!guest} value={draft.prompt} disabled={busy || uploading} onChange={event => svg ? update({ prompt: event.target.value }) : writePrompt(event.target.value,draft,update)} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("描述你想做的视频，也可以把要求和文章一起粘贴进来…", "Describe the video or paste your instructions and article together…")} />
+          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest} value={draft.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("描述你想做的视频，也可以把要求和文章一起粘贴进来…", "Describe the video or paste your instructions and article together…")} />
         </ManuscriptInput>
           <div className="vs-pills">
             <button type="button" aria-label={t("素材","Media")} onClick={()=>setPanel("assets")}><FileUp size={15}/>{[material,reference,svg && upload].filter(Boolean).length || ""}</button>

@@ -61,7 +61,7 @@ export function productionHistory(messages, run, summary) {
 
     // The script card stays separate, but the call that produced it closes
     // the planning log. Never collapse a question or a warning into the log.
-    const script = m.kind === "script" && m.tools?.includes("confirm_script");
+    const script = m.kind === "script" && m.tools?.some(name=>["confirm_script","plan_narration","review_narration"].includes(name));
     if ((m.kind && !script) || m.sources || m.threshold || m.tools?.includes("report_error") || (!m.tools?.length && !m.problem)) {
       groups.push(m);
       continue;

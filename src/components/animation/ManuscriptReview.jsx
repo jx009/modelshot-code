@@ -19,9 +19,13 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
     const initial=new Map(plan.scenes.map(s=>[s.shotId,s]));
     const treatment=source.editorial?.treatment;
     const label=treatment==="digest"?t("精简摘要","Short digest"):treatment==="expand"?t("大纲扩写","Expanded outline")
-      :treatment==="adapt"?t("口播改编","Spoken adaptation"):t("总结改编","Adaptation");
+      :treatment==="polish"?t("轻度润色","Light edit"):treatment==="adapt"?t("口播改编","Spoken adaptation"):t("总结改编","Adaptation");
     const chars=scenes.reduce((n,s)=>n+(s.narration?.length || 0),0);
     return <details className="ms-review"><summary>{label} · {t("对照原文","Check sources")} · {t("原文 "+source.text.length+" 字符，旁白 "+chars+" 字符",source.text.length+" source chars, "+chars+" spoken chars")}</summary>
+      {plan.writing?.meta?.brief && <div className="ms-pair">
+        <b>{t("创作要求 · 不朗读","Instructions · excluded from narration")}</b>
+        <p className="ms-original">{plan.writing.meta.brief}</p>
+      </div>}
       {source.editorial?.intent && <p>{source.editorial.intent}</p>}
       {!!source.editorial?.omissions?.length && <details>
         <summary>{t("查看初稿省略的内容","Passages left out of the first draft")}</summary>

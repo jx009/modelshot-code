@@ -91,6 +91,44 @@ const script = tool("confirm_script", "Propose spec.json for approval, at least 
     composition:{type:"string",enum:compositions.map(([id])=>id),description:"Pick a shot composition appropriate to the explanation and vary it across the film."},
     transition: { type: "string", enum: ["cut", "fade", "slide"] } }, ["title","visualSummary","durationSec","scriptText","layout","animation","acceptance"])),
 }, ["title","style","summary","purpose","language","visualDirection","scenes","acceptanceChecklist"]);
+// Each writing turn has its own output contract. Only the director sees
+// drawing fields. Only the intake planner can mark parts of the raw input.
+const id={type:"integer",minimum:1};
+const paragraph=object({beat:id,text:string,sources:array(id)},["beat","text"]);
+const outlineFields=outline.function.parameters.properties;
+const {role,point,proof}=outlineFields.beats.items.properties;
+const planning=tool("plan_narration","Interpret the input and plan the substance of the spoken script.",{
+  kind:{type:"string",enum:["topic","source","mixed"]},
+  instructions:array(object({block:id,text:string})),
+  treatment:{type:"string",enum:["create","adapt","expand","digest","polish","verbatim"]},
+  basis:string,title:string,intent:string,audience:string,voice:string,language:string,genre:string,
+  controls:object({duration:string,shots:string,mute:string,noMusic:string,noVoice:string,noEffects:string,noCaptions:string},[]),
+  seconds:number,count:id,question:string,takeaway:string,thread:string,
+  beats:array(object({role,point,proof,facts:array(object({
+    blocks:array(id),meaning:string,kind:{type:"string",enum:["fact","experience","claim","estimate","comparison","example","qualification","definition","reason"]}
+  }))})),
+  omissions:array(object({blocks:array(id),reason:string})),quick:array(paragraph)
+},["kind","instructions","treatment","basis","title","intent","audience","voice","language","genre","beats","omissions"]);
+const writing=tool("write_narration","Write continuous spoken paragraphs. No design fields.",{
+  paragraphs:array(paragraph),more:{type:"boolean"}
+});
+const review=tool("review_narration","Review and correct the spoken draft against its sources. Return only changed ideas and checks.",{
+  changes:array(object({beat:id,paragraphs:array(string),reason:string})),
+  restored:{type:"array",description:"Source passages missed by the planner and now restored. Use the final paragraph number and a short quote from the corrected narration.",items:object({part:id,paragraph:id,excerpt:string})},
+  references:array(object({paragraph:id,sources:array(id)})),
+  checks:array(object({facts:array(id),paragraph:id,excerpt:string})),note:string,coverage:array(string)
+},["changes","checks","note"]);
+const board=script.function.parameters.properties;
+const drawing=board.scenes.items.properties;
+const storyboard=tool("stage_narration","Illustrate approved paragraphs in order. The application binds words, timing and identity.",{
+  style:string,visualDirection:board.visualDirection,audioPlan:board.audioPlan,guide:board.guide,acceptanceChecklist:board.acceptanceChecklist,
+  scenes:array(object({number:id,visualSummary:string,layout:string,animation:string,composition:drawing.composition,
+    focusPhrase:string,acceptance:drawing.acceptance,handoff:string,imagePlan:drawing.imagePlan},["number","visualSummary","animation","handoff"]))
+},["scenes"]);
+export function writingTools(stage) {
+  if (stage==="board") return [storyboard];
+  return [{plan:planning,write:writing,review}[stage],question];
+}
 const score = { type: "array", maxItems: 64,
   description: "Original audio cues timed to the shot in local seconds. MIDI note 60=C4, endNote for glides. Use [] for intentional silence.",
   items: object({ sound: { type: "string", enum: instruments }, start: number, duration: number,

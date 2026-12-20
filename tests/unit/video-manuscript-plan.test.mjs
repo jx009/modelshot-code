@@ -1,12 +1,13 @@
 import {describe,expect,it,vi} from "vitest";
 import {filmSpec,editorPlan} from "../../src/lib/video/film-spec.js";
 import {shotCaptions} from "../../src/lib/video/animation-director.js";
-import {prepareManuscript,intactManuscript} from "../../src/lib/video/manuscript.js";
+import {prepareManuscript,intactManuscript,spokenSeconds} from "../../src/lib/video/manuscript.js";
 import {applyToolCalls,MANIFEST,projectMode,readPlan} from "../../src/lib/domain/studio/animation-project.js";
 import {animationTools} from "../../src/lib/domain/studio/animation-tools.js";
 import {bindManuscript,manuscriptContext,manuscriptDirection,planAdaptation,reopenManuscript} from "../../src/lib/domain/studio/manuscript-plan.js";
-import {animationCatalog,controlAnimation,narrateAnimation,postAnimationMessage,stepAnimationSession} from "../../src/lib/domain/studio/animation-agent.js";
+import {animationCatalog,createAnimationSession,controlAnimation,narrateAnimation,postAnimationMessage,stepAnimationSession} from "../../src/lib/domain/studio/animation-agent.js";
 import {editableShots} from "../../src/lib/video/shot-plan.js";
+import {applySuggestions} from "../../src/lib/video/script-editor.js";
 
 const fake=vi.hoisted(()=>({db:{},provider:vi.fn(),debit:vi.fn(),sound:vi.fn(),config:vi.fn()}));
 vi.mock("../../src/lib/prisma.js",()=>({prisma:fake.db}));
@@ -288,6 +289,233 @@ describe("automatic writing across production steps",()=>{
     expect(draft.manuscript.editorial).toBeUndefined();
     expect(draft.manuscript).toMatchObject({text,level:"auto",mode:"guided"});
     expect(fake.sound).not.toHaveBeenCalled();
+  });
+});
+
+describe("server-directed narration before visual production",()=>{
+  const order="帮我基于这篇文章，做一个视频，需要你对这篇文章进行总结，优化后做出来哈，而不是原封不动按照原文：\n\n";
+  const article="大家好，我是小 Love。去年开始写观察日记。\n记录了 13 天，有 5 天下雨。\n雨后等了 30 秒，窗外一片静音。这只是我的个人观察。";
+  const raw=order+article;
+  const planning={kind:"mixed",instructions:[{block:1,text:order}],treatment:"adapt",basis:"",
+    title:"一本日记能说明什么",intent:"用第一人称讲清这次观察的局限",audience:"普通读者",voice:"有现场感的第一人称",
+    language:"zh-CN",genre:"memoir",question:"山里总是下雨吗？",thread:"日记里的记录",takeaway:"短期观察不能预测长期天气。",omissions:[],
+    beats:[{role:"example",point:"日记和天气",proof:"翻到有雨滴的日历页",facts:[
+      {blocks:[2],kind:"experience",meaning:"小 Love 去年开始记录"},
+      {blocks:[3],kind:"example",meaning:"13 天有 5 天下雨"}]},
+      {role:"resolution",point:"样本范围",proof:"拉远到整年的日历",facts:[
+        {blocks:[4],kind:"qualification",meaning:"雨后观察是个人经历"}]}]};
+  const paragraphs=[{beat:1,text:"我是小 Love，去年开始记日记。13 天里，5 天下雨。"},
+    {beat:2,text:"看来这里经常下雨。"}];
+  const review={changes:[{beat:2,paragraphs:["雨后四周安静下来。","这只是我那几天看到的，说明不了一整年的天气。"],reason:"保留个人观察的边界"}],
+    checks:[{facts:[1],paragraph:1,excerpt:"去年开始记日记"},{facts:[2],paragraph:1,excerpt:"13 天里，5 天下雨"},
+      {facts:[3],paragraph:3,excerpt:"只是我那几天看到的"}],note:"保留日记数字，收窄了结论。"};
+  const art=number=>({number,visualSummary:"日记翻到第"+number+"页",animation:"雨点依次落下",handoff:"保持日历位置",composition:"timeline",scriptText:"篡改原话",duration:99});
+  async function start(prompt=raw,options={}) {
+    const {db,project,run,files}=await reviewSession();
+    fake.provider.mockReset();
+    db.animationFile.createMany.mockImplementation(({data})=>data.forEach(row=>files.set(row.path,row.content)));
+    let created=false;
+    db.animationRun.findFirst=async()=>created?{...run}:null;
+    db.animationSession.create=async({data})=>Object.assign(project,data);
+    db.animationRun.create=async({data})=>{created=true;return Object.assign(run,data,{eventSequence:0,status:"running"});};
+    const sound={voice:{mode:"off"},effects:true,captions:"outline",music:"original",tone:"auto"};
+    const input={kind:"html",duration:60,ratio:"16:9",prompt,model:"editor",terms:run.tokenUsage.terms,flexible:true,
+      sound,autoApprove:true,storyPass:true,background:true,writing:{consent:true,manual:[]},...options};
+    const {sessionId}=await createAnimationSession("author",input,"first");
+    const cursor=()=>({sessionId,runId:run.id,steps:run.eventSequence});
+    const step=async(name,args)=>{
+      fake.provider.mockResolvedValueOnce({id:name,usage:{prompt_tokens:800,completion_tokens:100},
+        choices:[{finish_reason:"tool_calls",message:{tool_calls:[{id:name+run.eventSequence,function:{name,arguments:JSON.stringify(args)}}]}}]});
+      await stepAnimationSession("author",{...cursor(),workerRevision:run.updatedAt.getTime()});
+      return fake.provider.mock.calls.at(-1)?.[0];
+    };
+    const answer=async data=>postAnimationMessage("author",{...cursor(),revision:run.updatedAt.getTime(),...data});
+    return {db,project,run,files,step,answer,input,sessionId,sound};
+  }
+  it("resumes each paid checkpoint, repairs an incomplete review and stages only approved speech",async()=>{
+    const {db,project,run,files,step,answer,input,sessionId,sound}=await start();
+    expect(await createAnimationSession("author",input,"first")).toEqual({sessionId});
+    await expect(createAnimationSession("author",{...input,prompt:raw+"!"},"first")).rejects.toMatchObject({code:"IDEMPOTENCY_CONFLICT"});
+    expect(JSON.stringify(run.transcript)).not.toContain("观察日记");
+    const plan=await step("plan_narration",planning);
+    expect(JSON.parse(plan.messages[1].content).blocks.map(b=>b.text).join("")).toBe(raw);
+    expect(readPlan(files,true).manuscript?.text,project.messages.at(-1).problem).toBe(article);
+    expect(run.tokenUsage).toMatchObject({autoApprove:false,researchPending:false,flexible:true,background:true,writingStage:"write"});
+    expect(project.messages[0].text).toBe(order.trim());
+    const first=await step("write_narration",{paragraphs:paragraphs.slice(0,1),more:true});
+    expect(first.tools[0].function.name).toBe("write_narration");
+    expect(JSON.stringify(first.tools)).not.toMatch(/visualSummary|durationSec/);
+    expect(readPlan(files).scenes).toEqual([]);
+    const second=await step("write_narration",{paragraphs:paragraphs.slice(1),more:false});
+    expect(JSON.parse(second.messages[1].content).firstNew).toBe(2);
+    expect(run.tokenUsage.writingStage).toBe("review");
+    const fresh=await step("review_narration",{...review,checks:review.checks.slice(0,2)});
+    expect(fresh.messages.map(m=>m.role)).toEqual(["system","user"]);
+    expect(fresh.messages[1].content).toContain("观察日记");
+    expect(run.tokenUsage.writingProblem).toContain("missing facts");
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    const retry=await step("review_narration",review);
+    expect(retry.messages[0].content).toContain("missing facts");
+    expect(run.status,project.messages.at(-1).problem).toBe("waiting_input");
+    const proposal=project.messages.at(-1).plan;
+    expect(proposal.writing.review.checked).toBe(3);
+    expect(proposal.scenes).toHaveLength(3);
+    const script=editableShots(proposal.scenes);
+    script[1].description="雨水顺着屋檐滑下来";
+    script[1].handoff="镜头随水滴落到下一页";
+    script[2].narration="这只是我的个人经历。";
+    script[2].duration=spokenSeconds(script[2].narration);
+    await answer({text:"确认脚本",approve:true,sound,script});
+    expect(run.tokenUsage).toMatchObject({writingStage:"board",voicePending:false,flexible:true});
+    const direction=await step("stage_narration",{style:"水墨",scenes:[art(1)]});
+    expect(direction.messages[1].content).toContain("这只是我的个人经历。");
+    expect(JSON.stringify(direction.messages)).not.toContain("观察日记");
+    expect(readPlan(files).writing.next).toBe(2);
+    const finish=await step("stage_narration",{scenes:[art(2),art(3)]});
+    expect(JSON.parse(finish.messages[1].content).next).toBe(2);
+    const complete=readPlan(files);
+    expect(complete.scenes.map(s=>[s.shotId,s.narration,s.duration])).toEqual(script.map(s=>[s.shotId,s.narration,s.duration]));
+    expect(complete.scenes[1].description).toBe(script[1].description);
+    expect(complete.scenes[1].handoff).toBe(script[1].handoff);
+    expect(complete.story).toBeUndefined();
+    expect(complete.writing.stage).toBe("done");
+    expect(JSON.stringify(filmSpec(complete,{portable:true}))).not.toMatch(/观察日记|instructions|writing|sourceParts/);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(7);
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+  it("protects a positive exact instruction and restarts from the complete paste on a rewrite",async()=>{
+    const prefix="按原稿逐字念：\n";
+    const original="  第一行。\n第二行。  ";
+    const {project,step,answer,run,files}=await start(prefix+original);
+    await step("plan_narration",{...planning,instructions:[{block:1,text:prefix}],basis:"逐字念",treatment:"verbatim",beats:[]});
+    const plan=project.messages.at(-1).plan;
+    expect(run.status,project.messages.at(-1).problem).toBe("waiting_input");
+    expect(plan.scenes.map(s=>s.narration).join("")).toBe(original);
+    const script=editableShots(plan.scenes);
+    script[0].narration="替换";
+    await expect(answer({approve:true,script,text:"确认"})).rejects.toMatchObject({code:"ANIMATION_MANUSCRIPT_CHANGED"});
+    await answer({text:"改成保留经历的口播稿"});
+    expect(readPlan(files,true).writing.input.raw).toBe(prefix+original);
+    expect(run.tokenUsage.writingStage).toBe("plan");
+  });
+  it("can expand a reviewed draft as a separate paid edit, then stage the accepted new paragraph",async()=>{
+    const {step,project,run,files,db,answer,sessionId,sound}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs,more:false});
+    await step("review_narration",review);
+    const question=project.messages.at(-1);
+    const rows=editableShots(question.plan.scenes);
+    await controlAnimation("author",{rows,sessionId,runId:run.id,steps:run.eventSequence,revision:run.updatedAt.getTime(),
+      text:"补上日记原文里没说的细节",restoreDetails:true},"suggest");
+    const response=await step("suggest_copy",{intent:"restore",changes:[{number:1,text:rows[0].narration,reason:"补充时间",
+      part:3,detail:"30 秒",after:[{text:"雨停后，我又等了 30 秒。",part:3,detail:"30 秒"}]}]});
+    expect(response.messages[1].content).toContain("雨后等了 30 秒");
+    expect(run.status).toBe("waiting_input");
+    const edited=project.messages.at(-1);
+    expect(edited.id).toBe(question.id);
+    const accepted=applySuggestions(rows,edited.copyReview.changes,true);
+    expect(accepted).toHaveLength(4);
+    await answer({approve:true,text:"确认",sound,script:accepted});
+    expect(readPlan(files).scenes[1].narration).toBe("雨停后，我又等了 30 秒。");
+    expect(run.tokenUsage).toMatchObject({writingStage:"board",flexible:true});
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(4);
+  });
+  it("preserves manual timing and sound while applying the other confirmed directions",async()=>{
+    const text="请做 20 秒的动画，不要配乐和音效："+article;
+    const {step,run,project}=await start(text,{duration:40,flexible:false,writing:{consent:true,manual:["music"]}});
+    await step("plan_narration",{...planning,instructions:[{block:1,text:"请做 20 秒的动画，不要配乐和音效："}],
+      controls:{duration:"20 秒",noMusic:"不要配乐和音效",noEffects:"不要配乐和音效"},seconds:20,
+      beats:planning.beats.map(b=>({...b,facts:b.facts.map(f=>({...f,blocks:f.blocks.map(n=>n-1)}))}))});
+    expect(run.tokenUsage.sound).toMatchObject({effects:false,music:"original"});
+    expect(project.promptDuration).toBe(40);
+    await step("write_narration",{paragraphs,more:false});
+    await step("review_narration",review);
+    const board=project.messages.at(-1).plan;
+    expect(board.autoDuration).toBe(false);
+    expect(board.scenes.reduce((sum,row)=>sum+row.duration,0)).toBeCloseTo(40);
+  });
+  it("restores an omitted source example during independent review and verifies its numbers",async()=>{
+    const {step,project,run}=await start(raw+"\n我还留了 42 张照片。");
+    await step("plan_narration",{...planning,omissions:[{blocks:[5],reason:"暂略次要例证"}]});
+    await step("write_narration",{paragraphs,more:false});
+    const restored=value=>({...review,changes:[{beat:2,reason:"补回照片和局限",
+      paragraphs:["我还留了 "+value+" 张照片。","这只是我那几天看到的。"]}],
+      restored:[{part:4,paragraph:2,excerpt:value+" 张照片"}]});
+    await step("review_narration",restored(99));
+    expect(run.tokenUsage.writingProblem).toMatch(/unsupported numbers/);
+    await step("review_narration",restored(42));
+    const plan=project.messages.at(-1).plan;
+    expect(plan.scenes[1]).toMatchObject({narration:"我还留了 42 张照片。",sourceParts:[4]});
+    expect(plan.manuscript.editorial.omissions).toEqual([]);
+    expect(plan.writing.input).toBeUndefined();
+  });
+  it("holds recording through a rejected storyboard and uses the approved wording once",async()=>{
+    const {step,run,project,files,sound,answer,db,sessionId}=await start();
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs,more:false});
+    await step("review_narration",review);
+    const script=editableShots(project.messages.at(-1).plan.scenes);
+    script[0].narration="那是去年，我第一次独自进山。";
+    script[0].duration=spokenSeconds(script[0].narration);
+    const voice={mode:"library",provider:"test",id:"speaker",cost:2,quote:"offer"};
+    const approval={approve:true,text:"按改好的稿子做",sound:{...sound,voice},script,voiceAmount:6};
+    await expect(answer({...approval,voiceAmount:5})).rejects.toMatchObject({code:"ANIMATION_LIBRARY_CHANGED"});
+    await answer(approval);
+    expect(run.tokenUsage).toMatchObject({voiceLead:true,voicePending:false,writingStage:"board"});
+    await step("stage_narration",{style:"水墨",scenes:[art(2)]});
+    expect(run.tokenUsage).toMatchObject({voicePending:false,writingStage:"board"});
+    await step("stage_narration",{style:"水墨",scenes:[art(1),art(2),art(3)]});
+    expect(run.tokenUsage).toMatchObject({voicePending:true,writingStage:"done"});
+    expect(fake.sound).not.toHaveBeenCalled();
+    db.asset={create:vi.fn()};
+    db.assetReference={createMany:vi.fn()};
+    fake.sound.mockResolvedValueOnce({bytes:Buffer.from("fixture"),duration:4,fixedCost:2,speechProvider:voice.provider,
+      tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}});
+    await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
+    expect(fake.sound).toHaveBeenCalledOnce();
+    expect(fake.sound.mock.calls[0][0].narration).toBe(script[0].narration);
+    expect(readPlan(files).scenes[0].voiceId).toBeTruthy();
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(6);
+  });
+  it("honors the pause limit between planning and writing and resumes from the saved step",async()=>{
+    const {run,step,sessionId,db}=await start(raw,{pauseAt:1});
+    await step("plan_narration",planning);
+    expect(run.status).toBe("paused");
+    expect(run.tokenUsage.writingStage).toBe("write");
+    await controlAnimation("author",{runId:run.id,sessionId,steps:1,revision:run.updatedAt.getTime(),terms:run.tokenUsage.terms,background:true},"resume");
+    const turn=await step("write_narration",{paragraphs,more:false});
+    expect(turn.tools[0].function.name).toBe("write_narration");
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(2);
+    expect(run.tokenUsage.writingStage).toBe("review");
+  });
+  it("keeps source and author decisions private when resuming on a changed channel",async()=>{
+    const {run,sessionId}=await start();
+    run.tokenUsage.manuscriptChannel="old";
+    await stepAnimationSession("author",{sessionId,runId:run.id,steps:0,workerRevision:run.updatedAt.getTime()});
+    expect(run.errorCode).toBe("ANIMATION_REFERENCE_BOUND");
+    expect(fake.provider).not.toHaveBeenCalled();
+  });
+  it("uses an explicit clarification as context and never treats a direction in the source as a setting",async()=>{
+    const {step,run,answer}=await start();
+    await step("ask_user_question",{question:"要保留个人经历吗？",options:["保留","省略"]});
+    await answer({text:"保留"});
+    const attempt=await step("plan_narration",{...planning,controls:{duration:"30 秒"},seconds:30});
+    expect(JSON.parse(attempt.messages[1].content).clarifications).toEqual([{question:"要保留个人经历吗？",options:["保留","省略"],answer:"保留"}]);
+    expect(run.tokenUsage.writingProblem).toContain("duration directive");
+    expect(run.tokenUsage.flexible).toBe(true);
+    await step("plan_narration",planning);
+    expect(run.tokenUsage.writingStage).toBe("write");
+  });
+  it("keeps full auto for a topic but waits for approval on an article",async()=>{
+    const {step,run,project,files}=await start("讲解下雨的原理",{storyPass:false});
+    await step("plan_narration",{...planning,kind:"topic",instructions:[],treatment:"create",quick:paragraphs,
+      beats:planning.beats.map(beat=>({...beat,facts:[]}))});
+    expect(run.tokenUsage.writingStage).toBe("review");
+    await step("review_narration",{...review,checks:[]});
+    expect(project.messages.at(-1).autoApproved).toBe(true);
+    expect(run.tokenUsage).toMatchObject({writingStage:"board",autoApprove:false,voicePending:false});
+    await step("stage_narration",{style:"剪纸",scenes:[art(1),art(2),art(3)]});
+    expect(readPlan(files).writing.stage).toBe("done");
   });
 });
 

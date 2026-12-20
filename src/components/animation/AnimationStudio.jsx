@@ -76,6 +76,8 @@ const TOOL_LABELS = {
   search_icon: ["查找图标", "Find icons"],
   search_photos: ["搜索图片", "Search photos"],
   review_frames: ["关键帧自查", "Visual review"],
+  plan_narration:["通读输入，梳理要点","Read the brief and plan"],write_narration:["撰写完整口播稿","Write the narration"],
+  review_narration:["核对内容与口播节奏","Review content and delivery"],stage_narration:["按定稿设计分镜","Storyboard approved narration"],
   write_story: ["策划内容与案例", "Plan story and examples"], confirm_script: ["规划全片脚本", "Plan film"], write_film: ["编排连续画面", "Animate shared stage"], read_scene: ["读取分镜", "Read scene"], write_scene: ["制作分镜", "Compose scene"],
   edit_file: ["局部编辑", "Edit"], contract_check: ["结构检查", "Check structure"],
   write_file: ["写入文件", "Wrote file"], write_svg: ["写入 SVG", "Wrote SVG"], read_file: ["读取文件", "Read file"], read_svg: ["读取 SVG", "Read SVG"],
@@ -142,14 +144,15 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
   useEffect(()=>{
     onPicks({runId:run.id,voice:spokenBy,style:styleName,swatch:chosen?.paper});
   },[onPicks,run.id,spokenBy,styleName,chosen?.paper]);
-  const scoreTitle=scoreLabel(sound.scoreStyle || question.plan.arrangement?.style,zh);
+  const scoreTitle=scoreLabel(sound.scoreStyle || (!question.plan.writing && question.plan.arrangement?.style),zh);
   const soundtrack=({off:zh?"无配乐":"No music",original:scoreTitle || (zh?"原创配乐":"Original score"),library:zh?"曲库配乐":"Library music",upload:zh?"上传配乐":"Uploaded music"})[sound.music];
   const tooLong = generatedSpeech(sound) ? narration.findIndex((line,i) => remaining.includes(rows[i]) && (Array.from(line.trim()).length>providerLimit || !narrationFits(line,rows[i].duration))) : -1;
   const tracksFull=!speechTracksFit(sound,clips);
-  const incomplete = (question.plan.manuscript && narration.some(line=>!line.trim())) ||
+  const drafting=question.plan.writing?.stage==="approval";
+  const incomplete = ((drafting || question.plan.manuscript) && narration.some(line=>!line.trim())) ||
     generatedSpeech(sound) && (!clips || (intent.lesson && clips !== narration.length));
   const estimate = model && animationEstimate({ animationPricing:model.pricing, animationMaxOutputTokens:model.maxOutputTokens }, narration.length,
-    library ? 0 : clips, model.reviewFrames>=6 && question.plan.arrangement?2:model.reviewFrames>0).map(cost => cost + (library ? amount : 0));
+    library ? 0 : clips, model.reviewFrames>=6 && question.plan.arrangement?2:model.reviewFrames>0,drafting).map(cost => cost + (library ? amount : 0));
   const range = estimate && [...new Set(estimate)].join("–");
   const label = zh ? "确认脚本，开始制作" : "Approve script and produce";
   const text = direction.trim() ? `${label} · ${direction.trim()}` : chosen ? `${label} · ${zh ? chosen.zh : chosen.en}` : label;
@@ -171,9 +174,10 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     </>,host)}
     <section className="an-approval-summary" ref={summaryRef} tabIndex={-1} aria-label={zh?"制作前核对":"Production summary"}>
     <header className="vs-review-heading"><Clapperboard size={17}/><b>{question.plan.title || (zh?"分镜脚本":"Storyboard")}</b>
-      <button type="button" onClick={openBoard}>{zh?"查看分镜":"View shots"}</button>
+      <button type="button" onClick={openBoard}>{drafting?(zh?"查看稿件":"View script"):(zh?"查看分镜":"View shots")}</button>
     </header>
-    <strong>{rows.length} {zh?"镜":"shots"} · {planSeconds(rows)}s · {model?.label || (zh?"请选导演":"Choose a director")}</strong>
+    <strong>{rows.length} {drafting?(zh?"段":"paragraphs"):(zh?"镜":"shots")} · {planSeconds(rows)}s · {model?.label || (zh?"请选导演":"Choose a director")}</strong>
+    {drafting && <p>{zh?"确认后按当前稿件设计分镜，再配音和制作画面。":"After approval, the director stages these words before recording and animating."}</p>}
     {question.plan.manuscript && <p>{question.plan.manuscript.mode==="exact"
       ? (zh?"旁白与原稿逐字核对，确认后再制作。":"The narration matches the original. Review before production.")
       : usesEditorialPlan(question.plan.manuscript) ? (zh?"请对照原文核对旁白、个人观点和数字。内容有遗漏可以按原稿扩写。":"Check the script, opinions and numbers against the source. Expand from the original to recover details.")
@@ -188,12 +192,12 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     </div>
     {run.usage.background && <p>{zh?"本版已允许关页后继续制作及计费。":"This version may continue billing after you leave."}</p>}
     {library && !!clips && <details className="vs-speech-quote">
-      <summary><span>{zh?"逐镜配音报价":"Speech by shot"}</span><b>{speechQuote(sound.voice,amount,zh)}</b><ChevronDown size={14}/></summary>
+      <summary><span>{drafting?(zh?"逐段配音报价":"Speech by paragraph"):(zh?"逐镜配音报价":"Speech by shot")}</span><b>{speechQuote(sound.voice,amount,zh)}</b><ChevronDown size={14}/></summary>
       {rows.map((row,i)=>{
         if (!row.narration.trim()) return null;
         const reusedTake=reused.find(take=>take.shotId===row.shotId);
         return <div key={row.shotId}>
-          <span>{row.title}<small>{zh?`第 ${i+1} 镜`:`Shot ${i+1}`} · {Array.from(row.narration.trim()).length} {zh?"字":"chars"}</small></span>
+          <span>{row.title}<small>{drafting?(zh?`第 ${i+1} 段`:`Paragraph ${i+1}`):(zh?`第 ${i+1} 镜`:`Shot ${i+1}`)} · {Array.from(row.narration.trim()).length} {zh?"字":"chars"}</small></span>
           <b>{reusedTake?(zh?"复用 · 0 积分":"Reused · 0 credits"):sound.voice.meter?.unit==="minutes"?rateLabel(sound.voice,zh):speechQuote(sound.voice,speechCredits(sound.voice,row.narration),zh)}</b>
         </div>;
       })}
@@ -204,7 +208,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     {question.voiceIssue && <p className="text-xs text-primary">{zh?"自动制作已停在审稿，未开始录音。":"Auto-production stopped for review. No speech was submitted."} {animationMessage(question.voiceIssue,zh)}</p>}
     {catalog && (!model || question.voiceIssue || !speechReady(sound.voice,model,catalog.voices)) && <button type="button" className="text-xs text-primary" onClick={()=>refreshCatalog(value=>value+1)}>{zh?"刷新模型、音色与价格":"Refresh models, voices and pricing"}</button>}
     {tracksFull && <p role="alert" className="text-xs text-primary">{animationMessage("ANIMATION_AUDIO_TRACKS",zh)}</p>}
-    {incomplete && <p role="alert" className="text-xs text-primary">{zh ? "请在分镜板补齐解说词，或选择无人声。" : "Complete narration on the board or select No speech."}</p>}
+    {incomplete && <p role="alert" className="text-xs text-primary">{drafting ? (zh?"请填好空白段落，或将它删除。":"Fill or remove blank paragraphs.") : zh ? "请在分镜板补齐解说词，或选择无人声。" : "Complete narration on the board or select No speech."}</p>}
     {tooLong >= 0 && <p role="alert" className="text-xs text-primary">{zh ? `第 ${tooLong+1} 镜超出音色字数或时长限制，请调整音色或镜头时长。` : `Check the voice limit or lengthen shot ${tooLong+1}.`}</p>}
     {range && <div className="vs-estimate">
       <div><span>{zh?"后续制作预估":"Estimated remaining"}</span><b>{range} {zh?"积分":"credits"}</b></div>

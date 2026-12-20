@@ -450,7 +450,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           const partial=args.more===true;
           const draft=mode==="plan" && readPlan(current,true);
           const source=draft?.manuscript;
-          requireValue(mode==="plan" || !readPlan(current)?.manuscript,"Preserve the approved manuscript. Revise visuals only.");
+          const approved=mode==="scenes" && readPlan(current);
+          requireValue(!approved?.manuscript && !(approved?.writing && session.version===1),"Preserve the approved manuscript. Revise visuals only.");
           const prior=draft?.partial?draft.scenes:[];
           const story=scriptOutline(draft,session.direction?.subjectScope);
           requireValue(!prior.length || calls.length===1,"Submit a continuation on its own");
@@ -609,6 +610,7 @@ export function publicUsage(usage = {}) {
   const recording=selected?.mode==="library"?{id:selected.id,provider:selected.provider,cost:selected.cost,meter:selected.meter,speed:selected.speed || 1}:null;
   const ref=usage?.frameRef;
   return {...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
+    ...(["plan","write","review","approval","board"].includes(usage?.writingStage)?{writingStage:usage.writingStage}:{}),
     ...(usage?.copyRequest?{suggesting:true}:{}),
     ...(usage?.visualRecovery?.draft?{repairingShot:usage.visualRecovery.index}:{}),
     ...(typeof usage?.style==="string"?{style:usage.style}:{}),design:usage?.design,heard:usage?.heard || [],fullNarration:fullNarration(usage),speech:Boolean(usage?.nativeVoice || fullNarration(usage)), reviewed:usage?.reviewed || 0, inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voiceLead, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources: cleanSources(sources), researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };

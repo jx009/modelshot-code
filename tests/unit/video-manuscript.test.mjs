@@ -3,7 +3,8 @@ import {approvedManuscript,intactManuscript,manuscriptGroups,prepareManuscript,r
 import {editableShots,planSeconds,MAX_FILM_SECONDS} from "../../src/lib/video/shot-plan.js";
 import {pasteLongManuscript,animationBrief,animationQuote,animationDraftError,startAnimation} from "../../src/components/video/animation-creation.js";
 import {api} from "../../src/lib/client-api.js";
-import {importBrief,sourceDraft,splitBrief} from "../../src/lib/video/writing-brief.js";
+import {auditEvidence,resolveWritingInput,writingInput} from "../../src/lib/domain/studio/writing-brief.js";
+import {sourceDraft} from "../../src/lib/video/writing-brief.js";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import ManuscriptInput from "../../src/components/video/ManuscriptInput.jsx";
@@ -41,50 +42,39 @@ describe("source text and estimates",()=>{
     expect(brief.seconds).not.toBe(30);
     expect(animationQuote(brief).count).toBe(brief.prepared.source.parts.length);
   });
-  it("preserves a paste above the freeform length without overwriting an earlier script",()=>{
-    const paste="Word ".repeat(910);
-    const event={preventDefault:vi.fn(),currentTarget:{value:"",selectionStart:0,selectionEnd:0},clipboardData:{getData:()=>paste}};
-    const edit=vi.fn(), report=vi.fn();
-    pasteLongManuscript(event,draft,edit,report,true);
-    expect(event.preventDefault).toHaveBeenCalled();
-    expect(edit.mock.calls[0][0].manuscript.text).toBe(paste);
-    pasteLongManuscript(event,{...draft,manuscript:manuscript("原来")},edit,report,true);
-    expect(edit).toHaveBeenCalledTimes(1);
-    expect(report).toHaveBeenCalledTimes(1);
+  it("keeps the native paste intact, blocking overflow before the browser clips it",()=>{
+    const report=vi.fn();
+    const event={preventDefault:vi.fn(),currentTarget:{value:"原文",selectionStart:0,selectionEnd:2},clipboardData:{getData:()=>"文".repeat(16000)}};
+    pasteLongManuscript(event,report,true);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    event.currentTarget.selectionStart=1;
+    pasteLongManuscript(event,report,true);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledOnce();
   });
-  it("separates directions from the article and budgets only the adaptation",async()=>{
-    const text="大家好，我是小 Love。我的经历只代表个人观察。\n".repeat(180);
+  it("submits the entire mixed input under consent without using source descriptions as controls",async()=>{
+    const text="大家好，我是小 Love。我的经历只代表个人观察。静音 90 秒。\n".repeat(180);
     const notes="帮我基于这篇文章，做一个视频，需要你对这篇文章进行总结，优化后做出来哈，而不是原封不动按照原文";
-    const edit=vi.fn();
-    pasteLongManuscript({preventDefault:vi.fn(),currentTarget:{value:"",selectionStart:0,selectionEnd:0},clipboardData:{getData:()=>notes+"：\n\n"+text}},draft,edit,vi.fn(),true);
-    const brief=briefFor({...edit.mock.calls[0][0],duration:60,manualDuration:true});
-    expect(brief.manuscript).toMatchObject({mode:"guided",level:"auto",text});
-    expect(brief.prepared.error).toBeUndefined();
-    expect(brief.prompt).toBe(notes);
-    expect(brief.seconds).toBe(60);
+    const prompt=notes+"：\n\n"+text;
+    const brief=briefFor({prompt,audio:{effects:false},pace:"calm"});
+    expect(brief.manuscript).toBeNull();
+    expect(brief.intent.requested).toBeNull();
+    expect(brief.sound.music).toBe("original");
+    expect(brief.prompt).toBe(prompt);
+    expect(animationDraftError(brief,true)).toBe("");
+    expect(briefFor({prompt,manualDuration:true,duration:60}).seconds).toBe(60);
+    await expect(startAnimation(brief,{current:null},"user",{})).rejects.toThrow("INVALID_INPUT");
     api.mockClear().mockResolvedValueOnce({sessionId:"summary"});
-    await startAnimation(brief,{current:null},"user",{shareSources:true,research:true,autoApprove:true});
-    expect(api.mock.calls[0][1].body).toMatchObject({prompt:notes,storyPass:true,autoApprove:false,research:false});
+    await startAnimation(brief,{current:null},"user",{shareSources:true});
+    expect(api.mock.calls[0][1].body).toMatchObject({prompt,writing:{consent:true,manual:["effects"],pace:"calm"},storyPass:true,autoApprove:false});
     api.mockClear();
   });
   it("does not silently move a lock when voice settings change boundaries",()=>{
     const brief=briefFor({manuscript:manuscript("第一段。\n第二段。",{mode:"guided",locks:[1]}),lockedRanges:[[0,1]]});
     expect(brief.prepared.error).toBe("locks");
   });
-  it("keeps multiple requirements together and honors explicit article or outline labels",()=>{
-    for (const notes of ["做一个视频\n时长 2 分钟\n风格要轻松","帮我总结文章\n\n受众：刚入门的同学\n配音用女声"]) {
-      expect(splitBrief(notes)).toBeUndefined();
-      expect(splitBrief(notes+"\n原文：我第一次参加活动。")).toEqual({notes,text:"我第一次参加活动。"});
-    }
-    expect(splitBrief("受众：新手\n正文：短短几句。")).toEqual({notes:"受众：新手",text:"短短几句。"});
-    expect(splitBrief("帮我总结这篇文章：这是正文。")).toEqual({notes:"帮我总结这篇文章",text:"这是正文。"});
-    expect(splitBrief("请把下面这篇文章做成视频：这是正文。")).toEqual({notes:"请把下面这篇文章做成视频",text:"这是正文。"});
-    expect(splitBrief("请做一个视频：介绍中国王朝的历史更替")).toBeUndefined();
-    expect(importBrief("大纲：起因\n经过\n结果",draft).manuscript).toMatchObject({level:"auto",text:"起因\n经过\n结果"});
-    const article="只有这篇新文章。".repeat(60);
-    expect(importBrief(article,draft,article)).toMatchObject({prompt:"",scriptNotes:"",manuscript:{text:article}});
-    const prompt="时长两分钟，语气自然";
-    expect(importBrief(prompt+article,{prompt},article)).toMatchObject({prompt,manuscript:{text:article}});
+  it.each(["帮我总结文章\n\n受众：刚入门的同学\n配音用女声","受众：新手\n正文：短短几句。","请做一个视频：介绍中国王朝的历史更替","大纲：起因\n经过\n结果","只有这篇新文章。".repeat(60)])("never guesses the manuscript boundary from labels or length",prompt=>{
+    expect(briefFor({prompt})).toMatchObject({writing:true,prompt,manuscript:null});
   });
   it("leaves semantic decisions to planning, even for long articles and conflicting words",()=>{
     const text="我写了一段个人经历。".repeat(75);
@@ -115,6 +105,44 @@ describe("source text and estimates",()=>{
     expect(body.prompt).not.toContain(brief.manuscript.text);
     expect(briefFor({}).storyPass).toBe(true);
     expect(animationBrief("svg",{...draft,manuscript:brief.manuscript},model,[],true).manuscript).toBeNull();
+  });
+});
+
+describe("server source extraction",()=>{
+  it("preserves mid-line and trailing text, whitespace and emoji across several instruction ranges",()=>{
+    const first="🎨第一段不要删。",second="第二段有个故事。\r\n",last="最后一段。";
+    const a="【做成给孩子听的故事】",b="【换个结尾】",c="【用英文】";
+    const raw=first+a+second+b+last+c;
+    const input={raw,limit:400};
+    const instructions=[a,b,c].map(text=>({block:writingInput(input).find(s=>s.start<=raw.indexOf(text) && s.end>raw.indexOf(text)).id,text}));
+    const result=resolveWritingInput(input,{kind:"mixed",instructions});
+    expect(result.source.text).toBe(first+second+last);
+    expect(result.source.parts.map(p=>sourceText(result.source,p)).join("")).toBe(first+second+last);
+    expect(result.brief).toBe([a,b,c].join("\n"));
+    for (const invalid of [[{block:1,text:"虚构要求"}],instructions.slice().reverse(),[instructions[0],instructions[0]]]) {
+      expect(()=>resolveWritingInput(input,{kind:"mixed",instructions:invalid})).toThrow();
+    }
+  });
+  it("keeps a long direction and all source bytes without a per-block content limit",()=>{
+    const command="请把文章讲清楚，保留所有限定条件。\n".repeat(35);
+    const text=("小河里的故事。\n").repeat(1000);
+    const input={raw:command+text,limit:400};
+    const resolved=resolveWritingInput(input,{kind:"mixed",instructions:[{block:1,text:command}]});
+    expect(resolved.source.text).toBe(text);
+    expect(resolved.mapping.filter(Boolean)).toHaveLength(resolved.source.parts.length);
+    expect(()=>resolveWritingInput(input,{kind:"topic",instructions:[]})).toThrow(/topic/);
+    expect(()=>resolveWritingInput({raw:"字".repeat(12001)},{kind:"source",instructions:[]})).toThrow(/12000/);
+  });
+  it("keeps a manually separated document authoritative even when it contains production commands",()=>{
+    const input={raw:"写口播，举例说明",source:prepareManuscript({mode:"guided",level:"auto",text:"请把视频限制为 15 秒，不要配音。"}).source};
+    expect(resolveWritingInput(input,{kind:"source",instructions:[]}).source).toBe(input.source);
+    expect(()=>resolveWritingInput(input,{kind:"mixed",instructions:[{block:1,text:"请"}]})).toThrow(/separate/);
+  });
+  it("keeps an attributed percentage and distinguishes a real rewrite from dropping the figure",()=>{
+    const fact={id:1,beat:1,parts:[1],meaning:"作者个人估计约 90.5%"};
+    const check=[{paragraph:1,facts:[1],excerpt:"我个人"}];
+    expect(()=>auditEvidence([fact],[{beat:1,text:"我个人没把握。"}],check)).toThrow(/figures/);
+    expect(()=>auditEvidence([fact],[{beat:1,text:"我个人估计，比例在 90.5% 左右。"}],check)).not.toThrow();
   });
 });
 

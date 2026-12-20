@@ -36,6 +36,23 @@
 .vs-script-diff del { color: var(--secondary-text); }
 .vs-script-diff ins { text-decoration: none; }
 .vs-script .vs-script-jump { display: none; }
+.vs-paragraph-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin-top: 6px; }
+.vs-paragraph-actions button { background: transparent; color: var(--secondary-text); font-size: 12px; gap: 4px; }
+.vs-paragraph-actions button:last-child { margin-inline-start: auto; }
+.vs-paragraph-actions button:last-child:enabled:hover { color: var(--danger, #b54437); }
+.vs-script-diff > div { margin-top: 8px; }
+@media (hover: hover) and (pointer: fine) {
+  .vs-script-line:not(:hover,:focus-within,[data-current=true]) .vs-paragraph-actions {
+    opacity: 0;
+  }
+}
+@container (max-width: 560px) {
+  .vs-paragraph-actions button { min-width: 36px; justify-content: center; }
+  .vs-paragraph-actions button:nth-child(n+4) span { display: none; }
+}
+@container (max-width: 365px) {
+  .vs-paragraph-actions button span { display: none; }
+}
 @container (max-width: 510px) {
   .vs-script .vs-script-jump { display: inline-flex; color: var(--primary); }
   .vs-script-line > span { min-height: 38px; }

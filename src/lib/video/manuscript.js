@@ -2,6 +2,7 @@ import {chapterTimes, narrationWeight, readingTime} from "./film-pacing.js";
 import {MAX_FILM_SECONDS, millis, planSeconds} from "./shot-plan.js";
 
 export const MANUSCRIPT_LIMIT = 12000;
+export const MIXED_INPUT_LIMIT = MANUSCRIPT_LIMIT + 4000;
 export const usesEditorialPlan = source => source?.level==="auto" || source?.level==="summary";
 export const sourceText = (source, part) => source.text.slice(part.start, part.end);
 export const lockedPart = (source, number) => source.mode === "exact" || source.locks.includes(number);
@@ -23,7 +24,7 @@ export function spokenSeconds(text) {
 
 // Offsets are UTF-16 indices, as used by the textarea and slice(). Keep every
 // separator in the source, including blank lines, closing quotes and CRLF.
-function divide(text, target, respectLines, limit) {
+export function divide(text, target, respectLines, limit) {
   const ranges = [];
   let start = 0;
   while (start < text.length) {

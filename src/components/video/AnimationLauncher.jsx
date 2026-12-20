@@ -6,7 +6,8 @@ import { rateLabel } from "@/lib/video/speech-selection";
 import { api } from "@/lib/client-api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { animationMessage } from "@/components/animation/messages";
-import { pasteLongManuscript, writePrompt, reviewTypedBrief, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "./animation-creation";
+import { MIXED_INPUT_LIMIT } from "@/lib/video/manuscript";
+import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "./animation-creation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Palette, Mic, ArrowUpRight, LoaderCircle, WandSparkles } from "lucide-react";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
@@ -68,15 +69,16 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   }, [visible, manuscriptMode, mode]);
   const quote = model && brief.prompt.trim() && !problem ? animationQuote(brief) : null;
   const { material, reference, upload } = draft;
-  const sources = [manuscript && (manuscript.name || t("视频原稿","Manuscript")), material?.name, reference?.name, upload?.name].filter(Boolean).join("、");
+  const sources = [brief.writing && !manuscript && prompt.trim() && t("创作输入","Video prompt"), manuscript && (manuscript.name || t("视频原稿","Manuscript")), material?.name, reference?.name, upload?.name].filter(Boolean).join("、");
+  const needsConsent=!!(manuscript || material || reference || upload || (brief.writing && prompt.trim()));
   const [reading,setReading]=useState(false);
-  const blocked = busy || reading || loading || !!problem || (!!model && !!(manuscript || material || reference || upload) && !shareSources);
+  const blocked = busy || reading || loading || !!problem || (!!model && needsConsent && !shareSources);
   function settings() {
     router.push(`/video?mode=${mode}`);
   }
   async function create() {
     if (submitting.current || !visible || busy || reading) return;
-    if (reviewTypedBrief(brief,edit) || blocked) return;
+    if (blocked) return;
     if (!brief.prompt.trim()) {
       editor.current?.focus();
       setError(t("请先写下视频创意。", "Describe your idea first."));
@@ -110,9 +112,9 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   return <div className="vx-launch">
     <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); onMode(next); }} />
     <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading}} disabled={busy}>
-      <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,draft,edit,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={4000} value={prompt} disabled={busy}
+      <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={svg?4000:MIXED_INPUT_LIMIT} value={prompt} disabled={busy}
       placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("描述想做的视频，也可以把创作要求和文章一起粘贴进来…", "Describe your video or paste your instructions and article together…")}
-      onChange={event => svg?edit({prompt:event.target.value}):writePrompt(event.target.value,draft,edit)} onKeyDown={event => sendOnEnter(event,create)} />
+      onChange={event=>edit({prompt:event.target.value})} onKeyDown={event => sendOnEnter(event,create)} />
     </ManuscriptInput>
     <div className="vx-tools">
       <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
@@ -133,7 +135,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
       </button>
     </div>
     <div className="vx-launch-info">
-      {model && (manuscript || material || reference || upload) && <label>
+      {model && needsConsent && <label>
         <input type="checkbox" checked={shareSources} disabled={busy} onChange={event => setShareSources(event.target.checked)} />
         {t(`同意将「${sources}」发送给 ${model.label} 用于本次创作，按用量计费。参考图仅发送缩略图。`,
           `Share ${sources} with ${model.label} for this project. Usage charges apply. Only thumbnails of reference images are sent.`)}
@@ -147,7 +149,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
           <summary>{t(`预计 ${quote.costs.join("–")} 积分 · 按实际用量结算`, `Est. ${quote.costs.join("–")} credits · Billed by usage`)}
             {!svg && t(" · 先审脚本"," · Review script first")}</summary>
           <p>{model.label} · {background?t("服务器制作，等待确认时暂停。","Runs on the server until review."):t("仅本页制作，请保持页面可见。","Keep this tab visible during production.")}</p>
-          {brief.storyPass && <p>{t("估价包含分镜前的内容策划。","Includes story planning before the storyboard.")}</p>}
+          {brief.writing && <p>{t("AI 通读输入、写稿和审稿，确认后再设计分镜。长稿可分批计费。","AI reads, writes and reviews the script. Storyboarding follows approval. Long scripts may be billed in batches.")}</p>}
           {quote.libraryVoice && !svg && <p>{t("文稿将发送至配音服务。","The script goes to the voice service.")} {rateLabel(brief.sound.voice, zh)}</p>}
         </details>}
       <button type="button" disabled={busy || reading} onClick={settings}>{t("高级设置","More settings")}</button>

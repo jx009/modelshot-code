@@ -1,6 +1,7 @@
 // Tool arguments, generated source, provider errors and user text must never
 // flow into the admin trace. Persist only known names and fixed categories.
 const tools=new Set(["read_scene","write_scene","repair_scene","write_film","confirm_script","write_story",
+  "plan_narration","write_narration","review_narration","stage_narration","suggest_copy",
   "read_svg","read_file","write_file","write_svg","write_score","edit_file","contract_check","complete",
   "set_duration","search_icon","search_photos","report_error","ask_user_question","web_research"]);
 
@@ -34,8 +35,8 @@ export function resultTrace(dispatch,reply,outcome,usage) {
         if (Number.isSafeInteger(index) && index>0) item.shot=index;
       } catch { /* handled by the tool validator */ }
     }
-    if (reply.truncated || !result) item.skipped=true;
-    else if (result.length<=1500) {
+    if (reply.truncated || (!result && !outcome.question)) item.skipped=true;
+    else if (result && result.length<=1500) {
       try {
         const info=JSON.parse(result);
         if (info?.skipped) item.skipped=true;

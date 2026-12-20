@@ -31,6 +31,11 @@ export function productionPhase(run, session, zh) {
   if (phase==="retry") return t("进度已保存，稍后自动重试","Progress saved. Retrying shortly.");
   if (run.usage?.suggesting) return t("正在生成改稿建议","Preparing script suggestions");
   if (phase==="research") return t("查找资料与出处", "Researching sources");
+  const writingStage=run.usage?.writingStage;
+  if (writingStage==="plan") return t("通读要求与原稿，梳理要点","Reading the brief and planning the script");
+  if (writingStage==="write") return t("撰写完整口播稿","Writing the narration");
+  if (writingStage==="review") return t("核对原意、细节与口播节奏","Reviewing the script and pacing");
+  if (writingStage==="board") return t("按定稿设计连续分镜","Storyboarding the approved script");
   if (phase==="voice") return numbers ? t(`正在为第 ${numbers} 镜配音`, `Recording shot ${numbers}`) : t("正在录制解说词", "Recording narration");
   if (phase==="review") return t("检查关键帧与文字排版", "Reviewing frames and type");
   if (phase==="script") return t("编写脚本与设计镜头", "Writing the storyboard");
@@ -88,7 +93,8 @@ function ShotNotes({scene,references,zh,story}) {
 export default function DirectorBoard({ session, plan, scenes, file, status, running, zh, run, onJump, edits,revise,selectedIds=[],selectShot,selectReady=true,fill,startFill,chatShot,multi }) {
   const [tab, setTranscript] = useState(null);
   const writing=edits && !edits.finished;
-  const transcript=tab ?? Boolean(writing && (edits.review || edits.suggesting || usesEditorialPlan(plan?.manuscript)));
+  const drafting=writing && plan?.writing?.stage==="approval";
+  const transcript=tab ?? Boolean(writing && (drafting || edits.review || edits.suggesting || usesEditorialPlan(plan?.manuscript)));
   const t = (a, b) => zh ? a : b;
   const history = directBrief(session.messages[0]?.text).history;
   const references=run.usage.sources || [];
@@ -125,9 +131,15 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   const recording = progress?.phase==="voice";
   const start = scenes.reduce((list, scene) => [...list, list.at(-1) + scene.duration], [0]);
   return <div className="an-board">
-    <header><div className="an-kicker"><Clapperboard size={15}/>{t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{progress?.duration ?? session.duration}s</span></div>
+    <header><div className="an-kicker"><Clapperboard size={15}/>{drafting?t("口播稿","Narration"):t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{progress?.duration ?? session.duration}s</span></div>
       <h2>{file?.title || plan?.title || session.name}</h2>
       {brief?.premise && <p className="an-premise">{brief.premise}</p>}
+      {drafting && brief.writing?.review && <details className="an-board-style">
+        <summary>{t("初稿审校","Editorial review")}{brief.writing.review.checked>0 && t(" · 对照 "+brief.writing.review.checked+" 条原文要点"," · "+brief.writing.review.checked+" source points")}</summary>
+        <p>{brief.writing.review.note}</p>
+        {brief.writing.review.changes.map(item=><p key={item.beat}>{brief.story?.beats[item.beat-1]?.point} · {item.reason}</p>)}
+        <small>{t("审校针对初稿，个人经历和数字请对照原文确认。","Review applies to the initial draft. Check personal accounts and figures against the source.")}</small>
+      </details>}
       {source && <ManuscriptReview plan={brief} {...{scenes,edits,zh}}/>}
       {brief?.story && <details className="an-board-style" open={!ready && !transcript}>
         <summary>{t("内容编排","Story")} · {brief.story.question}</summary>
@@ -139,7 +151,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         </ol>
         <p>{t("核心结论","Takeaway")} · {brief.story.takeaway}</p>
       </details>}
-      {direction && scenes.length>0 && <details className="an-board-style">
+      {!drafting && direction && scenes.length>0 && <details className="an-board-style">
         <summary>{t("全片规格","Film spec")} · {direction.styleName || brief.genre} · {Number(start.at(-1).toFixed(3))}s</summary>
         {brief.purpose && <p>{brief.purpose}</p>}
         {direction.layout && <p>{direction.layout}</p>}
@@ -157,17 +169,17 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       {scenes.length > 0 && <div className="an-milestones">
         {run.usage.sources?.length > 0 && <span>{run.usage.sources.length} {t("条来源", "sources")}</span>}
         <span>{t("脚本", "Script")} · {count} {t("字", "chars")}</span>
-        <span>{t("画面", "Visuals")} · {ready}/{scenes.length}</span>
-        {file?.speechAsset || progress?.fullTrack ? <span>{t("整片人声", "Full narration")}</span> : total>0 && (run.usage.speech || run.usage.voicePending || voices > 0) && <span>{t("人声", "Voice")} · {voices}/{total}</span>}
+        {!drafting && <span>{t("画面", "Visuals")} · {ready}/{scenes.length}</span>}
+        {drafting ? null : file?.speechAsset || progress?.fullTrack ? <span>{t("整片人声", "Full narration")}</span> : total>0 && (run.usage.speech || run.usage.voicePending || voices > 0) && <span>{t("人声", "Voice")} · {voices}/{total}</span>}
         {run.usage.reviewed > 0 && <span>{t("复核", "Checked")} · {run.usage.reviewed} {t("帧", "frames")}</span>}
       </div>}
       <div className="an-kicker"><Sparkles size={14}/>{status}</div>
       <div className="an-sequence" aria-hidden>{scenes.map((scene, i) => <i key={i} style={{ flexGrow: scene.duration }} data-ready={!!saved(scene)} data-active={active.has(i+1)}/>)}</div>
       {scenes.length > 0 && <div className="an-board-tabs">
-        <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}><Clapperboard size={14}/>{t("分镜卡", "Shots")}</button>
+        <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}><Clapperboard size={14}/>{drafting?t("画面备注与时长","Visual notes & timing"):t("分镜卡", "Shots")}</button>
         <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}><FileText size={14}/>{writing?t("稿件编辑","Script editor"):t("逐字稿", "Transcript")}</button>
       </div>}
-      {writing && !transcript && <ReviewSummary zh={zh} scenes={scenes.map(withNotes)} references={references} story={brief?.story}/>}
+      {writing && !drafting && !transcript && <ReviewSummary zh={zh} scenes={scenes.map(withNotes)} references={references} story={brief?.story}/>}
       {edits && <div className="an-shot-editor-bar">
         <ShotToolbar {...edits} zh={zh}/>
         {!edits.finished && edits.reviewPrice && <button type="button" className="an-primary-action" disabled={edits.disabled} onClick={edits.reviewPrice}>{t("核对声音和费用 →","Review audio & pricing →")}</button>}

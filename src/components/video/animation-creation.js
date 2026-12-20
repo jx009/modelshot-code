@@ -1,4 +1,4 @@
-import {prepareManuscript,sourceText,sameRanges,lockedRanges,usesEditorialPlan} from "@/lib/video/manuscript";
+import {MIXED_INPUT_LIMIT,prepareManuscript,sourceText,sameRanges,lockedRanges,usesEditorialPlan} from "@/lib/video/manuscript";
 import { api, requestKey } from "@/lib/client-api";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { directBrief, generatedSpeech, narrationCapacity, plannedShots, soundDefaults } from "@/lib/video/animation-director";
@@ -6,28 +6,8 @@ import { animationEstimate, animationStyles, styleBrief } from "@/lib/video/anim
 import { filmSeconds, MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot-plan";
 import { chooseSpeech, speechReady, speechTotal } from "@/lib/video/speech-selection";
 
-import {pasteBrief,importBrief} from "@/lib/video/writing-brief";
-// Intercept before the browser clips pasted text to the freeform maxlength.
-export const pasteLongManuscript=pasteBrief;
-
-export function writePrompt(value,draft,edit) {
-  // IME composition and ordinary typing must not move focus to a new field.
-  // Paste is handled before maxlength. Autofill may insert a complete brief.
-  const patch=value.length-(draft.prompt?.length || 0)>10 && importBrief(value,draft);
-  if (patch && !draft.manuscript?.text) edit(patch);
-  else edit({prompt:value});
-}
-
-// A brief entered character by character (including IME input) stays focused.
-// If it contains a script, show both fields and the revised quote before sending.
-export function reviewTypedBrief(brief,edit) {
-  const {kind,manuscript,draft}=brief;
-  if (kind!=="html" || manuscript || draft.keepPrompt===draft.prompt) return false;
-  const patch=importBrief(draft.prompt,draft);
-  if (!patch) return false;
-  edit(patch);
-  return true;
-}
+import {readingTime} from "@/lib/video/film-pacing";
+export {pasteBrief as pasteLongManuscript} from "@/lib/video/writing-brief";
 
 // Both entry points must quote and submit the same model, voice and timing.
 export function animationBrief(kind, draft, model, library, zh, storyChoice) {
@@ -45,12 +25,16 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
       : (zh?"沿原稿主线优化并制作视频":"Adapt my manuscript in order")) : draft.prompt;
   const pace=html && ({calm:zh?"舒缓讲述，给重点和画面留白":"Calm pacing with space around key ideas",
     brisk:zh?"紧凑明快，减少铺垫，保持自然语速":"Brisk pacing, concise setup, natural speech rate"})[draft.pace];
-  const prompt=pace && goal.trim()?goal.trim()+"\n"+pace:goal;
-  const intent = directBrief(prompt);
+  const writing=html && (!manuscript || usesEditorialPlan(manuscript));
+  const prompt=!writing && pace && goal.trim()?goal.trim()+"\n"+pace:goal;
+  // The estimate is a quote only. The source can describe time and sound
+  // without asking for any changes to the production settings.
+  const intent = directBrief(writing?"":prompt);
   const automatic = html && !manualDuration;
   let seconds = automatic ? intent.seconds : html ? filmSeconds(duration) : Math.min(MAX_SVG_SECONDS, Math.round(filmSeconds(duration)));
-  const storyPass = usesEditorialPlan(manuscript) || (html && !manuscript && (storyChoice ?? (intent.lesson || intent.spoken || !!material || seconds >= 30)));
-  const preferredSound = { ...soundDefaults(prompt, autoSound), ...audio };
+  if (writing && automatic && !manuscript) seconds=filmSeconds(Math.max(60,readingTime(prompt)));
+  const storyPass = writing && (manuscript ? true : storyChoice!==false);
+  const preferredSound = { ...soundDefaults(writing?"":prompt, autoSound), ...audio };
   const sound = { ...preferredSound, voice: chooseSpeech(preferredSound.voice, library, manuscript?.text || prompt, zh) };
   const prepared=manuscript && prepareManuscript(manuscript,{
     duration:manualDuration || intent.requested!=null ? seconds : undefined,
@@ -65,17 +49,17 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
   const style = styles.find(item => item.id === preset || styleBrief(item) === custom)?.id || "";
   const direction = style ? "" : custom || (fallback ? styleBrief(fallback).slice(0, 360) : "");
   return {
-    kind, draft, model, intent, automatic, seconds, storyPass, prompt, manuscript, prepared, preferredSound, sound, styles, style, direction,
+    kind, draft, model, intent, automatic, seconds, storyPass, writing, prompt, manuscript, prepared, preferredSound, sound, styles, style, direction,
     tooLong: automatic && intent.requested > MAX_FILM_SECONDS,
     voiceUnavailable: html && !!model && !speechReady(sound.voice, model, library),
   };
 }
 
-export function animationQuote({ kind, draft, seconds, model, sound, storyPass, prepared }) {
+export function animationQuote({ kind, draft, seconds, model, sound, storyPass, prepared, writing }) {
   const html = kind === "html";
   const source=prepared?.source;
   const count = usesEditorialPlan(source) ? plannedShots("",seconds) : source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
-    : html ? plannedShots(draft.prompt, seconds) : 1;
+    : html ? plannedShots(writing?"":draft.prompt, seconds) : 1;
   const clips = html && generatedSpeech(sound) ? count : 0;
   const libraryVoice = sound.voice.mode === "library";
   const recheck = html && model.reviewFrames >= 6;
@@ -84,13 +68,13 @@ export function animationQuote({ kind, draft, seconds, model, sound, storyPass, 
     : libraryVoice ? clips * sound.voice.cost : 0;
   const costs = animationEstimate({
     animationPricing: model.pricing, animationMaxOutputTokens: model.maxOutputTokens,
-  }, count, libraryVoice ? 0 : clips, recheck ? 2 : !!model.reviewFrames, storyPass)
+  }, count, libraryVoice ? 0 : clips, recheck ? 2 : !!model.reviewFrames, writing ? 3 : storyPass)
     .map(value => value + speechPrice);
   return { count, clips, libraryVoice, recheck, costs };
 }
 
-export function animationDraftError({ tooLong, draft, model, prepared, manuscript, prompt }, zh) {
-  if (prompt?.trim().length>4000) return zh?"创作要求过长，请精简后重试。":"Please shorten the creative instructions.";
+export function animationDraftError({ tooLong, draft, model, prepared, manuscript, prompt, writing }, zh) {
+  if (prompt?.length>(writing && !manuscript?MIXED_INPUT_LIMIT:4000)) return zh?"创作要求过长，请精简后重试。":"Please shorten the creative instructions.";
   if (prepared?.error) {
     const estimate=Math.ceil(prepared.estimated);
     if (prepared.error==="duration") return zh ? `原稿预计需要 ${estimate} 秒。请切换为自动时长或延长视频，原稿会完整保留。` : `Allow about ${estimate}s to keep the full script. Choose automatic or a longer duration.`;
@@ -126,18 +110,22 @@ export async function startAnimation(brief, request, account, options = {}) {
   const { prompt, manuscript } = brief;
   const { ratio, design, autoSound = true, material, reference, referenceRole = "style" } = draft;
   const { svg, shareSources, research, autoApprove, background, pauseAt } = options;
-  if ((material || manuscript || reference || svg) && !shareSources) throw new Error("INVALID_INPUT");
+  if ((brief.writing || material || manuscript || reference || svg) && !shareSources) throw new Error("INVALID_INPUT");
   if (manuscript && (!brief.prepared?.source || brief.prepared.error)) throw new Error("ANIMATION_MANUSCRIPT_INVALID");
   const html = kind === "html";
   const body = {
     kind, ratio, design, storyPass, svg,
+    writing: brief.writing ? {
+      consent:true,manual:["voice","music","effects","captions"].filter(key=>Object.hasOwn(draft.audio || {},key)),
+      ...(draft.pace==="calm" || draft.pace==="brisk"?{pace:draft.pace}:{})
+    } : undefined,
     manuscript: manuscript ? {...manuscript,ranges:lockedRanges(brief.prepared.source),consent:true} : undefined,
     material: material ? { ...material, consent: true } : undefined,
     reference: reference ? { id: reference.id, role: referenceRole, consent: true } : undefined,
     recommended: html && preferredSound.voice.mode === "auto" && sound.voice.mode === "library",
     flexible: automatic, direction: direction.trim() || undefined, style: html ? style : undefined,
     sound: html ? sound : undefined, autoSound: autoSound && !intent.silent,
-    duration: seconds, prompt: prompt.trim(), model: model.id, terms: model.terms,
+    duration: seconds, prompt: brief.writing?prompt:prompt.trim(), model: model.id, terms: model.terms,
     research: Boolean(html && !manuscript && model.webSearch && research), autoApprove: Boolean(html && !manuscript && autoApprove),
     background: Boolean(background), pauseAt: pauseAt ? Number(pauseAt) : undefined,
   };

@@ -4,8 +4,8 @@ import {useId,useRef,useState} from "react";
 import {FileUp,LockKeyhole,Check,PenLine,FileText,ListTree,Sparkles,AlignLeft,Plus,X} from "lucide-react";
 import {FilmParameter} from "./FrameParameters";
 import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
-import {MANUSCRIPT_LIMIT,sourceText,lockedRanges} from "@/lib/video/manuscript";
-import {sourceDraft,splitBrief} from "@/lib/video/writing-brief";
+import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,sourceText,lockedRanges} from "@/lib/video/manuscript";
+import {sourceDraft} from "@/lib/video/writing-brief";
 import "./manuscript.css";
 
 function choices(zh) {
@@ -34,7 +34,8 @@ export function ManuscriptParameter({brief,zh,edit,disabled}) {
       edit({manuscript:null,writing:"auto",prompt:notes,scriptNotes:"",lockedRanges:[]});
       return;
     }
-    const next=sourceDraft(draft,manuscript?.text || "",notes,manuscript?.name,id);
+    const next=!manuscript && notes.length>4000 && notes.length<=MANUSCRIPT_LIMIT
+      ? sourceDraft(draft,notes,"","",id) : sourceDraft(draft,manuscript?.text || "",notes,manuscript?.name,id);
     if (manuscript?.locks.length && next.manuscript.level!=="summary") {
       next.manuscript.locks=manuscript.locks;
       next.lockedRanges=draft.lockedRanges;
@@ -73,7 +74,6 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
   const summary=manuscript?.level==="summary";
   const notes=manuscript?draft.scriptNotes || "":draft.prompt;
   const unbound=manuscript && !manuscript.name && !manuscript.locks.length && mode!=="exact";
-  const mixed=unbound && splitBrief(manuscript.text);
   const combined=[notes,manuscript?.text].filter(Boolean).join("\n\n");
   async function importText(file) {
     if (!file) return;
@@ -95,7 +95,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
   return <>
     <input hidden ref={picker} type="file" accept={manuscriptTypes} onChange={e=>{importText(e.target.files?.[0]);e.target.value="";}}/>
     {!manuscript ? <div className="ms-request">{children}<div className="ms-add">
-      <button type="button" disabled={disabled || reading} onClick={()=>edit(sourceDraft(draft,""))}><Plus size={14}/>{t("添加原稿","Add script")}</button>
+      <button type="button" disabled={disabled || reading} onClick={()=>edit(notes.length>4000 && notes.length<=MANUSCRIPT_LIMIT?sourceDraft(draft,notes,""):sourceDraft(draft,""))}><Plus size={14}/>{t("添加原稿","Add script")}</button>
       {loadFile}
       {draft.removed && <button type="button" disabled={disabled || reading} onClick={()=>edit({...draft.removed,removed:null,scriptNotes:draft.prompt})}>{t("恢复原稿","Restore text")}</button>}
       {error && <span role="alert">{error}</span>}
@@ -142,21 +142,12 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
         <button type="button" onClick={()=>edit({removed:manuscript.text?{manuscript,writing:draft.writing,lockedRanges:draft.lockedRanges}:null,manuscript:null,writing:"auto",prompt:notes,scriptNotes:"",lockedRanges:[]})}><X size={13}/>{t("移除原稿","Remove script")}</button>
       </div>
       <div className="ms-line ms-actions">
-        {unbound && automatic && manuscript.text && combined.length<=4000 && <button type="button" onClick={()=>edit({
-          manuscript:null,prompt:combined,keepPrompt:combined,scriptNotes:"",lockedRanges:[]
-        })}>{t("合并为创作要求","Use all as instructions")}</button>}
-        {!manuscript.text && notes.trim() && <button type="button" onClick={()=>edit(sourceDraft(draft,notes,"","",draft.writing || currentStyle(manuscript)))}>{t("将创作要求移至原稿","Move instructions to script")}</button>}
+        {unbound && automatic && manuscript.text && combined.length<=MIXED_INPUT_LIMIT && <button type="button" onClick={()=>edit({
+          manuscript:null,prompt:combined,scriptNotes:"",lockedRanges:[]
+        })}>{t("合并到智能创作","Combine in automatic mode")}</button>}
+        {!manuscript.text && notes.trim() && notes.length<=MANUSCRIPT_LIMIT && <button type="button" onClick={()=>edit(sourceDraft(draft,notes,"","",draft.writing || currentStyle(manuscript)))}>{t("将创作要求移至原稿","Move instructions to script")}</button>}
         {draft.removed && <button type="button" onClick={()=>edit({...draft.removed,removed:manuscript.text?{manuscript,writing:draft.writing,lockedRanges:draft.lockedRanges}:null})}>{t("换回上一份","Restore previous")}</button>}
       </div>
-      {mixed?.notes && <div className="ms-line ms-separate">
-        <span>{t("开头可能包含创作要求","Possible instructions at the start")} · {mixed.notes.slice(0,46)}{mixed.notes.length>46?"…":""}</span>
-        <button type="button" onClick={()=>{
-          const next=[notes.trim(),mixed.notes].filter(Boolean).join("\n");
-          if (next.length>4000) return setError(t("合并后的创作要求超过 4,000 字，请先精简。","Shorten the instructions to 4,000 characters."));
-          setError("");
-          edit(sourceDraft(draft,mixed.text,next,"",automatic?"auto":manuscript.level));
-        }}>{t("分离创作要求","Separate instructions")}</button>
-      </div>}
       {error && <span role="alert">{error}</span>}
       {prepared?.error==="locks" && <button type="button" onClick={()=>patch({locks:[]})}>{t("分段已变化，清除旧锁定","Segmentation changed. Clear previous locks")}</button>}
       {mode==="guided" && !automatic && !summary && source && !prepared.error && <details>

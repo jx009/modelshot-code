@@ -2,7 +2,7 @@
 import {useState} from "react";
 import {afterEach,describe,it,expect,vi} from "vitest";
 import {cleanup,render,screen,fireEvent} from "@testing-library/react";
-import {applySuggestions,scriptIssues,changeLine,editableRange} from "../../src/lib/video/script-editor.js";
+import {applySuggestions,editParagraph,scriptIssues,changeLine,editableRange} from "../../src/lib/video/script-editor.js";
 import {prepareSuggestions,suggestionMessages,reviewSuggestions,attachReview,copyTool} from "../../src/lib/domain/studio/script-suggestions.js";
 import {copyIntent,proposedCopy} from "../../src/lib/video/edit-intent.js";
 import {revisionImpact,applyRevision} from "../../src/lib/video/production-revision.js";
@@ -142,6 +142,56 @@ describe("reviewing the current script",()=>{
     fireEvent.click(screen.getByText("选全文"));
     fireEvent.click(screen.getByText("改写"));
     expect(suggest).toHaveBeenCalledWith(expect.any(String),null);
+  });
+});
+
+describe("paragraph editing",()=>{
+  it("inserts, splits at the cursor, reorders, joins and deletes with stable identities",()=>{
+    function Editor() {
+      const [value,update]=useState(rows);
+      return <ScriptEditor edits={{history:{rows:value},automatic:true,update}} locked={()=>false} zh/>;
+    }
+    render(<Editor/>);
+    const line=n=>screen.getByLabelText("第 "+n+" 段旁白");
+    const click=(action,n)=>fireEvent.click(screen.getByRole("button",{name:action+" · 第 "+n+" 段"}));
+    line(1).focus();
+    line(1).setSelectionRange(3,3);
+    fireEvent.select(line(1));
+    click("拆分",1);
+    expect(line(1).value).toBe("别急，");
+    expect(line(2).value).toBe("先听听这个故事。");
+    click("合并下段",1);
+    expect(line(1).value).toBe(rows[0].narration);
+    click("新增",1);
+    fireEvent.change(line(2),{target:{value:"我的具体经历。"}});
+    click("上移",2);
+    expect(line(1).value).toBe("我的具体经历。");
+    click("下移",1);
+    click("删除",2);
+    expect(line(2).value).toBe(rows[1].narration);
+    expect(editParagraph(rows,0,"split",{id:"s1",automatic:true})).toBeNull();
+    expect(editParagraph(rows,0,"add",{id:"new",label:"新段"}).reduce((n,r)=>n+r.duration,0)).toBe(10);
+  });
+  it("allows grounded new paragraphs and paraphrased evidence only in a full editable draft",()=>{
+    const {source}=prepareManuscript({mode:"guided",level:"auto",text:"开头。\n我在桥下等过末班车。\n雨停后，我看见了星星。"});
+    const plan={manuscript:source,scenes:rows,autoDuration:true};
+    const req=prepareSuggestions({...question,plan},{rows,restoreDetails:true},"恢复例子和细节");
+    const scoped=prepareSuggestions({...question,plan},{rows,range},"扩写选区");
+    expect(copyTool(req,plan).function.parameters.properties.changes.items.properties.after).toBeDefined();
+    expect(copyTool(scoped,plan).function.parameters.properties.changes.items.properties.after).toBeUndefined();
+    const reply={intent:"restore",changes:[{number:1,text:rows[0].narration,reason:"补足见闻",after:[
+      {part:2,detail:"末班车",text:"我在桥底等最后一班车。",excerpt:"最后一班车"},
+      {part:3,detail:"星星",text:"雨一停，我看到星星了。"},
+      {part:3,detail:"雨停",text:"雨停了，我等了 99 分钟。"}]}]};
+    expect(reviewSuggestions(scoped,reply,plan)).toBeNull();
+    const edits=reviewSuggestions(req,reply,plan);
+    expect(edits[0].after).toHaveLength(2);
+    const result=applySuggestions(rows,edits,true);
+    expect(result.map(s=>s.narration)).toEqual([rows[0].narration,"我在桥底等最后一班车。","雨一停，我看到星星了。",rows[1].narration]);
+    expect(new Set(result.map(s=>s.shotId)).size).toBe(4);
+    expect(applySuggestions(result,edits,true)).toBeNull();
+    render(<ScriptEditor edits={{history:{rows:rows.slice().reverse()},review:{rows,changes:edits},automatic:true}} locked={()=>false} zh source={source}/>);
+    expect(screen.getByText("采用").disabled).toBe(true);
   });
 });
 

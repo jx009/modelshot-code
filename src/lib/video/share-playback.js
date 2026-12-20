@@ -1,6 +1,7 @@
 import { mixGain } from "./audio-plan.js";
 import { musicPosition } from "./music-region.js";
 import { SCORE_RATE } from "./film-capacity.mjs";
+import { fitVoiceBuffer } from "./voice-tempo.js";
 
 // Use the same sampler as export. Keep its 24 kHz PCM, converting just the
 // next few seconds to floats rather than resampling a whole film on a phone.
@@ -38,11 +39,14 @@ function scoreBuffer(context, pcm, offset) {
 function schedule(context, clip, buffer, origin, time) {
   const { track, start, end } = clip;
   const at = Math.max(time, start), when = origin + at;
-  const offset = track.cues ? at - start : musicPosition(track, (at - start) * (track.tempo || 1), buffer.duration);
+  // Fitted speech already has its source trim and tempo baked in. Changing
+  // AudioBufferSourceNode.playbackRate here would also change the pitch.
+  const rate = clip.voiceSource ? 1 : track.tempo || 1;
+  const offset = track.cues || clip.voiceSource ? at - start : musicPosition(track, (at - start) * rate, buffer.duration);
   if (!track.loop && offset >= buffer.duration) return null;
   const node = context.createBufferSource(), gain = context.createGain();
   node.buffer = buffer;
-  node.playbackRate.value = track.tempo || 1;
+  node.playbackRate.value = rate;
   node.loop = Boolean(track.loop);
   if (track.region) {
     node.loopStart = track.region.from;
@@ -80,6 +84,19 @@ export function sharePlayback({ tracks, duration, draw, update }) {
         const start = track.start + offset;
         clips.push({ track, start, end: Math.min(start + PIECE, track.start + track.duration), key: { pcm, offset } });
       }
+    } else if ((track.kind === "voice" || track.kind === "speech") && track.tempo > 1) {
+      // Reuse the decoded input, but not its edits: two takes of the same
+      // recording can have different offsets and speeds.
+      const voiceSource = { track, key: track.input ?? track };
+      for (let offset = 0; offset < track.duration; offset += PIECE) {
+        const start = track.start + offset;
+        // Keep a very short tail with the previous piece: MP3 padding can
+        // put the declared end slightly past the last decoded sample.
+        const last = track.duration - offset <= PIECE + .1;
+        const end = last ? track.start + track.duration : start + PIECE;
+        clips.push({ track, start, end, voiceSource, key: { offset } });
+        if (last) break;
+      }
     } else clips.push({ track, start: track.start, end: track.start + track.duration, key: track.input ?? track });
   }
   clips.sort((a,b) => a.start - b.start);
@@ -107,7 +124,14 @@ export function sharePlayback({ tracks, duration, draw, update }) {
     draw(time);
     report("paused", error);
   }
-  async function decode({ key, track }, entry) {
+  async function decode({ key, track, voiceSource, start, end }, entry) {
+    if (voiceSource) {
+      const source = prepare(voiceSource);
+      await source.ready;
+      if (source.failed && buffers.get(voiceSource.key) === source) buffers.delete(voiceSource.key);
+      if (!source.buffer || buffers.get(key) !== entry) throw new Error("Voice unavailable");
+      return fitVoiceBuffer(context, source.buffer, track, key.offset, end - start);
+    }
     if (track.cues) {
       const pcm = await key.pcm;
       if (!pcm || buffers.get(key) !== entry) throw new Error("Score unavailable");
@@ -151,6 +175,7 @@ export function sharePlayback({ tracks, duration, draw, update }) {
       nextCheck = time + .08;
       const upcoming = audible() ? clips.filter(c => c.end > time && c.start <= time + PIECE) : [];
       const keep = new Set(upcoming.map(c => c.key));
+      for (const clip of upcoming) if (clip.voiceSource) keep.add(clip.voiceSource.key);
       for (const key of buffers.keys()) if (!keep.has(key)) buffers.delete(key);
       for (const [clip, stop] of scheduled) if (clip.end <= time) {
         stop?.();

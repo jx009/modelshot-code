@@ -7,6 +7,7 @@ import { sharedDocument } from "../../src/lib/domain/studio/animation-render.js"
 import { renderScore } from "../../src/lib/video/animation-score.js";
 import { readFilmStream, streamFilm } from "../../src/lib/video/film-stream.js";
 import { sharePlayback } from "../../src/lib/video/share-playback.js";
+import { fitVoiceBuffer } from "../../src/lib/video/voice-tempo.js";
 
 const { asset, stream } = vi.hoisted(() => ({ asset: vi.fn(), stream: vi.fn() }));
 vi.mock("../../src/lib/domain/assets/service.js", () => ({ ownedAsset: asset }));
@@ -108,30 +109,124 @@ it.each([.8,2.4])("keeps a late sentence through a %ss paint gap and cancels old
   expect(tick).toBeNull();
 });
 
+it.each([[1.134,.13],[1.021,.136]])("preserves low stereo speech and sample boundaries at %sx", (tempo,offset) => {
+  const createBuffer = (numberOfChannels, length, sampleRate) => {
+    const planes = Array.from({length:numberOfChannels}, () => new Float32Array(length));
+    return {numberOfChannels, length, sampleRate, getChannelData:i => planes[i]};
+  };
+  const rate = 44100;
+  const source = createBuffer(2, rate * 10, rate);
+  const right = source.getChannelData(1);
+  for (let i = 0; i < right.length; i++) right[i] = Math.sin(2 * Math.PI * 85 * i / rate);
+  const original = right.slice();
+  const fit = (at,duration) => fitVoiceBuffer({createBuffer},source,{tempo,offset},at,duration);
+  const first = fit(0,8), last = fit(8,.5);
+  const cut = Math.round((offset + 8 * tempo) * rate);
+  expect(first.length).toBe(rate * 8);
+  expect(last.length).toBe(rate / 2);
+  const voice = first.getChannelData(1);
+  expect(voice.at(-1)).toBe(original[cut-1]);
+  expect(last.getChannelData(1)[0]).toBe(original[cut]);
+  expect(first.getChannelData(0).some(Boolean)).toBe(false);
+  expect(right.every((sample,i) => sample === original[i])).toBe(true);
+  // Energy at the original fundamental should dominate even with a silent left channel.
+  let real = 0, imag = 0;
+  for (let i = 0; i < rate; i++) {
+    real += voice[i] * Math.cos(2 * Math.PI * 85 * i / rate);
+    imag += voice[i] * Math.sin(2 * Math.PI * 85 * i / rate);
+  }
+  expect(2 * Math.hypot(real,imag) / rate).toBeGreaterThan(.85);
+});
+
+// Render through the real Web Audio graph, independent of speaker latency.
+it.skipIf(!existsSync(chromium.executablePath()))("keeps the original pitch of fitted narration on the shared film clock", async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await openPlayer(browser);
+    const measurements = await page.evaluate(async () => {
+      const rate = 24000;
+      // A trimmed lead-in, a sustained note, then a different closing note.
+      // Playing at 1x without compressing the clip would lose the closing note.
+      const src = new AudioBuffer({numberOfChannels:1,sampleRate:rate,length:rate*7});
+      const tone = src.getChannelData(0);
+      for (let i=0;i<tone.length;i++) {
+        const hz = i < rate*.2 ? 110 : i < rate*6.648 ? 440 : 660;
+        tone[i] = .6*Math.sin(2*Math.PI*hz*i/rate);
+      }
+      let device;
+      window.AudioContext = class extends OfflineAudioContext {
+        constructor() { super(1, rate * 7, rate); device = this; }
+        get state() { return "running"; }
+        async resume() {}
+        async close() {}
+        async decodeAudioData() { return src; }
+      };
+      const results = [];
+      for (const [kind,tempo,seek] of [["voice",1.134,0],["voice",1.021,.3],["speech",1.25,0]]) {
+        const duration = 6.648 / tempo;
+        const track = {kind,tempo,start:0,volume:1,offset:.2,duration,input:0,bytes:Promise.resolve(new Uint8Array(1))};
+        let player;
+        await new Promise((resolve,reject) => {
+          player = window.sharePlayback({tracks:[track],duration,draw(){},update(view) {
+            if (view.error) reject(new Error(view.error));
+            if (view.state === "playing") resolve();
+          }});
+          player.seek(seek);
+          player.toggle();
+        });
+        const samples = (await device.startRendering()).getChannelData(0);
+        player.close();
+        function frequency(from, seconds) {
+          let cycles = 0;
+          const start = Math.round((from+.025)*rate);
+          for (let i=start;i<start+Math.round(seconds*rate);i++) {
+            if (samples[i]<=0 && samples[i+1]>0) cycles++;
+          }
+          return Math.round(cycles/seconds);
+        }
+        const end = Math.round((duration-seek+.03)*rate);
+        results.push({tone:frequency(.01,.45),tail:frequency(duration-seek-.13,.1),
+          silentAfterCut:samples.subarray(end).every(value => value === 0)});
+      }
+      return results;
+    });
+    for (const {tone,tail,silentAfterCut} of measurements) {
+      expect(tone).toBeCloseTo(440,-1);
+      expect(tail).toBeCloseTo(660,-1);
+      expect(silentAfterCut).toBe(true);
+    }
+  } finally { await browser.close(); }
+},15000);
+
+async function openPlayer(browser) {
+  const page = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,offline:true});
+  const files = new Set(["share-playback.js","voice-tempo.js","music-region.js","audio-plan.js","film-capacity.mjs","ducking.mjs","clip-sources.js","film-stream.js",
+    "audio-library.js","animation-score.js","score-sampler.js","score-bank.js"]);
+  await page.route("**/*",async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") return route.fulfill({contentType:"text/html",body:`
+      <button>Play</button><iframe sandbox="allow-scripts"></iframe>
+      <script type="module">
+        import {sharePlayback} from "/src/lib/video/share-playback.js";
+        import {readFilmStream} from "/src/lib/video/film-stream.js";
+        window.sharePlayback=sharePlayback;
+        window.readFilmStream=readFilmStream;
+      </script>`});
+    if (path === "/sample") return route.fulfill({body:Buffer.from(await new Response(await film()).arrayBuffer())});
+    if ((!path.startsWith("/src/lib/video/") || !files.has(path.split("/").pop())) && path !== "/src/workers/animation-score.worker.js") return route.abort();
+    const source = await readFile("." + path,"utf8");
+    await route.fulfill({contentType:"application/javascript",body:source.replace("process.env.NEXT_PUBLIC_ANIMATION_FRAME_BUDGET","undefined")});
+  });
+  await page.goto("https://film.invalid/");
+  return page;
+}
+
 // An offline browser checks actual decoded samples, not a successful play()
 // promise. Unit-only CI images without a browser can run the cases above.
 it.skipIf(!existsSync(chromium.executablePath()))("mixes audible voice, looping music and generated score on a phone-sized Chromium page", async () => {
   const browser = await chromium.launch({headless:true});
   try {
-    const page = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,offline:true});
-    const files = new Set(["share-playback.js","music-region.js","audio-plan.js","film-capacity.mjs","ducking.mjs","clip-sources.js","film-stream.js",
-      "audio-library.js","animation-score.js","score-sampler.js","score-bank.js"]);
-    await page.route("**/*",async route => {
-      const path = new URL(route.request().url()).pathname;
-      if (path === "/") return route.fulfill({contentType:"text/html",body:`
-        <button>Play</button><iframe sandbox="allow-scripts"></iframe>
-        <script type="module">
-          import {sharePlayback} from "/src/lib/video/share-playback.js";
-          import {readFilmStream} from "/src/lib/video/film-stream.js";
-          window.sharePlayback=sharePlayback;
-          window.readFilmStream=readFilmStream;
-        </script>`});
-      if (path === "/sample") return route.fulfill({body:Buffer.from(await new Response(await film()).arrayBuffer())});
-      if ((!path.startsWith("/src/lib/video/") || !files.has(path.split("/").pop())) && path !== "/src/workers/animation-score.worker.js") return route.abort();
-      const source = await readFile("." + path,"utf8");
-      await route.fulfill({contentType:"application/javascript",body:source.replace("process.env.NEXT_PUBLIC_ANIMATION_FRAME_BUDGET","undefined")});
-    });
-    await page.goto("https://film.invalid/");
+    const page = await openPlayer(browser);
     await page.evaluate(async note => {
       const sample = await window.readFilmStream(await fetch("/sample"),new AbortController().signal);
       const peaks = [], times = [], contexts = new Set();
@@ -158,6 +253,8 @@ it.skipIf(!existsSync(chromium.executablePath()))("mixes audible voice, looping 
       iframe.srcdoc = sample.preview;
       await ready;
       const tracks = sample.tracks.map(({input,length,...track}) => ({...track,input,duration:length,bytes:sample.audio[input]}));
+      // Shots one and three reuse a single input at different speeds.
+      tracks[0] = {...tracks[0], tempo:1.134, duration:1/1.134};
       tracks.push({kind:"score",volume:.2,cues:[note],start:0,duration:3});
       const player = window.sharePlayback({tracks,duration:3,draw:time=>iframe.contentWindow.postMessage({type:"seek",time},"*"),update:view=>{window.view=view;}});
       document.querySelector("button").onclick = () => player.toggle();

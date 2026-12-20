@@ -119,6 +119,7 @@ export async function applyAuditions(db,store,userId,voice,targets,reuse,revoice
     }
     Object.assign(shot,{voiceId:match.id,voiceTempo:tempo,voiceDuration:match.audioMs/1000/tempo,
       speaker:{id:voice.id,provider:match.provider,speed:voice.speed || 1},voiceReview:{status:'review',reason:'audition'}});
+    delete shot.followVoice;
     if (match.timing?.pauseIssue===true) shot.voiceReview.pauseIssue=true;
     const timing=verifiedTiming(match.timing,shot.narration);
     if (timing) shot.voiceTiming=timing;

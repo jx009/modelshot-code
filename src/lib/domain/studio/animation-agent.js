@@ -36,7 +36,7 @@ import {inspectMediaBytes} from "./media-inspect.js";
 import { reframePlan } from "../../video/reframe.js";
 import {endPoses} from "./animation-stage.js";
 import {handoffContext,playbackFiles} from "./animation-cast.js";
-import {placeRecording,paceReusedTakes,revoiceFit} from "../../video/film-pacing.js";
+import {placeRecording,paceReusedTakes,revoiceFit,followsVoice} from "../../video/film-pacing.js";
 import { MAX_FILM_SECONDS,millis,composeRows,arrangementConflict, retimePart, planProblem, planSeconds } from "../../video/shot-plan.js";
 import {baseListing} from "./film-catalog.js";
 import { filmRecipe,filmTemplates,filmImage } from "../../video/film-templates.js";
@@ -254,6 +254,7 @@ ${brief.noCaptions && brief.noVoice ? "Leave scriptText empty." : brief.noVoice 
   const replan=mode==="scenes" && brief.subjectScope && brief.subjectScope.kind!=="auto"
     ? "Only if the user requests a new script via confirm_script: "+scopeDirection(brief.subjectScope) : "";
   return `You are a motion designer and film director. ${directing}${replan}
+${mode==="plan" && brief.voiced ? "Write unlocked scriptText as naturally punctuated spoken prose. Keep clauses together, mark sentence boundaries in the audience language and avoid pause tags or line breaks for visual layout. Preserve verbatim and locked text exactly." : ""}
 ${mode === "scenes" && brief.noText ? "No on-screen text." : mode === "scenes" && brief.lesson ? "Show concise visible key terms, dates or names in the audience language in each shot, separate from the spoken sentence. Explain through movement." : ""}
 Avoid feTurbulence, feDisplacementMap and procedural filters. Draw texture with paths or gradients instead. Canvas ${width}x${height}. ${auto?"":`The project duration is ${seconds} seconds.`} ${draft?.manuscript ? "Aspect ratio "+session.promptRatio+"." : contract}
 ${session.visualOnly && !session.productionEdit ? "Only visual changes are allowed. Do not compose, replace or retime audio or captions." : audioDirection(session, mode)}
@@ -1793,6 +1794,8 @@ async function beginRevoice(userId,session,run,data) {
     if (plan.locks?.includes("text") && !Array.isArray(scene.subtitles)) {
       scene.subtitles=shotCaptions(scene,canvasSize(session.promptRatio)[0]);
     }
+    if (!data.correction && plan.autoDuration && followsVoice(plan,scene,session.promptDuration)) scene.followVoice=true;
+    else delete scene.followVoice;
     if (scene.autoCuts && !scene.captionsLocked && !plan.locks?.includes("text")) {delete scene.subtitles;delete scene.autoCuts;}
     delete scene.voiceFade;delete scene.voiceReview;delete scene.voiceTiming;delete scene.takes;delete scene.voiceSourceOffset;delete scene.voiceId; delete scene.voiceDuration; delete scene.voiceTempo; delete scene.speaker; delete scene.voiceOffset; count++;
   }
@@ -1855,6 +1858,7 @@ async function resolveTiming(userId,session,run,data) {
     const key=scenePath(timing.index);
     if (extend && !usage.templatePacing && files.get(key)) files.set(key,retimePart(files.get(key),scene.duration,scene.duration+extend));
     Object.assign(scene,{voiceId:timing.asset,voiceDuration:timing.seconds/tempo,voiceTempo:tempo,duration:scene.duration+extend});
+    delete scene.followVoice;
     if (timing.speaker) scene.speaker=timing.speaker;
     if (timing.voiceTiming) scene.voiceTiming=timing.voiceTiming;
     if (timing.voiceReview) scene.voiceReview=timing.voiceReview;
@@ -1962,13 +1966,14 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
     usage.background=false;
   } else {
     Object.assign(scene,{voiceId:id,voiceTempo:fit.tempo,voiceDuration:voiceDuration/fit.tempo,duration:natural?millis(scene.duration+extra):scene.duration+extra});
+    delete scene.followVoice;
     if (voiceReview) scene.voiceReview=voiceReview;
     if (voiceTiming) scene.voiceTiming=voiceTiming;
     if (speaker) scene.speaker=speaker;
     alignCorrection(scene);
   }
   const changes=previous.templatePacing && natural?[...timedTemplateFiles(files,plan)]:
-    !fit.conflict?[...voicedFiles(files,plan,{retime:replacing && extra>0,complete:!usage.voicePending})]:
+    !fit.conflict?[...voicedFiles(files,plan,{retime:replacing && extra!==0,complete:!usage.voicePending})]:
     [[MANIFEST,JSON.stringify(plan)]];
   for (const key of ["inputTokens", "cachedInputTokens", "outputTokens"]) usage[key] += tokens[key];
   return commitReceipt(userId, session, run, fence, previous, {

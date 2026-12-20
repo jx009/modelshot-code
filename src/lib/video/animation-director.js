@@ -193,8 +193,12 @@ export function phraseChunks(copy,width) {
 // difference on the final phrase. Preserve manual and measured timing first.
 function characterCues(copy,width,offset,duration) {
   if (!/\p{Script=Han}/u.test(copy || "")) return null;
-  const lines=copy.split(/[，。；、！？]/u).flatMap(s=>captionChunks(s,width,true)).map(c=>c.text).filter(Boolean);
-  const weights=lines.map(s=>Array.from(s).length);
+  // A caption can later become the input to an explicit re-record. Keep
+  // phrase endings (including closing quotes) attached to the spoken words.
+  const phrases=copy.match(/[^，。；、！？]*[，。；、！？]+[”’」』）】》"]*|[^，。；、！？]+$/gu) || [];
+  const lines=phrases.flatMap(s=>captionChunks(s,width,true)).map(c=>c.text).filter(Boolean);
+  if (lines.some(s=>!/[^\p{P}\s]/u.test(s))) return null;
+  const weights=lines.map(s=>Array.from(s.replace(/[，。；、！？]/gu,"")).length);
   const count=weights.reduce((a,b)=>a+b,0);
   const total=Math.round(duration*1000);
   if (!count || lines.length>48 || total<count) return null;

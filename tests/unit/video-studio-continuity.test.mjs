@@ -4,8 +4,9 @@ import {applyAuditions,auditionIdentity} from "../../src/lib/domain/studio/audit
 import {auditionPlan} from "../../src/lib/video/audition-plan.js";
 import {arrangement,filmMusic,chapterMusic} from "../../src/lib/video/film-score.js";
 import {renderScore,scoreWindows} from "../../src/lib/video/animation-score.js";
-import {requestedSeconds,naturalTake,placeRecording,paceReusedTakes,chapterTimes,revoiceFit} from "../../src/lib/video/film-pacing.js";
+import {requestedSeconds,naturalTake,placeRecording,paceReusedTakes,chapterTimes,revoiceFit,followsVoice} from "../../src/lib/video/film-pacing.js";
 import {speechWarnings} from "../../src/lib/video/clip-sources.js";
+import {spokenCaptions} from "../../src/lib/video/voice-correction.js";
 import {mixPlan} from "../../src/lib/video/audio-plan.js";
 import {millis,planSeconds,validFilmSeconds,MAX_FILM_SECONDS} from "../../src/lib/video/shot-plan.js";
 import {shotCaptions,phraseChunks,applySound} from "../../src/lib/video/animation-director.js";
@@ -90,6 +91,30 @@ describe("Automatic pacing",()=>{
     expect(()=>checkProject({...session,promptDuration:duration},next)).not.toThrow();
   });
 
+  it("closes dead air on a shorter replacement without slowing speech or moving later artwork out of sync",()=>{
+    const first={...shot(6.634),voiceId:"old",voiceDuration:6.624,speaker:{provider:"original"},narration:"先说第一句，然后继续。"};
+    const next={...shot(4),voiceId:"keep",voiceDuration:3.99};
+    const plan={autoDuration:true,speechGapMs:10,scenes:[first,next],originalMusic:true,
+      arrangement:arrangement({mood:"clear",bpm:84},"product",2)};
+    const files=snapshot(plan,[part,part]);
+    first.followVoice=followsVoice(plan,first);
+    delete first.voiceId;delete first.voiceDuration;delete first.speaker;
+    const resumed=readPlan(new Map([[MANIFEST,JSON.stringify(filmSpec(plan))]]));
+    const scene=resumed.scenes[0],fit=revoiceFit(resumed,scene,5.376,10.634);
+    expect(fit).toEqual({tempo:1,extend:-1.248,delta:-1.248});
+    Object.assign(scene,{duration:millis(scene.duration+fit.extend),voiceDuration:5.376,voiceTempo:fit.tempo,voiceId:"new"});
+    const updated=new Map([...files,...voicedFiles(files,resumed,{retime:true})]);
+    const duration=planSeconds(resumed.scenes);
+    expect(duration).toBe(9.386);
+    const score=projectScore(updated,duration);
+    expect(score.length).toBeGreaterThan(0);
+    const [a,b]=mixPlan(resumed,timeline(updated),score,duration);
+    expect(a).toMatchObject({start:0,duration:5.376,tempo:1});
+    expect(b).toMatchObject({start:5.386,asset:"keep",tempo:1});
+    expect(JSON.parse(updated.get(scenePath(1))).tracks[0].duration).toBeCloseTo(.4*5.386/6.634);
+    expect(()=>checkProject({...session,promptDuration:duration},updated)).not.toThrow();
+  });
+
   it("keeps fixed durations, protected edits, other locked cuts and intentional silence",()=>{
     const scene=shot(5),plan={autoDuration:true,scenes:[scene,shot(4)]};
     expect(revoiceFit(plan,scene,3,9)).toBeNull();
@@ -102,6 +127,15 @@ describe("Automatic pacing",()=>{
       expect(revoiceFit(plan,{...scene,...guard},6,9)).toBeNull();
     }
     expect(scene.duration).toBe(5);
+    const spoken={...scene,voiceId:"a",voiceDuration:4.84,speaker:{provider:"original"}};
+    const timed={...plan,scenes:[spoken,shot(4)]};
+    expect(followsVoice(timed,spoken)).toBe(true);
+    for (const guard of [{voiceDuration:3},{voiceOffset:.1},{voiceSourceOffset:.2},{takes:[{}]},{speaker:null},{voiceReview:{reason:"manual"}}]) {
+      expect(followsVoice(timed,{...spoken,...guard})).toBe(false);
+    }
+    for (const guard of [{autoDuration:false},{locks:["music"]},{manualScore:true},{musicAsset:"song",bed:{end:9}}]) {
+      expect(revoiceFit({...timed,...guard},spoken,3,9)).toBeNull();
+    }
   });
 
   it("keeps an extended cut through a pause and finishes the score when the last take is reused",()=>{
@@ -152,6 +186,24 @@ describe("Automatic pacing",()=>{
     expect(old.scenes[0]).toMatchObject({duration:5.866,voiceTempo:1.13});
     await applyAuditions(db,store,"owner",voice,[first],quote.reused,plan);
     expect(first).toMatchObject({duration:6.634,voiceTempo:1,voiceDuration:6.624,voiceReview:{reason:"audition",pauseIssue:true}});
+    const longer={...first,duration:8.01,voiceDuration:8};
+    const shorterPlan={...plan,scenes:[longer,shot(5)]};
+    const shorter=auditionPlan(voice,[longer],[match],["tcp"],shorterPlan);
+    expect(shorter.choices[0]).toMatchObject({tempo:1,extend:-1.376});
+    expect(shorter.amount).toBe(0);
+    await applyAuditions(db,store,"owner",voice,[longer],shorter.reused,shorterPlan);
+    expect(longer).toMatchObject({duration:6.634,voiceTempo:1,voiceDuration:6.624});
+  });
+
+  it("keeps the quoted tempo within the film budget without assuming an unchecked replacement",()=>{
+    const first={...shot(6.01),shotId:"a",voiceId:"old",voiceDuration:6,speaker:{provider:"original"}};
+    const second={...shot(6),shotId:"b"};
+    const plan={autoDuration:true,speechGapMs:10,scenes:[first,second,shot(MAX_FILM_SECONDS-12.01)]};
+    const samples=[{shotId:"a",audioMs:5000},{shotId:"b",audioMs:6600}];
+    const quote=selected=>auditionPlan({cost:1},[first,second],samples,selected,plan);
+    expect(quote(["b"]).reused[0].tempo).toBe(1.1);
+    expect(quote(["a","b"]).reused.map(r=>r.tempo)).toEqual([1,1]);
+    expect(quote(["a","b"]).amount).toBe(0);
   });
 
   it("retimes legacy music on extension even if the next take needs a manual speed choice",()=>{
@@ -166,6 +218,20 @@ describe("Automatic pacing",()=>{
     expect(JSON.parse(updated.get(scenePath(2))).score).toEqual(chapterMusic(notes,6.634,4));
     plan.scenes[1].voiceTempo=1.1;
     expect([...voicedFiles(updated,plan).keys()]).toEqual([MANIFEST]);
+  });
+
+  it("preserves narration punctuation when untimed captions are used for a replacement take",()=>{
+    for (const narration of ["客户端发起连接，服务器也回复了。TCP为什么还要客户端再发一次？",
+      "我确认录音为本人声音，音色仅供本人使用。","她说：“先看第一步！”接下来，确认录音。","先看这个例子再来回答问题"]) {
+      const row={...shot(7),voiceId:"voice",voiceDuration:6.99,phraseTiming:"characters",narration};
+      const cues=shotCaptions(row,1280);
+      expect(spokenCaptions(cues)).toBe(narration);
+      expect(cues.every(c=>/[\p{L}\p{N}]/u.test(c.text) && c.start<c.end)).toBe(true);
+      expect(cues.at(-1).end).toBe(6.99);
+    }
+    const narration=[4,12,4,9,6].map(n=>"甲".repeat(n)).join("，")+"。";
+    const cues=shotCaptions({...shot(12),narration,voiceId:"a",voiceDuration:11.256,phraseTiming:"characters"},1280);
+    expect(cues.map(c=>Math.round((c.end-c.start)*1000))).toEqual([1286,3859,1286,2894,1931]);
   });
 
   it("keeps Chinese words, trailing punctuation, numbers and initialisms together in timed subtitles",()=>{

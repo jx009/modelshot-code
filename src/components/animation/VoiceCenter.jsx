@@ -163,10 +163,11 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
     const impact=t(`替换已有录音 ${overwrite} 段，补录 ${targets.length-overwrite} 段。`,`Replace ${overwrite} existing takes and record ${targets.length-overwrite} missing takes.`);
     const timing=file.templatePacing && !correction && targets.length===file.scenes.length?
       t("整片首次配音将按录音长度调整各镜画面、字幕和配乐，保留原版。","The first full narration will time motion, captions and music to the recordings. The original stays available."):
-      !recovery && remaining.some(s=>canExtendVoice(file,s))?
-        t("已选自动时长。新配音较长时，会优先延长可调整的镜头，保留所选语速。","With automatic timing, longer takes can extend unlocked shots to keep your selected speaking rate."):
+      !correction && revoicePlan && remaining.some(s=>canExtendVoice(file,s))?
+        t("自动时长会让画面跟随新配音，保留所选语速和手动留白。","Auto timing adjusts eligible shots to the new takes and keeps your selected speed and manual pauses."):
       longLines.length?t(`第 ${longLines.map(s=>s.index).join("、")} 镜可能超时。超长录音会先保存，再由你选择调速或顺延，不自动裁剪。`,`Shots ${longLines.map(s=>s.index).join(", ")} may run long. Choose timing after recording. No automatic trimming.`):"";
     const reuseText=choices.filter(c=>reused.some(r=>r.shotId===c.shotId)).map(c=>
+      c.extend<0?t(`第 ${c.index} 镜（原速，画面缩短 ${-c.extend} 秒）`,`Shot ${c.index} (1×, shorten by ${-c.extend}s)`):
       c.extend?t(`第 ${c.index} 镜（原速，画面延长 ${c.extend} 秒）`,`Shot ${c.index} (1×, extend by ${c.extend}s)`):`${c.index} (${c.tempo}×)`).join(", ");
     const reuseNote=reused.length?t(`复用整镜试听：${reuseText}，0 积分。需要新合成 ${remaining.length} 段，最多 ${amount} 积分。复用失败时停止，不自动转为付费合成。`,`Reuse full samples: ${reuseText} for free. ${remaining.length} new takes for up to ${amount} credits. No paid fallback if reuse fails.`):"";
     const notice=!recovery && matching?.error?t("试听记录暂时无法核对，此次将按新录音计费。","Sample lookup failed. This request will be billed as new recordings."):!recovery && choices.length && !reused.length?t("未选中复用，此次将重新合成并计费。","Reuse not selected. All selected takes will be synthesized and billed."):"";

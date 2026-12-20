@@ -185,7 +185,7 @@ it("never accepts truncated audio and never falls through to another voice",asyn
 });
 
 const tcpLine="客户端发起连接，服务器也回复了。TCP 为什么还要客户端再发一次？";
-it("CosyVoice prosody keeps the TCP break before the initials in a single paid request",async()=>{
+it("CosyVoice prosody sends the full shot unchanged at the selected rate in a single paid request",async()=>{
   const [offer]=await cosyOffers(userId);
   const voice={mode:"library",provider:offer.provider,id,...offerTerms(offer)};
   const words=[
@@ -201,32 +201,36 @@ it("CosyVoice prosody keeps the TCP break before the initials in a single paid r
   const take=await speak(scene,voice,30000,2,userId,vi.fn());
   expect(fetcher).toHaveBeenCalledTimes(1);
   const {input}=JSON.parse(fetcher.mock.calls[0][1].body);
-  expect(input).toMatchObject({enable_ssml:true,word_timestamp_enabled:true,language_hints:["zh"],voice:speaker,rate:1,
-    text:'<speak>客户端发起连接，服务器也回复了。<break time="350ms"/>TCP 为什么还要客户端再发一次？</speak>'});
+  expect(input).toMatchObject({word_timestamp_enabled:true,language_hints:["zh"],voice:speaker,rate:1,text:tcpLine});
+  expect(input.enable_ssml).toBeFalsy();
   expect(take).toMatchObject({pauseIssue:true,requestId:"one-take",billedCharacters:64,fixedCost:2,
     timing:{kind:"sentence",marks:[[16,3352/6624],[33,1]]}});
   expect(scene.narration).toBe(tcpLine);
 });
 
-it("CosyVoice prosody distinguishes punctuation from technical text and never interprets user markup",()=>{
-  expect(cosyDelivery("版本是 3.5，访问 api.example.com。").text).toBe("版本是 3.5，访问 api.example.com。");
-  expect(cosyDelivery("No breaks here. Just English.")).toEqual({text:"No breaks here. Just English."});
-  expect(cosyDelivery("服务端回复了，HTTP 请求就结束了吗？").text).toContain('，<break time="180ms"/>HTTP');
-  expect(cosyDelivery("先确认连接。然后收发数据！最后断开。").text.match(/<break /g)).toHaveLength(2);
-  const xml=cosyDelivery('先看 A&B。<break time="2s"/>请继续。API 怎么用？').text;
-  expect(xml).toContain("A&amp;B");
-  expect(xml).toContain('&lt;break time=&quot;2s&quot;/&gt;');
-  expect(xml).not.toContain('<break time="2s"/>');
-  const long="内容。".repeat(130);
-  expect(cosyDelivery(long)).toEqual({text:long});
-  const dense="内容。".repeat(105)+tcpLine;
-  const marked=cosyDelivery(dense);
-  expect(marked.text).toContain('。<break time="350ms"/>TCP');
-  expect(marked.text.replace(/<[^>]+>/g,"")).toBe(dense);
-  expect(cosyDelivery("这里举个例子 e.g. TCP 协议。")).not.toHaveProperty("enable_ssml");
-  expect(cosyDelivery("これは通信です。TCP を使う。")).not.toHaveProperty("enable_ssml");
-  expect(cosyDelivery("TCP 为什么要确认？")).toEqual({text:"TCP 为什么要确认？",language_hints:["zh"]});
+it("CosyVoice prosody leaves punctuation and unpunctuated copy alone without enabling markup",()=>{
+  for (const text of [tcpLine,tcpLine.replace("。","，"),tcpLine.replace("。",""),"我确认录音为本人声音",
+      "先确认连接。然后收发数据！最后断开。","我确认，录音为本人声音；仅限自用。","内容。".repeat(105)+tcpLine,
+      '先看 A&B。<break time="2s"/>请继续。API 怎么用？',"版本是 3.5，访问 api.example.com。",
+      "这是一个例子 e.g. TCP 协议。","これは通信です。TCP を使う。","No breaks here. Just English."]) {
+    const input=cosyDelivery(text);
+    expect(input.text).toBe(text);
+    expect(input.enable_ssml).toBeFalsy();
+  }
+  expect(cosyDelivery("TCP 为什么要确认？").language_hints).toEqual(["zh"]);
   expect(cosyDelivery("How does TCP work?")).not.toHaveProperty("language_hints");
+});
+
+it("CosyVoice prosody flags long unpunctuated gaps in any language only with matching audio evidence",()=>{
+  for (const [a,b] of [["我确","认录音为本人声音"],["服务器回复了","为什么还要确认"],["服务器回复了","TCP为什么"],["Please","continue"]]) {
+    const words=[{word:a,beginTime:0,endTime:1},{word:b,beginTime:1.62,endTime:3}];
+    expect(displacedPause(a+b,words,3,[1.3])).toBe(true);
+    expect(displacedPause(a+"。"+b,words,3,[1.3])).toBe(false);
+    expect(displacedPause(a+"，"+b,words,3,[1.3])).toBe(false);
+    expect(displacedPause(a+b,words,3,[.5])).toBe(false);
+    expect(displacedPause(a+b,words,3,[])).toBe(false);
+    expect(displacedPause(a+b+"额外文字",words,3,[1.3])).toBe(false);
+  }
 });
 
 it("CosyVoice prosody ignores intentional pauses, incomplete words and ambiguous acoustic evidence",()=>{

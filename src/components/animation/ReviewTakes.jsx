@@ -8,7 +8,7 @@ export default function ReviewTakes({reviews,file,zh,confirm,disabled,replace}) 
   function reviewReason({manual,audition,unavailable,tail,pauseIssue}) {
     if (manual) return t("手动指定的录音，请核对内容与首尾","Manually selected · check content and ends");
     if (tail) return t("请注意尾音","Check ending");
-    if (pauseIssue) return t("请听一下英文缩写前后的停顿","Check the pause around the abbreviation");
+    if (pauseIssue) return t("请核对这段旁白的停顿是否自然","Check the pauses in this take");
     if (audition) return t("复用的试听，请核对整段","Reused audition · review the full take");
     if (unavailable) return t("自动核对暂不可用","Automatic check unavailable");
     return t("可能有漏字或错读","Possible omission or misreading");

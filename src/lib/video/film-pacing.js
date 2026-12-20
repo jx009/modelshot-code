@@ -78,19 +78,35 @@ export function naturalTake(scene,seconds,total,closing,limit=MAX_FILM_SECONDS,s
   return {tempo:1,extend:millis(duration-scene.duration)};
 }
 
-// An existing cut may contain deliberate silence. During a voice replacement
-// extend only the shot that would otherwise need compression. Never borrow
-// time from a neighbouring drawing or move a locked cut.
+// Never borrow time from a neighbouring drawing or move a locked cut.
 export function canExtendVoice(plan,scene) {
   return !!plan.autoDuration && !plan.speechAsset && !plan.manualScore && !plan.locks?.length &&
     !plan.scenes.some(s=>s.locked || s.captionsLocked) && !scene.manualMotion && !scene.panels?.length &&
     !scene.layers?.length && !scene.fx?.length && (!scene.subtitles?.length || scene.autoCuts);
 }
 
+// Only remove slack if the old shot ended on its generated narration.
+// Remember that decision while the original take is absent in a new version.
+export function followsVoice(plan,scene,total=planSeconds(plan.scenes)) {
+  if (!scene.voiceId) return scene.followVoice===true;
+  if (!scene.speaker || !scene.voiceDuration || scene.voiceOffset || scene.voiceSourceOffset ||
+      scene.takes?.length || scene.voiceFade || scene.voiceReview?.reason==="manual") return false;
+  const closing=scene===plan.scenes.at(-1);
+  const prior=naturalTake(scene,scene.voiceDuration,total,closing,MAX_FILM_SECONDS,plan.speechGapMs);
+  return !!prior && Math.abs(prior.extend)<=.001;
+}
+
 export function revoiceFit(plan,scene,seconds,total) {
-  if (seconds<=scene.duration || !canExtendVoice(plan,scene)) return null;
+  if (!canExtendVoice(plan,scene)) return null;
+  if (seconds<=scene.duration && !followsVoice(plan,scene,total)) return null;
   const fit=naturalTake(scene,seconds,total,scene===plan.scenes.at(-1),MAX_FILM_SECONDS,plan.speechGapMs);
-  return fit && {...fit,delta:fit.extend};
+  if (!fit || !fit.extend || (seconds<=scene.duration && fit.extend>0)) return null;
+  if (fit.extend<0 && (plan.music || plan.musicAsset) && plan.bed) {
+    const {start=0,end,fadeIn=0,fadeOut=0}=plan.bed;
+    const duration=millis(total+fit.extend);
+    if (end>duration || start>=(end ?? duration) || start+fadeIn+fadeOut>(end ?? duration)+.001) return null;
+  }
+  return {...fit,delta:fit.extend};
 }
 
 // At the ceiling a future estimate should not force a finished recording to

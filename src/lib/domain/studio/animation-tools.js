@@ -57,7 +57,7 @@ const outline=tool("write_story","Plan the full requested subject before dividin
 });
 const script = tool("confirm_script", "Propose spec.json for approval, at least 0.5 seconds per scene. Include style, titles, visual action, and duration in seconds. Use fractional seconds. Only fixed-length briefs must total the specified duration. Add concise narration for captions and voiceover, plus a transition to each scene. Wait for approval.", {
   more:{type:"boolean",description:"Only when the storyboard needs another batch. Supply only new shots. Set false for the last batch."},
-  title: string, style: string,summary:string,purpose:string,language:string,genre:string,
+  title: string, style: string,templateId:string,summary:string,purpose:string,language:string,genre:string,
   visualDirection:object({
     styleName:string,theme:string,colors:object({background:string,text:string,subText:string,accent:string,accent2:string}),
     font:string,background:string,typography:string,layout:string,motion:string
@@ -101,7 +101,7 @@ const planning=tool("plan_narration","Interpret the input and plan the substance
   kind:{type:"string",enum:["topic","source","mixed"]},
   instructions:array(object({block:id,text:string})),
   treatment:{type:"string",enum:["create","adapt","expand","digest","polish","verbatim"]},
-  basis:string,title:string,intent:string,audience:string,voice:string,language:string,genre:string,
+  basis:string,title:string,intent:string,audience:string,voice:string,language:string,genre:string,templateId:string,
   controls:object({duration:string,shots:string,mute:string,noMusic:string,noVoice:string,noEffects:string,noCaptions:string},[]),
   seconds:number,count:id,question:string,takeaway:string,thread:string,
   beats:array(object({role,point,proof,facts:array(object({
@@ -167,6 +167,33 @@ const sceneTools = audio => [
   tool("read_scene", "Read one scene by its 1-based number.", { index: { type: "integer" } }),
   tool("write_scene", "Create or replace one scene by 1-based index. HTML fragment, local CSS and motion tracks and optional audio score. Use a simple #id or .class per target. Times relative to scene in seconds. x/y in px, rotate in degrees. No scripts, outside URLs, feTurbulence, feDisplacementMap or CSS animations. Avoid overlapping keyframes on the same property.", { index: { type: "integer" }, html: string, css: string, tracks: array(track), ...audio }),
 ];
+
+// Only advertise the structured form on eligible drawing turns. Old projects,
+// bespoke stages, vector editors and precise frame edits keep their old schemas.
+const design=object({
+  heading:{type:"string",maxLength:32},kicker:{type:"string",maxLength:36},
+  unit:{type:"string",maxLength:10},focus:{type:"integer",minimum:1,maximum:6},
+  action:{type:"string",enum:["reveal","advance","hub","walk","talk","point","react","assemble","separate","triangle","compass","gap","city","field","parallel","exchange"]},
+  endpoints:{type:"array",minItems:2,maxItems:2,items:{type:"string",maxLength:18}},
+  range:object({min:number,max:number}),
+  items:{type:"array",minItems:1,maxItems:6,items:object({
+    label:{type:"string",maxLength:18},note:{type:"string",maxLength:32},
+    value:number,lon:number,lat:number,phrase:{type:"integer",minimum:1},
+    direction:{type:"string",enum:["forward","return"]},
+    motif:{type:"string",enum:["person","place","document","object"]}
+  },["label"])}
+},["heading","items"]);
+export function sceneProgramTools(tools) {
+  const fields={index:{type:"integer",minimum:1},design,html:string,css:string,tracks:array(track)};
+  return tools.map(entry=>{
+    const {name,parameters}=entry.function;
+    if (name==="write_film") return tool(name,"Direct consecutive shots with design per chapter, or html + css + tracks for bespoke illustrations. Each chapter is independently seekable and inherits its style.",
+      {chapters:array(object({...fields,effects:score},["index"]))});
+    if (name==="write_scene") return tool(name,"Direct one approved shot. Prefer design. For bespoke artwork use html, css, tracks instead.",
+      {...fields,...(parameters.properties.score?{score}:{})},["index"]);
+    return entry;
+  });
+}
 const legacy = [tool("read_file", "Read index.html."), tool("write_file", "Replace the entire index.html.", { path: string, content: string }), edit, duration];
 // Only surveys need coverage terms. A multi-batch script supplies them
 // on completion, unless its outline already records the terms.

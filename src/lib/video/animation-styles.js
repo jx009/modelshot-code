@@ -1,7 +1,9 @@
 import { animationCharge, animationCreditRates } from "../studio/animation-channels.js";
 
-// Static presets contain design data only. The same data drives the live swatch and agent brief.
-export const animationStyles = [
+import {catalogStyles} from "./style-catalog.js";
+
+// Preserve the original briefs: existing projects also use them as display keys.
+const legacyStyles = [
   { id: "orbit", zh: "深空图解", en: "Deep space", paper: "#071326", ink: "#edf6ff", accent: "#7ae6ff", title: "Orbit", brief: "Cinematic science editorial. Layer finely detailed silhouettes, sparse depth particles and grazing rim light. Track one luminous signal across scales with restrained labels and a match cut into the mechanism." },
   { id: "ink", zh: "手绘笔记", en: "Field notes", paper: "#f5eed9", ink: "#182f3b", accent: "#d45839", title: "Sketch", brief: "Field notebook demonstration, organic dark ink contours on uncoated paper. Build a custom cutaway diagram with hatched shadows. Trace contours in reading order, draw leader lines to handwritten labels, circle the insight in vermilion." },
   { id: "studio", zh: "产品特写", en: "Studio macro", paper: "#151419", ink: "#fffbf0", accent: "#ffa669", title: "Studio", brief: "Premium launch film. Sculpt a tangible product silhouette with material gradients, bevels, edge highlights and contact shadows. Move from macro detail through an exploded mechanism to a clean hero profile. One short benefit at a time." },
@@ -21,6 +23,23 @@ export const animationStyles = [
   { id:"print", zh:"复古丝网", en:"Screen print", paper:"#eee3cc", ink:"#12384c", accent:"#ea5532", title:"Print", brief:"Two-ink screen print. Use bold cut shapes, small registration offsets and visible paper. Let the two color plates glide together to reveal the subject." },
   { id:"kinetic", zh:"动感字排", en:"Kinetic type", paper:"#150f20", ink:"#fef1ed", accent:"#fd6da6", title:"MOVE", brief:"Kinetic typography using a tightly spaced variable scale. Choreograph words around a single illustrated symbol. Use a letterform as a mask into the next shot." },
 ];
+
+export const animationStyles = catalogStyles(legacyStyles);
+
+// Channels store editable fields only. Program versions and motion rules are
+// supplied by the server, never by the admin form or public creation request.
+export const MAX_ANIMATION_STYLES = 80;
+export const channelPresets = animationStyles.map(({id,zh,en,title,paper,ink,accent,brief}) =>
+  ({id,zh,en,title:title.slice(0,16),paper,ink,accent,brief}));
+
+// An unchanged copy of the previous defaults gets the expanded library.
+// Do not re-enable deleted entries or overwrite a customized channel.
+export function channelStyles(saved) {
+  if (!saved) return channelPresets;
+  if (saved.length===legacyStyles.length && legacyStyles.every(original=>
+    saved.some(item=>Object.keys(original).every(key=>item[key]===original[key])))) return channelPresets;
+  return saved;
+}
 
 export function styleBrief(style) {
   return `${style.en}. ${style.brief} Palette ${style.paper} background, ${style.ink} text, ${style.accent} accent.`;

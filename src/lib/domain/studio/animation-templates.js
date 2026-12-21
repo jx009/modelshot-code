@@ -193,7 +193,7 @@ function textVisibility(stage) {
     return shown;
   };
 }
-const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,layers,overlays,chunks,layout,captionStyle,transition,vector}) => {
+const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,layers,overlays,chunks,layout,captionStyle,transition,vector,localPaper}) => {
   const host = document.createElement('section');
   document.body.append(host);
   // Composite each scene as one opaque frame. Captions stay on the film clock,
@@ -201,6 +201,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
   host.style.isolation='isolate';
   const artwork = document.createElement('div');
   artwork.style.cssText='position:absolute;inset:0;isolation:isolate;overflow:hidden;background:var(--film-paper,white)';
+  if (localPaper) artwork.style.setProperty('--film-paper',localPaper);
   host.append(artwork);
   const root = artwork.attachShadow({mode:'closed'});
   const style = document.createElement('style');
@@ -481,7 +482,8 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
   const paper=typeof color==="string" && /^#[0-9a-f]{6}$/i.test(color)?"--film-paper:"+color+";":"";
   const images = {}, keys = new Map();
   let licensed = false;
-  const playback = scenes.flatMap(scene=>playbackPieces(scene,width)).map(({ index,from,rate,layers:stack,html, css, tracks, start, duration, transition, narration, ready, imageId, imageLayout, film, subtitles, phraseCaptions, phraseTiming, captionStyle,voiceReview,voiceTiming,voiceDuration, voiceOffset, voiceId, camera, vector }) => {
+  const playback = scenes.flatMap(scene=>playbackPieces(scene,width)).map(({ index,from,rate,layers:stack,html, css, tracks, start, duration, transition, narration, ready, imageId, imageLayout, film, subtitles, phraseCaptions, phraseTiming, captionStyle,voiceReview,voiceTiming,voiceDuration, voiceOffset, voiceId, camera, vector,styleTemplate }) => {
+    const localPaper=styleTemplate?.palette?.paper;
     const layers = {};
     for (const slot of ["art","icon"]) {
       const source = film && pictures[`film:${film}:${slot}`];
@@ -505,7 +507,9 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
       const picture=keys.get(asset);images[picture]=pictures[asset];
       return {...item,picture};
     });
-    return { index,from,rate,overlays,html, css, tracks, start, duration, transition, ready, layers, vector, imageLayout, layout:cameraLayout(camera,film,canvasSize),imageId: key, captionStyle, chunks: captions === "off" ? [] : shotCaptions({duration,narration,subtitles,phraseCaptions,phraseTiming,captionStyle,voiceReview,voiceTiming,voiceDuration,voiceOffset,voiceId},width) };
+    return { index,from,rate,overlays,html, css, tracks, start, duration, transition, ready, layers, vector, imageLayout,
+      ...(typeof localPaper==="string" && /^#[0-9a-f]{6}$/i.test(localPaper)?{localPaper}:{}),
+      layout:cameraLayout(camera,film,canvasSize),imageId: key, captionStyle, chunks: captions === "off" ? [] : shotCaptions({duration,narration,subtitles,phraseCaptions,phraseTiming,captionStyle,voiceReview,voiceTiming,voiceDuration,voiceOffset,voiceId},width) };
   });
   if (playback.length && scenes[0].guide && captions!=="top") {
     const {ink,paper,accent,points}=scenes[0].guide;

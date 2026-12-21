@@ -1,4 +1,5 @@
 import {parseFragment,serializeOuter} from "parse5";
+import {styleArtwork} from "../../video/style-art.js";
 import {checkScene} from "./animation-checks.js";
 
 // A shot owns its materialized SVG. Reuse an earlier drawing by name, never
@@ -93,13 +94,19 @@ function canvasInfo(html) {
   return {insert,box,independent,local,used,backdrop,stage:showsStage?backdrop:null};
 }
 
-function stageAt(files,index,pieceIndex=0) {
+function localStyle(scene,piece) {
+  const frame=scene?.panels?.[piece] || scene;
+  return frame && Object.hasOwn(frame,"styleTemplate");
+}
+function stageAt(files,index,pieceIndex=0,scenes) {
+  const isolated=localStyle(scenes?.[index-1],pieceIndex);
   // The edited shot may itself own the backdrop. Look back only as far as
   // needed and never peek at later chapters or later pieces of a merged shot.
   for (const [i,content] of sceneSources(files,index).reverse()) {
     if (!content.includes("#cast-stage")) continue;
     const part=JSON.parse(content),clips=part.pieces || [part];
     for (let j=i===index?Math.min(pieceIndex,clips.length-1):clips.length-1;j>=0;j--) {
+      if ((isolated || localStyle(scenes?.[i-1],j)) && (i!==index || j!==pieceIndex)) continue;
       const html=clips[j].html;
       if (!html?.includes("#cast-stage")) continue;
       const {stage}=canvasInfo(html);
@@ -120,16 +127,26 @@ function withBackdrop(html,canvas,stage,css) {
   return html.slice(0,insert)+background+html.slice(insert);
 }
 
-export function reuseDrawings(files,html,carryStage=false,{index,pieceIndex,css}={}) {
+export function reuseDrawings(files,html,carryStage=false,{index,pieceIndex,css,template,scenes,restyling}={}) {
   if (typeof html!=="string" || html.length>40000) return html;
-  const stage=(carryStage || html.includes("#cast-stage")) && stageAt(files,index,pieceIndex);
+  const stage=!restyling && (carryStage || html.includes("#cast-stage")) && stageAt(files,index,pieceIndex,scenes);
   if (!stage && !html.includes("#cast-")) return html;
   const canvas=canvasInfo(html);
   const {insert,used,local}=canvas;
   const missing=[...used].filter(id=>!local.has(id));
   if (!missing.length) return carryStage?withBackdrop(html,canvas,stage,css):html;
-  const cast=missing.some(id=>id!=="cast-stage")?castLibrary(files):new Map();
+  const kit=template && missing.some(id=>id.startsWith("cast-kit-")) && styleArtwork(template.id,template.palette);
+  const cast=missing.some(id=>id!=="cast-stage" && !(kit && id.startsWith("cast-kit-")))?castLibrary(files):new Map();
+  if (kit) for (const part of ["base","actor"]) {
+    const id="cast-kit-"+part;
+    cast.set(id,{markup:'<symbol id="'+id+'" viewBox="0 0 160 90">'+kit[part]+'</symbol>'});
+  }
   if (stage) cast.set("cast-stage",stage);
+  // A revision may reference the previous stage by name. A transparent
+  // placeholder keeps the new paper visible without importing old scenery.
+  else if (restyling && missing.includes("cast-stage")) cast.set("cast-stage",{
+    markup:'<symbol id="cast-stage" viewBox="0 0 160 90"></symbol>'
+  });
   const definitions=missing.map(id=>{
     if (!cast.has(id)) throw new Error("Unknown reusable drawing #"+id+". Define it in a local SVG symbol first.");
     return cast.get(id).markup;
@@ -155,13 +172,15 @@ export function playbackFiles(files,scenes) {
     let changed=false;
     for (const [i,clip] of (part.pieces || [part]).entries()) {
       const layer=scene.panels?.[i] || scene;
-      if (clip.vector || !clip.html || layer.film || layer.imageLayout?.layer==="background") continue;
+      // A deliberate local change can neither inherit nor replace the film's
+      // shared backdrop. The following global shot can still use the prior one.
+      if (localStyle(scene,i) || clip.vector || !clip.html || layer.film || layer.imageLayout?.layer==="background") continue;
       // Healthy projects already embed the backdrop. Parse a prior drawing
       // only when we actually encounter a clip missing its reference.
       if (clip.html.includes("#cast-stage")) {pending={index:scene.index,piece:i};continue;}
       if (scene.locked || clip.sharedStage) continue;
       if (pending) {
-        stage=stageAt(files,pending.index,pending.piece);
+        stage=stageAt(files,pending.index,pending.piece,scenes);
         pending=null;
       }
       if (!stage) continue;
@@ -180,9 +199,9 @@ export function playbackFiles(files,scenes) {
   return result;
 }
 
-export function handoffContext(files,frame,index) {
-  const cast=[...castLibrary(files)].map(([id,{box}])=>({id,viewBox:box}));
-  const stage=stageAt(files,index);
+export function handoffContext(files,frame,index,scenes) {
+  const cast=[...castLibrary(files)].filter(([id])=>id!=="cast-kit-base" && id!=="cast-kit-actor").map(([id,{box}])=>({id,viewBox:box}));
+  const stage=stageAt(files,index,0,scenes);
   if (stage) cast.unshift({id:"cast-stage",viewBox:stage.box});
   const finalPose=(frame?.tracks || []).slice(-12).map(({target,to})=>[target,to]);
   const uses=[],layout=[],labels=[];

@@ -56,8 +56,12 @@ function chapterTracks(actors,chapter,scene,width) {
   if (!tracks.some(({from,to})=>Object.keys(to).some(key=>to[key]!==from[key]))) {
     throw new Error("Move at least one stage element to a new pose in each chapter");
   }
-  for (const [target,state] of actors) {
-    const hold=Object.fromEntries(Object.entries(state).filter(([key])=>!changed.get(target)?.has(key)));
+  // A resumed chapter reads tracks in time order, which can differ from
+  // the order in which the original actors and properties were authored.
+  for (const target of [...actors.keys()].sort()) {
+    const state=actors.get(target);
+    const hold=Object.fromEntries(Object.keys(defaults).filter(key=>Object.hasOwn(state,key) && !changed.get(target)?.has(key))
+      .map(key=>[key,state[key]]));
     if (Object.keys(hold).length) tracks.push({target,start:0,duration:scene.duration,from:hold,to:hold});
   }
   return tracks;

@@ -87,8 +87,15 @@ export function templateDirection(item) {
   if(item.adaptation) return base;
   return base.length+style.brief.length<358?`${base} ${style.brief}`:base;
 }
+export function filmStyleId(item) {
+  return `film:${item.id}:${item.version}`;
+}
+export function styleRecipe(key) {
+  const match=/^film:([\w-]+):(\d+)$/.exec(key);
+  return match ? filmRecipe(match[1],Number(match[2])) : null;
+}
 export function recipeDraft(item, zh, styleOnly = false) {
-  const appearance = { style:"", direction: templateDirection(item) };
+  const appearance = { style:filmStyleId(item), direction: templateDirection(item) };
   return styleOnly ? appearance : { ...appearance, prompt:recipeText(item,zh), ratio:item.ratio, duration:item.duration,
     manualDuration:item.kind==="svg", template:item.id, upload:null, autoSound:true, audio:{ tone:item.tone, music:"original", effects:true, captions:"outline", voice:{mode:"auto"} } };
 }

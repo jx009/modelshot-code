@@ -1,80 +1,174 @@
 "use client";
 
-import { animationStyles } from "@/lib/video/animation-styles";
-import { Check, Sparkles } from "lucide-react";
+import {memo,useEffect,useRef,useState} from "react";
+import {Check,ChevronDown,Pause,Play,Search,Sparkles,X} from "lucide-react";
+import {animationStyles} from "@/lib/video/animation-styles";
+import {autoGroup,styleGroups,styleRules} from "@/lib/video/style-catalog";
+import {styleArtwork} from "@/lib/video/style-art";
+import {featuredStyles,studyDesign,studyFrames} from "./style-studies";
+import {mountStudy} from "./style-player";
+import Modal from "@/components/ui/Modal";
+import "./style-picker.css";
 
-export default function AnimationStyles({ value, onChange, zh, styles = animationStyles, disabled = false, compact = false }) {
-  const title = zh ? "视觉风格" : "Visual style";
-  const auto = zh ? "AI 自动选" : "Auto style";
-  function move(event) {
-    if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
-    const items = Array.from(event.currentTarget.querySelectorAll('button[role=radio]'));
-    const index = items.indexOf(event.target);
-    if (index < 0) return;
-    event.preventDefault();
-    const columns = getComputedStyle(event.currentTarget).gridTemplateColumns.split(' ').length;
-    const next = { ArrowUp: index-columns, ArrowDown: index===0 ? 1 : index+columns,
-      ArrowLeft: index-1, ArrowRight: index+1, Home: 0, End: items.length-1 }[event.key];
-    items[Math.min(items.length-1, Math.max(0,next))].focus();
-  }
-  return <div className="an-styles" role="radiogroup" aria-label={title} onKeyDown={compact ? move : undefined}>
-    {compact && <div className="vx-style-head">
-      <strong>{title}</strong>
-      <button type="button" className="vx-auto-style" role="radio" aria-checked={value===''} disabled={disabled} onClick={()=>onChange('')}>
-        <Sparkles size={14}/>{auto}{value==='' && <Check size={13}/>}
+const ruleById=new Map(styleRules.map(item=>[item.id,item]));
+const sampleIds=featuredStyles;
+const label=(item,zh)=>zh?item.zh:item.en;
+const motionLabel={
+  trace:"Draw the path in sequence",scan:"Pan across the subject",spin:"Rotate around fixed axes",
+  swing:"Pivot around an anchor",orbit:"Follow an elliptical orbit",transmit:"Follow the signal",
+  rise:"Float upward",toss:"Pass the focus between characters",click:"Follow the pointer",
+  blink:"Pulse the cursor",scale:"Scale to the rhythm",dial:"Sweep the pointer",stamp:"Land on the beat",
+  pulse:"Emphasize a detail",walk:"Follow the character",pan:"Shift foreground layers",
+  zoom:"Push into the scene",register:"Align the color plates",lift:"Lift the foreground"
+};
+
+// The static view is also a complete poster. No video requests, animation
+// timers, iframe or work on invisible cards. Preview artwork never enters copy.
+export const StyleStudy=memo(function StyleStudy({item,playing=false,expanded=false}) {
+  const element=useRef(null);
+  const control=useRef(null);
+  const study=studyDesign(item.id);
+  useEffect(()=>{
+    const node=element.current;
+    if (!node || !study) return;
+    function mount() {
+      if (!control.current) control.current=mountStudy(node,studyFrames(item,expanded),expanded);
+    }
+    let observer;
+    if (!expanded && typeof IntersectionObserver==="function") {
+      observer=new IntersectionObserver(([entry])=>{
+        if (entry.isIntersecting) mount();
+        else control.current?.poster();
+      },{rootMargin:"100px"});
+      observer.observe(node);
+    } else mount();
+    return ()=>{
+      observer?.disconnect();
+      control.current?.dispose();
+      control.current=null;
+    };
+  },[item,study,expanded]);
+  useEffect(()=>{
+    if (!expanded) return;
+    if (playing) control.current?.play();
+    else control.current?.pause();
+  },[expanded,playing,item]);
+  return <span aria-hidden="true" className="lt-study" data-style={item.id} data-playing={playing}
+    style={{backgroundColor:item.paper,color:item.ink}}>
+    {study?<span ref={element} className="lt-projection"/>:<b>{item.title || item.en}</b>}
+    {expanded && study && <span className="lt-playhead" data-progress=""/>}
+  </span>;
+});
+
+export function StylePreview({item,zh,onClose,onChoose,disabled=false}) {
+  const t=(cn,en)=>zh?cn:en;
+  const [paused,setPaused]=useState(false);
+  const rule=ruleById.get(item.id);
+  const description=!rule?item.brief:zh?rule.motion+"。"+rule.camera+"。":
+    styleGroups.find(g=>g.id===rule.group)?.en+" · "+(motionLabel[styleArtwork(item.id,item)?.movement] || "Animate the subject");
+  return <Modal label={label(item,zh)} className="lt-preview" onClose={onClose}>
+    <div className="lt-preview-stage">
+      <StyleStudy item={item} expanded playing={!paused}/>
+      <button type="button" className="lt-close" aria-label={t("关闭","Close")} onClick={onClose}><X size={19}/></button>
+      <button type="button" className="lt-play" aria-label={paused?t("播放","Play"):t("暂停","Pause")} onClick={()=>setPaused(!paused)}>
+        {paused?<Play size={17}/>:<Pause size={17}/>}
       </button>
-    </div>}
-    {(compact ? styles : [null, ...styles]).map(style => <button key={style?.id || "auto"} type="button" disabled={disabled} role="radio" aria-checked={value === (style?.id || "")} onClick={() => onChange(style?.id || "")} className="min-w-0 rounded-xl border border-divider p-1 text-left text-xs text-secondary-text motion-safe:transition-colors aria-checked:border-primary aria-checked:text-primary">
-      {style ? <span aria-hidden className="relative flex an-swatch items-center overflow-hidden rounded-lg px-2" style={{ backgroundColor: style.paper, color: style.ink }}>
-        <Swatch style={style} />
-      </span> : <span className="grid an-swatch place-items-center rounded-lg bg-primary-muted text-2xl text-primary">✧</span>}
-      <span className="block truncate px-1 py-1.5">{style ? (zh ? style.zh : style.en) : auto}</span>
-      {compact && value===style.id && <i className="vx-style-check"><Check size={12} strokeWidth={3}/></i>}
-    </button>)}
-  </div>;
+    </div>
+    <div className="lt-preview-info">
+      <h3>{label(item,zh)}</h3>
+      <p>{description}</p>
+      <button type="button" disabled={disabled} onClick={onChoose?()=>onChoose(item.id):onClose}>
+        {onChoose?t("用这个风格","Use this style"):t("返回预览","Back to example")}
+      </button>
+    </div>
+  </Modal>;
 }
 
-// Live, local motion studies. Each design has a meaningful static reduced-motion frame.
-function Swatch({ style }) {
-  const { id, title, accent, ink } = style;
-  return <svg viewBox="0 0 120 80" className="absolute inset-0 h-full w-full" fill="none">
-    {["scroll","atlas","archive"].includes(id) ? <>
-      <circle cx="81" cy="31" r="15" fill={accent} className="an-drift"/>
-      {[0,1,2].map(i => <path key={i} fill={ink} opacity={.22+i*.23} d={`M-5 80V${44+i*10}l30 -16 18 8 19 -19 18 15 15 -6 30 14V80Z`}/>)}
-      <path d="M10 58Q49 35 66 51T120 42" stroke={accent} strokeWidth="2" strokeDasharray="3 3" className="an-trace"/>
-      <text x="10" y="27" fontSize="15" fontFamily="serif" fill={ink}>{title}</text>
-    </> : ["comic","print","kinetic"].includes(id) ? <g transform="rotate(-10 60 40)">
-      <path d="M8 43L21 37 10 12 50 25 71 9 76 24 115 19 97 43 112 65 58 56 16 73 23 54Z" fill={accent} className="an-drift"/>
-      <text x="60" y="49" textAnchor="middle" fill={ink} fontSize="24" fontWeight="900">{title}</text>
-    </g> : ["chalk","news","block","paper"].includes(id) ? <>
-      {[0,1,2,3].map(i => <path key={i} fill={i===3 ? accent : ink} opacity={.5+i*.16} transform={`translate(${10+i*25} ${51-i*8})`} className="an-drift" style={{ animationDelay:`-${i*.4}s` }} d={`M0 0l10 -6 10 6v${10+i*8}l-10 6 -10 -6Z`}/>)}
-      <path d="M6 41L35 27 61 30 103 10" stroke={accent} strokeWidth="2" strokeDasharray="4 3" className="an-trace"/>
-    </> : id === "orbit" ? <g transform="rotate(-24 60 40)">
-      {[28,38,48].map(r => <ellipse key={r} cx="60" cy="40" rx={r} ry={r*.42} stroke={accent} opacity=".7"/>)}
-      <circle cx="60" cy="40" r="14" fill={accent}/><circle cx="98" cy="40" r="4" fill={ink}/>
-    </g> : id === "ink" ? <g stroke={ink} strokeWidth="2" strokeLinecap="round">
-      <path d="M10 27q20 -20 37 4m-7 -1 8 2 -2 -8M67 42q16 25 35 9m-6 0 7 -2 -2 7M50 39l12 -8 12 7 -2 13 -12 7 -12 -8Z"/><circle cx="24" cy="46" r="12" fill={accent}/><path d="M83 30l12 -17 14 16Z"/>
-    </g> : id === "studio" ? <g transform="rotate(-24 60 40)">
-      {Array.from({length:8},(_,i)=><ellipse key={i} cx={39+i*6} cy="40" rx="17" ry="28" fill={style.paper} stroke={i===7?accent:ink} strokeWidth={i===7?3:1}/>)}<ellipse cx="81" cy="40" rx="9" ry="17" stroke={ink}/>
-    </g> : id === "editorial" ? <>
-      <path d="M9 10H111M9 65H111M10 18H38" stroke={ink} strokeWidth=".7" />
-      <circle cx="86" cy="35" r="22" fill={accent} className="motion-safe:animate-pulse" />
-      <text x="8" y="52" className="font-serif text-[28px] italic" fill={ink}>{title}</text>
-    </> : id === "signal" ? <>
-      {Array.from({ length: 16 }, (_, i) => <rect key={i} x={8 + i * 6.6} y={48} width={4.5} height={6 + (i * 13) % 20} fill={accent} className="motion-safe:animate-pulse" style={{ animationDelay: `${-i * 110}ms`, animationDuration: "900ms" }} />)}
-      <text x="7" y="36" fontSize="24" fontWeight="900" fill={ink}>{title}</text>
-    </> : id === "ocean" ? <>
-      <path d="M10 0V80M35 0V80M60 0V80M85 0V80M110 0V80M0 15H120M0 40H120M0 65H120" stroke={ink} opacity=".28" strokeWidth=".6" />
-      <g style={{ transformOrigin: "84px 36px" }} className="motion-safe:animate-[spin_8s_linear_infinite]"><circle cx="84" cy="36" r="22" stroke={accent} strokeDasharray="4 3" /><path d="M84 14L103 47H65Z" stroke={ink} /></g>
-      <text x="11" y="60" fontSize="15" fill={ink}>{title}</text>
-    </> : id === "mono" ? <>
-      <path d="M0 12H120M0 68H120" stroke={ink} opacity=".35" />
-      <path d="M100 12H115L48 68H10Z" fill={accent} opacity=".5" className="motion-safe:animate-[pulse_5s_ease-in-out_infinite]" />
-      <text x="60" y="47" fontSize="18" textAnchor="middle" letterSpacing="5" fill={ink}>{title}</text>
-    </> : <>
-      <g className="motion-safe:animate-[spin_12s_linear_infinite]" style={{ transformOrigin: "81px 40px" }}>
-        {[0, 60, 120].map(angle => <ellipse key={angle} cx="81" cy="40" rx="32" ry="13" fill={accent} transform={`rotate(${angle} 81 40)`} />)}
-      </g><text x="8" y="48" fontWeight="800" fontSize="23" fill={ink}>{title}</text>
-    </>}
-  </svg>;
+function filterChoices(styles,group,query) {
+  const text=query.trim().toLowerCase();
+  return styles.filter(s=>{
+    const rule=ruleById.get(s.id);
+    return (!group || group.id===(s.group || rule?.group)) &&
+      (!text || [s.zh,s.en,rule?.component,rule?.motion].join(" ").toLowerCase().includes(text));
+  });
+}
+
+function move(event) {
+  const items=Array.from(event.currentTarget.querySelectorAll("button[data-preset]"));
+  const index=items.indexOf(event.target);
+  if (index<0) return;
+  const columns=getComputedStyle(event.currentTarget).gridTemplateColumns.split(" ").length;
+  const next={ArrowUp:index-columns,ArrowDown:index+columns,ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:items.length-1}[event.key];
+  if (!Number.isInteger(next)) return;
+  event.preventDefault();
+  items[Math.min(items.length-1,Math.max(0,next))]?.focus();
+}
+
+export default function AnimationStyles({value,onChange,zh,styles=animationStyles,disabled=false,compact=false,
+  gallery=false,allowGroup=false,approval=false,revision=false}) {
+  const t=(cn,en)=>zh?cn:en;
+  const [category,setCategory]=useState(()=>autoGroup(value)?.id || "");
+  const [query,setQuery]=useState("");
+  const [more,setMore]=useState(false);
+  const [preview,setPreview]=useState(null);
+  const groups=styleGroups.filter(g=>styles.some(s=>(s.group || ruleById.get(s.id)?.group)===g.id));
+  const filters=[{id:"",zh:"全部",en:"All"},...groups];
+  const group=groups.find(g=>g.id===category);
+  const candidates=filterChoices(styles,group,query);
+  const featured=gallery && !group && !query.trim() && !more && candidates.length>12;
+  const items=featured?[...sampleIds,...candidates.map(s=>s.id).filter(id=>!sampleIds.includes(id))]
+    .map(id=>candidates.find(s=>s.id===id)).filter(Boolean).slice(0,12):candidates;
+  const active=items.find(s=>s.id===preview);
+  const title=t("视觉风格","Visual style");
+  const auto=approval?t("沿用原案","Keep original"):revision?t("重新设计","Redesign"):t("AI 自动选","Auto style");
+  function choose(id) {setPreview(null);onChange(id);}
+  function browse(id) {setCategory(id);setQuery("");setMore(false);}
+  function autoButton(id,text) {
+    return <button type="button" className="lt-auto" aria-pressed={value===id} disabled={disabled} onClick={()=>choose(id)}>
+      <Sparkles size={14}/>{text}{value===id && <Check size={13}/>}
+    </button>;
+  }
+  return <div className="lt-picker" data-layout={gallery?"gallery":compact?"compact":"inspector"}>
+    <div className="lt-style-tools">
+      <div className="lt-style-line">
+        {gallery?<h2>{t("视频风格模板","Video styles")}</h2>:<strong>{title}</strong>}
+        {autoButton("",auto)}
+      </div>
+      {!!groups.length && <div className="lt-filters">
+        <div className="lt-groups" role="group" aria-label={t("影片类型","Film type")}>
+          {filters.map(g=><button type="button" key={g.id} disabled={disabled}
+            aria-pressed={category===g.id} onClick={()=>browse(g.id)}>{label(g,zh)}</button>)}
+        </div>
+        <select className="lt-category" aria-label={t("按影片类型筛选","Filter by film type")} disabled={disabled} value={category} onChange={event=>browse(event.target.value)}>
+          {filters.map(g=><option key={g.id} value={g.id}>{g.id?label(g,zh):t("全部类型","All types")}</option>)}
+        </select>
+        <label className="lt-search"><Search size={15}/>
+          <input type="search" aria-label={t("搜索风格","Search styles")} value={query}
+            placeholder={t("搜索风格","Find a style")} onChange={e=>{setQuery(e.target.value);setMore(false);}}/>
+        </label>
+      </div>}
+      {group && allowGroup && !query.trim() && <div className="lt-choose-group">
+        {autoButton("auto:"+group.id,zh?"AI 在「"+group.zh+"」中挑选":"Auto · "+group.en)}
+      </div>}
+    </div>
+    <div className="an-styles lt-style-grid" role={gallery?"group":"radiogroup"} aria-label={title} onKeyDown={move}>
+      {items.map(item=>{
+        const checked=value===item.id;
+        const name=label(item,zh);
+        return <button type="button" key={item.id} data-preset={item.id} disabled={disabled}
+          role={gallery?undefined:"radio"} aria-checked={gallery?undefined:checked} aria-pressed={gallery?checked:undefined}
+          aria-label={name} title={zh?ruleById.get(item.id)?.motion:name}
+          onClick={()=>{if (gallery) setPreview(item.id); else choose(item.id);}}>
+          <StyleStudy item={item}/>
+          <span className="lt-study-label">{name}{checked?<Check size={15}/>:gallery?<Play size={13}/>:null}</span>
+        </button>;
+      })}
+    </div>
+    {!items.length && <p className="lt-empty">{t("没有匹配的风格。","No matching styles. ")}
+      <button type="button" onClick={()=>browse("")}>{t("查看全部","Show all")}</button></p>}
+    {gallery && !group && !query.trim() && candidates.length>12 && <button type="button" className="lt-expand" aria-expanded={more}
+      onClick={event=>{if(more)event.currentTarget.closest(".lt-picker")?.scrollIntoView({block:"start"});setMore(!more);}}>
+      {more?t("收起","Show fewer"):t("查看全部 "+styles.length+" 套风格","All "+styles.length+" styles")}<ChevronDown size={15}/></button>}
+    {active && <StylePreview item={active} zh={zh} onClose={()=>setPreview(null)} onChoose={choose} disabled={disabled}/>}
+  </div>;
 }

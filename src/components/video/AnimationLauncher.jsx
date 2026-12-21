@@ -1,7 +1,7 @@
 "use client";
 
 import { sendOnEnter } from "@/lib/video/composer-keys";
-import { animationStyles, styleBrief } from "@/lib/video/animation-styles";
+import {styleName} from "@/lib/video/style-catalog";
 import { rateLabel } from "@/lib/video/speech-selection";
 import { api } from "@/lib/client-api";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -19,7 +19,7 @@ import { useVideoDrafts, useVideoMode } from "./VideoDrafts";
 import VideoModes from "./VideoModes";
 import ManuscriptInput,{ManuscriptParameter} from "./ManuscriptInput";
 
-export default function AnimationLauncher({ mode, modes, onMode, zh, account, visible, busy, setBusy }) {
+export default function AnimationLauncher({ mode, modes, onMode, zh, account, visible, busy, setBusy, onStyles }) {
   const t = (cn, en) => zh ? cn : en, svg = mode === "svg";
   const drafts = useVideoDrafts(), router = useNavigationRouter(), editor = useRef(null);
   const auth = useAuth(), { handoff } = useVideoMode();
@@ -34,18 +34,20 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     if (!account || !visible) return;
     const controller = new AbortController();
     api("/api/animation/agent?catalog=1", { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) setCatalog(data.account === account ? data : false);
+      if (controller.signal.aborted) return;
+      setCatalog(data.account === account ? data : false);
+      if (data.account===account) onStyles?.({account,styles:data.models?.[0]?.styles});
     }).catch(() => { if (!controller.signal.aborted) setCatalog(false); });
     return () => controller.abort();
-  }, [account, visible, revision]);
+  }, [account, visible, revision, onStyles]);
 
   const draft = drafts.draft(mode);
-  const { prompt, ratio, audio = {}, style:styleId, direction, autoSound = true, subject = "sound" } = draft;
+  const { prompt, ratio, audio = {}, direction, autoSound = true, subject = "sound" } = draft;
   const edit = patch => { setError(""); drafts.edit(mode, patch); };
   const model = catalog?.models?.[0], library = catalog?.voices || [];
   const brief = animationBrief(mode, draft, model, library, zh);
   const { preferredSound: sound, automatic, seconds, voiceUnavailable } = brief;
-  const palette = animationStyles.find(style => style.id === styleId || styleBrief(style) === direction);
+  const chosenStyle=styleName(brief.style,brief.styles,zh);
   const loading = !!account && catalog === null;
   const catalogError = account && !loading && !model;
   const problem = catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
@@ -120,8 +122,8 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
       <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
       {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> : <>
-        <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={palette?t(palette.zh,palette.en):direction?t("自定义风格","Custom"):t("自动风格","Style")}>
-          {close=><AnimationStyles compact zh={zh} value={palette?.id ?? (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
+        <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={chosenStyle || (direction?t("自定义风格","Custom"):t("自动风格","Style"))}>
+          {close=><AnimationStyles compact allowGroup styles={brief.styles} zh={zh} value={brief.style || (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
         </FilmParameter>
         <FilmParameter disabled={busy} icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):library.find(p=>p.provider===sound.voice.provider)?.voices.find(v=>v.id===sound.voice.id)?.label || t("已选旁白","Voice")}>
           {close=><LauncherVoices refresh={()=>setRevision(n=>n+1)} {...{zh,account}} library={loading ? null : catalog === false ? false : library} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();settings();}}/>}

@@ -7,7 +7,7 @@
   box-shadow: 0 14px 44px -12px rgb(0 0 0 / .36), 0 2px 8px rgb(0 0 0 / .08);
 }
 .vx-param-panel button { cursor: pointer; }
-.vx-param-panel :is(.vx-style-head, .vx-duration-head) {
+.vx-param-panel .vx-duration-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -16,41 +16,6 @@
 }
 .vx-param-panel strong { font-weight: 600; }
 .vx-param-panel[data-parameter="styles"] { container-type: inline-size; padding-top: 10px; }
-.vx-param-panel .an-styles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-.vx-style-head { grid-column: 1 / -1; position: sticky; top: -10px; z-index: 1; background: var(--bg-popover); padding: 2px 0 4px; }
-.vx-style-head .vx-auto-style {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 10px;
-  font-size: 12px;
-  border-radius: 999px;
-  color: var(--secondary-text);
-  border: 1px solid var(--divider);
-}
-.vx-param-panel .an-styles > button {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-  padding: 3px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  scroll-margin-block: 52px 6px;
-}
-.vx-param-panel .an-styles button[aria-checked=true] {
-  color: var(--primary);
-  border-color: var(--primary);
-  background: var(--primary-muted);
-}
-.vx-param-panel .an-styles button:not([aria-checked=true]):hover { background: var(--bg-card-hover); border-color: var(--divider-strong); }
-.vx-param-panel .an-styles .an-swatch { width: 100%; aspect-ratio: 1.85; border-radius: 7px; padding: 0; }
-.vx-param-panel .an-styles .truncate { padding: 0 2px 2px; font-size: 12px; line-height: 17px; text-align: center; }
-.vx-style-check { position: absolute; top: 7px; right: 7px; width: 17px; height: 17px; display: grid; place-items: center; border-radius: 50%; background: var(--primary); color: var(--primary-btn-text); }
-@container (max-width: 639px) { .vx-param-panel .an-styles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@container (max-width: 446px) { .vx-param-panel .an-styles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } }
-@container (max-width: 307px) { .vx-param-panel .an-styles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .vx-param-panel[data-parameter="sound"] { padding: 7px; }
 .vx-param-panel[data-parameter="sound"] > header { margin: 4px 10px 6px; font-size: 11px; }

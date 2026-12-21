@@ -333,6 +333,34 @@ describe("server-directed narration before visual production",()=>{
     const answer=async data=>postAnimationMessage("author",{...cursor(),revision:run.updatedAt.getTime(),...data});
     return {db,project,run,files,step,answer,input,sessionId,sound};
   }
+  it.each([
+    ["auto:lesson","ruler","ruler"],["auto:map","ruler","night-map"],["nodes","cursor","nodes"],["","cursor","cursor"]
+  ])("keeps the %s style through writing, approval and resumed storyboards",async(style,templateId,expected)=>{
+    const {run,db,files,step,answer,sound,project}=await start(raw,{style});
+    const call=await step("plan_narration",{...planning,templateId});
+    if (style.startsWith("auto:")) {
+      expect(call.messages[0].content).toContain(expected+"=");
+      expect(call.messages[0].content).not.toContain("cursor=");
+    }
+    const snapshot=readPlan(files,true).styleTemplate;
+    expect(snapshot?.id).toBe(expected);
+    await step("write_narration",{paragraphs,more:false});
+    await step("review_narration",review);
+    const plan=project.messages.at(-1).plan;
+    expect(plan.styleTemplate).toEqual(snapshot);
+    const script=editableShots(plan.scenes);
+    await answer({text:"确认脚本",approve:true,sound,script});
+    const one=await step("stage_narration",{style:"换成全白",visualDirection:{colors:{background:"#ffffff"}},scenes:[art(1)]});
+    expect(one.messages[0].content).toContain(snapshot.motion);
+    const two=await step("stage_narration",{scenes:[art(2),art(3)]});
+    expect(two.messages[0].content).toContain(snapshot.anchor);
+    const result=readPlan(files);
+    expect(result.visualDirection.colors.background).toBe(snapshot.palette.paper);
+    expect(result.styleTemplate).toEqual(snapshot);
+    expect(result.scenes.map(s=>s.narration)).toEqual(script.map(s=>s.narration));
+    expect(run.status).toBe("running");
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(5);
+  });
   it("resumes each paid checkpoint, repairs an incomplete review and stages only approved speech",async()=>{
     const {db,project,run,files,step,answer,input,sessionId,sound}=await start();
     expect(await createAnimationSession("author",input,"first")).toEqual({sessionId});

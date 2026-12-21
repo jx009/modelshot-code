@@ -4,7 +4,7 @@ import {SPEC_FILE,OLD_TIMELINE,editorPlan,directSpec,orientationFor,filmPaper} f
 import {sourceNumbers,proposalProblem} from "../../video/storyboard-review.js";
 import {mentionedImage} from "../../video/image-references.js";
 import {pendingVisuals} from "../../video/production-revision.js";
-import {compositionFor,sceneMotionIssue,graphicSignature} from "../../video/shot-composition.js";
+import {compositionFor,sceneMotionIssue} from "../../video/shot-composition.js";
 import {fullNarration} from "../../video/clip-sources.js";
 import { millis,planSeconds,validFilmSeconds,retimePart, MAX_SVG_SECONDS, MAX_FILM_SECONDS, MIN_SHOT_SECONDS, TIMELINE_SLOTS } from "../../video/shot-plan.js";
 import { narrationFits,shotCaptions } from "../../video/animation-director.js";
@@ -14,6 +14,8 @@ import {vectorScore} from "../../video/vector-timing.js";
 import {sampledSound} from "../../video/score-sampler.js";
 import {defaultBed,isEffect} from "../../video/audio-plan.js";
 import {compileStage} from "./animation-stage.js";
+import {compileStyleBatch,composeStyle,distinctDrawings,drawingProgram} from "./style-renderer.js";
+import {chooseStyle} from "./style-direction.js";
 import {reuseDrawings} from "./animation-cast.js";
 import {chapterGuide,bindGuide,timedGuide} from "../../video/film-guide.js";
 import {syncTemplateAction} from "../../video/template-motion.js";
@@ -249,6 +251,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
   const current = new Map(files);
   const turn=session.visualTurn;
   const write = (key, value) => { current.set(key, value); out.changes.set(key, value); };
+  const drawingHistory=(shots,except)=>distinctDrawings(shots.filter(s=>s.ready && s.index!==except)
+    .map(s=>[JSON.parse(current.get(scenePath(s.index))),s.index]));
   const remaining=()=>Array.isArray(onlyScene) ? onlyScene.filter(i=>!session.revised?.includes(i) && !out.changes.has(scenePath(i))) : [];
   let error = false;
   for (const call of calls) {
@@ -318,14 +322,20 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const prior=first?JSON.parse(current.get(scenePath(first))):null;
         const pending=shots.slice(first);
         requireValue(!session.productionEdit && !session.fillOnly && !session.partialFill,"Use write_scene for a targeted revision");
-        const parts=compileStage(args,pending,prior,{
+        const program=plan.styleTemplate && args.html?.includes?.("#cast-kit-")
+          ? {...args,html:reuseDrawings(current,args.html,false,{template:plan.styleTemplate})}:args;
+        const options={
           width:canvasSize(session.promptRatio || "16:9")[0],requireLabel:session.direction?.lesson && !session.direction.noText,
           inspect:!!session.requireIllustration,
           onPartial:session.approvedProduction && (failure=>{
             out.partialStage=true;
             out.problem=line(failure.message,300);
           })
-        });
+        };
+        const structured=Array.isArray(args.chapters) && args.chapters.some(c=>c?.design || c?.html);
+        if (structured) requireValue(!prior?.sharedStage && drawingProgram(plan.styleTemplate,session),"Continue the existing stage");
+        if (structured && options.inspect) options.distinct=drawingHistory(shots);
+        const parts=structured?compileStyleBatch(args,pending,prior,session,plan,options):compileStage(program,pending,prior,options);
         requireValue(hasBrandColor(parts[0].html+" "+parts[0].css,session.design?.color),"Keep the required brand accent on the shared stage");
         const music=session.autoSound && plan.originalMusic?filmMusic(plan.scenes,plan.arrangement):[];
         // Finish validating the prefix, including audio, before publishing.
@@ -347,7 +357,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         requireValue(args.index === 1 && current.has(SVG_SCORE), "Write the SVG with its initial score first");
         write(SVG_SCORE, JSON.stringify(cleanScore(args.score, out.duration || session.promptDuration)));
       } else if (["write_score", "write_scene", "read_scene"].includes(name)) {
-        const scene = timeline(current).find(s => s.index === args.index);
+        const shots=timeline(current);
+        const scene = shots.find(s => s.index === args.index);
         requireValue(scene, "Use a 1-based index in the approved script");
         requireValue(!scene.locked || name === "read_scene", "This shot is locked");
         const key = scenePath(scene.index);
@@ -361,9 +372,14 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const pieceIndex=session.frameRef?.pieceIndex;
         const piece=pieceIndex!=null && existing?.pieces?.[pieceIndex];
         const layer=scene.panels?.[pieceIndex] || scene;
-        const carryStage=!layer.film && layer.imageLayout?.layer!=="background" && !(piece || existing)?.vector;
-        const value = name === "write_score" ? existing : {
-          html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css}),css:args.css,tracks:args.tracks
+        const local=Object.hasOwn(layer,"styleTemplate");
+        const plan=readPlan(current);
+        const template=local?layer.styleTemplate:plan.styleTemplate;
+        const rendered=name==="write_scene" && args.design && composeStyle(template,args.design,scene,
+          JSON.parse(current.get(scenePath(scene.index-1)) || "null"),session,plan.captions);
+        const carryStage=!session.restyling && !local && !layer.film && layer.imageLayout?.layer!=="background" && !(piece || existing)?.vector;
+        const value = name === "write_score" ? existing : rendered || {
+          html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css,template,scenes:shots,restyling:session.restyling}),css:args.css,tracks:args.tracks
         };
         if (name==="write_scene" && turn?.focused && !existing) {
           value.css ??= "";
@@ -376,13 +392,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         if (inspect) {
           const issue=sceneMotionIssue(value,scene.duration,targets);
           requireValue(!issue,issue);
-          const signature=graphicSignature(value);
-          for (const other of timeline(current)) {
-            if (!other.ready || other.index===scene.index) continue;
-            const prior=JSON.parse(current.get(scenePath(other.index)));
-            requireValue(signature!==graphicSignature(prior),
-              `Scene ${scene.index} duplicates scene ${other.index}. Show a different visual action or point of view.`);
-          }
+          drawingHistory(shots,scene.index)(value,scene.index);
         }
         if (onlyScene && session.visualOnly && (!session.productionEdit || existing)) {
           requireValue(name !== "write_score", "This revision is visual only");
@@ -416,6 +426,7 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           const target=piece || existing;
           if (target.vector) requireValue(/\bclass\s*=\s*["'][^"']*\bvector\b[^"']*["']/i.test(html),"Keep the original .vector container");
           Object.assign(target,{html,css,tracks});
+          delete target.sceneAnchor;
           write(key,JSON.stringify(existing));
         } else if (existing?.pieces && name==="write_scene") {
           const manifest=readPlan(current);
@@ -494,7 +505,9 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           }
           let plan = validatedPlan(proposal, session.promptDuration, {...session.direction,partial});
           if (session.direction?.continuous) {
-            plan=directSpec(plan,proposal,{ratio:session.promptRatio,styleId:session.direction.styleId,
+            const styleTemplate=draft?.styleTemplate || approved?.styleTemplate ||
+              chooseStyle(session.direction.templateRequest,args.templateId,session.direction.availableStyles);
+            plan=directSpec(plan,proposal,{ratio:session.promptRatio,styleId:session.direction.styleId,styleTemplate,
               genre:session.direction.lesson?"explainer":"story",voiceover:session.direction.voiced});
             if (source) attachManuscript(plan,source,proposal.scenes);
             if (story) {

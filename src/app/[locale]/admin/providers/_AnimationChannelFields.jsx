@@ -1,6 +1,6 @@
-import { animationStyles } from "@/lib/video/animation-styles";
+import { channelPresets, channelStyles, MAX_ANIMATION_STYLES } from "@/lib/video/animation-styles";
 import { ANIMATION_PRICING_DEFAULTS, CREDITS_PER_CNY, animationCharge, animationCreditRates, validAnimationPricing } from "@/lib/studio/animation-channels";
-import { cloneElement } from "react";
+import { cloneElement, useState } from "react";
 
 function Field({ label, children }) {
   return <label className="block text-xs text-secondary-text space-y-1"><span>{label}</span>{cloneElement(children, { className: `w-full bg-bg-page border border-divider rounded-[10px] px-3 py-2 text-xs text-primary-text focus:outline-none focus:border-primary/50 ${children.props.className || ""}` })}</label>;
@@ -13,7 +13,15 @@ const format = value => value.toLocaleString("zh-CN", { maximumFractionDigits: 1
 
 // 动画模型的计价与限额。value 是带 animation* 字段的对象，onChange 接收要合并进去的字段。
 export function AnimationSettingsFields({ value, onChange }) {
-  const styles = value.animationStyles || animationStyles;
+  const styles = channelStyles(value.animationStyles);
+  const [editing, setEditing] = useState("");
+  const style = styles.find(item=>item.id===editing) || styles[0];
+  const missing = channelPresets.filter(item=>!styles.some(s=>s.id===item.id));
+  const room = MAX_ANIMATION_STYLES - styles.length;
+  function addStyle(id) {
+    onChange({animationStyles:[...styles,{...channelPresets[0],id,zh:"新风格",en:"New",title:"New",brief:"主体清晰，转场连贯。"}]});
+    setEditing(id);
+  }
   const pricing = { ...EMPTY_PRICING, ...value.animationPricing };
   const price = key => event => onChange({ animationPricing: { ...pricing, [key]: event.target.value === "" ? "" : Number(event.target.value) } });
   const rates = validAnimationPricing(pricing) ? animationCreditRates(pricing) : null;
@@ -52,12 +60,21 @@ export function AnimationSettingsFields({ value, onChange }) {
         <label className="block"><input type="checkbox" checked={Boolean(value.animationSupportsWebSearch)} onChange={event => onChange({ animationSupportsWebSearch: event.target.checked })} /> 允许用户启用联网调研（通道需兼容 web_search_options 和 URL 来源标注）</label>
         <label><input type="checkbox" checked={Boolean(value.animationPexels)} onChange={event => onChange({ animationPexels: event.target.checked })} /> 启用 Pexels 图片搜索</label>
         <Field label="Pexels API Key（留空保留原密钥）"><input type="password" autoComplete="new-password" value={value.pexelsKey || ""} onChange={event => onChange({ pexelsKey: event.target.value })} /></Field>
-        {styles.map((style, index) => <div className="grid gap-2 sm:grid-cols-3" key={style.id}>
-          {Object.entries({ zh: "中文名", en: "英文名", title: "封面标题", paper: "背景", ink: "文字", accent: "强调色", brief: "风格描述" }).map(([key, label]) => <Field label={label} key={key}><input value={style[key]} type={["ink", "paper", "accent"].includes(key) ? "color" : "text"} onChange={event => onChange({ animationStyles: styles.map(item => item === style ? { ...item, [key]: event.target.value } : item) })} /></Field>)}
-          <button type="button" onClick={() => onChange({ animationStyles: styles.filter((_, i) => i !== index) })}>删除风格</button>
-        </div>)}
-        <button type="button" className="mr-4 text-primary" disabled={styles.length >= 20} onClick={() => onChange({ animationStyles: [...styles, { ...animationStyles[0], id: `style-${Date.now()}`, zh: "新风格", en: "New" }] })}>添加风格</button>
-        <button type="button" onClick={() => onChange({ animationStyles })}>恢复预设</button>
+        {style && <Field label={`视频风格（${styles.length} / ${MAX_ANIMATION_STYLES}）`}>
+          <select value={style.id} onChange={event=>setEditing(event.target.value)}>
+            {styles.map(item=><option key={item.id} value={item.id}>{item.zh} · {item.en}</option>)}
+          </select>
+        </Field>}
+        {style && <div className="grid gap-2 sm:grid-cols-3" key={style.id}>
+          {Object.entries({ zh: "中文名", en: "英文名", title: "封面标题", paper: "背景", ink: "文字", accent: "强调色", brief: "风格描述" }).map(([key, label]) => <Field label={label} key={key}><input value={style[key]} maxLength={({zh:30,en:40,title:16,brief:500})[key]} type={["ink", "paper", "accent"].includes(key) ? "color" : "text"} onChange={event => onChange({ animationStyles: styles.map(item => item === style ? { ...item, [key]: event.target.value } : item) })} /></Field>)}
+          <button type="button" onClick={() => onChange({ animationStyles: styles.filter(item=>item!==style) })}>删除当前风格</button>
+        </div>}
+        <div className="flex flex-wrap gap-4">
+          <button type="button" className="text-primary" disabled={room<=0} onClick={()=>addStyle("style-"+crypto.randomUUID())}>添加风格</button>
+          {missing.length>0 && room>=missing.length && <button type="button" className="text-primary"
+            onClick={()=>onChange({animationStyles:[...styles,...missing]})}>补齐 {missing.length} 套预设，保留已有修改</button>}
+          <button type="button" onClick={() => onChange({ animationStyles:channelPresets })}>恢复全部预设</button>
+        </div>
       </div>
     </details>
     <p className="text-xs text-secondary-text">模型必须支持 OpenAI 兼容的工具调用（Function Calling）。用户可用积分低于阈值时不再发起模型调用；阈值应不小于单次调用可能产生的最高费用。</p>

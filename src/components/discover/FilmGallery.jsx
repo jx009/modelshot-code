@@ -1,5 +1,7 @@
 "use client";
 
+import AnimationStyles from "@/components/animation/AnimationStyles";
+import {styleBrief} from "@/lib/video/animation-styles";
 import {variableDescription} from "@/lib/video/film-variables";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import { ArrowUpRight, Bookmark, BookOpen, ChartColumn, Clapperboard, GraduationCap, Orbit, Search, ShoppingBag, Sparkles, X } from "lucide-react";
@@ -12,7 +14,7 @@ import FilmRemix,{filmOptions} from "./FilmRemix";
 import {remixDefaults,remixProblem} from "@/lib/video/film-remix";
 import {templateFocus} from "@/lib/video/template-motion";
 import {filmPreview} from "@/lib/video/film-art";
-import {filmGenres,filmRecipe,filmTemplates,recipeDraft,redraftFilm,recipeText,templateDirection} from "@/lib/video/film-templates";
+import {filmGenres,filmRecipe,filmTemplates,filmStyleId,recipeDraft,redraftFilm,recipeText,templateDirection} from "@/lib/video/film-templates";
 import {creatorTopics} from "@/lib/video/creator-films";
 import { animationMessage } from "@/components/animation/messages";
 import { Choice } from "@/components/animation/DirectorControls";
@@ -296,7 +298,7 @@ function useRemix({item,account,zh,drafts,auth,router,onDetail,remember,setMode,
 
 // The shelf loads only when opened. No project data is sent to the public
 // catalog. A complete remix creates a separate project, never overwrites one.
-export function StudioTemplates({account,zh,kind,close,applyStyle,guest=false,initial=null,modes=["html","svg"]}) {
+export function StudioTemplates({account,zh,kind,close,applyStyle,styles,revision=false,guest=false,initial=null,modes=["html","svg"]}) {
   const t=(cn,en)=>zh?cn:en;
   const drafts=useVideoDrafts(),auth=useAuth(),router=useNavigationRouter(),{setMode}=useVideoMode();
   const [films,show]=useState(null),[attempt,retry]=useState(0),[selected,onDetail]=useState(initial);
@@ -315,16 +317,23 @@ export function StudioTemplates({account,zh,kind,close,applyStyle,guest=false,in
   },[attempt]);
   const item=films && films.find(f=>f.id===selected);
   const remix=useRemix({origin:"studio",close,item,account,zh,drafts,auth,router,onDetail,remember,setMode,setError,setBusy});
+  const [browseStyles,setBrowseStyles]=useState(false);
   const title=t("模板与风格","Templates & styles");
   if (item) return <FilmDetail {...{item,zh,busy,error,account}} {...remix} inStudio enabled={(guest || !!account) && modes.includes(item.kind)} saved={saved.includes(item.id)}
     favorite={()=>favorite(item.id,saved.includes(item.id))} close={()=>{if(!busy)onDetail(null);}}
-    style={()=>{remember(item.id);applyStyle(templateDirection(item),item);}}/>;
+    style={()=>{remember(item.id);applyStyle(templateDirection(item),styles && !styles.some(s=>s.id===item.style)?"":filmStyleId(item));}}/>;
   const rows=(films || []).filter(f=>matchesFilm(f,shelf,genre,query) && (!format || f.kind===format) &&
     (shelf==="all" || shelf==="creators" || shelf==="recent" && recent.includes(f.id) || shelf==="saved" && saved.includes(f.id) || shelf==="featured" && f.featured || shelf==="open" && f.adaptation))
     .sort((a,b)=>shelf==="recent"?recent.indexOf(a.id)-recent.indexOf(b.id):Number(b.kind===kind)-Number(a.kind===kind));
   return <Modal className="film-dialog film-shelf" label={title} onClose={close}>
     <button type="button" className="film-close" aria-label={t("关闭","Close")} onClick={close}><X size={18}/></button>
-    <h2>{title}{!!films?.length && <small className="film-count">{rows.length} / {films.length}</small>}</h2>
+    <h2>{title}{!browseStyles && !!films?.length && <small className="film-count">{rows.length} / {films.length}</small>}</h2>
+    {kind==="html" && <div className="lt-shelf-switch">
+      <button type="button" aria-pressed={!browseStyles} onClick={()=>setBrowseStyles(false)}>{t("成片案例","Remix films")}</button>
+      <button type="button" aria-pressed={browseStyles} onClick={()=>setBrowseStyles(true)}>{t("风格模板","Style templates")}</button>
+    </div>}
+    {browseStyles && kind==="html"?<AnimationStyles gallery revision={revision} allowGroup={!revision} styles={styles} zh={zh} value={null}
+      onChange={id=>{const pick=styles?.find(item=>item.id===id);applyStyle(pick?styleBrief(pick):"",id);}}/>:<>
     <p>{t("做同款会创建独立工程。只用风格不会替换讲稿、画幅或声音。","Remix creates a separate project. Style only keeps your script, frame and sound.")}</p>
     <input type="search" aria-label={title} value={query} onChange={e=>search(e.target.value)} placeholder={t("搜索主题、旁白或制作方式","Search topics, narration or formats")}/>
     <div className="film-shelf-filters">
@@ -342,5 +351,6 @@ export function StudioTemplates({account,zh,kind,close,applyStyle,guest=false,in
       <span style={{aspectRatio:ratioOf(f)}}><FilmTile item={f} zh={zh} playing={f.id===active}/></span>
       <b>{t(f.title,f.titleEn)}</b><small>{f.kind.toUpperCase()} · {f.ratio} · {f.duration}s</small>
     </button>)}</div>
+    </>}
   </Modal>;
 }

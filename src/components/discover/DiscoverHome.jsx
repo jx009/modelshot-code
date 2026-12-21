@@ -45,6 +45,7 @@ const VideoLauncher = dynamic(() => import("@/components/video/VideoLauncher"), 
   loading: () => <BrandLoader variant="panel" label="正在打开视频工具" />,
 });
 const CommerceLauncher = dynamic(() => import("./CommerceLauncher"));
+const VideoStyleGallery=dynamic(()=>import("./VideoStyleGallery"));
 const FilmGallery = dynamic(() => import("./FilmGallery"));
 const InspirationGallery = dynamic(() => import("./InspirationGallery"), {
   loading: () => <section id="inspiration" className="cr-inspiration ig-section" aria-hidden="true"><BrandLoader variant="panel" label="正在加载灵感作品" /></section>,
@@ -80,6 +81,7 @@ export default function DiscoverHome() {
   const [creationDrafts, setCreationDrafts] = useState({});
   const { items: uploads, start: startUploads, dismiss: dismissUpload } = useUploadFeedback(session?.user?.id || status);
   const composer = useRef(null);
+  const [channelLibrary,setChannelLibrary]=useState(null);
   const [modelsReady, setModelsReady] = useState(false);
   const [modelsError, setModelsError] = useState(false), [modelsRevision, setModelsRevision] = useState(0);
   const [commerceOpened, setCommerceOpened] = useState(false);
@@ -284,7 +286,7 @@ export default function DiscoverHome() {
         <div className="cr-composer-surface lh-surface">
           {commerceOpened && <div hidden={!commerce}><CommerceLauncher initialDescription={prompt} /></div>}
           {!commerce && creationType === "video" && videoMode && (isAnimationMode(videoMode)
-            ? <AnimationLauncher account={session?.user?.id} mode={videoMode} modes={videoModes} onMode={selectVideoMode} {...{zh,visible,busy,setBusy}} />
+            ? <AnimationLauncher account={session?.user?.id} mode={videoMode} modes={videoModes} onMode={selectVideoMode} onStyles={setChannelLibrary} {...{zh,visible,busy,setBusy}} />
             : <VideoLauncher key={`${session?.user?.id}:${videoMode}`} mode={videoMode} modes={videoModes} onMode={selectVideoMode} userId={session?.user?.id} zh={zh} visible={visible} initialDraft={creationDrafts[videoMode]} onDraft={draft => setCreationDrafts(current => ({ ...current, [videoMode]: draft }))} />)}
           {!commerce && creationType === "slides" && <CreationLauncher key={`${session?.user?.id}:slides`} userId={session?.user?.id} kind="slides" zh={zh} visible={visible} initialDraft={creationDrafts.slides} initialCaps={creationCaps} onDraft={draft => setCreationDrafts(current => ({ ...current, slides: draft }))} attachmentIds={attachments.map(item => item.assetId)} />}
           {!commerce && creationType === "image" && <>
@@ -321,6 +323,8 @@ export default function DiscoverHome() {
     </div>
     <div className="lh-scroll-hint" aria-hidden="true"><span>{zh ? "更多灵感" : "More inspiration"}</span><ChevronDown size={16} /></div>
   </section>
+  {videoHome && videoMode==="html" && <VideoStyleGallery {...{zh,busy,composer}}
+    styles={channelLibrary?.account===session?.user?.id?channelLibrary?.styles:undefined}/>}
   {videoHome && (!films || !films.length) && <section className="lh-scenes" role="status">
     {films===null ? (zh?"正在加载视频作品…":"Loading films…") : films===false ? (zh?"暂时无法加载视频。":"Films unavailable.") : (zh?"暂无上架作品。可以从上方输入创意开始制作。":"No published films. Start with your own idea above.")}
     {films!==null && <button type="button" className="ml-3 text-primary" onClick={()=>reloadFilms(v=>v+1)}>{zh?"刷新":"Refresh"}</button>}

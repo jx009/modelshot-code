@@ -1,5 +1,6 @@
 import {isDoubaoChannel,selectedSpeech} from "../../../../lib/studio/doubao-speech.js";
 import { ANIMATION_PRICING_DEFAULTS, validAnimationPricing } from "../../../../lib/studio/animation-channels.js";
+import { MAX_ANIMATION_STYLES } from "../../../../lib/video/animation-styles.js";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, readJson, errorResponse } from "../../../../lib/http.js";
@@ -77,7 +78,7 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
   animationPexels: z.boolean().optional(),
   animationStyles: z.array(z.object({ id: z.string().regex(/^[a-z0-9_-]{1,64}$/), zh: z.string().trim().min(1).max(30), en: z.string().trim().min(1).max(40),
     title: z.string().trim().min(1).max(16), brief: z.string().trim().min(1).max(500), paper: z.string().regex(/^#[a-f0-9]{6}$/i),
-    ink: z.string().regex(/^#[a-f0-9]{6}$/i), accent: z.string().regex(/^#[a-f0-9]{6}$/i) }).strict()).max(20).refine(items => new Set(items.map(item => item.id)).size === items.length).optional(),
+    ink: z.string().regex(/^#[a-f0-9]{6}$/i), accent: z.string().regex(/^#[a-f0-9]{6}$/i) }).strict()).max(MAX_ANIMATION_STYLES).refine(items => new Set(items.map(item => item.id)).size === items.length).optional(),
   animationReviewFrames: z.number().int().min(0).max(12).optional(),
   animationSupportsVision: z.boolean().optional(),
   animationSupportsPromptCache: z.boolean().optional(),

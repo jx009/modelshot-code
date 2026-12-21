@@ -58,14 +58,18 @@ export function sceneBrief(input) {
   };
 }
 
-export function directSpec(plan,input,{ratio,genre,styleId,voiceover=false,language}={}) {
+export function directSpec(plan,input,{ratio,genre,styleId,styleTemplate,voiceover=false,language}={}) {
   const zh=language ? language.startsWith("zh") : /\p{Script=Han}/u.test(plan.scenes.map(s=>s.narration || s.title).join(""));
   const checklist=list(input.acceptanceChecklist,8);
+  const visualDirection=artDirection(input.visualDirection,styleTemplate?.brief || plan.style,styleTemplate?.palette);
+  if (styleTemplate) visualDirection.styleName=styleTemplate.name;
+  if (styleTemplate?.group) Object.assign(visualDirection,{font:styleTemplate.font,
+    motion:styleTemplate.motion,layout:styleTemplate.layout});
   return {...plan,
     premise:line(input.summary,300) || plan.premise || plan.title,
     purpose:line(input.purpose),language:line(language || input.language,20) || (zh?"zh-CN":"en"),
-    orientation:orientationFor(ratio),genre:line(input.genre,40) || genre || "explainer",styleId:styleId || "custom",
-    visualDirection:artDirection(input.visualDirection,plan.style),
+    orientation:orientationFor(ratio),genre:line(input.genre,40) || genre || "explainer",styleId:styleTemplate?.id || styleId || "custom",
+    ...(styleTemplate?{style:styleTemplate.brief,styleTemplate}:{}),visualDirection,
     acceptanceChecklist:checklist.length?checklist:zh?
       ["主体的位置和形状在切点前后连贯","旁白提到的变化在同一时刻可见","字幕与图形标注互不遮挡"]:
       ["Preserve subject position and shape across cuts","Show changes as they are spoken","Keep captions and labels clear"],
@@ -95,7 +99,7 @@ function currentTemplate(plan) {
 
 export function filmSpec(plan,{portable=false}={}) {
   plan=currentTemplate(plan);
-  const {draft,title,style,premise,audience,purpose,language,orientation,genre,styleId,visualDirection,
+  const {draft,title,style,premise,audience,purpose,language,orientation,genre,styleId,styleTemplate,visualDirection,
     acceptanceChecklist,notes,voiceover,voiceName,scenes,arrangement,story,...production}=plan;
   const {bpm,mood,motif,climax}=arrangement || {};
   const music=musicFields(arrangement);
@@ -115,15 +119,16 @@ export function filmSpec(plan,{portable=false}={}) {
   return {
     version:SPEC_VERSION,...(draft?{status:"draft"}:{}),title:title || "",summary:premise || "",audience:audience || "",purpose:purpose || "",
     language:language || (zh?"zh-CN":"en"),orientation:orientation || "landscape",genre:genre || "explainer",
-    styleId:styleId || "custom",style:style || "",
+    styleId:styleId || "custom",style:style || "",...(styleTemplate?{styleTemplate}:{}),
     audioPlan:{voiceover:voiced,voice,music:Boolean(plan.originalMusic || plan.music || plan.musicAsset),
       bpm:bpm ?? null,mood,motif,climax:peak,...music},
     fullScript:script,...(story?{story}:{}),visualDirection:visualDirection || artDirection(null,style),
-    scenes:scenes.map(({shotId,title,duration,narration,description,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase,...state},i)=>({
+    scenes:scenes.map(({shotId,title,duration,narration,description,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase,styleTemplate:localStyle,...state},i)=>({
       id:shotId || `s${i+1}`,title,durationSec:duration,scriptText:narration || "",visualSummary:description,
       layout:layout || composition || "",animation:animation || description,transition:transition || "cut",
       imagePlan:imagePlan || sceneBrief().imagePlan,acceptance:acceptance?.length?acceptance:[intent || title].filter(Boolean),
       intent,handoff,composition,...(story && story.beats[beat-1]?{beat}:{}),
+      ...(localStyle!==undefined?{styleTemplate:localStyle}:{}),
       ...(focusPhrase && narration?.includes(focusPhrase)?{focusPhrase}:{}),...(portable?{}:{production:state})
     })),
     acceptanceChecklist:acceptanceChecklist || [],notes:notes || [],
@@ -135,15 +140,15 @@ export function filmSpec(plan,{portable=false}={}) {
 // original field names. Never persist a second editable duration or script.
 export function editorPlan(value) {
   if (value?.version!==SPEC_VERSION) return value;
-  const {production={},title,summary,audience,purpose,language,orientation,genre,styleId,style,visualDirection,
+  const {production={},title,summary,audience,purpose,language,orientation,genre,styleId,style,styleTemplate,visualDirection,
     acceptanceChecklist,notes,audioPlan={},scenes,story}=value;
   const {bpm,mood,motif,climax}=audioPlan;
   return {...production,...(value.status==="draft"?{draft:true}:{}),title,premise:summary,audience,purpose,language,orientation,genre,styleId,style,
-    visualDirection,acceptanceChecklist,notes,...(story?{story}:{}),
+    visualDirection,...(styleTemplate?{styleTemplate}:{}),acceptanceChecklist,notes,...(story?{story}:{}),
     voiceover:!!audioPlan.voiceover,voiceName:audioPlan.voice || "",
     ...(mood?{arrangement:{mood,bpm,motif,climax,...musicFields(audioPlan)}}:{}),
     scenes:scenes.map(({production,id,title,durationSec,scriptText,visualSummary,layout,animation,transition,
-      imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase})=>({...production,...(beat?{beat}:{}),...(focusPhrase?{focusPhrase}:{}),shotId:id,title,duration:durationSec,
+      imagePlan,acceptance,intent,handoff,composition,beat,focusPhrase,styleTemplate:localStyle})=>({...production,...(localStyle!==undefined?{styleTemplate:localStyle}:{}),...(beat?{beat}:{}),...(focusPhrase?{focusPhrase}:{}),shotId:id,title,duration:durationSec,
       narration:scriptText,description:visualSummary,layout,animation,transition,imagePlan,acceptance,intent,handoff,composition}))
   };
 }

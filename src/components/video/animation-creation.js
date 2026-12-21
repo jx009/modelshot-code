@@ -2,6 +2,8 @@ import {MIXED_INPUT_LIMIT,prepareManuscript,sourceText,sameRanges,lockedRanges,u
 import { api, requestKey } from "@/lib/client-api";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { directBrief, generatedSpeech, narrationCapacity, plannedShots, soundDefaults } from "@/lib/video/animation-director";
+import {autoGroup,styleRules} from "@/lib/video/style-catalog";
+import {styleRecipe,templateDirection} from "@/lib/video/film-templates";
 import { animationEstimate, animationStyles, styleBrief } from "@/lib/video/animation-styles";
 import { filmSeconds, MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot-plan";
 import { chooseSpeech, speechReady, speechTotal } from "@/lib/video/speech-selection";
@@ -46,8 +48,11 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
       !sameRanges(prepared.source,draft.lockedRanges)) prepared.error="locks";
   const styles = model?.styles ?? animationStyles;
   const fallback = animationStyles.find(item => item.id === preset);
-  const style = styles.find(item => item.id === preset || styleBrief(item) === custom)?.id || "";
-  const direction = style ? "" : custom || (fallback ? styleBrief(fallback).slice(0, 360) : "");
+  const group=html && autoGroup(preset);
+  const film=html && styleRecipe(preset);
+  const linked=film && styles.some(s=>s.id===film.style) || group && styleRules.some(r=>r.group===group.id && styles.some(s=>s.id===r.id));
+  const style = linked?preset:styles.find(item => item.id === preset || styleBrief(item) === custom)?.id || "";
+  const direction = style ? "" : custom || (film?templateDirection(film):fallback?styleBrief(fallback).slice(0,360):"");
   return {
     kind, draft, model, intent, automatic, seconds, storyPass, writing, prompt, manuscript, prepared, preferredSound, sound, styles, style, direction,
     tooLong: automatic && intent.requested > MAX_FILM_SECONDS,

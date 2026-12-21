@@ -3,7 +3,7 @@ import {eligibleSpeech} from "./speech-capacity.js";
 import OpenAI, { toFile } from "openai";
 import sharp from "sharp";
 import { animationChannelReady } from "../../studio/animation-channels.js";
-import { publicAnimationPricing } from "../../video/animation-styles.js";
+import { channelStyles, publicAnimationPricing } from "../../video/animation-styles.js";
 import { imageEditStrategy } from "../../studio/edit-strategy.js";
 import { imageSizeError, resolveImageSize } from "../../studio/image-size.js";
 import { imageBillingResolutions, imageCreditCost } from "../../studio/image-pricing.js";
@@ -60,7 +60,7 @@ export function resolveStudioConfig(rows, toolRows = [], channelName, capability
     return { name: candidate.name, kind: candidate.kind, model: parsed.model, baseURL: parsed.baseURL, apiKey: secret(candidate, parsed),
       ...(candidate.kind === "volc-visual" ? { accessKeyId: parsed.accessKeyIdEnc ? decryptSecret(parsed.accessKeyIdEnc) : undefined, secretAccessKey: parsed.secretAccessKeyEnc ? decryptSecret(parsed.secretAccessKeyEnc) : undefined } : {}),
       ...(parsed.voiceOptions ? {voiceRevision:studioVoiceRevision(candidate,parsed),voiceOptions: {...parsed.voiceOptions,voices:visibleVoices(parsed.voiceOptions)} } : {}),
-      ...(parsed.animationPricing ? { animationStyles: parsed.animationStyles, animationVoices: parsed.animationVoices, animationAudioVoice: parsed.animationAudioVoice, animationStreaming: parsed.animationStreaming, pexelsKeyEnc: parsed.animationPexels ? parsed.pexelsKeyEnc : undefined, animationReviewFrames: parsed.animationReviewFrames, animationPricing: parsed.animationPricing, animationMaxOutputTokens: parsed.animationMaxOutputTokens, animationSupportsVision: parsed.animationSupportsVision, animationSupportsPromptCache: parsed.animationSupportsPromptCache, animationSupportsWebSearch: parsed.animationSupportsWebSearch, animationMinBalance: parsed.animationMinBalance } : {}),
+      ...(parsed.animationPricing ? { animationStyles: parsed.animationStyles && channelStyles(parsed.animationStyles), animationVoices: parsed.animationVoices, animationAudioVoice: parsed.animationAudioVoice, animationStreaming: parsed.animationStreaming, pexelsKeyEnc: parsed.animationPexels ? parsed.pexelsKeyEnc : undefined, animationReviewFrames: parsed.animationReviewFrames, animationPricing: parsed.animationPricing, animationMaxOutputTokens: parsed.animationMaxOutputTokens, animationSupportsVision: parsed.animationSupportsVision, animationSupportsPromptCache: parsed.animationSupportsPromptCache, animationSupportsWebSearch: parsed.animationSupportsWebSearch, animationMinBalance: parsed.animationMinBalance } : {}),
       creditCost: candidate.creditCost, displayName: candidate.displayName };
   };
   let segmentChannel = null;

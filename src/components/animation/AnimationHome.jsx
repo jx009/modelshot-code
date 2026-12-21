@@ -1,5 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
+import {styleName} from "@/lib/video/style-catalog";
 import {DesignFields} from "./DesignLock";
 import { BillingPermission, confirmProduction, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
 import { Choice,useDecision } from "./DirectorControls";
@@ -11,6 +12,7 @@ import AnimationWorkspace from "./AnimationWorkspace";
 import VideoProjectManager, { useVideoProjects } from "@/components/video/VideoProjectManager";
 import AnimationPreview from "./AnimationPreview";
 import { animationStudy } from "./animation-study";
+import {StylePreview} from "./AnimationStyles";
 import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
 import { narrationCapacity } from "@/lib/video/animation-director";
@@ -52,6 +54,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const projects = useVideoProjects();
   const request = useRef(null);
   const [mobilePreview, setMobilePreview] = useState(false);
+  const [previewStyle, setPreviewStyle] = useState(false);
   const editor = useRef(null);
   const auth = useAuth(), drafts = useVideoDrafts();
   const draft = drafts.draft(kind);
@@ -181,8 +184,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     onProjects={guest ? () => auth.open() : projects.show} projectsOpen={projects.open} projectsDisabled={busy || processing || uploading}>
     {projects.open && <VideoProjectManager {...{ projects, router, account, zh }} />}
     {decision}
-    {shelf && (guest || account) && <StudioTemplates {...{kind,zh,guest,modes}} initial={typeof shelf==="string"?shelf:null} key={guest?"guest":account} account={guest?null:account} close={()=>showShelf(false)} applyStyle={value=>{
-      update({style:"",direction:value});showShelf(false);setMobilePreview(false);closePanel();
+    {shelf && (guest || account) && <StudioTemplates {...{kind,zh,guest,modes,styles}} initial={typeof shelf==="string"?shelf:null} key={guest?"guest":account} account={guest?null:account} close={()=>showShelf(false)} applyStyle={(value,styleKey)=>{
+      update({style:svg?"":styleKey,direction:svg || !styleKey?value:""});showShelf(false);setMobilePreview(false);closePanel();
     }}/>}
     <ToolRail zh={zh} tools={tools} active={panel} choose={setPanel} locked={busy}/>
     <Inspector zh={zh} active={panel} close={closePanel}>
@@ -272,7 +275,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
             <FrameParameters {...{zh,ratio,seconds,automatic,svg}} disabled={busy} edit={update}/>
             {!svg && <button type="button" onClick={()=>setPanel("voice")}><Mic size={15}/>{label}</button>}
             {svg && <SoundParameter {...{zh,autoSound}} disabled={busy} edit={update}/>}
-            <button type="button" onClick={()=>setPanel("style")}><Palette size={15}/>{palette?t(palette.zh,palette.en):direction?t("自定义","Custom"):t("风格","Style")}</button>
+            <button type="button" onClick={()=>setPanel("style")}><Palette size={15}/>{styleName(style,styles,zh) || (direction?t("自定义","Custom"):t("风格","Style"))}</button>
             <button type="button" onClick={()=>setPanel("settings")}><SlidersHorizontal size={15}/>{selected?.label || t("高级","Settings")}</button>
             <span className="an-submit">
           <button disabled={processing || uploading || busy || (!guest && (!selected || !prompt.trim()))} type="submit">{busy ? <LoaderCircle size={15} className="animate-spin"/> : <ArrowUp size={16}/>}{guest ? t("登录后创作", "Sign in to create") : t("开始创作", "Create")}</button>
@@ -295,6 +298,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     {mobilePreview && <section className="an-output">
       <button type="button" className="vs-back" onClick={()=>setMobilePreview(false)}>← {t("返回创作","Back to brief")}</button>
       <div className="an-toolbar"><button type="button" disabled={busy || processing} onClick={()=>showShelf(true)}>{t("模板库","Templates")}</button><strong>{palette ? t("示例配色", "Palette preview") : t("示例预览", "Example preview")}</strong>
+        {palette && <button type="button" onClick={()=>setPreviewStyle(true)}>{t("预览风格","Preview style")}</button>}
         {!svg && <Choice zh={zh} className="an-study" aria-label={t("选择示例", "Example")} disabled={busy} value={subject} onChange={event => update({ subject: event.target.value })}>
           <option value="history">{t("秦汉更替 · 水墨长卷", "Qin to Han · Ink scroll")}</option>
           <option value="sound">{t("主动降噪", "Noise cancellation")}</option>
@@ -303,7 +307,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <span className="an-wide">{ratio} · {canvasSize(ratio).join(" × ")}</span>
         <button type="button" className="an-end" onClick={useExample} disabled={busy}>{t("做同款", "Use prompt")}<ArrowUpRight size={14}/></button>
       </div>
-      <Study key={studyId} {...{ kind, ratio, seconds, zh, subject, palette }} scoreStyle={sound.scoreStyle} autoSound={demoMusic} obscured={!!shelf || projects.open}/>
+      {palette && previewStyle && <StylePreview item={palette} zh={zh} onClose={()=>setPreviewStyle(false)}/>}
+      <Study key={studyId} {...{ kind, ratio, seconds, zh, subject, palette }} scoreStyle={sound.scoreStyle} autoSound={demoMusic} obscured={!!shelf || projects.open || previewStyle}/>
     </section>}
   </AnimationWorkspace>;
 }

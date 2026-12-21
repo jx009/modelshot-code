@@ -1,4 +1,5 @@
 import {auditEvidence,checkedParagraph,copyField,planWriting,requireWriting as check,validCopy,WritingError} from "./writing-brief.js";
+import {chooseStyle} from "./style-direction.js";
 import {figureChecks} from "./narration-figures.js";
 import {divide,MIXED_INPUT_LIMIT,sourceText,spokenSeconds} from "../../video/manuscript.js";
 import {chapterTimes} from "../../video/film-pacing.js";
@@ -18,7 +19,7 @@ export function writingStart(raw,source,options) {
 }
 export function replanWriting(plan) {
   const {input}=plan.writing;
-  return {draft:true,scenes:[],orientation:plan.orientation,writing:{stage:"plan",input}};
+  return {draft:true,scenes:[],orientation:plan.orientation,...(plan.styleTemplate?{styleTemplate:plan.styleTemplate}:{}),writing:{stage:"plan",input}};
 }
 // Keep only what the editor needs in the conversation. Submission and
 // rewrites always reload the authoritative private draft from spec.json.
@@ -261,7 +262,7 @@ function proposal(plan,paragraphs,review,ctx) {
     autoDuration:ctx.flexible,writing:{stage:"approval",meta,review,input},...(plan.story?{story:plan.story}:{}),
     ...(plan.manuscript?{manuscript:plan.manuscript}:{})};
   const result=directSpec(base,{summary:meta.intent,purpose:meta.intent,language:meta.language,genre:meta.genre,scenes},
-    {ratio:ctx.ratio,voiceover:ctx.voiced,styleId:ctx.styleId});
+    {ratio:ctx.ratio,voiceover:ctx.voiced,styleId:ctx.styleId,styleTemplate:plan.styleTemplate});
   if (exact) for (const scene of result.scenes) scene.phraseTiming="verbatim";
   result.arrangement=arrangement(null,meta.genre,scenes.length,{identity:ctx.sessionId,subject:meta.title,scenes});
   return result;
@@ -294,6 +295,11 @@ function stageBoard(plan,args,ctx) {
     if (Object.hasOwn(plan,"originalDirection") || plan.styleId && plan.styleId!=="custom") {
       design.colors=plan.visualDirection.colors;
       design.theme=plan.visualDirection.theme;
+    }
+    if (plan.styleTemplate) design.styleName=plan.styleTemplate.name;
+    if (plan.styleTemplate?.group) {
+      const {font,motion,layout}=plan.styleTemplate;
+      Object.assign(design,{font,motion,layout});
     }
     staged.visualDirection=design;
     if (Array.isArray(args.acceptanceChecklist)) staged.acceptanceChecklist=args.acceptanceChecklist.filter(x=>typeof x==="string").slice(0,8).map(x=>x.slice(0,160));
@@ -335,6 +341,7 @@ export function applyNarration(plan,turn,args,ctx) {
   let next,final;
   if (turn==="plan_narration") {
     const {meta,source,story,facts,pendingBlocks}=planWriting(input,args,ctx,ctx.followups);
+    const styleTemplate=plan.styleTemplate || chooseStyle(ctx.templateRequest,args.templateId,ctx.availableStyles);
     if (pendingBlocks?.length) {
       // A valid outline batch is private. Do not change sound, approvals or
       // expose the plan until all original blocks have been accounted for.
@@ -343,7 +350,7 @@ export function applyNarration(plan,turn,args,ctx) {
         "Cover additional missing blocks without undoing prior source coverage.");
       const outline=JSON.stringify(args);
       check(outline.length<=96000,"Use a more concise outline.");
-      out.changes.set(SPEC_FILE,JSON.stringify({...plan,writing:{...writing,outline,pendingBlocks}}));
+      out.changes.set(SPEC_FILE,JSON.stringify({...plan,...(styleTemplate?{styleTemplate}:{}),writing:{...writing,outline,pendingBlocks}}));
       out.usagePatch={writingStage:"plan",writingProblem:null,planDraft:null};
       return out;
     }
@@ -356,13 +363,17 @@ export function applyNarration(plan,turn,args,ctx) {
     out.title=meta.title;
     ctx={...ctx,flexible,seconds,voiced:sound.nativeVoice ?? ctx.voiced};
     if (!flexible) out.duration=seconds;
-    next={draft:true,scenes:[],writing:{input,meta,facts,stage:"write",paragraphs:[]},manuscript:source,story};
+    if (styleTemplate) {
+      meta.style=styleTemplate.brief;
+      out.usagePatch.style=styleTemplate.id;
+    }
+    next={draft:true,scenes:[],...(styleTemplate?{styleTemplate}:{}),writing:{input,meta,facts,stage:"write",paragraphs:[]},manuscript:source,story};
     out.note=meta.intent;
     if (meta.method==="verbatim") {
       final=proposal(next,source.parts.map(part=>({text:sourceText(source,part)})),null,ctx);
     } else if (!source && !ctx.voiced && sound.sound?.captions==="off" && sound.sound.voice.mode==="off") {
       // A silent animation with no on-screen copy has no spoken draft.
-      next={draft:true,scenes:[]};
+      next={draft:true,scenes:[],...(styleTemplate?{styleTemplate}:{} )};
       out.usagePatch.storyPass=false;
       out.usagePatch.manuscriptChannel=null;
     } else if (!source && input.quick && !input.research && args.quick?.length) {

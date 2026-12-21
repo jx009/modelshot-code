@@ -29,8 +29,8 @@ export function visualPieces(scene,part) {
   return [{html,css,tracks,...(vector?{vector}:{}),from:0,length:scene.duration,rate:1,original:scene.duration,transition:scene.transition || 'cut'}];
 }
 function frameSource(scene,i) {
-  const {imageId,imageLayout,camera,film,captionStyle}=scene.panels?.[i] || scene;
-  return {imageId,imageLayout,camera,film,captionStyle};
+  const {imageId,imageLayout,camera,film,captionStyle,styleTemplate}=scene.panels?.[i] || scene;
+  return {imageId,imageLayout,camera,film,captionStyle,...(styleTemplate!==undefined?{styleTemplate}:{})};
 }
 function windows(scene,part,from,to) {
   const pieces=[],panels=[];
@@ -109,6 +109,7 @@ export function splitFinished(scene,part,at,newId,width) {
       narration:texts[i],title:i?`${scene.title.slice(0,75)} · 2`:scene.title,transition:i?'cut':scene.transition || 'cut',
       layers:windowLayers(scene.layers,from,to),subtitles:subrange(subtitles,from,to),fx:sliceAudio(scene.fx || [],from,to),
       autoCuts:scene.autoCuts ?? !Array.isArray(scene.subtitles)};
+    if (!Object.hasOwn(panels[0],"styleTemplate")) delete shot.styleTemplate;
     if (shot.focusPhrase && !shot.narration.includes(shot.focusPhrase)) delete shot.focusPhrase;
     if (scene.waypoints) shot.waypoints=guideWindow(scene,from,to);
     return {scene:withTakes(shot,sliceAudio(takes,from,to,true)),part:{pieces,score:sliceNotes(part.score,from,to)}};

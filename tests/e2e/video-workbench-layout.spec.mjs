@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 import {previewDocument,sceneDocument} from "../../src/lib/domain/studio/animation-templates.js";
 import {renderScore} from "../../src/lib/video/animation-score.js";
-import {baseEdition,filmTemplates} from "../../src/lib/video/film-templates.js";
+import {channelPresets} from "../../src/lib/video/animation-styles.js";
 
 // Render the real client route without a model, account media or paid writes.
 // Keep the project deliberately small so changes in controls are easy to see.
@@ -24,7 +24,7 @@ const file={id:"layout-file",mode:"scenes",title:"历史长卷",scenes,preview,c
   effects:true,originalMusic:false,volume:.18,captions:"outline",score:[],locks:[]};
 const assets=Array.from({length:9},(_,i)=>({id:`fixture-${i}`,name:`Cover ${i+1}`,kind:"upload",contentType:"image/png",width:640,height:360}));
 const model={id:"director",label:"动画导演 · Long director name for Chinese and English projects (SVG / HTML)",
-  pricing:{inputTokensPer1M:1,cachedInputTokensPer1M:1,outputTokensPer1M:2},styles:[],frameVision:true};
+  pricing:{inputTokensPer1M:1,cachedInputTokensPer1M:1,outputTokensPer1M:2},styles:channelPresets,frameVision:true};
 const snapshot={session:{id,revision:123,name:file.title,kind:"html",ratio:"16:9",width:1280,height:720,duration,messages:[
   {id:"brief",role:"user",text:"讲讲中国历史"},
   {id:"plan",role:"assistant",kind:"script",plan:{title:file.title,scenes,captions:"outline"},estimate:[10,30]},
@@ -53,7 +53,6 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   });
   await page.route("**/api/animation/**",route=>{
     const req=route.request(),url=new URL(req.url());
-    if(req.method()==="GET" && url.pathname.endsWith("/templates")) return route.fulfill({json:{items:filmTemplates.map(baseEdition).map(({id,version})=>({id,version,builtin:true}))}});
     if(req.method()==="GET" && url.pathname.endsWith("/covers")) return route.fulfill({json:{covers:[]}});
     if(req.method()==="POST" && url.searchParams.get("action")==="auditionMatches") return route.fulfill({json:{items:[]}});
     if(zh && req.method()==="POST" && url.searchParams.get("action")==="rename") {
@@ -187,22 +186,18 @@ for(const locale of ["zh","en"]) test(`studio prompt, history and audio/caption 
   await page.keyboard.press("Escape");
   if (zh) {
     await studio.locator(".an-toolbar").getByRole("button",{name:"模板库",exact:true}).click();
-    const templates=page.locator(".film-shelf");
-    await templates.getByRole("button",{name:"自媒体",exact:true}).click();
-    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(45);
-    await templates.getByRole("button",{name:"AI 创作",exact:true}).click();
-    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(5);
-    await templates.getByRole("searchbox").fill("安静的湖面");
-    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(1);
-    await expect(templates.locator(".film-shelf-grid")).toContainText("给 AI 说清楚一张图");
-    await templates.getByRole("searchbox").clear();
-    await templates.getByRole("button",{name:"火柴人",exact:true}).click();
-    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(6);
-    await capture("creator-templates",templates);
-    await templates.getByRole("searchbox").fill("Better together");
-    await expect(templates.locator(".film-shelf-grid > button")).toHaveCount(1);
-    await expect(templates.locator(".film-shelf-grid")).toContainText("一个人搬不动");
-    await templates.locator(".film-close").click();
+    const templates=page.getByRole("dialog",{name:"模板库"});
+    const choices=templates.locator("[data-preset]");
+    await expect(choices).toHaveCount(channelPresets.length);
+    await expect(templates.getByText("成片案例")).toHaveCount(0);
+    if(isMobile) await templates.getByRole("combobox").selectOption("map");
+    else await templates.getByRole("button",{name:"地图旅行",exact:true}).click();
+    await expect(choices).toHaveCount(6);
+    await templates.getByRole("searchbox").fill("星夜航迹");
+    await expect(choices).toHaveCount(1);
+    await expect(choices.first()).toHaveAttribute("data-preset","night-map");
+    await capture("video-templates",templates);
+    await templates.locator(".lt-dismiss").click();
   }
   await studio.locator(".vs-clock").click();
   const seconds=studio.locator(".vs-time-entry");

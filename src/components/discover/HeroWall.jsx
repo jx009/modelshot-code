@@ -1,13 +1,14 @@
 "use client";
-import { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { animationStyles } from "@/lib/video/animation-styles";
+import { StyleStudy } from "@/components/animation/AnimationStyles";
+import { orderedStudies, studyDesign } from "@/components/animation/style-studies";
 import Image from "next/image";
 import { WALL_COLUMNS, WALL_FIRST_PAINT, sceneImage } from "./hero-wall";
 
 // 首屏作品墙（32 张）：先只加载每列可见的前两张，页面空闲后再补齐其余作品并开始滚动。
 // 首屏只发 8 个图片请求，不和标题、输入框抢带宽。用 next/image 以保留部署版本参数（?dpl=），
 // 香港 Nginx 据此命中对应发布目录。
-const FilmTile = dynamic(() => import("./FilmTile"));
 function useWallReady() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -28,36 +29,45 @@ function useWallReady() {
   return ready;
 }
 
-// Film ratios are independent of the still-image gallery. Fill the shortest
-// column first; each complete cycle uses at most 32 unique projects.
-function filmColumns(films) {
-  const columns=[[],[],[],[]],heights=[0,0,0,0];
-  if(!films.length) return columns;
-  for(let i=0;i<32;i++) {
-    const item=films[i%films.length];
-    const [width,height]=item.ratio.split(":").map(Number);
-    const column=heights.indexOf(Math.min(...heights));
-    columns[column].push(item);
-    heights[column]+=height/width;
-  }
-  return columns;
+// The video wall uses still frames from the active template catalog. Only
+// the columns move. Recompose at the tile ratio rather than cropping a film.
+const shapes = ["4:3", "1:1", "16:9", "4:3", "1:1", "4:3", "16:9", "1:1"];
+export function templateColumns(styles) {
+  const ordered = orderedStudies(styles);
+  const samples = ordered.filter(item => studyDesign(item.id));
+  const pool = samples.length ? samples : ordered;
+  if (!pool.length) return [];
+  return Array.from({ length: 4 }, (_, column) => shapes.map((_, row) => ({
+    item: pool[(row * 4 + column) % pool.length],
+    ratio: shapes[(row + column * 3) % shapes.length],
+  })));
 }
-export default function HeroWall({ video, zh, paused, films=[] }) {
+
+export default memo(function HeroWall({ video, paused, styles = animationStyles }) {
   const ready = useWallReady();
-  const columns=video?filmColumns(films):WALL_COLUMNS;
-  return <div className="lh-wall" data-films={video || undefined} data-paused={video && paused || undefined} data-ready={ready || undefined} aria-hidden="true">
+  const wall = useRef(null);
+  const [onScreen, setOnScreen] = useState(true);
+  const columns = useMemo(() => video ? templateColumns(styles) : WALL_COLUMNS, [video, styles]);
+  useEffect(() => {
+    if (!video || !ready || !wall.current || typeof IntersectionObserver !== "function") return;
+    // The rotated wall extends past the clipped hero. Observe the hero so a
+    // zero-height intersection at the first gallery row stops the animation.
+    const observer = new IntersectionObserver(([entry]) => setOnScreen(entry.intersectionRatio >= .01), {threshold:.01});
+    observer.observe(wall.current.parentElement);
+    return () => observer.disconnect();
+  }, [video, ready]);
+  return <div ref={wall} className="lh-wall" data-templates={video || undefined} data-paused={video && (paused || !onScreen) || undefined} data-ready={ready || undefined} aria-hidden="true">
     {columns.map((tiles, column) => {
       // 两份副本配合 -50% 的位移形成无缝循环；副本复用同一 URL，不增加请求。
-      const shown = ready ? [...tiles, ...tiles] : tiles.slice(0, video ? 5 : WALL_FIRST_PAINT);
+      const shown = ready ? [...tiles, ...tiles] : video ? tiles : tiles.slice(0, WALL_FIRST_PAINT);
       return <div className="lh-wall-col" key={column} style={{ "--lh-speed": `${[78, 104, 88, 118][column % 4]}s`, "--lh-dir": column % 2 ? "reverse" : "normal" }}>
-        {video ? shown.map((item,index) => {
-          const n=index%tiles.length;
-          return <div className="lh-wall-img" key={`film-${item.id}-${index}`} style={{aspectRatio:item.ratio.replace(":","/")}}>
-            <FilmTile item={item} column={column} zh={zh} offset={column*1.73+n*.63} paused={paused}/>
-          </div>;
-        }) : shown.map((tile, index) => <Image unoptimized key={`${tile[0]}-${index}`} src={sceneImage(tile[0])} alt="" width={tile[1]} height={tile[2]}
+        {video ? shown.map(({ item, ratio }, index) =>
+          <div className="lh-wall-img" key={`template-${item.id}-${index}`}>
+            <StyleStudy item={item} wallRatio={ratio} />
+          </div>
+        ) : shown.map((tile, index) => <Image unoptimized key={`${tile[0]}-${index}`} src={sceneImage(tile[0])} alt="" width={tile[1]} height={tile[2]}
           loading={index < WALL_FIRST_PAINT ? "eager" : "lazy"} decoding="async" fetchPriority={ready ? "low" : "auto"} className="lh-wall-img" />)}
       </div>;
     })}
   </div>;
-}
+});

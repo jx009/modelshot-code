@@ -13,7 +13,7 @@
   .vs-inspector:not([hidden]) {animation:vs-reveal .16s ease-out;}
   @keyframes vs-reveal {from {opacity:0; transform:translateX(10px);}}
 }
-.vs-inspector>header,.vs-explore>header {display:flex; align-items:center; justify-content:space-between; gap:10px;}
+.vs-inspector>header {display:flex; align-items:center; justify-content:space-between; gap:10px;}
 .vs-inspector>header {padding:0 10px 0 17px; border-bottom:1px solid var(--divider); flex:none; height:var(--bar); font-size:14px;}
 .vs-inspector>header button {display:grid; place-items:center; width:40px; height:40px; border-radius:10px; color:var(--secondary-text);}
 .vs-scroll {padding:16px; flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;}
@@ -67,20 +67,8 @@
 .vs-brief .an-composer textarea {font-size:16px; min-height:110px; max-height:35dvh; padding:4px; margin:0 0 16px;}
 .vs-meta {display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:10px 4px; color:var(--secondary-text); font-size:12px;}
 .vs-meta button:first-child {margin-right:auto;}
-.vs-meta button:hover,.vs-explore header button:hover,.vs-back:hover {color:var(--primary);}
+.vs-meta button:hover,.vs-back:hover {color:var(--primary);}
 .vs-back {padding:12px 18px; text-align:left;}
-.vs-explore {max-width:1440px; margin:clamp(28px,5vh,62px) auto 0;}
-.vs-explore h2 {font-size:18px;font-weight:600;}
-.vs-explore header button {color:var(--secondary-text);}
-.vs-genres {display:flex; overflow:auto; gap:6px; padding:14px 0 18px;}
-.vs-genres button {padding:7px 14px; border-radius:40px; color:var(--secondary-text); white-space:nowrap;}
-.vs-genres [aria-pressed=true] {background:var(--primary-text); color:var(--bg-page);}
-.vs-grid {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr)); gap:18px;}
-.vs-grid>button {min-width:0; text-align:left; border-radius:15px; overflow:hidden; background:var(--bg-card); border:1px solid var(--divider);}
-.vs-grid>button:hover {border-color:var(--primary);}
-.vs-grid>button>span {position:relative; display:block; aspect-ratio:1.45; background:var(--bg-elevated);}
-.vs-grid small {position:absolute; bottom:9px; right:9px; color:white; background:#101015b8; padding:2px 6px; border-radius:5px; font-variant-numeric:tabular-nums;}
-.vs-grid strong {display:block; font-weight:500; padding:12px 14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
 .an-work .an-chat .an-composer>textarea {max-height:12dvh;}
 .an-work .an-toolbar {flex-wrap:wrap; min-height:var(--bar); flex-basis:auto; padding-block:5px;}
 .an-work .an-transport {flex-wrap:wrap; flex-basis:auto; padding-block:6px;}
@@ -120,7 +108,6 @@
   .an-work .vs-scrim:not([hidden]) {display:block; position:absolute; inset:0; z-index:11; background:#0004;}
   .an-work .an-mobile {position:relative; z-index:12; background:var(--bg-card);}
   .an-work .an-mobile button,.an-work .vs-pills>button,.an-work .vs-pills>label {min-height:40px;}
-  .vs-grid {grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;}
   .vs-brief .vx-options .vx-art {height:38px; width:66px;}
   .vs-brief .an-composer {padding:12px;}
   .vs-brief .an-composer textarea {min-height:92px;}

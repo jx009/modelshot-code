@@ -15,7 +15,7 @@ const LINKS = [
   { href: "/admin/music", label: "曲库管理" },
   { href: "/admin/storage", label: "云存储与图片加速" },
   { href: "/admin/users", label: "用户管理" },
-  { href: "/admin/film-templates", label: "视频案例与模板" },
+  { href: "/admin/film-templates", label: "旧版视频案例" },
   { href: "/admin/video-records", label: "视频生成记录" },
   { href: "/admin/tryons", label: "生成审计" },
   { href: "/admin/inspiration", label: "灵感管理" },

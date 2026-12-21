@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import AnimationStyles from "../../src/components/animation/AnimationStyles.jsx";
+import HeroWall,{templateColumns} from "../../src/components/discover/HeroWall.jsx";
+import VideoTemplates,{TemplateDialog} from "../../src/components/video/VideoTemplates.jsx";
+import {VideoDraftProvider,useVideoDrafts} from "../../src/components/video/VideoDrafts.jsx";
+import {api} from "@/lib/client-api";
 import {animationBrief} from "../../src/components/video/animation-creation.js";
 import {animationStyles,channelPresets,channelStyles,MAX_ANIMATION_STYLES} from "../../src/lib/video/animation-styles.js";
 import {AnimationSettingsFields} from "../../src/app/[locale]/admin/providers/_AnimationChannelFields.jsx";
@@ -17,9 +21,10 @@ import {mergeFinished,splitFinished} from "../../src/lib/video/film-splice.js";
 import {checkScene} from "../../src/lib/domain/studio/animation-checks.js";
 
 vi.mock("@/components/ui/Modal",()=>({default:({children})=><div role="dialog">{children}</div>}));
+vi.mock("next/image",()=>({default:({src})=><span data-image={src}/>}));
 vi.mock("@/lib/client-api",()=>({api:vi.fn(),requestKey:()=>"key"}));
 vi.mock("@/lib/studio/project-list",()=>({invalidateProjectLists:vi.fn()}));
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 const drawing='<svg viewBox="0 0 160 90"><use href="#cast-kit-base" width="160" height="90"/><g id="mark"><use href="#cast-kit-actor" width="160" height="90"/></g></svg>';
 const tracks=[{target:"#mark",start:0,duration:1,from:{x:0},to:{x:5}}];
@@ -197,6 +202,79 @@ describe("versioned style templates",()=>{
     expect(pick).toHaveBeenCalledWith("night-map");
     fireEvent.click(screen.getByRole("button",{name:"AI 在「地图旅行」中挑选"}));
     expect(pick).toHaveBeenLastCalledWith("auto:map");
+  });
+
+  it("offers the entire catalog as a continuous grid and searches the actual sample topics",()=>{
+    const {container}=render(<AnimationStyles gallery zh onChange={vi.fn()}/>);
+    expect(screen.getByRole("heading",{name:/视频模板/})).toBeTruthy();
+    const cards=container.querySelectorAll("[data-preset]");
+    expect(cards).toHaveLength(animationStyles.length);
+    expect(new Set(Array.from(cards,c=>c.dataset.preset)).size).toBe(animationStyles.length);
+    expect(screen.queryByText(/查看全部 .* 套/)).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"),{target:{value:"从秦到东汉"}});
+    expect(container.querySelector("[data-preset]").dataset.preset).toBe("dynasty");
+    expect(container.querySelectorAll("[data-preset]")).toHaveLength(1);
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("uses the current channel's template frames on the video wall and restores the photo wall",()=>{
+    const styles=channelPresets.filter(s=>["night-map","comic","chalk"].includes(s.id));
+    const tiles=templateColumns(channelPresets).flat();
+    expect(new Set(tiles.map(tile=>tile.item.id)).size).toBe(32);
+    expect(templateColumns([])).toEqual([]);
+    vi.stubGlobal("matchMedia",()=>({matches:true}));
+    const {container,rerender}=render(<HeroWall video styles={styles}/>);
+    expect(container.querySelector("iframe, [data-image]")).toBeNull();
+    const wall=container.querySelector(".lh-wall[data-templates]");
+    const art=[...wall.querySelectorAll("[data-style]")];
+    expect(new Set(art.map(el=>el.dataset.style))).toEqual(new Set(styles.map(s=>s.id)));
+    expect(art.every(el=>el.querySelector(".lt-projection").shadowRoot.querySelector("svg"))).toBe(true);
+    expect(new Set(art.map(el=>el.style.aspectRatio)).size).toBeGreaterThan(1);
+    rerender(<HeroWall video styles={styles.slice(0,1)} paused/>);
+    expect(wall.dataset.paused).toBe("true");
+    expect(wall.querySelector('[data-style]:not([data-style="'+styles[0].id+'"])')).toBeNull();
+    rerender(<HeroWall video={false}/>);
+    expect(container.querySelectorAll("[data-image]").length).toBeGreaterThan(0);
+    expect(container.querySelector("[data-style]")).toBeNull();
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it.each(["html","svg"])("applies the same %s template in place without replacing the script or launching",async kind=>{
+    const prior={prompt:"保留这句话",ratio:"9:16",duration:42,direction:"旧的方向",
+      audio:{voice:{id:"speaker"}},manuscript:{mode:"exact",text:"完整原稿"}};
+    let current;
+    const composer={current:document.createElement("div")};
+    composer.current.innerHTML='<div class="ms-source"><textarea></textarea></div>';
+    composer.current.scrollIntoView=vi.fn();
+    document.body.append(composer.current);
+    function Draft() {
+      const drafts=useVideoDrafts();
+      current=drafts.draft(kind);
+      return <><button onClick={()=>drafts.edit(kind,prior)}>填入</button>
+        <VideoTemplates kind={kind} zh composer={composer} styles={channelPresets.filter(s=>s.id==="chalk")}/></>;
+    }
+    try {
+      render(<VideoDraftProvider userId="reader"><Draft/></VideoDraftProvider>);
+      fireEvent.click(screen.getByText("填入"));
+      fireEvent.click(screen.getByRole("button",{name:"黑板推演"}));
+      expect(current).toMatchObject(prior);
+      fireEvent.click(screen.getByRole("button",{name:"用这个风格"}));
+      expect(current).toMatchObject({...prior,direction:"",style:"chalk"});
+      await waitFor(()=>expect(composer.current.scrollIntoView).toHaveBeenCalledWith({block:"center"}));
+      expect(document.activeElement).toBe(composer.current.querySelector("textarea"));
+      expect(api).not.toHaveBeenCalled();
+    } finally {composer.current.remove();}
+  });
+
+  it("uses the same catalog alone for finished-video revisions and respects removed styles",()=>{
+    const change=vi.fn();
+    render(<TemplateDialog revision kind="html" styles={channelPresets.filter(s=>s.id==="atlas")} zh onChange={change} onClose={vi.fn()}/>);
+    expect(screen.queryByText("成片案例")).toBeNull();
+    expect(screen.queryByRole("button",{name:"黑板推演"})).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"青绿舆图"}));
+    fireEvent.click(screen.getByRole("button",{name:"用这个风格"}));
+    expect(change).toHaveBeenCalledWith("atlas");
+    expect(api).not.toHaveBeenCalled();
   });
 
   it("keeps existing selections on search and allows returning to global Auto",()=>{

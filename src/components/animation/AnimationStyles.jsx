@@ -1,17 +1,16 @@
 "use client";
 
 import {memo,useEffect,useRef,useState} from "react";
-import {Check,ChevronDown,Pause,Play,Search,Sparkles,X} from "lucide-react";
+import {Check,Pause,Play,Search,Sparkles,X} from "lucide-react";
 import {animationStyles} from "@/lib/video/animation-styles";
 import {autoGroup,styleGroups,styleRules} from "@/lib/video/style-catalog";
 import {styleArtwork} from "@/lib/video/style-art";
-import {featuredStyles,studyDesign,studyFrames} from "./style-studies";
+import {orderedStudies,studyDesign,studyFrames} from "./style-studies";
 import {mountStudy} from "./style-player";
 import Modal from "@/components/ui/Modal";
 import "./style-picker.css";
 
 const ruleById=new Map(styleRules.map(item=>[item.id,item]));
-const sampleIds=featuredStyles;
 const label=(item,zh)=>zh?item.zh:item.en;
 const motionLabel={
   trace:"Draw the path in sequence",scan:"Pan across the subject",spin:"Rotate around fixed axes",
@@ -24,7 +23,7 @@ const motionLabel={
 
 // The static view is also a complete poster. No video requests, animation
 // timers, iframe or work on invisible cards. Preview artwork never enters copy.
-export const StyleStudy=memo(function StyleStudy({item,playing=false,expanded=false}) {
+export const StyleStudy=memo(function StyleStudy({item,playing=false,expanded=false,wallRatio}) {
   const element=useRef(null);
   const control=useRef(null);
   const study=studyDesign(item.id);
@@ -32,14 +31,17 @@ export const StyleStudy=memo(function StyleStudy({item,playing=false,expanded=fa
     const node=element.current;
     if (!node || !study) return;
     function mount() {
-      if (!control.current) control.current=mountStudy(node,studyFrames(item,expanded),expanded);
+      if (!control.current) control.current=mountStudy(node,studyFrames(item,expanded,wallRatio),expanded);
     }
     let observer;
     if (!expanded && typeof IntersectionObserver==="function") {
       observer=new IntersectionObserver(([entry])=>{
         if (entry.isIntersecting) mount();
-        else control.current?.poster();
-      },{rootMargin:"100px"});
+        else {
+          control.current?.dispose();
+          control.current=null;
+        }
+      },{rootMargin:wallRatio?"160px":"220px"});
       observer.observe(node);
     } else mount();
     return ()=>{
@@ -47,14 +49,14 @@ export const StyleStudy=memo(function StyleStudy({item,playing=false,expanded=fa
       control.current?.dispose();
       control.current=null;
     };
-  },[item,study,expanded]);
+  },[item,study,expanded,wallRatio]);
   useEffect(()=>{
     if (!expanded) return;
     if (playing) control.current?.play();
     else control.current?.pause();
   },[expanded,playing,item]);
   return <span aria-hidden="true" className="lt-study" data-style={item.id} data-playing={playing}
-    style={{backgroundColor:item.paper,color:item.ink}}>
+    style={{backgroundColor:item.paper,color:item.ink,aspectRatio:wallRatio?.replace(":","/")}}>
     {study?<span ref={element} className="lt-projection"/>:<b>{item.title || item.en}</b>}
     {expanded && study && <span className="lt-playhead" data-progress=""/>}
   </span>;
@@ -89,7 +91,7 @@ function filterChoices(styles,group,query) {
   return styles.filter(s=>{
     const rule=ruleById.get(s.id);
     return (!group || group.id===(s.group || rule?.group)) &&
-      (!text || [s.zh,s.en,rule?.component,rule?.motion].join(" ").toLowerCase().includes(text));
+      (!text || [s.zh,s.en,rule?.component,rule?.motion,studyDesign(s.id)?.heading].join(" ").toLowerCase().includes(text));
   });
 }
 
@@ -105,24 +107,23 @@ function move(event) {
 }
 
 export default function AnimationStyles({value,onChange,zh,styles=animationStyles,disabled=false,compact=false,
-  gallery=false,allowGroup=false,approval=false,revision=false}) {
+  gallery=false,allowGroup=false,approval=false,revision=false,kind="html",headerAction}) {
   const t=(cn,en)=>zh?cn:en;
   const [category,setCategory]=useState(()=>autoGroup(value)?.id || "");
   const [query,setQuery]=useState("");
-  const [more,setMore]=useState(false);
   const [preview,setPreview]=useState(null);
   const groups=styleGroups.filter(g=>styles.some(s=>(s.group || ruleById.get(s.id)?.group)===g.id));
   const filters=[{id:"",zh:"全部",en:"All"},...groups];
   const group=groups.find(g=>g.id===category);
   const candidates=filterChoices(styles,group,query);
-  const featured=gallery && !group && !query.trim() && !more && candidates.length>12;
-  const items=featured?[...sampleIds,...candidates.map(s=>s.id).filter(id=>!sampleIds.includes(id))]
-    .map(id=>candidates.find(s=>s.id===id)).filter(Boolean).slice(0,12):candidates;
+  // Reserve every card's position up front. StyleStudy mounts the actual SVG
+  // only near the viewport, so scrolling never needs a "show all" step.
+  const items=gallery && !group && !query.trim()?orderedStudies(candidates):candidates;
   const active=items.find(s=>s.id===preview);
   const title=t("视觉风格","Visual style");
   const auto=approval?t("沿用原案","Keep original"):revision?t("重新设计","Redesign"):t("AI 自动选","Auto style");
   function choose(id) {setPreview(null);onChange(id);}
-  function browse(id) {setCategory(id);setQuery("");setMore(false);}
+  function browse(id) {setCategory(id);setQuery("");}
   function autoButton(id,text) {
     return <button type="button" className="lt-auto" aria-pressed={value===id} disabled={disabled} onClick={()=>choose(id)}>
       <Sparkles size={14}/>{text}{value===id && <Check size={13}/>}
@@ -131,20 +132,23 @@ export default function AnimationStyles({value,onChange,zh,styles=animationStyle
   return <div className="lt-picker" data-layout={gallery?"gallery":compact?"compact":"inspector"}>
     <div className="lt-style-tools">
       <div className="lt-style-line">
-        {gallery?<h2>{t("视频风格模板","Video styles")}</h2>:<strong>{title}</strong>}
+        {gallery?<h2>{kind==="svg"?t("动画模板","Animation templates"):t("视频模板","Video templates")}
+          <small>{items.length===styles.length?styles.length:items.length+" / "+styles.length}</small>
+        </h2>:<strong>{title}</strong>}
         {autoButton("",auto)}
+        {headerAction}
       </div>
       {!!groups.length && <div className="lt-filters">
         <div className="lt-groups" role="group" aria-label={t("影片类型","Film type")}>
           {filters.map(g=><button type="button" key={g.id} disabled={disabled}
-            aria-pressed={category===g.id} onClick={()=>browse(g.id)}>{label(g,zh)}</button>)}
+            aria-pressed={(group?.id || "")===g.id} onClick={()=>browse(g.id)}>{label(g,zh)}</button>)}
         </div>
-        <select className="lt-category" aria-label={t("按影片类型筛选","Filter by film type")} disabled={disabled} value={category} onChange={event=>browse(event.target.value)}>
+        <select className="lt-category" aria-label={t("按影片类型筛选","Filter by film type")} disabled={disabled} value={group?.id || ""} onChange={event=>browse(event.target.value)}>
           {filters.map(g=><option key={g.id} value={g.id}>{g.id?label(g,zh):t("全部类型","All types")}</option>)}
         </select>
         <label className="lt-search"><Search size={15}/>
-          <input type="search" aria-label={t("搜索风格","Search styles")} value={query}
-            placeholder={t("搜索风格","Find a style")} onChange={e=>{setQuery(e.target.value);setMore(false);}}/>
+          <input type="search" aria-label={gallery?t("搜索模板","Search templates"):t("搜索风格","Search styles")} value={query}
+            placeholder={gallery?t("搜索模板","Find a template"):t("搜索风格","Find a style")} onChange={e=>setQuery(e.target.value)}/>
         </label>
       </div>}
       {group && allowGroup && !query.trim() && <div className="lt-choose-group">
@@ -164,11 +168,8 @@ export default function AnimationStyles({value,onChange,zh,styles=animationStyle
         </button>;
       })}
     </div>
-    {!items.length && <p className="lt-empty">{t("没有匹配的风格。","No matching styles. ")}
+    {!styles.length?<p className="lt-empty">{t("当前模型没有可用模板。","No templates available for this model.")}</p>:!items.length && <p className="lt-empty">{t("没有匹配的风格。","No matching styles. ")}
       <button type="button" onClick={()=>browse("")}>{t("查看全部","Show all")}</button></p>}
-    {gallery && !group && !query.trim() && candidates.length>12 && <button type="button" className="lt-expand" aria-expanded={more}
-      onClick={event=>{if(more)event.currentTarget.closest(".lt-picker")?.scrollIntoView({block:"start"});setMore(!more);}}>
-      {more?t("收起","Show fewer"):t("查看全部 "+styles.length+" 套风格","All "+styles.length+" styles")}<ChevronDown size={15}/></button>}
     {active && <StylePreview item={active} zh={zh} onClose={()=>setPreview(null)} onChoose={choose} disabled={disabled}/>}
   </div>;
 }

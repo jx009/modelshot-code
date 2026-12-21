@@ -4,11 +4,25 @@ import Image from "next/image";
 import {useEffect,useRef,useState} from "react";
 import {api,requestKey} from "@/lib/client-api";
 import {filmTemplates,recipeText,posterUrl} from "@/lib/video/film-templates";
-import {useFilmPreview} from "@/components/discover/FilmTile";
+import {filmPictures} from "@/lib/video/animation-media";
+import {filmPreview} from "@/lib/video/film-art";
 import AnimationPreview from "@/components/animation/AnimationPreview";
 import {Choice} from "@/components/animation/DirectorControls";
 
 const input="block w-full text-sm rounded-lg border border-divider p-2 bg-bg-page mt-1 text-primary-text";
+function useFilmPreview(item,zh) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const save = value => { if (!controller.signal.aborted) setResult({item,zh,...value}); };
+    (item.builtin ? Promise.resolve({}) : filmPictures(item.id, controller.signal))
+      .then(images => save({film:filmPreview(item, zh, images)}))
+      .catch(() => save({error:true}));
+    return () => controller.abort();
+  }, [item, zh]);
+  return result?.item === item && result.zh === zh ? result : null;
+}
+
 function Listing({row,canManage,commit}) {
   const {posters,...fields}=row;
   const [draft,set]=useState(fields),[reason,explain]=useState(""),[error,fail]=useState(""),[busy,saving]=useState(false);
@@ -48,7 +62,7 @@ function Listing({row,canManage,commit}) {
     <form onSubmit={submit}><fieldset className="space-y-3 text-xs text-secondary-text" disabled={!canManage || busy}>
       {[["source","来源及版本"],["author","作者 / 制作团队"],["license","许可证及版本（含站内底图的权利依据）"],["attribution","署名要求"]].map(([k,label])=><label key={k} className="block">{label}<input className={input} value={draft[k]} onChange={e=>update(k,e.target.value)}/></label>)}
       <label className="block">显示顺序（从小到大）<input type="number" className={input} min={1} max={5000} value={draft.position} onChange={e=>update("position",Number(e.target.value))}/></label>
-      <div className="flex flex-wrap gap-4">{[["wall","背景墙"],["starter","快速上手"],["featured","精选"],["published","上架"]].map(([k,label])=><label key={k}><input type="checkbox" checked={draft[k]} onChange={e=>update(k,e.target.checked)}/> {label}</label>)}</div>
+      <label className="block"><input type="checkbox" checked={draft.published} onChange={e=>update("published",e.target.checked)}/> 在旧版接口上架</label>
       <label className="block"><input type="checkbox" checked={draft.approved} onChange={e=>update("approved",e.target.checked)}/> 已审核实际样片、源文件、商用、修改和再分发授权，已满足署名要求</label>
       <div className="space-y-2 rounded-xl border border-divider p-3">
         <b>真实工程封面 · {hasPosters?`已截取 ${posters.time.toFixed(2)} 秒`:"尚未生成"}</b>
@@ -103,7 +117,7 @@ function BatchPosters({items,busy,setBusy,refresh}) {
   }
   return <details className="space-y-3 rounded-xl border border-divider p-4 text-sm">
     <summary>批量准备双语首帧 · {remaining.length} 套待生成</summary>
-    <p>未接管的项目使用随版矢量基础模板。保存为未上架或生成封面即接管并撤下基础版，审核通过后可发布运营版。批量生成只处理已接管、尚未审核且没有双语封面的条目，避免整批撤下首页。逐个调用独立渲染服务，不会调用 AI、确认授权或自动上架。请先保存下方已修改的表单；批量操作后将重新载入数据。</p>
+    <p>保存为未上架或生成封面会撤下对应的旧版基础案例，审核通过后可发布运营版。批量生成仅处理已接管、尚未审核且没有双语封面的条目。逐个调用独立渲染服务，不会调用 AI、确认授权或自动上架。请先保存下方已修改的表单，批量操作后将重新载入数据。</p>
     <input className={input} aria-label="批量截帧原因" maxLength={500} disabled={busy} value={reason} onChange={e=>explain(e.target.value)} placeholder="批量截帧原因"/>
     <button type="button" className="text-primary disabled:opacity-40" disabled={!busy && (!remaining.length || reason.trim().length<3)} onClick={()=>busy?stop.current=true:capture()}>{busy?"当前模板完成后停止":"串行生成双语首帧"}</button>
     <p role="status">{progress}</p>
@@ -122,8 +136,9 @@ export default function FilmTemplates() {
   const builtin=new Set(data.builtin || []);
   const published=items.filter(row=>row.published && row.approved);
   return <div className="space-y-5 text-primary-text">
-    <h1 className="font-bold text-xl">视频案例与模板</h1>
-    <p className="text-sm text-secondary-text">基础版 {builtin.size} · 运营版已上架 {published.length}/{items.length} · 具备双语封面 {published.filter(r=>r.posters?.zh && r.posters?.en).length} · 快速上手 {items.filter(r=>r.starter && (builtin.has(r.id) || published.includes(r))).length} · 背景墙 {items.filter(r=>r.wall && (builtin.has(r.id) || published.includes(r))).length}。每个场景优先取排序靠前的一条，最多六个。下架不删除历史项目。</p>
+    <h1 className="font-bold text-xl">旧版视频案例</h1>
+    <p className="text-sm">首页背景墙和工作台已改用新模板。请前往「模型配置」中的动画通道，展开「风格库与网络素材」管理。</p>
+    <p className="text-sm text-secondary-text">以下设置仅影响旧版案例接口。基础版 {builtin.size} · 运营版已上架 {published.length}/{items.length} · 具备双语封面 {published.filter(r=>r.posters?.zh && r.posters?.en).length}。下架不删除历史项目。</p>
     {data.canManage && <BatchPosters items={items.filter(row=>!builtin.has(row.id))} busy={batch} setBusy={setBatch} refresh={()=>reload(i=>i+1)}/>}
     <Choice disabled={batch} value={index} aria-label="模板" onChange={e=>select(Number(e.target.value))}>{items.map((row,i)=><option key={row.id} value={i}>{builtin.has(row.id)?"随版基础模板":row.published?"已上架":"待审核"} · {filmTemplates.find(t=>t.id===row.id).title}</option>)}</Choice>
     {builtin.has(items[index]?.id) && <p className="text-sm text-primary">当前公开的是纯矢量基础版。下方预览为运营版。保存未上架草稿或截取封面后，基础版将停止公开和复制。</p>}

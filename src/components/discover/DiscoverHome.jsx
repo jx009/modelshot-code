@@ -28,7 +28,7 @@ import ImageSizePicker from "@/components/ui/ImageSizePicker";
 import CreationLauncher from "./CreationLauncher";
 import AnimationLauncher from "@/components/video/AnimationLauncher";
 import { isAnimationMode, videoModes as availableVideoModes } from "@/lib/video/entry-modes";
-import { filmRecipe } from "@/lib/video/film-templates";
+import VideoTemplates from "@/components/video/VideoTemplates";
 import { useVideoMode } from "@/components/video/VideoDrafts";
 import { useVideoRestricted, useVideoVisible } from "@/components/video/VideoAccess";
 import dynamic from "next/dynamic";
@@ -45,8 +45,6 @@ const VideoLauncher = dynamic(() => import("@/components/video/VideoLauncher"), 
   loading: () => <BrandLoader variant="panel" label="正在打开视频工具" />,
 });
 const CommerceLauncher = dynamic(() => import("./CommerceLauncher"));
-const VideoStyleGallery=dynamic(()=>import("./VideoStyleGallery"));
-const FilmGallery = dynamic(() => import("./FilmGallery"));
 const InspirationGallery = dynamic(() => import("./InspirationGallery"), {
   loading: () => <section id="inspiration" className="cr-inspiration ig-section" aria-hidden="true"><BrandLoader variant="panel" label="正在加载灵感作品" /></section>,
 });
@@ -226,32 +224,9 @@ export default function DiscoverHome() {
   const commerce = mode === "commerce";
   const activeKind = commerce ? "commerce" : creationType;
   const videoHome = activeKind === "video";
-  const [filmDetail,setFilmDetail]=useState(()=>resume?.origin==="home"?resume.template:null);
+  const videoStyles = channelLibrary?.account === session?.user?.id ? channelLibrary?.styles : undefined;
   useEffect(()=>{if (visible && resume?.origin==="home") consume("home");},[visible,resume,consume]);
-  const [films,setFilms]=useState(null), [filmRevision,reloadFilms]=useState(0);
-  const [refreshFailed,markFailed]=useState(false);
-  useEffect(()=>{
-    if (!videoHome || !visible) return;
-    const controller=new AbortController();
-    let loading=false;
-    const refresh=()=>{
-      if (document.hidden || loading) return;
-      loading=true;
-      api("/api/animation/templates",{signal:controller.signal}).then(({items})=>{
-        if (controller.signal.aborted) return;
-        const list=items.flatMap(info=>{
-          const item=filmRecipe(info.id,info.version);
-          return item ? [{...item,...info}] : [];
-        });
-        setFilms(old=>JSON.stringify(old)===JSON.stringify(list)?old:list);
-        markFailed(false);
-      }).catch(()=>{if(!controller.signal.aborted){markFailed(true);setFilms(old=>old || false);}}).finally(()=>{loading=false;});
-    };
-    refresh();window.addEventListener("focus",refresh);
-    return ()=>{controller.abort();window.removeEventListener("focus",refresh);};
-  },[visible,videoHome,filmRevision]);
   const chooseKind = kind => {
-    setFilmDetail(null);
     if (kind === "commerce") { setMode("commerce"); setCommerceOpened(true); return; }
     setMode("chat"); setCreationType(kind);
   };
@@ -268,7 +243,7 @@ export default function DiscoverHome() {
   const kinds = [...HOME_KINDS.filter(([kind]) => kindVisible(kind)), ["commerce", ShoppingBag, "电商套图", "Commerce"]];
   return <>
   <section className="cr-creation-hero lh-hero" ref={hero.ref} onPointerMove={hero.onPointerMove} onPointerLeave={hero.onPointerLeave}>
-    <HeroWall video={videoHome} films={films ? films.filter(f=>f.wall) : []} zh={zh} paused={!!films?.some?.(f=>f.id===filmDetail)} />
+    <HeroWall video={videoHome} styles={videoStyles} paused={!visible} />
     <div className="lh-veil" aria-hidden="true" />
     <div className="lh-hero-inner">
       <p className="lh-eyebrow"><Sparkles size={13} />{zh ? (videoVisible ? "图像 · 视频 · 演示文稿 · 电商套图" : "图像 · 演示文稿 · 电商套图") : (videoVisible ? "Images · Video · Slides · Commerce" : "Images · Slides · Commerce")}</p>
@@ -321,17 +296,10 @@ export default function DiscoverHome() {
       </button>)}</div>}
       </div>
     </div>
-    <div className="lh-scroll-hint" aria-hidden="true"><span>{zh ? "更多灵感" : "More inspiration"}</span><ChevronDown size={16} /></div>
+    {(!videoHome || videoStyles?.length !== 0) && <div className="lh-scroll-hint" aria-hidden="true"><span>{videoHome ? (zh ? "浏览模板" : "Browse templates") : (zh ? "更多灵感" : "More inspiration")}</span><ChevronDown size={16} /></div>}
   </section>
-  {videoHome && videoMode==="html" && <VideoStyleGallery {...{zh,busy,composer}}
-    styles={channelLibrary?.account===session?.user?.id?channelLibrary?.styles:undefined}/>}
-  {videoHome && (!films || !films.length) && <section className="lh-scenes" role="status">
-    {films===null ? (zh?"正在加载视频作品…":"Loading films…") : films===false ? (zh?"暂时无法加载视频。":"Films unavailable.") : (zh?"暂无上架作品。可以从上方输入创意开始制作。":"No published films. Start with your own idea above.")}
-    {films!==null && <button type="button" className="ml-3 text-primary" onClick={()=>reloadFilms(v=>v+1)}>{zh?"刷新":"Refresh"}</button>}
-  </section>}
-  {videoHome && refreshFailed && !!films?.length && <p className="lh-error" role="status">{zh?"作品库刷新失败，保留当前选择和修改。":"Could not refresh the library. Your selection and edits are kept."}<button type="button" onClick={()=>reloadFilms(n=>n+1)}>{zh?"重试":"Retry"}</button></p>}
-  {videoHome && filmDetail && Array.isArray(films) && !films.some(f=>f.id===filmDetail) && <p className="lh-error" role="alert">{zh?"选中的作品已撤下或版本变更，请重新选片。":"This film was withdrawn or changed. Choose a replacement."}<button type="button" onClick={()=>setFilmDetail(null)}>{zh?"知道了":"Dismiss"}</button></p>}
-  {videoVisible && !!films?.length && <FilmGallery films={films} hidden={!videoHome} key={session?.user?.id || "guest"} zh={zh} modes={videoModes} account={session?.user?.id} onDetail={setFilmDetail} selected={filmDetail} visible={visible} />}
+  {videoHome && isAnimationMode(videoMode) && <VideoTemplates key={videoMode} kind={videoMode} zh={zh}
+    styles={videoStyles} disabled={busy} composer={composer} />}
   {!videoHome && <section className="lh-scenes" aria-labelledby="lh-scenes-title">
     <header>
       <div><p className="lh-kicker">{zh ? "快速上手" : "Start here"}</p><h2 id="lh-scenes-title">{zh ? "从这些场景开始" : "Pick a starting point"}</h2></div>

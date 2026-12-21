@@ -351,6 +351,7 @@
 .cr-shell.ls .lh-hero-inner,
 .cr-shell.ls .lh-scroll-hint,
 .cr-shell.ls .lh-scenes,
+.cr-shell.ls .lt-templates,
 .cr-shell.ls .lh-error-slot,
 .cr-shell.ls .cr-inspiration.ig-section { zoom: var(--ls-zoom, 1); }
 
@@ -458,28 +459,39 @@
   .cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param svg { display: none; }
 }
 
-/* Keep the video wall legible at the edges without washing out the composer.
-   The extra gap makes the two copies exactly half a column apart. */
-.cr-shell.ls .lh-wall[data-films] {
-  opacity:.92;
-  background:radial-gradient(ellipse at 10% 42%, #ae583b, transparent 46%),radial-gradient(ellipse at 94% 34%, #534999, transparent 45%),#211820;
+/* Poster frames already contain their own artwork and paper. Let the
+   outer columns show through while keeping the title and input readable. */
+/* A hidden overflow container can scroll its own veil away when a template
+   returns focus to the composer. Only the page should move. */
+.cr-shell.ls .lh-hero:has(.lh-wall[data-templates]) {overflow:clip;}
+.cr-shell.ls .lh-wall[data-templates] {
+  --wall-gap:clamp(10px,1.1vw,20px);
+  gap:var(--wall-gap); inset:-6% -3%; opacity:.95; background:#11141a;
+  transform:rotate(-4deg) scale(1.09);
 }
-.cr-shell.ls .lh-wall[data-films] .lh-wall-col { height:max-content; padding-bottom:16px; }
-.cr-shell.ls .lh-wall[data-films][data-paused] .lh-wall-col { animation-play-state:paused; }
-.cr-shell.ls .lh-wall[data-films] .lh-wall-img { filter:saturate(.99) brightness(.94); }
-.cr-shell.ls .lh-wall[data-films] + .lh-veil {
+.cr-shell.ls .lh-wall[data-templates] .lh-wall-col {
+  height:max-content; gap:var(--wall-gap); padding-bottom:var(--wall-gap);
+}
+.cr-shell.ls .lh-wall[data-templates] .lh-wall-col:nth-child(even) { margin-top:-8vw; }
+.cr-shell.ls .lh-wall[data-templates][data-paused] .lh-wall-col,
+.cr-shell.ls .lh-hero:has(~ .lt-templates .lt-preview[open]) .lh-wall[data-templates] .lh-wall-col { animation-play-state:paused; }
+.cr-shell.ls .lh-wall[data-templates] .lh-wall-img { flex:none; overflow:hidden; filter:none; border-radius:12px; }
+.cr-shell.ls .lh-wall[data-templates] .lt-study { border-radius:inherit; }
+.cr-shell.ls .lh-wall[data-templates] + .lh-veil {
   background:
-    radial-gradient(ellipse 64% 64% at 50% 48%, rgba(6,6,7,.96) 0%, rgba(6,6,7,.84) 40%, rgba(6,6,7,.26) 83%, rgba(6,6,7,.38) 100%),
-    linear-gradient(to bottom, rgba(6,6,7,.68), transparent 24%, transparent 71%, #060607);
+    radial-gradient(ellipse 61% 70% at 50% 44%, #060607fc 0%, #060607e8 44%, #06060752 83%, #06060766 100%),
+    linear-gradient(to bottom, #060607bd, transparent 23%, transparent 70%, #060607);
+}
+@media (max-width:1100px) {
+  .cr-shell.ls .lh-wall[data-templates] .lh-wall-col:nth-child(4) {display:none;}
 }
 @media (max-width:780px) {
-  .cr-shell.ls .lh-wall[data-films] { opacity:.78; }
-  .cr-shell.ls .lh-wall[data-films] .lh-wall-col:last-child { display:none; }
-  .cr-shell.ls .lh-wall[data-films] + .lh-veil {
-    background:linear-gradient(to bottom, #06060780, #06060736 11%, #060607ce 33%, #060607d9 66%, #06060752 86%, #060607);
+  .cr-shell.ls .lh-wall[data-templates] {opacity:.84; inset:-5% -7%; transform:rotate(-4deg) scale(1.1);}
+  .cr-shell.ls .lh-wall[data-templates] .lh-wall-col:nth-child(3) {display:none;}
+  .cr-shell.ls .lh-wall[data-templates] + .lh-veil {
+    background:linear-gradient(to bottom, #060607cc, #06060778 12%, #060607e3 32%, #060607e0 66%, #06060766 87%, #060607);
   }
 }
-.cr-shell.ls .film-grid .ig-cover:has(.film-tile) { animation:none; }
 @media (prefers-reduced-motion:reduce) {
-  .cr-shell.ls .lh-wall[data-ready][data-films] .lh-wall-col { animation:none; }
+  .cr-shell.ls .lh-wall[data-ready][data-templates] .lh-wall-col { animation:none; }
 }

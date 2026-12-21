@@ -11,13 +11,47 @@ vi.mock("@/hooks/useNavigationRouter", () => ({ useNavigationRouter: () => ({ pu
 vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => ({}) }));
 vi.mock("@/components/video/VideoModes", () => ({ default: () => null }));
 vi.mock("@/components/video/LauncherVoices", () => ({ default: () => null }));
-vi.mock("@/components/animation/AnimationStyles", () => ({ default: () => null }));
+vi.mock("@/components/animation/AnimationStyles", () => ({
+  default: ({ styles, onChange, allowGroup }) =>
+    <button type="button" data-groups={allowGroup} onClick={()=>onChange(styles[0]?.id)}>Pick template</button>
+}));
 vi.mock("@/components/video/FrameParameters", () => ({
   default: () => null, SoundParameter: () => null,
-  FilmParameter: ({ variant, children }) => variant === "writing" ? children(() => {}) : null,
+  FilmParameter: ({ variant, children }) => ["writing","styles"].includes(variant) ? children(() => {}) : null,
 }));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); api.mockReset(); vi.clearAllMocks(); });
+
+it.each(["html","svg"])("sends the active channel template with the %s request and preserves the user's text",async mode=>{
+  const template={id:"chalk",en:"Blackboard",zh:"黑板",brief:"Draw in chalk. ".repeat(32),paper:"#123456",ink:"#ffffff",accent:"#00ff00"};
+  const onStyles=vi.fn();
+  api.mockResolvedValueOnce({account:"a",models:[{id:"director",label:"Director",terms:"v1",audioInspection:true,pricing:{estimatePerCall:[1,2]},styles:[template]}],
+    voices:[{managed:true,provider:"v",defaultVoice:"speaker",voices:[{id:"speaker"}],quote:"offer",cost:1}]})
+    .mockResolvedValueOnce({sessionId:"session"});
+  render(<VideoDraftProvider userId="a">
+    <AnimationLauncher account="a" mode={mode} modes={[mode]} visible setBusy={vi.fn()} onStyles={onStyles}/>
+  </VideoDraftProvider>);
+  await waitFor(()=>expect(onStyles).toHaveBeenCalledWith({account:"a",styles:[template]}));
+  const prompt="画一条弧线";
+  fireEvent.change(screen.getByLabelText("Video prompt"),{target:{value:prompt}});
+  const pick=screen.getByRole("button",{name:"Pick template"});
+  expect(pick.dataset.groups).toBe(String(mode==="html"));
+  fireEvent.click(pick);
+  expect(api).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button",{name:"Start creating"}));
+  await waitFor(()=>expect(push).toHaveBeenCalledWith("/animation/session"));
+  const body=api.mock.calls[1][1].body;
+  expect(body).toMatchObject({kind:mode,prompt});
+  if (mode==="svg") {
+    expect(body.style).toBeUndefined();
+    expect(body.direction).toContain(template.paper);
+    expect(body.direction).toContain("Draw in chalk");
+    expect(body.direction.length).toBeLessThanOrEqual(360);
+  } else {
+    expect(body.style).toBe(template.id);
+    expect(body.direction).toBeUndefined();
+  }
+});
 
 async function open(mode = "Verbatim", enabled = true) {
   vi.stubGlobal("scrollTo", vi.fn());

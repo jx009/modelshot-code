@@ -121,14 +121,14 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     <div className="vx-tools">
       <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
-      {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> : <>
-        <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={chosenStyle || (direction?t("自定义风格","Custom"):t("自动风格","Style"))}>
-          {close=><AnimationStyles compact allowGroup styles={brief.styles} zh={zh} value={brief.style || (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
-        </FilmParameter>
+      <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={chosenStyle || (direction?t("自定义风格","Custom"):t("自动风格","Style"))}>
+        {close=><AnimationStyles compact allowGroup={!svg} styles={brief.styles} zh={zh} value={brief.style || (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
+      </FilmParameter>
+      {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> :
         <FilmParameter disabled={busy} icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):library.find(p=>p.provider===sound.voice.provider)?.voices.find(v=>v.id===sound.voice.id)?.label || t("已选旁白","Voice")}>
           {close=><LauncherVoices refresh={()=>setRevision(n=>n+1)} {...{zh,account}} library={loading ? null : catalog === false ? false : library} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();settings();}}/>}
         </FilmParameter>
-      </>}
+      }
       {!manuscript && !prompt && <button type="button" className="vx-try" title={t("使用示例提示词", "Use example prompt")} aria-label={t("使用示例提示词", "Use example prompt")} onClick={() => {
         edit({ prompt: animationExample(mode, subject, zh) }); editor.current?.focus();
       }}><WandSparkles size={15}/><span>{t("试试示例", "Try example")}</span></button>}

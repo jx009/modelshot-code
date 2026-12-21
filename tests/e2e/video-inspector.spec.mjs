@@ -1,46 +1,51 @@
 import { expect, test } from "@playwright/test";
-import { publicFilmCatalog } from "../../src/lib/domain/studio/film-catalog.js";
+import { animationStyles } from "../../src/lib/video/animation-styles.js";
 
-test("film discovery appends on scroll without moving cards or focus and filters creator topics", async ({ page, isMobile }) => {
-  const items = await publicFilmCatalog(null, []);
-  await page.route("**/api/animation/templates", route => route.fulfill({ json: { items } }));
+test("video discovery uses one continuous template grid and matching wallpaper without loading the film feed", async ({ page, isMobile }) => {
+  const legacyRequests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/animation/templates") legacyRequests.push(request.url());
+  });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await page.goto("/zh");
-  await page.getByRole("tab", { name: "视频", exact: true }).click();
-  const gallery = page.locator("#film-inspiration");
-  const grid = gallery.locator(".film-grid");
-  const cards = grid.locator(":scope > button");
-  const scrollToEnd = () => grid.evaluate(el => el.scrollIntoView({ block: "end", behavior: "instant" }));
-  const firstBatch = () => cards.evaluateAll(nodes => nodes.slice(0, 24)
-    .map(node => [node.getAttribute("aria-label"), node.offsetLeft, node.offsetTop, node.offsetHeight]));
-  await expect(cards).toHaveCount(24);
-  await expect(gallery.getByText(/^(已展示 \d+ \/ \d+ 套|再看 \d+ 套)$/)).toHaveCount(0);
-  await page.evaluate(async () => { await document.fonts.ready; });
-  await expect.poll(() => grid.evaluate(el => el.style.gridAutoRows)).not.toBe("");
-  const original = await firstBatch();
-  await cards.nth(23).evaluate(el => el.focus({ preventScroll: true }));
-  for (let shown = 24; shown < items.length; shown += 24) {
-    await scrollToEnd();
-    await expect(cards).toHaveCount(Math.min(shown + 24, items.length));
-    await expect(cards.nth(23)).toBeFocused();
-    expect(await firstBatch()).toEqual(original);
-  }
-  await expect(gallery.locator(".film-feed-end")).toHaveCount(0);
+  const tab = name => page.getByRole("tab", { name, exact:true });
+  await tab("视频").click();
+  const gallery = page.locator(".lt-templates");
+  const grid = gallery.locator(".lt-style-grid");
+  const cards = grid.locator("[data-preset]");
+  const wall = page.locator(".lh-wall[data-templates]");
+  await expect(wall.locator(".lt-study:visible svg").first()).toBeAttached();
+  await expect(page.locator("#film-inspiration, #film-start, .lh-scenes, .film-tile")).toHaveCount(0);
+  await expect(gallery).toHaveCount(1);
+  await expect(cards).toHaveCount(animationStyles.length);
+  const prompt = page.getByRole("textbox", {name:"视频创意"});
+  const text = "讲一讲丝绸之路";
+  await prompt.fill(text);
+  await cards.first().focus();
+  const first = await cards.first().evaluate(node => [node.offsetLeft,node.offsetTop,node.offsetHeight]);
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards.last().locator(".lt-projection svg")).toBeAttached();
+  await expect(cards.first()).toBeFocused();
+  expect(await cards.first().evaluate(node => [node.offsetLeft,node.offsetTop,node.offsetHeight])).toEqual(first);
   expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-  const search = gallery.getByRole("searchbox", { name: "搜索视频" });
-  await search.fill("quiet lake");
+  await gallery.getByRole("searchbox").fill("丝绸之路");
   await expect(cards).toHaveCount(1);
-  await expect(cards.first()).toContainText("给 AI 说清楚一张图");
-  await search.clear();
-  // A tall viewport may have already pulled in a second batch after the reset.
-  await expect(gallery.locator(".film-feed-end")).toHaveCount(1);
-  await scrollToEnd();
-  await expect(cards.nth(47)).toBeAttached();
-  await gallery.getByRole("button", { name: "自媒体", exact: true }).click();
-  await gallery.getByRole("button", { name: "旅行 Vlog", exact: true }).click();
-  await expect(cards).toHaveCount(5);
-  await expect(grid).toContainText("靠窗座位的一天");
+  await cards.first().click();
+  const preview = page.getByRole("dialog", {name:"青绿舆图"});
+  await expect(preview).toBeVisible();
+  await preview.getByRole("button",{name:"用这个风格"}).click();
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveValue(text);
+  await expect(page.locator(".lh-hero")).toHaveJSProperty("scrollTop",0);
+  await expect(page.locator(".vx-launch [data-parameter=styles]")).toContainText("青绿舆图");
+  await page.getByRole("button",{name:"SVG 动画",exact:true}).click();
+  await expect(gallery.getByRole("heading")).toContainText("动画模板");
+  await expect(cards).toHaveCount(animationStyles.length);
+  await tab("图片").click();
+  await expect(gallery).toHaveCount(0);
+  await expect(page.locator(".lh-wall img").first()).toBeVisible();
+  expect(legacyRequests).toEqual([]);
 });
 
 test("video launcher anchors compact panels and keeps a two-minute SVG draft", async ({ page, isMobile }, info) => {
@@ -54,7 +59,7 @@ test("video launcher anchors compact panels and keeps a two-minute SVG draft", a
   const capture = async name => info.attach(name, { body: await page.screenshot(), contentType: "image/png" });
   await button("视觉风格").click();
   const styles = popup("视觉风格");
-  await expect(styles.getByRole("radio")).toHaveCount(19);
+  await expect(styles.getByRole("radio")).toHaveCount(animationStyles.length);
   const layout = await styles.evaluate(el => ({
     columns: getComputedStyle(el.querySelector(".an-styles")).gridTemplateColumns.split(" ").length,
     width: el.clientWidth, height: el.clientHeight, overflow: el.scrollWidth - el.clientWidth,
@@ -64,7 +69,7 @@ test("video launcher anchors compact panels and keeps a two-minute SVG draft", a
   expect(layout.overflow).toBeLessThanOrEqual(1);
   if (!isMobile) {
     expect(layout.width).toBeGreaterThan(layout.height * 1.7);
-    expect(layout.verticalOverflow).toBeLessThanOrEqual(1);
+    expect(layout.verticalOverflow).toBeGreaterThan(0);
   }
   await capture("launcher-styles");
   await styles.getByRole("radio", {name:"动感字排"}).click();

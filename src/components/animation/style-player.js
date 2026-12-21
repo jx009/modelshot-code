@@ -76,7 +76,7 @@ export function mountStudy(node,frames,expanded) {
     parent.addEventListener("blur",poster);
   }
   poster();
-  if (parent?.matches(":hover")) play();
+  if (parent?.matches(":hover, :focus-visible")) play();
   return {play,pause,poster,dispose(){
     pause();
     parent?.removeEventListener("pointerenter",hover);

@@ -1,5 +1,5 @@
 "use client";
-import dynamic from "next/dynamic";
+import {TemplateDialog} from "@/components/video/VideoTemplates";
 import {scoreLabel} from "@/lib/video/score-styles";
 import {usesEditorialPlan} from "@/lib/video/manuscript";
 import {createPortal} from "react-dom";
@@ -67,7 +67,6 @@ import StyleRevision from "./StyleRevision";
 import { animationEstimate, styleBrief } from "@/lib/video/animation-styles";
 import { animationMessage } from "./messages";
 
-const StudioTemplates=dynamic(()=>import("@/components/discover/FilmGallery").then(m=>m.StudioTemplates));
 const TOOL_LABELS = {
   write_score: ["编排声音", "Score"],
   library_voice: ["定制配音", "Library voice"],
@@ -1216,16 +1215,18 @@ export default function AnimationStudio({ sessionId }) {
     {decision}
     {shareTarget && <VideoShareDialog key={shareTarget.runId} {...shareTarget} sessionId={sessionId} steps={steps} name={session.name} zh={zh}
       onClose={()=>setShareTarget(null)} onChange={share=>command("feedback",{runId:shareTarget.runId,share})} />}
-    {shelf && <StudioTemplates revision account={catalog?.account} styles={director?.styles} kind={session.kind} zh={zh} close={()=>showShelf(false)} applyStyle={(instruction,styleKey)=>{
+    {shelf && <TemplateDialog revision styles={director?.styles} value={styleId} kind={session.kind} zh={zh} onClose={()=>showShelf(false)} onChange={styleKey=>{
       showShelf(false);
       if (session.kind==="svg") {
+        const pick=director?.styles?.find(item=>item.id===styleKey);
+        const instruction=pick?styleBrief(pick):t("根据主题重新设计","Redesign for this topic");
         const note=t(`仅调整矢量动效风格，保留原图形主题与节奏：${instruction}`,`Change only the vector style, keeping the subject and timing: ${instruction}`);
         if (input.length+note.length+1>2000) {setHold({code:"ANIMATION_STYLE_SPACE"});return;}
         setInput(current=>[current,note].filter(Boolean).join("\n"));
         setCollapsed(false);setMobilePreview(false);return;
       }
       if(canMix && !styleBlocked) {
-        setStyleDraft({fileId:file.id,initial:!styleKey || styleKey.startsWith("film:")?instruction:"",initialId:styleKey,style:styleKey,key:requestKey()});
+        setStyleDraft({fileId:file.id,initial:"",initialId:styleKey,style:styleKey,key:requestKey()});
         setTab("style");
       }
     }}/>}

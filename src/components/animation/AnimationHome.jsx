@@ -1,5 +1,4 @@
 "use client";
-import dynamic from "next/dynamic";
 import {styleName} from "@/lib/video/style-catalog";
 import {DesignFields} from "./DesignLock";
 import { BillingPermission, confirmProduction, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
@@ -25,18 +24,17 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
 import ManuscriptInput,{ManuscriptParameter} from "@/components/video/ManuscriptInput";
 import VideoModes from "@/components/video/VideoModes";
-import {useVideoDrafts,useVideoMode} from "@/components/video/VideoDrafts";
+import {useVideoDrafts} from "@/components/video/VideoDrafts";
+import VideoTemplates, {focusComposer, TemplateDialog} from "@/components/video/VideoTemplates";
 import { canvasSize } from "@/lib/domain/studio/animation-templates";
 import FrameParameters, { SoundParameter } from "../video/FrameParameters";
 import { MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot-plan";
 import {Inspector,ToolRail} from "./Inspector";
-import StudioInspiration from "./StudioInspiration";
 import { animationExample } from "@/lib/video/animation-examples";
 import { useNavigationRouter } from "@/hooks/useNavigationRouter";
 import { api } from "@/lib/client-api";
 import { animationMessage } from "./messages";
 
-const StudioTemplates=dynamic(()=>import("@/components/discover/FilmGallery").then(m=>m.StudioTemplates));
 const field = "w-full rounded-[10px] border border-divider bg-bg-page px-3 py-2 text-sm text-primary-text focus:outline-none focus:border-primary/50";
 
 const Study = memo(function Study({ kind, ratio, seconds, zh, subject, palette, autoSound,obscured,scoreStyle }) {
@@ -47,9 +45,8 @@ const Study = memo(function Study({ kind, ratio, seconds, zh, subject, palette, 
 export default function AnimationHome({ kind, modes, onMode, guest }) {
   const zh = useLocale().startsWith("zh"), t = (cn, en) => zh ? cn : en;
   const [ask,decision]=useDecision(zh);
-  const {resume,consume}=useVideoMode();
-  const [shelf,showShelf]=useState(()=>resume?.origin==="studio"?resume.template:false);
-  useEffect(()=>{if (resume?.origin==="studio") consume("studio");},[consume,resume]);
+  const [shelf,showShelf]=useState(false);
+  const composer=useRef(null);
   const router = useNavigationRouter();
   const projects = useVideoProjects();
   const request = useRef(null);
@@ -166,6 +163,10 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   }
 
   const svg = kind === "svg";
+  const templateLocked=busy || processing || uploading || (!guest && !account);
+  function returnToBrief() {
+    setError("");showShelf(false);setMobilePreview(false);closePanel();
+  }
   const palette = svg ? null : styles.find(item => item.id === style);
   const example = animationExample(kind, subject, zh);
   function useExample() {
@@ -184,8 +185,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     onProjects={guest ? () => auth.open() : projects.show} projectsOpen={projects.open} projectsDisabled={busy || processing || uploading}>
     {projects.open && <VideoProjectManager {...{ projects, router, account, zh }} />}
     {decision}
-    {shelf && (guest || account) && <StudioTemplates {...{kind,zh,guest,modes,styles}} initial={typeof shelf==="string"?shelf:null} key={guest?"guest":account} account={guest?null:account} close={()=>showShelf(false)} applyStyle={(value,styleKey)=>{
-      update({style:svg?"":styleKey,direction:svg || !styleKey?value:""});showShelf(false);setMobilePreview(false);closePanel();
+    {shelf && <TemplateDialog {...{kind,zh,styles}} value={style || (direction?"custom":"")}
+      disabled={templateLocked} onClose={()=>showShelf(false)} onChange={style=>{
+      update({style,direction:""});returnToBrief();focusComposer(composer);
     }}/>}
     <ToolRail zh={zh} tools={tools} active={panel} choose={setPanel} locked={busy}/>
     <Inspector zh={zh} active={panel} close={closePanel}>
@@ -212,11 +214,12 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       </div>
       <div hidden={panel!=="style"} className="vs-fields">
         {svg?<>
-          <label>{t("矢量风格", "Vector style")}<input className={field} maxLength={360} value={direction} onChange={e=>update({style:"",direction:e.target.value})}/></label>
+          <div className="flex items-center justify-between gap-2"><h2>{t("矢量风格","Vector style")}</h2><button type="button" className="text-xs text-primary" disabled={templateLocked} onClick={()=>showShelf(true)}>{t("浏览模板 →","Browse templates →")}</button></div>
+          <label>{styleName(style,styles,zh) || t("自定义风格","Custom style")}<input className={field} maxLength={360} value={style?"":direction} placeholder={style?t("输入描述可替换当前模板","Type to replace this template"):undefined} onChange={e=>update({style:"",direction:e.target.value})}/></label>
           <h2>{t("从一个想法开始", "Start from an idea")}</h2>
           <div className="an-suggestions">{[["描边 Logo","Draw a logo"],["加载动画","Loading loop"],["文字动效","Kinetic type"],["线条描绘","Line tracing"],["手绘风","Sketch"],["流程图","Flowchart"],["数据可视化","Data story"],["地图路线","Route map"],["火柴人","Stick figure"],["产品演示","Product demo"],["科普图解","Illustration"]].map(([cn,en]) => <button key={cn} type="button" disabled={busy} onClick={() => { update({ prompt: `${t(cn,en)} · ${prompt}`.slice(0,4000) }); closePanel();setMobilePreview(false);requestAnimationFrame(()=>editor.current?.focus()); }}>{t(cn,en)}<ArrowUpRight size={13}/></button>)}</div>
         </>:<>
-          <div className="flex items-center justify-between gap-2"><h2>{t("视觉风格", "Visual style")}</h2><button type="button" className="text-xs text-primary" disabled={busy || processing} onClick={()=>showShelf(true)}>{t("从动态模板选择 →","Browse films →")}</button></div>
+          <div className="flex items-center justify-between gap-2"><h2>{t("视觉风格", "Visual style")}</h2><button type="button" className="text-xs text-primary" disabled={templateLocked} onClick={()=>showShelf(true)}>{t("浏览模板 →","Browse templates →")}</button></div>
           <DirectionPicker expanded disabled={busy} zh={zh} styles={styles} value={style} onChange={setStyle} direction={direction} setDirection={value => update({ direction: value })} history={intent.history} />
         </>}
       </div>
@@ -265,7 +268,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       <div className="vs-brief">
         <h1>{t("想做一部怎样的","What will your next ")}<em>{svg?t("动画","animation"):t("视频","film")}</em>{t("？"," be?")}</h1>
         <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing || uploading} onMode={next => { closePanel();setError(""); setAutoApprove(false); setResearch(false); onMode(next); }} />
-        <form className="an-composer" onSubmit={create}>
+        <form className="an-composer" ref={composer} onSubmit={create}>
         <ManuscriptInput key={kind} {...{brief,zh}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
           <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest} value={draft.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("描述你想做的视频，也可以把要求和文章一起粘贴进来…", "Describe the video or paste your instructions and article together…")} />
         </ManuscriptInput>
@@ -293,11 +296,11 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         {models?.length === 0 && <p role="alert">{animationMessage("ANIMATION_NOT_CONFIGURED", zh)}</p>}
         {error && <p role="alert">{error}</p>}
       </div>
-      <StudioInspiration key={kind} {...{zh,kind}} open={showShelf} disabled={busy || processing || (!guest && !account)}/>
+      <VideoTemplates key={kind} {...{zh,kind,styles,composer}} onApply={returnToBrief} disabled={templateLocked} />
     </section>
     {mobilePreview && <section className="an-output">
       <button type="button" className="vs-back" onClick={()=>setMobilePreview(false)}>← {t("返回创作","Back to brief")}</button>
-      <div className="an-toolbar"><button type="button" disabled={busy || processing} onClick={()=>showShelf(true)}>{t("模板库","Templates")}</button><strong>{palette ? t("示例配色", "Palette preview") : t("示例预览", "Example preview")}</strong>
+      <div className="an-toolbar"><button type="button" disabled={templateLocked} onClick={()=>showShelf(true)}>{t("模板库","Templates")}</button><strong>{palette ? t("示例配色", "Palette preview") : t("示例预览", "Example preview")}</strong>
         {palette && <button type="button" onClick={()=>setPreviewStyle(true)}>{t("预览风格","Preview style")}</button>}
         {!svg && <Choice zh={zh} className="an-study" aria-label={t("选择示例", "Example")} disabled={busy} value={subject} onChange={event => update({ subject: event.target.value })}>
           <option value="history">{t("秦汉更替 · 水墨长卷", "Qin to Han · Ink scroll")}</option>

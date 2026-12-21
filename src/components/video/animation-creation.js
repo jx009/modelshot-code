@@ -51,13 +51,22 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
   const group=html && autoGroup(preset);
   const film=html && styleRecipe(preset);
   const linked=film && styles.some(s=>s.id===film.style) || group && styleRules.some(r=>r.group===group.id && styles.some(s=>s.id===r.id));
-  const style = linked?preset:styles.find(item => item.id === preset || styleBrief(item) === custom)?.id || "";
-  const direction = style ? "" : custom || (film?templateDirection(film):fallback?styleBrief(fallback).slice(0,360):"");
+  const selected=styles.find(item=>item.id===preset || (html && custom && styleBrief(item)===custom));
+  const style = linked?preset:selected?.id || "";
+  // SVG projects accept direction only. Preserve their palette even when a
+  // channel has supplied a long brief. HTML resolves the ID on the server.
+  const direction = !html && selected ? vectorDirection(selected)
+    : style ? "" : custom || (film?templateDirection(film):fallback?styleBrief(fallback).slice(0,360):"");
   return {
     kind, draft, model, intent, automatic, seconds, storyPass, writing, prompt, manuscript, prepared, preferredSound, sound, styles, style, direction,
     tooLong: automatic && intent.requested > MAX_FILM_SECONDS,
     voiceUnavailable: html && !!model && !speechReady(sound.voice, model, library),
   };
+}
+
+function vectorDirection(item) {
+  const palette = `${item.en}. Palette ${item.paper} background, ${item.ink} text, ${item.accent} accent. `;
+  return (palette + item.brief).slice(0,360);
 }
 
 export function animationQuote({ kind, draft, seconds, model, sound, storyPass, prepared, writing }) {

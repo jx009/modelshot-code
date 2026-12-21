@@ -77,13 +77,21 @@ const sequel={
 };
 export function studyDesign(id) {return Object.hasOwn(samples,id)?samples[id]:null;}
 export const featuredStyles=["nodes","archive","night-map","comic","dynasty","block","news","tunnel","chalk","atlas","stick","signal"];
-export function studyFrames(item,expanded=false) {
+// Resolve the display order against the channel's own entries. A removed
+// preset must not reappear in the background, even if it used to be featured.
+export function orderedStudies(styles) {
+  const available=new Map(styles.map(item=>[item.id,item]));
+  const first=featuredStyles.map(id=>available.get(id)).filter(Boolean);
+  return [...first,...styles.filter(item=>!featuredStyles.includes(item.id))];
+}
+export function studyFrames(item,expanded=false,ratio="16:9") {
   const design=studyDesign(item.id);
   if (!design) return [];
   const duration=expanded?5:3.8;
-  const first=renderStyleScene(item,design,{duration});
+  const [width,height]=ratio.split(":").map(Number);
+  const first=renderStyleScene(item,design,{duration,width,height});
   if (!first) return [];
   const scenes=[first];
-  if (expanded && Object.hasOwn(sequel,item.id)) scenes.push(renderStyleScene(item,sequel[item.id],{duration,previous:first.sceneAnchor,index:2}));
+  if (expanded && Object.hasOwn(sequel,item.id)) scenes.push(renderStyleScene(item,sequel[item.id],{duration,width,height,previous:first.sceneAnchor,index:2}));
   return scenes.map(scene=>({...scene,duration}));
 }

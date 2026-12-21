@@ -56,3 +56,13 @@
  .ia-dialog .ic-records .ic-search{padding-left:5px}
  .ia-dialog .ic-records .ic-search input{border:0;padding:4px}
 }
+.ia .ac-head { padding-top: 4px; }
+.ia .ac-head h1 { font-size: 25px; font-weight: 650; }
+.ia .ac-stats { margin: 20px 0; }
+.ia .ac-tabs button[aria-pressed] { padding: 4px 0 11px; border-radius: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--secondary-text); }
+.ia .ac-tabs button[aria-pressed=true] { border-bottom-color: var(--primary); color: var(--primary-text); }
+.ia .ia-toolbar { gap: 12px; }
+.ia .ia-search { max-width: 540px; }
+.ia .ia-search button { background: var(--primary); color: var(--primary-btn-text); border-color: transparent; }
+.ia .ia-account { border-color: var(--ac-line); }
+@media (max-width:680px) { .ia .ac-head h1 { font-size: 22px; } .ia .ac-tabs { max-width: 100%; } }

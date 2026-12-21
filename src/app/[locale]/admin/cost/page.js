@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useRemoteResource } from "@/hooks/useRemoteResource";
+import { Metric, PageHead } from "@/components/admin/AdminUI";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 
 /**
@@ -8,33 +10,17 @@ import { LoaderCircle, TriangleAlert } from "lucide-react";
  * 月指标 / 30 天双线+毛利率 / 通道对比 / 成本环比预警
  */
 export default function AdminCost() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetch("/api/admin/cost")
-      .then(r => (r.ok ? r.json() : Promise.reject()))
-      .then(setData)
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) {
-    return <div className="flex items-center gap-2 text-secondary-text text-sm py-10"><LoaderCircle className="animate-spin" size={14} /> Loading…</div>;
-  }
-  if (!data) return <p className="text-sm text-secondary-text py-10">加载失败</p>;
+  const [day, setDay] = useState(null);
+  const { data, error, loading, refreshing, reload } = useRemoteResource("/api/admin/cost");
+  if (loading) return <div role="status" className="ac-empty"><LoaderCircle className="animate-spin" size={15} />正在加载成本</div>;
+  if (error || !data) return <div role="alert" className="ac-empty">加载失败，请重试。<button className="ac-btn" onClick={reload}>重试</button></div>;
 
   const m = data.month;
   const maxVal = Math.max(...data.trend.map(t => Math.max(t.revenue, t.cost)), 0.01);
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-base font-medium text-primary-text">成本利润</h1>
-        <p className="text-xs text-secondary-text mt-1">
-          收入 = paid 订单（Stripe）；成本 = TryOn.costUsd 按 provider 报价估算。毛利率是定价决策的唯一依据。
-        </p>
-      </div>
+    <div className="ac-page">
+      <PageHead title="成本利润" description="收入按已支付的美元订单扣除退款后统计，成本按通道报价估算。" busy={refreshing} refresh={() => { setDay(null); reload(); }} />
 
       {/* 异常预警 */}
       {data.costSurge && (
@@ -45,21 +31,21 @@ export default function AdminCost() {
       )}
 
       {/* 月指标 */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <Metric label="本月收入" value={`$${m.revenue.toFixed(2)}`} sub={`${m.paidOrders} 笔订单`} accent />
+      <div className="ac-stats">
+        <Metric label="本月收入" value={`$${m.revenue.toFixed(2)}`} sub={`${m.paidOrders} 笔订单`} tone="primary" />
         <Metric label="本月成本" value={`$${m.cost.toFixed(2)}`} sub={`${m.generatedImages} 张生成`} />
         <Metric
           label="毛利率"
           value={m.margin === null ? "—" : `${m.margin}%`}
           sub={m.margin === null ? "本月无收入" : m.margin >= 50 ? "健康" : m.margin >= 0 ? "偏低" : "亏损"}
-          warn={m.margin !== null && m.margin < 0}
+          tone={m.margin !== null && m.margin < 0 ? "danger" : undefined}
         />
-        <Metric label="单张口径" value={`成本 $${m.perImageCost}`} sub={`收入 $${m.perImageRevenue}/张`} />
+        <Metric label="单张均值" value={`成本 $${m.perImageCost}`} sub={`收入 $${m.perImageRevenue}/张`} />
       </div>
 
       {/* 30 天趋势 */}
-      <div className="rounded-[16px] border border-divider bg-bg-card surface-lit p-5">
-        <div className="flex items-center justify-between mb-4">
+      <div className="ac-panel">
+        <div className="ac-row mb-4">
           <h2 className="text-sm font-medium text-primary-text">30 天收入 / 成本</h2>
           <div className="flex gap-4 text-xs text-secondary-text">
             <Legend color="bg-primary" label="收入" />
@@ -67,16 +53,16 @@ export default function AdminCost() {
           </div>
         </div>
         {/* 双向柱：收入向上（主色），成本向下（红） */}
-        <div className="relative h-40">
+        <div className="relative h-40" onMouseLeave={() => setDay(null)}>
           <div className="absolute inset-x-0 top-1/2 h-px bg-divider" />
-          <div className="flex items-center h-full gap-1">
+          <div className="flex items-center h-full">
             {data.trend.map((t, i) => (
-              <div key={i} className="flex-1 relative h-full" title={`${t.date} 收入$${t.revenue} 成本$${t.cost}${t.margin !== null ? ` 毛利率${t.margin}%` : ""}`}>
-                <div className="absolute bottom-1/2 w-full">
-                  <div className="mx-auto w-2/3 rounded-t bg-primary" style={{ height: `${(t.revenue / maxVal) * 48}%`, minHeight: t.revenue > 0 ? 2 : 0 }} />
+              <div key={i} className="flex-1 relative h-full hover:bg-primary-muted focus:bg-primary-muted" role="img" tabIndex={0} onMouseEnter={() => setDay(t)} onFocus={() => setDay(t)} onClick={() => setDay(t)} aria-label={`${t.date} 收入$${t.revenue} 成本$${t.cost}${t.margin !== null ? ` 毛利率${t.margin}%` : ""}`}>
+                <div className="absolute bottom-1/2 h-1/2 w-full flex items-end">
+                  <div className="mx-auto w-2/3 rounded-t bg-primary" style={{ height: `${(t.revenue / maxVal) * 96}%`, minHeight: t.revenue > 0 ? 2 : 0 }} />
                 </div>
-                <div className="absolute top-1/2 w-full">
-                  <div className="mx-auto w-2/3 rounded-b bg-danger/70" style={{ height: `${(t.cost / maxVal) * 48}%`, minHeight: t.cost > 0 ? 2 : 0 }} />
+                <div className="absolute top-1/2 h-1/2 w-full">
+                  <div className="mx-auto w-2/3 rounded-b bg-danger/70" style={{ height: `${(t.cost / maxVal) * 96}%`, minHeight: t.cost > 0 ? 2 : 0 }} />
                 </div>
               </div>
             ))}
@@ -84,17 +70,18 @@ export default function AdminCost() {
         </div>
         <div className="flex justify-between text-xs text-secondary-text mt-2">
           <span>{data.trend[0]?.date}</span>
+          {day && <span className="text-center">{day.date} · 收入 ${day.revenue} · 成本 ${day.cost}{day.margin !== null && ` · 毛利率 ${day.margin}%`}</span>}
           <span>{data.trend[data.trend.length - 1]?.date}</span>
         </div>
       </div>
 
       {/* 通道对比 */}
-      <div className="rounded-[16px] border border-divider bg-bg-card surface-lit p-5">
+      <div className="ac-panel">
         <h2 className="text-sm font-medium text-primary-text mb-4">通道对比（30 天）</h2>
         {data.providers.length === 0 ? (
           <p className="text-xs text-secondary-text">暂无调用数据</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="ac-table ac-stack">
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-secondary-text border-b border-divider">
@@ -108,11 +95,11 @@ export default function AdminCost() {
               <tbody>
                 {data.providers.map(p => (
                   <tr key={p.provider} className="border-b border-divider/50 last:border-0">
-                    <td className="py-2.5 text-primary-text">{p.provider}</td>
-                    <td className="py-2.5 text-right text-primary-text tabular-nums">{p.count}</td>
-                    <td className={`py-2.5 text-right tabular-nums ${p.failRate > 10 ? "text-danger" : "text-success"}`}>{p.failRate}%</td>
-                    <td className="py-2.5 text-right text-primary-text tabular-nums">${p.cost.toFixed(2)}</td>
-                    <td className="py-2.5 text-right">
+                    <td className="ac-full font-medium">{p.provider}</td>
+                    <td data-label="调用量" className="text-right">{p.count}</td>
+                    <td data-label="失败率" className={`text-right ${p.failRate > 10 ? "text-danger" : "text-success"}`}>{p.failRate}%</td>
+                    <td data-label="成本" className="text-right">${p.cost.toFixed(2)}</td>
+                    <td data-label="成本占比" className="text-right">
                       <span className="inline-flex items-center gap-2">
                         <span className="w-16 h-1.5 rounded-full bg-bg-page overflow-hidden">
                           <span className="block h-full bg-primary rounded-full" style={{ width: `${p.costShare}%` }} />
@@ -127,16 +114,6 @@ export default function AdminCost() {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function Metric({ label, value, sub, accent, warn }) {
-  return (
-    <div className={`rounded-[12px] border p-4 ${warn ? "border-danger/40 bg-danger/5" : accent ? "border-primary/40 bg-primary-muted/20" : "border-divider bg-bg-card"}`}>
-      <div className="text-xs text-secondary-text">{label}</div>
-      <div className={`text-lg font-medium mt-1 tabular-nums ${warn ? "text-danger" : "text-primary-text"}`}>{value}</div>
-      {sub && <div className="text-xs text-secondary-text mt-0.5">{sub}</div>}
     </div>
   );
 }

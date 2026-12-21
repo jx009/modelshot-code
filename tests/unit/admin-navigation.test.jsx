@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import AdminNav from "../../src/components/admin/AdminNav.js";
+import AdminNav, { AdminMobileNav } from "../../src/components/admin/AdminNav.js";
 import NavigationFeedback from "../../src/components/ui/NavigationFeedback.jsx";
 import NavigationContent from "../../src/components/ui/NavigationContent.jsx";
 
@@ -90,4 +90,41 @@ test("selects the destination and replaces admin content without waiting for rou
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.getByText("旧存储设置").closest(".navigation-current").hidden).toBe(false);
   expect(state.navigate).toHaveBeenLastCalledWith("/admin/storage");
+});
+
+test("finds admin pages by group or name without hiding the selected destination after navigation", () => {
+  render(<AdminNav />);
+  const menu = screen.getByRole("navigation");
+  expect(within(menu).getAllByRole("link")).toHaveLength(22);
+  const input = screen.getByRole("textbox", { name: "查找菜单" });
+  fireEvent.change(input, { target: { value: "视频生成" } });
+  expect(within(menu).getAllByRole("link")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("link", { name: "视频生成记录" }));
+  expect(state.navigate).toHaveBeenCalledWith("/admin/video-records");
+  expect(input.value).toBe("");
+  fireEvent.change(input, { target: { value: "交易与增长" } });
+  expect(within(menu).getAllByRole("link")).toHaveLength(5);
+  fireEvent.click(screen.getByRole("button", { name: "清空菜单搜索" }));
+  expect(within(menu).getAllByRole("link")).toHaveLength(22);
+});
+
+test("opens the mobile menu on demand and closes it after switching modules", () => {
+  vi.stubGlobal("matchMedia", () => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  const show = HTMLDialogElement.prototype.showModal, close = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event("close")); };
+  try {
+    render(<AdminMobileNav />);
+    const toggle = screen.getByRole("button", { name: "打开管理菜单" });
+    expect(screen.queryByRole("navigation")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("link", { name: "用户管理" }));
+    expect(state.navigate).toHaveBeenCalledWith("/admin/users");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("navigation")).toBeNull();
+  } finally {
+    HTMLDialogElement.prototype.showModal = show;
+    HTMLDialogElement.prototype.close = close;
+  }
 });

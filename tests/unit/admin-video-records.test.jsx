@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import {cleanup, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
+import {afterEach, beforeEach, expect, it, vi} from "vitest";
+import VideoRecords from "../../src/app/[locale]/admin/video-records/page.js";
+
+const mock = vi.hoisted(() => ({api:vi.fn(), copy:vi.fn(), ask:vi.fn()}));
+vi.mock("@/lib/client-api", () => ({api:mock.api, requestKey:() => "test-key"}));
+vi.mock("@/components/animation/DirectorControls", () => ({useDecision:() => [mock.ask,null]}));
+vi.mock("@/components/ui/Modal", () => ({default:({children}) => <div role="dialog">{children}</div>}));
+
+const record = {
+  id:"task-123456789012345", owner:"owner-123456789012345", email:"studio@example.test", project:"project-123456789012345",
+  kind:"html", name:"中国王朝的更替", version:2, status:"completed", created:"2026-12-01T09:00:00Z",
+  updated:"2026-12-01T09:11:00Z", ended:"2026-12-01T09:10:12Z", duration:"72.5",
+  credits:37, pending:"5", heldCredits:4, speech:{requested:12, ready:10, provider:"voice"},
+};
+const detail = {
+  item:record, jobs:[], transactions:[], attempts:[],
+  events:[{id:"event-id",stage:"voice",status:"succeeded",gatewayRequestId:"gateway-id",auditionId:"sample-id",model:"seed-tts-2.0",units:100}],
+  charges:[{id:"charge-id",creditsCharged:37,reversible:true,idempotencyKey:"settlement-id"}],
+};
+const params = url => Object.fromEntries(new URL(url, "https://example.test").searchParams);
+const latest = () => params(mock.api.mock.calls.at(-1)[0]);
+const button = name => screen.getByRole("button",{name});
+const click = name => fireEvent.click(button(name));
+const change = (name,value) => fireEvent.change(screen.getByLabelText(name), {target:{value}});
+const loaded = () => screen.findByRole("table",{name:"视频生成记录"});
+
+let canManage;
+beforeEach(() => {
+  canManage = false;
+  mock.ask.mockResolvedValue(false);
+  Object.defineProperty(navigator, "clipboard", {value:{writeText:mock.copy}, configurable:true});
+  mock.api.mockImplementation(async url => {
+    const q = params(url);
+    if (q.detail) return {...detail, canManage};
+    if (url.endsWith("/costs")) return {rows:{},groups:[],micros:1500000,known:1,total:1,pending:0,status:"ready"};
+    if (q.metrics) return {
+      since:"2026-12-01T00:00:00.000Z",until:"2026-12-08T00:00:00.000Z",
+      rows:[{provider:"model-a",stage:"visual",failed:2,succeeded:9,attempts:11,retries:1,requested:0}],
+    };
+    if (q.samples) return {items:[], more:false};
+    return {items:q.project === "不存在" ? [] : [record], more:q.page === "1"};
+  });
+});
+afterEach(() => {cleanup();vi.clearAllMocks();});
+
+it("keeps unfinished input separate from fast filters, submits dates inclusively and resets pagination", async () => {
+  render(<VideoRecords/>);
+  const list = await loaded();
+  expect(list.textContent).toContain(record.email);
+  expect(list.textContent).toContain("配音 10/12");
+  expect(list.textContent).toContain("01:13");
+  expect(list.textContent).toContain("耗时 10:12");
+  expect(list.textContent).toContain("37待结算 5 · 预留 4");
+  expect(list.textContent).not.toContain(record.id);
+  change("项目名或 ID","  年代  ");
+  click("SVG 动画");
+  await loaded();
+  expect(latest()).toEqual({type:"svg",page:"1"});
+  click("更多筛选");
+  change("起始日期","2026-12-03");
+  change("结束日期","2026-12-01");
+  expect(button("查询").disabled).toBe(true);
+  change("结束日期","2026-12-05");
+  change("全部状态","failed");
+  change("模型或通道","model");
+  change("音色或语音通道","speaker");
+  change("失败阶段","voice");
+  change(/任务 \/ 试听/,"query-id");
+  click("查询");
+  await loaded();
+  expect(latest()).toEqual({type:"svg",page:"1",q:"query-id",project:"年代",status:"failed",model:"model",voice:"speaker",stage:"voice",
+    from:new Date("2026-12-03T00:00:00").toISOString(), to:new Date("2026-12-06T00:00:00").toISOString()});
+  click("下一页");
+  await loaded();
+  expect(latest().page).toBe("2");
+  click("最新在前");
+  await loaded();
+  expect(latest()).toMatchObject({page:"1",order:"asc",project:"年代"});
+  click("移除阶段 · 配音失败");
+  await loaded();
+  expect(latest().stage).toBeUndefined();
+  click("清空筛选");
+  await loaded();
+  expect(latest()).toEqual({page:"1"});
+});
+
+it("falls back to the account ID and shows audition emails independently", async () => {
+  mock.api.mockResolvedValueOnce({items:[{...record, email:null}], more:false});
+  render(<VideoRecords/>);
+  const list = await loaded();
+  expect(within(list).getByRole("button", {name:"查看用户 " + record.owner + " 的记录"})).toBeTruthy();
+  expect(list.textContent).not.toContain(record.email);
+  const email = "another.studio+sample@long.example.test";
+  mock.api.mockResolvedValueOnce({items:[{
+    id:"sample-01", createdAt:record.created, userId:"audition-owner", email,
+    provider:"studio", model:"voice", status:"succeeded", audioMs:1040, characters:12,
+  }], more:false});
+  click("独立试听");
+  expect(await screen.findByText(email)).toBeTruthy();
+  expect(screen.getByText("audition-owner")).toBeTruthy();
+});
+
+it("supports project and owner shortcuts, empty results and retry", async () => {
+  mock.api.mockRejectedValueOnce(new Error("offline"));
+  render(<VideoRecords/>);
+  await screen.findByRole("alert");
+  click("重试");
+  await loaded();
+  click(/中国王朝的更替 · 查看本项目/);
+  await loaded();
+  expect(latest()).toEqual({project:record.project,page:"1"});
+  click(/查看用户/);
+  await loaded();
+  expect(latest()).toEqual({account:record.owner,page:"1"});
+  change("项目名或 ID","不存在");
+  click("查询");
+  await screen.findByText("没有符合条件的视频记录");
+  click("查看全部记录");
+  await loaded();
+  expect(latest()).toEqual({page:"1"});
+});
+
+it("queries cost only in details and keeps copy, event IDs and independent audition lookup accessible", async () => {
+  render(<VideoRecords/>);
+  await loaded();
+  expect(mock.api).toHaveBeenCalledTimes(1);
+  click(/查看明细/);
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByText("¥1.50");
+  expect(mock.api.mock.calls.filter(([url]) => url.endsWith("/costs"))).toHaveLength(1);
+  expect(mock.api.mock.calls.at(-1)[1].body).toEqual({id:record.id});
+  expect(dialog.queryByText("退回本笔")).toBeNull();
+  expect(dialog.getByText(record.email)).toBeTruthy();
+  click("复制用户邮箱");
+  expect(mock.copy).toHaveBeenCalledWith(record.email);
+  click("复制任务 ID");
+  await waitFor(() => expect(dialog.getAllByText("已复制")).toHaveLength(2));
+  expect(mock.copy).toHaveBeenCalledWith(record.id);
+  expect(dialog.queryByText("gateway-id")).toBeNull();
+  fireEvent.click(dialog.getByRole("button",{name:"展开"}));
+  expect(dialog.getByText("gateway-id")).toBeTruthy();
+  click(/查原流水/);
+  await screen.findByText("暂无记录");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mock.api.mock.calls.map(([url]) => params(url))).toContainEqual({q:"sample-id",page:"1",samples:"1"});
+});
+
+it("keeps root-only refunds behind the reason and confirmation controls", async () => {
+  canManage = true;
+  render(<VideoRecords/>);
+  await loaded();
+  click(/查看明细/);
+  await screen.findByText("¥1.50");
+  expect(button("退回本笔").disabled).toBe(true);
+  fireEvent.click(screen.getByText(/运营操作/));
+  change("原因或工单号","工单 123");
+  click("退回本笔");
+  await waitFor(() => expect(mock.ask).toHaveBeenCalledTimes(1));
+  expect(mock.api.mock.calls.some(([url,opts]) => url === "/api/admin/video-records" && opts.method === "POST")).toBe(false);
+});
+
+it("drills into diagnostic failures and removes the bound channel with the time window", async () => {
+  render(<VideoRecords/>);
+  await loaded();
+  click("通道诊断");
+  fireEvent.click(await screen.findByRole("button",{name:"2"}));
+  await loaded();
+  expect(latest()).toMatchObject({failureChannel:"model-a",stage:"visual",since:"2026-12-01T00:00:00.000Z",until:"2026-12-08T00:00:00.000Z"});
+  click(/移除诊断区间/);
+  await loaded();
+  expect(latest()).toEqual({page:"1"});
+});

@@ -54,7 +54,7 @@ test("a stalled dashboard request times out and can be retried without a page re
     .mockResolvedValueOnce({ ok: true, json: async () => stats });
   vi.stubGlobal("fetch", fetcher);
   render(<AdminDashboard />);
-  expect(screen.getByText("Loading...")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("正在加载数据看板");
   await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
   expect(screen.getByRole("alert").textContent).toContain("加载超时，请重试。");
   expect(fetcher).toHaveBeenCalledOnce();

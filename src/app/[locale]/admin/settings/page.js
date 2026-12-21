@@ -59,6 +59,7 @@ const SECTIONS = [
 
 export default function AdminSettings() {
   const reasonPrompt = useAdminReason();
+  const [section, setSection] = useState("access");
   const [configs, setConfigs] = useState([]); // [{key, source, display}]
   const [values, setValues] = useState({}); // 输入中的值
   const [savingKey, setSavingKey] = useState(null);
@@ -128,19 +129,22 @@ export default function AdminSettings() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="ac-page ac-settings">
       {reasonPrompt.dialog}
-      <div>
+      <div className="ac-head"><div>
         <h1 className="text-base font-medium text-primary-text">系统设置</h1>
         <p className="text-xs text-secondary-text mt-1 leading-relaxed">
-          配置读取顺序：<b className="text-primary-text">DB（此处保存）→ env 兜底</b>；敏感项 AES-256 加密存储、界面脱敏显示。
-          保存后 60 秒内全站生效（配置缓存）。
+          后台配置优先于环境变量，保存后 60 秒内生效。密钥加密保存，页面仅显示脱敏值。
         </p>
+      </div></div>
+      <div role="group" aria-label="设置分类" className="ac-tabs">
+        {[{ id: "access", title: "创作权限与入口" }, ...SECTIONS].map(item =>
+          <button key={item.id} type="button" aria-pressed={section === item.id} onClick={() => setSection(item.id)}>{item.title}</button>
+        )}
       </div>
-
-      <CreationAccessSettings />
+      <div className="space-y-4" hidden={section !== "access"}><CreationAccessSettings /></div>
       {SECTIONS.map(sec => (
-        <div key={sec.id} className="rounded-[16px] border border-divider bg-bg-card surface-lit p-5 space-y-4">
+        <div key={sec.id} hidden={section !== sec.id} className="ac-panel space-y-4">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-[10px] bg-primary-muted border border-primary/30 flex items-center justify-center text-primary">
               <sec.icon size={15} />
@@ -156,7 +160,7 @@ export default function AdminSettings() {
               const c = configOf(f.key);
               return (
                 <div key={f.key} className="space-y-1">
-                  <label className="block text-xs text-secondary-text">
+                  <label htmlFor={f.key} className="block text-xs text-secondary-text">
                     {f.label}
                     {c && (
                       <span className={`ml-2 font-medium ${c.source === "db" ? "text-success" : c.source === "env" ? "text-warning" : "text-tertiary-text"}`}>
@@ -165,7 +169,8 @@ export default function AdminSettings() {
                     )}
                   </label>
                   <div className="flex gap-2">
-                    {f.type === "switch" ? <select aria-label={f.label} className="flex-1 min-w-0 bg-bg-page border border-divider rounded-[10px] px-3 py-2 text-xs" value={values[f.key] ?? (c?.display === "false" || c?.display === "0" ? "false" : "true")} onChange={e => setValues(v => ({ ...v, [f.key]: e.target.value }))}><option value="true">显示 Google 登录</option><option value="false">隐藏 Google 登录（禁用）</option></select> : <input
+                    {f.type === "switch" ? <select id={f.key} aria-label={f.label} className="flex-1 min-w-0 bg-bg-page border border-divider rounded-[10px] px-3 py-2 text-xs" value={values[f.key] ?? (c?.display === "false" || c?.display === "0" ? "false" : "true")} onChange={e => setValues(v => ({ ...v, [f.key]: e.target.value }))}><option value="true">显示 Google 登录</option><option value="false">隐藏 Google 登录（禁用）</option></select> : <input
+                      id={f.key}
                       type={f.sensitive ? "password" : f.type || "text"}
                       min={f.type === "number" ? 0 : undefined}
                       max={f.type === "number" ? 1000000 : undefined}

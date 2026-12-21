@@ -140,9 +140,9 @@ export default function StorageSettings() {
     finally { setBusy(""); }
   }
   if (!config) return <p role={error ? "alert" : "status"} className="text-secondary-text">{error || "正在加载云存储配置…"}</p>;
-  return <div className="max-w-5xl space-y-6">
+  return <div className="ac-page ac-settings">
     {reasonPrompt.dialog}
-    <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="ac-head">
       <div><h1 className="text-lg font-semibold">云存储与图片加速</h1><p className="mt-2 text-xs leading-6 text-secondary-text">原图与预览图长期保存，上传方式可独立切换。仅 ROOT 可修改配置。</p></div>
       <span className="rounded-full bg-primary/10 px-3 py-1.5 text-xs text-primary">已同步 {info.mirrored} 张原图</span>
     </div>

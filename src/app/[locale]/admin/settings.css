@@ -1,0 +1,80 @@
+/* Configuration screens share field dimensions and surfaces, including nested editors. */
+.ac-settings :where(.grid, .flex) > :where(label, div, fieldset) { min-width: 0; }
+.ac-settings :where(.admin-model-actions button) { min-width: 34px; }
+.ac-heading > p { color: var(--secondary-text); font-size: 12px; line-height: 1.7; margin-top: 4px; }
+.ac-settings :where(.bg-bg-card.border, .surface-lit, .ac-panel) {
+  border-radius: 14px;
+  background: var(--bg-card);
+  border-color: var(--ac-line);
+  box-shadow: none;
+}
+.ac-settings :is(section, div, form):where(.bg-bg-card.p-4, .bg-bg-card.p-5, .bg-bg-card.p-6),
+form.ac-settings { padding: var(--ac-gap); }
+.ac-settings :where(.font-black,.font-bold) { font-weight: 550; }
+.ac-settings h2 { font-size: 15px; font-weight: 600; }
+.ac-settings :where(.grid.gap-3) { gap: 16px; }
+.ac-settings :where(label.block > span:first-child, label.block.text-xs) { color: var(--secondary-text); font-size: 13px; }
+.ac-settings :where(input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=color],[type=search]), select, textarea) {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 37px;
+  padding: 8px 11px;
+  border: 1px solid var(--ac-line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-page);
+  color: var(--primary-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+.ac-settings textarea { line-height: 1.75; resize: vertical; }
+.ac-settings :where(input,select,textarea):focus-visible {
+  border-color: var(--primary);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-muted);
+}
+.ac-settings :where(input,select,textarea):disabled { color: var(--secondary-text); cursor: not-allowed; }
+.ac-settings input:is([type=checkbox],[type=radio]) { width: 15px; height: 15px; accent-color: var(--primary); vertical-align: middle; flex: none; }
+.ac-settings :is(button.bg-primary,button.button,button.border):not(.rounded-full,.absolute) {
+  border-radius: var(--radius-sm);
+  min-height: 35px;
+  font-weight: 500;
+  font-size: 13px;
+  box-shadow: none;
+}
+.ac-settings :where(summary) { cursor: pointer; font-weight: 550; }
+.ac-settings :where(audio,img,video) { max-width: 100%; }
+.ac-settings button.relative[aria-pressed].rounded-full { position: relative; background: var(--divider-strong); flex: none; height: 22px; width: 40px; }
+.ac-settings button.relative[aria-pressed].rounded-full > span { top: 2px; left: 0; width: 18px; height: 18px; translate: 2px 0; }
+.ac-settings button.relative[aria-pressed=true].rounded-full { background: var(--primary); }
+.ac-settings button.relative[aria-pressed=true].rounded-full > span { translate: 20px 0; }
+.ac-settings :where(.space-y-1,.space-y-2) > span:first-child { line-height: 1.55; }
+.ac-settings .ac-intro { margin-top: -6px; max-width: 95ch; line-height: 1.85; }
+.ac-provider .ac-row > div:first-child > span:first-child { font-size: 16px; font-weight: 600; }
+.ac-provider input.w-14 { width: 62px; min-height: 31px; padding: 4px 7px; }
+.ac-provider-body { margin-top: 16px; padding-top: 17px; border-top: 1px solid var(--divider); }
+.ac-provider-body > :last-child { border-top: 1px solid var(--divider); padding-top: 16px; }
+.ac-fold { min-height: 32px; padding: 5px 9px; font-size: 12px; }
+.ac-fold[aria-expanded=true] svg { transform: rotate(180deg); }
+.ac-catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr)); gap: 16px; }
+.ac-preset { display: flex; flex-direction: column; justify-content: space-between; }
+.ac-tool > div:first-child { border-bottom: 1px solid var(--divider); padding-bottom: 14px; }
+.ac-confirm { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.ac-confirm h2 { font-size: 18px; font-weight: 600; }
+.ac-confirm p:not(.text-danger) { font-size: 13px; color: var(--secondary-text); }
+.ac-confirm :where(input,select) { width: 100%; min-height: 38px; }
+.ac-confirm .dialog-actions { gap: 10px; }
+[data-admin-content] .ig-admin { padding-top: 4px; }
+[data-admin-content] .ig-admin-header h1 { margin-top: 0; font-size: 25px; letter-spacing: -.6px; }
+[data-admin-content] .ig-admin-header p { margin-top: 4px; }
+[data-admin-content] .ig-admin-header { margin-bottom: 20px; }
+[data-admin-content] .ig-admin :where(.ig-admin-settings,.ig-admin-list,.ig-admin-edit) { background: var(--bg-card); border-color: var(--ac-line); border-radius: 14px; }
+@media (max-width: 680px) {
+  .ac-settings :is(.ac-head,.ac-heading) p { line-height: 1.7; }
+  .ac-settings .ac-tabs { gap: 12px 18px; flex-wrap: wrap; }
+  .ac-settings .ac-tabs button { padding-bottom: 7px; }
+  .ac-provider .ac-row > div { gap: 8px; }
+  .ac-provider .ac-row > div:last-child { width: 100%; justify-content: space-between; }
+  [data-admin-content] .ig-admin-header h1 { font-size: 22px; }
+}

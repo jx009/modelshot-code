@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Save, Trash2, Megaphone } from "lucide-react";
+import { Plus, Save, Trash2 } from "lucide-react";
 import { api, requestKey } from "@/lib/client-api";
 import { announcementsSchema } from "@/lib/announcements";
 import { AnnouncementContent } from "@/components/AnnouncementBanner";
@@ -63,11 +63,11 @@ export default function AnnouncementsPage() {
     finally { setSaving(false); }
   }
   if (!items) return <div className="space-y-3"><p role={error ? "alert" : "status"}>{error || "正在加载公告…"}</p>{error && <button className="button compact" onClick={() => void load().catch(() => {})}>重试</button>}</div>;
-  return <form onSubmit={save} className="space-y-6 max-w-6xl">
-    <header className="flex flex-wrap justify-between items-start gap-4"><div><h1 className="text-lg font-semibold flex items-center gap-2"><Megaphone size={19} />公告管理</h1><p className="text-xs text-secondary-text mt-2 leading-6">公告显示在网站最上方。多条公告同时生效时，展示优先级最高的一条；相同优先级按 ID 排序。最多 20 条。</p></div><button className="button primary compact" type="submit" disabled={saving || uploading}><Save size={15} />{saving ? "保存中…" : "保存所有公告"}</button></header>
+  return <form onSubmit={save} className="ac-page ac-settings">
+    <header className="ac-head"><div><h1 className="text-lg font-semibold flex items-center gap-2">公告管理</h1><p className="text-xs text-secondary-text mt-2 leading-6">公告显示在网站最上方。多条公告同时生效时，展示优先级最高的一条；相同优先级按 ID 排序。最多 20 条。</p></div><button className="button primary compact" type="submit" disabled={saving || uploading}><Save size={15} />{saving ? "保存中…" : "保存所有公告"}</button></header>
     {error && <div role="alert" className="text-danger text-sm flex flex-wrap gap-3">{error}<button type="button" className="underline" onClick={() => void load().then(() => setError("")).catch(() => setError("重新加载失败"))}>重新加载（丢弃未保存修改）</button></div>}
     {message && <p role="status" className="text-primary text-sm">{message}</p>}
-    <fieldset disabled={saving || uploading} className="grid lg:grid-cols-[240px_1fr] gap-5 min-w-0">
+    <fieldset disabled={saving || uploading} className="grid lg:grid-cols-[230px_minmax(0,1fr)] gap-5 min-w-0">
       <div className="space-y-3"><button type="button" className="button compact w-full" disabled={items.length >= 20} onClick={add}><Plus size={15} />新建公告</button>{items.map(a => <button type="button" key={a.id} onClick={() => setSelected(a.id)} aria-pressed={selected === a.id} className={`block w-full text-left p-4 rounded-xl border ${selected === a.id ? "border-primary bg-primary/10" : "border-divider bg-bg-card"}`}><span className="text-sm block break-words">{a.title || "未命名公告"}</span><span className="text-xs text-secondary-text block mt-2">{a.enabled ? "已启用" : "草稿 / 已停用"} · 优先级 {a.priority}</span></button>)}</div>
       {current ? <section className="rounded-2xl border border-divider bg-bg-card p-5 space-y-5 min-w-0">
         <div className="flex flex-wrap justify-between gap-3"><h2 className="font-medium">编辑公告</h2><button type="button" className="button compact text-danger" onClick={() => { setItems(rows => rows.filter(a => a.id !== selected)); setSelected(items.find(a => a.id !== selected)?.id || null); setMessage(""); }}><Trash2 size={14} />删除公告</button></div>

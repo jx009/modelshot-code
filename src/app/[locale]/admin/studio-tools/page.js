@@ -39,11 +39,12 @@ export default function StudioToolPricingPage() {
   const update = (id, patch) => setData(current => ({ ...current, tools: current.tools.map(tool => tool.id === id ? { ...tool, ...patch } : tool) }));
 
   return (
-    <div className="space-y-5">
+    <div className="ac-page ac-settings">
       {reasonPrompt.dialog}
-      <div>
+      <div className="ac-head"><div>
         <h1 className="text-base font-medium text-primary-text">工具配置</h1>
         <p className="text-xs text-secondary-text mt-1 leading-relaxed max-w-4xl">逐个设置工具的执行方式、模型和积分。生图模型由用户选择，大语言模型在后台统一调用。<Link href="/admin/providers?category=tool" className="text-primary">添加工具专用模型 →</Link> 分割预览暂不扣用户积分，上游费用由平台承担；确认工具处理成功后结算。图像模型若已启用分辨率计费，优先使用该模型的 1K / 2K / 4K 价格；未启用时使用本页基础积分。</p>
+      </div>
       </div>
       {!data ? (
         <div className="flex items-center gap-2 text-secondary-text text-sm py-10">
@@ -51,16 +52,16 @@ export default function StudioToolPricingPage() {
           加载工具配置…
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {data.tools.map(tool => {
             const modelTool = ["image", "split", "ocr", "upscale"].includes(tool.dependency);
             const updateRouting = patch => update(tool.id, { routing: { ...tool.routing, ...patch } });
             const channelSelect = (cap, value, onChange, placeholder) => <select value={value || ""} onChange={e => onChange(e.target.value || null)} className="w-full bg-bg-page border border-divider rounded-[10px] px-3 py-2 text-primary-text"><option value="">{placeholder}</option>{(data.channels[cap] || []).map(ch => <option key={ch.name} value={ch.name}>{ch.label} · {ch.kind}</option>)}</select>;
             return (
-              <div key={tool.id} className={`rounded-[14px] border p-4 bg-bg-card ${tool.isEnabled ? "border-divider" : "border-divider/60 opacity-70"}`}>
+              <div key={tool.id} className={`ac-panel ac-tool border bg-bg-card ${tool.isEnabled ? "border-divider" : "border-divider/60 opacity-70"}`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex gap-2.5">
-                    <span className="w-8 h-8 rounded-[9px] bg-primary-muted text-primary grid place-items-center">
+                    <span className="shrink-0 w-8 h-8 rounded-[9px] bg-primary-muted text-primary grid place-items-center">
                       <Wrench size={15} />
                     </span>
                     <div>

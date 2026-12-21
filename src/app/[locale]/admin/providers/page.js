@@ -1,7 +1,7 @@
 "use client";
 
 import { cloneElement, useCallback, useEffect, useRef, useState } from "react";
-import { LoaderCircle, Plus, X, Zap } from "lucide-react";
+import { ChevronDown, LoaderCircle, Plus, Search, X, Zap } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAdminReason } from "@/hooks/useAdminReason";
 import { CHANNEL_PRESETS, channelScope, channelCapability } from "@/lib/studio/model-channels";
@@ -58,6 +58,7 @@ function dedicatedPreset(purpose, protocol="volc3") {
 
 export default function AdminProviders() {
   const reasonPrompt = useAdminReason();
+  const [filter, setFilter] = useState("");
   const [providers, setProviders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -119,7 +120,7 @@ export default function AdminProviders() {
       const res = await fetch("/api/admin/providers", { method: "PUT", headers: { "Content-Type": "application/json", "Idempotency-Key": approval.key }, body: JSON.stringify({ ...channel, creditCost: Number(channel.creditCost), costPerImage: Number(channel.costPerImage), reason: approval.reason }) });
       const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.code || "CREATE_FAILED");
-      setChannel(emptyChannel); setAdding(false); toast.success("模型已添加"); await load();
+      setChannel(emptyChannel); setAdding(false); setFilter(""); toast.success("模型已添加"); await load();
     } catch (error) { toast.error(providerError(error) || "新增失败"); }
     finally { setSavingId(null); }
   };
@@ -150,15 +151,21 @@ export default function AdminProviders() {
   if (loading) return <div role="status" className="flex items-center gap-2 text-secondary-text text-sm py-10"><LoaderCircle className="animate-spin" size={14} />加载模型配置…</div>;
   if (loadError) return <div role="alert" className="space-y-3 py-10"><p>{loadError}</p><button type="button" className="px-4 py-2 rounded-[10px] border border-divider" onClick={load}>重新加载模型配置</button></div>;
 
-  return <div className="space-y-5">
+  const available = providers.filter(provider => providerCategory(provider) === category &&
+    (!["gemini", "fashn"].includes(provider.kind) || provider.config.hasKey));
+  const term = filter.trim().toLowerCase();
+  const matches = new Set(available.filter(p => [p.displayName, p.kind, p.config.model].some(
+    value => String(value || "").toLowerCase().includes(term)
+  )));
+  return <div className="ac-page ac-settings ac-providers">
     {reasonPrompt.dialog}
-    <div className="flex items-start justify-between gap-4 flex-wrap">
-      <div><h1 className="text-base font-medium text-primary-text">模型配置</h1><p className="text-xs text-secondary-text mt-1 leading-relaxed max-w-4xl">生图模型供用户选择；后台大语言模型用于自动调用、反推提示词等场景。工具专用模型仅在后台绑定，不进入用户模型列表。测试会产生上游费用。</p></div>
-      <button className="h-9 px-4 rounded-[10px] bg-primary text-primary-btn-text text-xs font-medium inline-flex items-center gap-1.5" onClick={() => { setChannel(["video", "voice", "animation"].includes(category) ? dedicatedPreset(category) : { ...emptyChannel, scope: category, studioCapability: category === "language" ? "language" : "image", creditCost: category === "language" ? 1 : 18 }); setAdding(true); }}><Plus size={14} />新增模型</button>
+    <div className="ac-head">
+      <div><h1 className="text-base font-medium text-primary-text">模型配置</h1><p className="text-xs text-secondary-text mt-1 leading-relaxed max-w-4xl">管理模型、调用优先级与积分。测试连接会产生上游费用。</p></div>
+      <button className="ac-btn ac-primary" onClick={() => { setChannel(["video", "voice", "animation"].includes(category) ? dedicatedPreset(category) : { ...emptyChannel, scope: category, studioCapability: category === "language" ? "language" : "image", creditCost: category === "language" ? 1 : 18 }); setAdding(true); }}><Plus size={14} />新增模型</button>
     </div>
 
-    <div className="flex flex-wrap gap-2" role="tablist" aria-label="模型分类">{[["public", "生图模型"], ["video", "视频模型"], ["voice", "语音模型"], ["animation", "动画模型（SVG / HTML）"], ["language", "后台大语言模型"], ["tool", "工具专用模型"]].map(([id, label]) => <button key={id} role="tab" aria-selected={category === id} className={`px-4 py-2 rounded-[10px] text-sm border ${category === id ? "border-primary text-primary bg-primary-muted" : "border-divider text-secondary-text"}`} onClick={() => { setCategory(id); setAdding(false); }}>{label}</button>)}</div>
-    <p className="text-xs text-secondary-text">{category === "animation" ? "HTML 视频与 SVG 动画由支持工具调用的大语言模型以 Agent 方式生成，每次模型调用后按实际 token 扣积分。填写 OpenAI 兼容接口的 Base URL、API Key 和模型名，并填写未缓存输入、缓存输入、输出的美元单价（每百万 Token）。按本模型的结算汇率和倍率折算积分。" : category === "voice" ? "豆包语音 3.0 和 2.0 分别配置。保存后逐个试听并审核，再到「视频旁白与音色」指定唯一线上通道。启用不等于已指定。" : category === "video" ? "支持 GPT-Best 视频接口、吱吱鼠 Videos JSON、第三方 OpenAI Videos、方舟 / Seedance、百炼 / 万相兼容协议。按供应商文档选择协议，填写自定义 Base URL、API Key 和实际模型名；同一家供应商可配置多个模型。仅 Chat Completions 兼容不代表视频接口兼容。" : category === "public" ? "图片工作台、海报配图与演示文稿配图共用这里的生图模型。" : category === "language" ? "后台通用大语言模型负责规划和反推提示词。OCR 在工具专用模型中独立配置，不会替换这里的通用模型。" : "按用途独立配置图像编辑、物体分割、图层拆分、OCR 和超分；再进入“工具配置”选择对应模型与单次积分。OCR 支持火山方舟或 OpenAI 兼容接口，超分使用火山 AK/SK。"}</p>
+    <div className="ac-tabs" role="tablist" aria-label="模型分类">{[["public", "生图模型"], ["video", "视频模型"], ["voice", "语音模型"], ["animation", "动画模型（SVG / HTML）"], ["language", "后台大语言模型"], ["tool", "工具专用模型"]].map(([id, label]) => <button key={id} role="tab" aria-selected={category === id} onClick={() => { setCategory(id); setAdding(false); setFilter(""); }}>{label}</button>)}</div>
+    <p className="ac-note ac-intro">{category === "animation" ? "HTML 视频与 SVG 动画由支持工具调用的大语言模型以 Agent 方式生成，每次模型调用后按实际 token 扣积分。填写 OpenAI 兼容接口的 Base URL、API Key 和模型名，并填写未缓存输入、缓存输入、输出的美元单价（每百万 Token）。按本模型的结算汇率和倍率折算积分。" : category === "voice" ? "豆包语音 3.0 和 2.0 分别配置。保存后逐个试听并审核，再到「视频旁白与音色」指定唯一线上通道。启用不等于已指定。" : category === "video" ? "支持 GPT-Best 视频接口、吱吱鼠 Videos JSON、第三方 OpenAI Videos、方舟 / Seedance、百炼 / 万相兼容协议。按供应商文档选择协议，填写自定义 Base URL、API Key 和实际模型名；同一家供应商可配置多个模型。仅 Chat Completions 兼容不代表视频接口兼容。" : category === "public" ? "图片工作台、海报配图与演示文稿配图共用这里的生图模型。" : category === "language" ? "后台通用大语言模型负责规划和反推提示词。OCR 在工具专用模型中独立配置，不会替换这里的通用模型。" : "按用途独立配置图像编辑、物体分割、图层拆分、OCR 和超分；再进入“工具配置”选择对应模型与单次积分。OCR 支持火山方舟或 OpenAI 兼容接口，超分使用火山 AK/SK。"}</p>
     {category === "tool" && <div className="flex flex-wrap gap-2">{["ocr", "upscale"].map(purpose => <button key={purpose} type="button" className="h-9 px-4 rounded-[10px] border border-divider text-primary-text text-xs inline-flex items-center gap-1.5" onClick={() => { setChannel(dedicatedPreset(purpose)); setAdding(true); }}><Plus size={14} />新增{PURPOSE_LABELS[purpose]}配置</button>)}</div>}
     {adding && <form onSubmit={create} className="rounded-[16px] border border-primary/50 bg-primary-muted/20 p-5 space-y-4">
       <div className="flex items-center justify-between"><div><h2 className="text-sm font-medium text-primary-text">新增模型</h2><p className="text-xs text-secondary-text mt-1">凭据、地址和实际模型名只在服务端使用。</p></div><button type="button" className="text-secondary-text" onClick={() => setAdding(false)}><X size={16} /></button></div>
@@ -186,7 +193,18 @@ export default function AdminProviders() {
       {category === "video" && <VideoOptions kind={channel.kind} value={videoModelOptions(channel.kind, channel)} onChange={options => setChannel(current => ({ ...current, ...videoSettings(current.kind, options) }))} />}
     </form>}
 
-    <div className="space-y-4">{providers.filter(provider => providerCategory(provider) === category && (!["gemini", "fashn"].includes(provider.kind) || provider.config.hasKey)).map(provider => <ProviderCard key={JSON.stringify(provider)} provider={provider} saving={savingId === provider.id} testingId={testingId} testResult={testResult} onPatch={patch} onTest={testConnection} probe={probe} />)}</div>
+    <div className="ac-row">
+      <label className="ac-search"><Search size={15} aria-hidden />
+        <input type="search" aria-label="查找模型" placeholder="搜索名称、模型 ID 或服务商" value={filter} onChange={e => setFilter(e.target.value)} />
+      </label>
+      <span className="ac-note">显示 {matches.size} / {available.length} 个模型</span>
+    </div>
+    {!matches.size && <div className="ac-empty">{available.length ? "没有匹配的模型" : "此分类暂无模型"}</div>}
+    {available.map(provider => (
+      <div key={JSON.stringify(provider)} hidden={!matches.has(provider)}>
+        <ProviderCard provider={provider} saving={savingId === provider.id} testingId={testingId} testResult={testResult} onPatch={patch} onTest={testConnection} probe={probe} />
+      </div>
+    ))}
   </div>;
 }
 
@@ -243,6 +261,7 @@ function VideoParameterEditor({ value, onChange, label = "模型附加参数（J
 }
 
 function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onTest, probe }) {
+  const [expanded, setExpanded] = useState(true);
   const [apiKey, setApiKey] = useState("");
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
@@ -270,11 +289,16 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
     }
     if (videoKind === "gptbest" && (!validVideoParameters(videoOptions?.parameters || {}) || !videoVariantsSchema.safeParse(videoOptions?.variants || []).success || !videoFieldChoicesSchema.safeParse(videoOptions?.fieldChoices || {}).success)) { toast.error("模型附加参数无效，请检查 JSON。"); return; } onPatch(p.id, { displayName: displayName.trim(), creditCost: Number(creditCost), costPerImage: Number(costPerImage), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), ...(accessKeyId.trim() ? { accessKeyId: accessKeyId.trim() } : {}), ...(secretAccessKey.trim() ? { secretAccessKey: secretAccessKey.trim() } : {}), baseURL, model, scope: selectedScope, studioCapability: selectedCapability, ...(selectedCapability === "video" && videoOptions ? { kind: videoKind, ...videoSettings(videoKind, videoOptions) } : {}), ...(selectedCapability === "voice" ? {voiceOptions,speechRevision:p.updatedAt} : {}), ...(selectedCapability === "animation" ? animation : {}), ...(selectedScope === "language" ? { isPlanner: true } : p.isPlanner ? { isPlanner: false } : {}) }, "模型配置已保存"); setAnimation(value => ({ ...value, pexelsKey: "" })); setApiKey(""); setAccessKeyId(""); setSecretAccessKey(""); };
 
-  return <div className={`rounded-[16px] border p-5 space-y-4 ${(p.config.studioDefault || p.isDefault) ? "border-primary/50 bg-primary-muted/20" : "border-divider bg-bg-card surface-lit"}`}>
-    <div className="flex items-center justify-between gap-3 flex-wrap">
+  return <div className="ac-panel ac-provider">
+    <div className="ac-row">
       <div className="flex items-center gap-2.5 flex-wrap"><span className="text-sm font-medium text-primary-text">{p.displayName}</span><span className="text-xs uppercase text-secondary-text border border-divider rounded px-1.5 py-0.5">{selectedCapability==="voice" ? DOUBAO_TTS[p.config.voiceOptions?.protocol]?.label || "历史语音" : p.kind}</span>{p.isDefault && <Badge>电商默认</Badge>}{p.config.studioDefault && selectedCapability==="voice" && <Badge>当前视频旁白</Badge>}{p.config.studioDefault && scope === "public" && <Badge>{selectedCapability === "video" ? "默认视频模型" : selectedCapability === "animation" ? "默认动画模型" : "默认生图模型"}</Badge>}{p.isPlanner && <Badge>后台自动调用</Badge>}<span className="text-xs text-secondary-text">{selectedCapability === "animation" ? "按实际 token 扣积分" : selectedCapability === "voice" ? `每段最多 ${p.creditCost} 积分` : scope === "language" ? `${p.creditCost} 积分/次` : `$${p.costPerImage}/次`}</span></div>
-      <div className="flex items-center gap-3 flex-wrap"><label className="flex items-center gap-1.5 text-xs text-secondary-text">优先级<input type="number" min={1} defaultValue={p.priority} onBlur={e => { const value = Number(e.target.value); if (value && value !== p.priority) onPatch(p.id, { priority: value }, "优先级已更新"); }} className="w-14" /></label>{scope === "public" && <button onClick={() => onPatch(p.id, { studioDefault: true })} disabled={p.config.studioDefault} className="text-xs text-secondary-text disabled:opacity-40">设为默认</button>}{scope === "language" && <button onClick={() => onPatch(p.id, { isPlanner: true })} disabled={p.isPlanner} className="text-xs text-secondary-text disabled:opacity-40">设为后台通用模型</button>}<button onClick={() => onPatch(p.id, { isActive: !p.isActive }, p.isActive ? "已停用" : "已启用")} className={`relative w-10 h-5.5 rounded-full ${p.isActive ? "bg-primary" : "bg-divider-strong"}`} aria-label={`启用 ${p.displayName}`} aria-pressed={p.isActive}><span className={`absolute top-0.5 w-4.5 h-4.5 rounded-full bg-bg-page transition-transform ${p.isActive ? "translate-x-[18px]" : "translate-x-0.5"}`} /></button></div>
+      <div className="flex items-center gap-3 flex-wrap"><label className="flex items-center gap-1.5 text-xs text-secondary-text">优先级<input type="number" min={1} defaultValue={p.priority} onBlur={e => { const value = Number(e.target.value); if (value && value !== p.priority) onPatch(p.id, { priority: value }, "优先级已更新"); }} className="w-14" /></label>{scope === "public" && <button onClick={() => onPatch(p.id, { studioDefault: true })} disabled={p.config.studioDefault} className="text-xs text-secondary-text disabled:opacity-40">设为默认</button>}{scope === "language" && <button onClick={() => onPatch(p.id, { isPlanner: true })} disabled={p.isPlanner} className="text-xs text-secondary-text disabled:opacity-40">设为后台通用模型</button>}<button onClick={() => onPatch(p.id, { isActive: !p.isActive }, p.isActive ? "已停用" : "已启用")} className={`relative w-10 h-5.5 rounded-full ${p.isActive ? "bg-primary" : "bg-divider-strong"}`} aria-label={`启用 ${p.displayName}`} aria-pressed={p.isActive}><span className={`absolute top-0.5 w-4.5 h-4.5 rounded-full bg-bg-page transition-transform ${p.isActive ? "translate-x-[18px]" : "translate-x-0.5"}`} /></button>
+        <button className="ac-btn ac-fold" type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          {expanded ? "收起" : "展开"}<ChevronDown size={14} />
+        </button>
+      </div>
     </div>
+    <div className="ac-provider-body space-y-4" hidden={!expanded}>
     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
       <Field label="显示名称（模型映射名）"><input value={displayName} maxLength={100} onChange={e => setDisplayName(e.target.value)} placeholder="用户看到的名称" /></Field>
       <Field label={selectedCapability === "upscale" ? "超分算法（固定）" : selectedCapability === "ocr" ? "OCR 视觉模型 ID / Endpoint ID" : "模型名 / 火山 Endpoint ID"}><input readOnly={p.kind === "volc-visual" || selectedCapability === "voice"} value={model} maxLength={128} onChange={e => setModel(e.target.value)} placeholder={selectedCapability === "video" ? "供应商提供的实际视频模型 ID" : selectedCapability === "ocr" ? "支持读图的模型名或 Endpoint ID" : "例如：gpt-image-2"} /></Field>
@@ -285,7 +309,7 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
         if (purpose === "video" && !videoOptions) setVideoOptions(videoModelOptions(p.kind));
         if (p.kind === "volc-visual") setModel(purpose === "upscale" ? "lens_vida_nnsr" : "entity_seg");
       }}>{VIDEO_KINDS.includes(p.kind) && <option value="video">视频生成 · 用户可选</option>}{p.kind === "minimax" && <option value="public">生图模型 · 用户可选</option>}{!["volc-visual", "fal", "minimax", "zzshu", "gptbest", "iagent"].includes(p.kind) && <><option value="public">生图模型 · 用户可选</option>{p.kind !== "gemini" && <option value="language">后台通用大语言模型</option>}<option value="tool">图像编辑 · 工具专用</option></>}{["openai", "volcengine"].includes(p.kind) && <option value="ocr">OCR 文字识别 · 独立模型</option>}{["volc-visual", "fal"].includes(p.kind) && <option value="segment">物体分割</option>}{p.kind === "fal" && <option value="split">图层拆分</option>}{p.kind === "volc-visual" && <option value="upscale">图片超分 · 火山 2×</option>}</select></Field>}
-      {p.kind === "volc-visual" ? <><Field label={`Access Key ID (AK)${p.config.hasAccessKey ? " · 已配置" : ""}`}><input type="password" autoComplete="off" value={accessKeyId} onChange={e => setAccessKeyId(e.target.value)} placeholder={p.config.hasAccessKey ? "留空不变更" : "填写 AK"} /></Field><Field label={`Secret Access Key (SK)${p.config.hasSecretKey ? " · 已配置" : ""}`}><input type="password" autoComplete="off" value={secretAccessKey} onChange={e => setSecretAccessKey(e.target.value)} placeholder={p.config.hasSecretKey ? "留空不变更" : "填写 SK"} /></Field></> : <Field label={<>API Key {p.config.hasKey && <span className="text-success">（{p.config.keyMasked}）</span>}</>}><input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={p.config.hasKey ? "留空不变更" : "sk-…"} /></Field>}
+      {p.kind === "volc-visual" ? <><Field label={`Access Key ID (AK)${p.config.hasAccessKey ? " · 已配置" : ""}`}><input type="password" autoComplete="off" value={accessKeyId} onChange={e => setAccessKeyId(e.target.value)} placeholder={p.config.hasAccessKey ? "留空不变更" : "填写 AK"} /></Field><Field label={`Secret Access Key (SK)${p.config.hasSecretKey ? " · 已配置" : ""}`}><input type="password" autoComplete="off" value={secretAccessKey} onChange={e => setSecretAccessKey(e.target.value)} placeholder={p.config.hasSecretKey ? "留空不变更" : "填写 SK"} /></Field></> : <Field label={<>API Key {p.config.hasKey && <span className="text-success">（{p.config.keyMasked || "已配置"}）</span>}</>}><input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={p.config.hasKey ? "留空不变更" : "sk-…"} /></Field>}
       <Field label="Base URL（对应协议地址）"><input type="url" readOnly={selectedCapability === "voice"} value={baseURL} onChange={e => setBaseURL(e.target.value)} placeholder="支持 HTTP / HTTPS，留空使用官方地址" /></Field>
       {selectedCapability !== "animation" && <Field label="每次模型请求积分"><input disabled={["ocr", "upscale"].includes(selectedCapability)} type="number" min="0" max="100000" step="1" value={creditCost} onChange={e => setCreditCost(e.target.value)} /></Field>}
       {scope !== "language" && !["animation","voice"].includes(selectedCapability) && <Field label="预估成本（美元/次）"><input type="number" min="0" step="0.001" value={costPerImage} onChange={e => setCost(e.target.value)} /></Field>}
@@ -299,6 +323,7 @@ function ProviderCard({ provider: p, saving, testingId, testResult, onPatch, onT
     {p.kind === "minimax" && <MiniMaxNotice />}
     {["ocr", "upscale"].includes(selectedCapability) && <p className="text-xs text-secondary-text">{selectedCapability === "ocr" ? "OCR 独立调用此视觉大模型；不会改变后台通用大模型。识别后返回文字与估算位置。" : "火山图片超分 · 原生 2× · 输入最大 5 MB，宽 50–2128、高 50–4064 像素。"} 用户扣费以“工具配置”的单次积分为准。</p>}
     <div className="flex items-center gap-3 flex-wrap"><button onClick={save} disabled={saving || !displayName.trim() || !model.trim()} className="h-9 px-4 rounded-[10px] bg-primary text-primary-btn-text text-xs font-medium inline-flex items-center gap-1.5">{saving && <LoaderCircle size={12} className="animate-spin" />}保存配置</button>{!["video","voice"].includes(selectedCapability) && <TestButton label="测试功能（产生上游费用）" busy={testingId === `${p.id}:${testMode}`} disabled={!p.isActive} result={imageTest} onClick={() => onTest(p.id, testMode)} />}</div>
+    </div>
   </div>;
 }
 

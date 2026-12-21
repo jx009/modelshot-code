@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import {Link} from "@/i18n/navigation";
+import {Metric} from "@/components/admin/AdminUI";
 import {useEffect,useRef,useState} from "react";
 import {api,requestKey} from "@/lib/client-api";
 import {filmTemplates,recipeText,posterUrl} from "@/lib/video/film-templates";
@@ -52,14 +54,14 @@ function Listing({row,canManage,commit}) {
     finally {saving(false);}
   }
   return <div className="grid gap-5 xl:grid-cols-2">
-    <section className="min-w-0 space-y-3">
+    <section className="ac-panel space-y-3">
       <div className="flex items-center justify-between"><b>{item.title} · {item.kind.toUpperCase()} · V{row.version}</b><button className="text-sm text-primary" onClick={()=>language(!zh)}>{zh?"English":"中文"}</button></div>
       <div className="h-[58dvh] flex overflow-hidden rounded-xl border border-divider">{preview?.film?<AnimationPreview ref={player} key={String(zh)} {...preview.film}/>:<span>{preview?.error?"素材不可用，请勿上架":"正在加载样片…"}</span>}</div>
       <p className="text-sm">{recipeText(item,zh)}</p>
       {item.adaptation && <p className="text-xs">开源改编 · <a className="text-primary" href={item.adaptation.source} target="_blank" rel="noreferrer">{item.adaptation.repo} / {item.adaptation.name}</a> · <a className="text-primary" href={item.adaptation.licensePath} target="_blank" rel="noreferrer">{item.adaptation.license}</a></p>}
       <small>审核完整播放、首尾帧、动态构图、乐谱和可编辑配置。中英文均需检查；录制或精修案例不得标注为用户直接生成。</small>
     </section>
-    <form onSubmit={submit}><fieldset className="space-y-3 text-xs text-secondary-text" disabled={!canManage || busy}>
+    <form className="ac-panel" onSubmit={submit}><fieldset className="space-y-3 text-xs text-secondary-text" disabled={!canManage || busy}>
       {[["source","来源及版本"],["author","作者 / 制作团队"],["license","许可证及版本（含站内底图的权利依据）"],["attribution","署名要求"]].map(([k,label])=><label key={k} className="block">{label}<input className={input} value={draft[k]} onChange={e=>update(k,e.target.value)}/></label>)}
       <label className="block">显示顺序（从小到大）<input type="number" className={input} min={1} max={5000} value={draft.position} onChange={e=>update("position",Number(e.target.value))}/></label>
       <label className="block"><input type="checkbox" checked={draft.published} onChange={e=>update("published",e.target.checked)}/> 在旧版接口上架</label>
@@ -135,12 +137,19 @@ export default function FilmTemplates() {
   const items=filmTemplates.map(f=>data.items.find(row=>row.id===f.id)).filter(Boolean);
   const builtin=new Set(data.builtin || []);
   const published=items.filter(row=>row.published && row.approved);
-  return <div className="space-y-5 text-primary-text">
-    <h1 className="font-bold text-xl">旧版视频案例</h1>
-    <p className="text-sm">首页背景墙和工作台已改用新模板。请前往「模型配置」中的动画通道，展开「风格库与网络素材」管理。</p>
-    <p className="text-sm text-secondary-text">以下设置仅影响旧版案例接口。基础版 {builtin.size} · 运营版已上架 {published.length}/{items.length} · 具备双语封面 {published.filter(r=>r.posters?.zh && r.posters?.en).length}。下架不删除历史项目。</p>
+  return <div className="ac-page ac-settings">
+    <div className="ac-head"><div><h1>旧版视频案例</h1>
+    <p>这里仅管理旧版案例，下架后仍可打开历史项目。首页和工作台模板在动画模型的「风格库与网络素材」中管理。</p></div>
+      <Link className="ac-btn" href="/admin/providers?category=animation">管理动画模型</Link>
+    </div>
+    <div className="ac-stats">
+      <Metric label="基础版" value={builtin.size} />
+      <Metric label="运营版" value={items.length} />
+      <Metric label="运营版已上架" value={published.length} />
+      <Metric label="已上架双语封面" value={published.filter(r=>r.posters?.zh && r.posters?.en).length} />
+    </div>
     {data.canManage && <BatchPosters items={items.filter(row=>!builtin.has(row.id))} busy={batch} setBusy={setBatch} refresh={()=>reload(i=>i+1)}/>}
-    <Choice disabled={batch} value={index} aria-label="模板" onChange={e=>select(Number(e.target.value))}>{items.map((row,i)=><option key={row.id} value={i}>{builtin.has(row.id)?"随版基础模板":row.published?"已上架":"待审核"} · {filmTemplates.find(t=>t.id===row.id).title}</option>)}</Choice>
+    {!items.length ? <div className="ac-empty">暂无旧版案例</div> : <Choice disabled={batch} value={index} aria-label="模板" onChange={e=>select(Number(e.target.value))}>{items.map((row,i)=><option key={row.id} value={i}>{builtin.has(row.id)?"随版基础模板":row.published?"已上架":"待审核"} · {filmTemplates.find(t=>t.id===row.id).title}</option>)}</Choice>}
     {builtin.has(items[index]?.id) && <p className="text-sm text-primary">当前公开的是纯矢量基础版。下方预览为运营版。保存未上架草稿或截取封面后，基础版将停止公开和复制。</p>}
     {items[index] && <Listing key={`${items[index].id}-${items[index].updatedAt}`} row={items[index]} canManage={data.canManage && !batch} commit={()=>reload(i=>i+1)}/>}
   </div>;

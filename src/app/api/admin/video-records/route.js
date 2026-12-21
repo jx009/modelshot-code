@@ -48,7 +48,7 @@ function base(f) {
        OR EXISTS(SELECT 1 FROM "CreditTransaction" t WHERE t.id=${f.q} AND t."tryOnId"=j.id AND t."userId"=v.owner))))`);
   if (f.shortage) predicates.push(Prisma.sql`(v.speech->>'provider'=${f.shortage} AND (v.speech->>'requested')::int>(v.speech->>'ready')::int AND v.status IN ('paused','failed','cancelled','completed','held','ended'))`);
   if (f.detail) predicates.push(Prisma.sql`v.id=${f.detail}`);
-  return Prisma.sql`SELECT v.id,v.name,v.speech,v.kind,v.owner,v.project,v.version,v.status,v.created,v.updated,v.ended,v.error,v.provider,v.model,v.voice,v.duration,v.pending,v.operation,v.request,v.cost,v.origin,v.timing,v.waived,v.revision FROM (
+  return Prisma.sql`SELECT v.id,v.name,v.speech,v.kind,v.owner,u.email,v.project,v.version,v.status,v.created,v.updated,v.ended,v.error,v.provider,v.model,v.voice,v.duration,v.pending,v.operation,v.request,v.cost,v.origin,v.timing,v.waived,v.revision FROM (
     SELECT r.id, s.kind, r."userId" AS owner, r."sessionId" AS project, s.name, r.version,
       CASE WHEN r."tokenUsage"->'pendingSettlement'->>'cost' IS NOT NULL THEN 'held' ELSE r.status END AS status,
       r."createdAt" AS created,r."updatedAt" AS updated,r."completedAt" AS ended,r."errorCode" AS error,
@@ -118,7 +118,7 @@ async function samples(db,f) {
   const state=Prisma.sql`CASE WHEN a.status='running' AND a."updatedAt"<=${new Date(Date.now()-AUDITION_WAIT_MS)} THEN 'uncertain' ELSE a.status END`;
   if (f.status) predicates.push(Prisma.sql`${state}=${f.status}`);
   const order=f.order==="asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-  const list=await db.$queryRaw`SELECT a.id,a.provider,a.voice,${state} AS status,a.model,a."audioMs",a.characters,a."submittedAt",a."errorCode",a."billingUnit",a."billingRate",a."createdAt",a."updatedAt",a."userId",a."requestId",a."costUsd",a.credits,t.amount,t.id AS "transaction"
+  const list=await db.$queryRaw`SELECT a.id,a.provider,a.voice,${state} AS status,a.model,a."audioMs",a.characters,a."submittedAt",a."errorCode",a."billingUnit",a."billingRate",a."createdAt",a."updatedAt",a."userId",u.email,a."requestId",a."costUsd",a.credits,t.amount,t.id AS "transaction"
       ,(SELECT count(DISTINCT e."runId")::int FROM "VideoOperation" e JOIN "AnimationRun" r ON r.id=e."runId"
           WHERE e."auditionId"=a.id AND e.stage='reuse' AND e.status='succeeded' AND r."userId"=a."userId") AS "reusedVersions"
     FROM "SpeechAudition" a LEFT JOIN "User" u ON u.id=a."userId"

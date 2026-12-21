@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 136" fill="none">
+  <defs>
+    <linearGradient id="trail" x1="0" y1="0" x2="170" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFAB71" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#FFAB71" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#FFB27B"/>
+    </linearGradient>
+    <linearGradient id="port" x1="142" y1="47" x2="264" y2="15" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF792F"/>
+      <stop offset=".55" stop-color="#FFAB64"/>
+      <stop offset="1" stop-color="#FFE4AF"/>
+    </linearGradient>
+    <linearGradient id="starboard" x1="218" y1="40" x2="233" y2="112" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFBC73"/>
+      <stop offset=".42" stop-color="#FF8037"/>
+      <stop offset="1" stop-color="#F0450A"/>
+    </linearGradient>
+    <linearGradient id="crease" x1="188" y1="62" x2="196" y2="74" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C83608"/>
+      <stop offset=".48" stop-color="#FC5A13"/>
+      <stop offset="1" stop-color="#FF8F41"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="153" x2="235" y1="99" y2="23" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF8D46"/>
+      <stop offset="1" stop-color="#FFF1C0"/>
+    </linearGradient>
+    <path id="spark" d="M0-7Q.7-.7 6 0Q.7.7 0 7Q-.7.7-6 0Q-.7-.7 0-7Z"/>
+  </defs>
+  <g stroke="#FFAB72" stroke-width=".8" opacity=".12">
+    <circle cx="227" cy="57" r="83"/>
+    <circle cx="227" cy="57" r="110"/>
+    <circle cx="227" cy="57" r="141"/>
+  </g>
+  <path d="M0 95C59 128 123 82 101 65C77 47 59 101 106 102C127 103 144 94 164 81" stroke="url(#trail)" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="4 6"/>
+  <g stroke-linejoin="round">
+    <path d="M173 72L266 16L180 108Z" fill="url(#crease)"/>
+    <path d="M180 108L186 78L216 78Z" fill="#A02C0D"/>
+    <path d="M134 55L266 16L173 72Z" fill="url(#port)" stroke="url(#edge)"/>
+    <path d="M185 78L266 16L230 112Z" fill="url(#starboard)" stroke="url(#edge)"/>
+    <path d="M134 55L266 16L173 72" stroke="url(#edge)" stroke-width="1.4"/>
+    <path d="M180 108L185 78L266 16" stroke="url(#edge)" stroke-width="1.3"/>
+    <path d="M185 78L230 112" stroke="#FF8D4A" stroke-width="1.6"/>
+  </g>
+  <g fill="#FFA466">
+    <use href="#spark" transform="translate(129 31) scale(.9)"/>
+    <use href="#spark" transform="translate(276 84) scale(1.25)" fill="#FFD19B"/>
+    <use href="#spark" transform="translate(292 70) scale(.55)"/>
+    <circle cx="62" cy="49" r="1.6"/>
+    <circle cx="306" cy="32" r="2"/>
+    <circle cx="151" cy="115" r="1.5"/>
+    <path d="M240 122L250 117" stroke="#FF8743" stroke-width="2" stroke-linecap="round" opacity=".6"/>
+  </g>
+</svg>

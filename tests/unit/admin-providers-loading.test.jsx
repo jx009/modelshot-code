@@ -103,3 +103,20 @@ test("does not offer editing or language roles for MiniMax image channels", asyn
   await screen.findByText("MiniMax");
   expect([...screen.getByLabelText("用途").options].map(option => option.value)).toEqual(["public"]);
 });
+
+test("filtering and collapsing a model preserves unsaved fields without another API call", async () => {
+  mocks.api.mockResolvedValue([{ id: "image-channel", name: "model", kind: "openai", displayName: "云端绘图",
+    creditCost: 12, costPerImage: 0, isActive: true, priority: 1,
+    config: { scope: "public", studioCapability: "image", model: "image-id", hasKey: true } }]);
+  render(<AdminProviders />);
+  const model = await screen.findByLabelText("模型名 / 火山 Endpoint ID");
+  fireEvent.change(model, { target: { value: "unsaved-model-id" } });
+  fireEvent.click(screen.getByRole("button", {name:"收起"}));
+  const filter = screen.getByRole("searchbox", {name:"查找模型"});
+  fireEvent.change(filter, {target:{value:"other-model"}});
+  expect(screen.getByText("没有匹配的模型")).toBeTruthy();
+  fireEvent.change(filter, {target:{value:"IMAGE-ID"}});
+  fireEvent.click(screen.getByRole("button", {name:"展开"}));
+  expect(screen.getByLabelText("模型名 / 火山 Endpoint ID").value).toBe("unsaved-model-id");
+  expect(mocks.api).toHaveBeenCalledTimes(1);
+});

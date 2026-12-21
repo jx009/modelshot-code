@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { Search } from "lucide-react";
+import { PageHead, Metric } from "@/components/admin/AdminUI";
 import { useRemoteResource } from "@/hooks/useRemoteResource";
 import { InvitePager } from "@/components/InviteRecords";
 import { InviteManagement, InviteSettings, money } from "@/components/admin/InviteManagement";
@@ -23,16 +24,13 @@ export default function AdminCommissions() {
     ["普通邀请人",stats.data.inviters],["邀请好友",stats.data.invitees],["付费好友",stats.data.paying],
     ["累计返积分",stats.data.granted],["退款扣回",stats.data.reversed],["到期积分",stats.data.expired],
   ];
-  return <main className="ia">
-    <div className="ia-heading"><h1>邀请与佣金</h1>
-      <button onClick={refresh} disabled={refreshing}><RefreshCw className={refreshing ? "animate-spin":""} size={14}/>刷新</button>
-    </div>
-    <p>普通邀请人按好友充值的基础积分获得奖励。流量手按订单实付金额获得佣金，人民币和美元分别结算。</p>
-    {counts && <div className="ia-stats">{counts.map(([label,n])=><div key={label}><span>{label}</span><strong>{n.toLocaleString("zh-CN")}</strong></div>)}</div>}
+  return <div className="ia">
+    <PageHead title="邀请与佣金" description="普通邀请人按好友充值的基础积分获得奖励，流量手按订单实付金额获得佣金。人民币和美元分别结算。" refresh={refresh} busy={refreshing} />
+    {counts && <div className="ac-stats ac-overview">{counts.map(([label,n])=><Metric key={label} label={label} value={n.toLocaleString("zh-CN")} />)}</div>}
     {stats.error && <button onClick={stats.reload}>概览加载失败，点击重试</button>}
     {data && <InviteSettings settings={data.settings} canConfigure={data.canConfigure} onSaved={refresh}/>}
     <div className="ia-toolbar">
-      <div className="ia-line">{scopes.map(([id,name])=><button key={id} aria-pressed={id === scope} onClick={()=>{ setScope(id); setPage(1); }}>{name}</button>)}</div>
+      <div className="ac-tabs" role="group" aria-label="邀请人类型">{scopes.map(([id,name])=><button key={id} aria-pressed={id === scope} onClick={()=>{ setScope(id); setPage(1); }}>{name}</button>)}</div>
       <select value={currency} aria-label="结算币种" onChange={event=>{ setCurrency(event.target.value); setPage(1); }}>
         <option value="cny">人民币</option><option value="usd">美元</option>
       </select>
@@ -62,5 +60,5 @@ export default function AdminCommissions() {
         <InvitePager data={data} setPage={setPage}/>
         {account && <InviteManagement key={account.id} account={account} settings={data.settings} currency={currency} onClose={()=>select(null)} onSaved={refresh}/>}
       </>}
-  </main>;
+  </div>;
 }

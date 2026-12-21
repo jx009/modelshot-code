@@ -4,6 +4,7 @@ import { uploadImage as uploadAsset } from "@/lib/upload-image";
 import { useState, useEffect, useRef } from "react";
 import { ImagePlus, LoaderCircle, Plus, Trash2, Upload, X } from "lucide-react";
 import toast from "react-hot-toast";
+import { modelDescription, modelTrait } from "@/components/admin/AdminUI";
 
 const GENDERS = ["female", "male"];
 const ETHNICITIES = ["asian", "caucasian", "african", "latin"];
@@ -42,7 +43,7 @@ export default function AdminModels() {
       setForm(f => ({ ...f, referenceImage: data.url }));
       toast.success("图片已上传");
     } catch {
-      toast.error("Upload failed");
+      toast.error("上传失败");
     } finally {
       setUploadingImg(false);
     }
@@ -50,7 +51,7 @@ export default function AdminModels() {
 
   const create = async () => {
     if (!form.name.trim() || !form.referenceImage) {
-      toast.error("需要名称 + 参考图");
+      toast.error("请填写模特名称并上传参考图");
       return;
     }
     setCreating(true);
@@ -65,7 +66,7 @@ export default function AdminModels() {
       setForm({ name: "", nameEn: "", gender: "female", ethnicity: "asian", bodyType: "standard", sortOrder: 99 });
       await load();
     } catch {
-      toast.error("Create failed");
+      toast.error("添加失败");
     } finally {
       setCreating(false);
     }
@@ -83,7 +84,7 @@ export default function AdminModels() {
       toast.success(note);
       await load();
     } catch {
-      toast.error("Save failed");
+      toast.error("保存失败");
     } finally {
       setSaving(null);
     }
@@ -98,40 +99,39 @@ export default function AdminModels() {
       toast.success("已删除");
       await load();
     } catch {
-      toast.error("Delete failed");
+      toast.error("删除失败");
     } finally {
       setSaving(null);
     }
   };
 
   if (loading) {
-    return <div className="flex items-center gap-2 text-secondary-text text-sm py-10"><LoaderCircle className="animate-spin" size={14} /> Loading…</div>;
+    return <div className="flex items-center gap-2 text-secondary-text text-sm py-10"><LoaderCircle className="animate-spin" size={14} /> 正在加载模特</div>;
   }
 
   return (
-    <div className="space-y-5">
-      <div>
+    <div className="ac-page ac-settings">
+      <div className="ac-heading">
         <h1 className="text-base font-medium text-primary-text">模特预设</h1>
-        <p className="text-xs text-secondary-text mt-1">真人模特参考图库——工作台「模特与场景」区块从这里取数。参考图建议 3:4 竖版、全身、光线均匀。</p>
+        <p className="text-xs text-secondary-text mt-1">工作台「模特与场景」使用此图库。建议上传光线均匀的 3∶4 竖版全身照。</p>
       </div>
 
       {/* 新建卡片 */}
-      <div className="rounded-[16px] border border-primary/40 bg-primary-muted/20 p-5 space-y-4">
+      <div className="ac-panel space-y-4">
         <h2 className="text-sm font-medium text-primary-text flex items-center gap-2"><Plus size={14} /> 添加模特</h2>
         <div className="flex flex-col md:flex-row gap-4">
           {/* 上传参考图 */}
-          <div className="w-full md:w-32 flex-shrink-0">
-            <div
-              className="aspect-[3/4] rounded-[10px] border border-dashed border-divider bg-bg-page overflow-hidden cursor-pointer flex items-center justify-center hover:border-primary/50 transition-colors"
-              onClick={() => fileRef.current?.click()}
-            >
+          <div className="w-32 flex-shrink-0">
+            <div className="relative aspect-[3/4] rounded-[10px] border border-dashed border-divider bg-bg-page overflow-hidden flex items-center justify-center hover:border-primary/50 transition-colors">
+              <button type="button" className="absolute inset-0 w-full" aria-label="选择模特参考图" onClick={() => fileRef.current?.click()} />
               {form.referenceImage ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={form.referenceImage} alt="" className="w-full h-full object-cover" />
                   <button
                     onClick={e => { e.stopPropagation(); setForm(f => ({ ...f, referenceImage: "" })); }}
-                    className="absolute relative -mt-[136px] ml-[88px] w-5 h-5 rounded-full bg-danger text-bg-page flex items-center justify-center"
+                    type="button" aria-label="移除参考图"
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-danger text-bg-page flex items-center justify-center"
                   >
                     <X size={11} />
                   </button>
@@ -147,7 +147,7 @@ export default function AdminModels() {
           </div>
 
           {/* 属性表单 */}
-          <div className="flex-1 grid grid-cols-2 gap-3">
+          <div className="flex-1 min-w-0 grid grid-cols-2 gap-3">
             <Input label="中文名 *" value={form.name} onChange={v => setForm(f => ({ ...f, name: v }))} placeholder="亚洲女模-01" />
             <Input label="英文名" value={form.nameEn} onChange={v => setForm(f => ({ ...f, nameEn: v }))} placeholder="Asian Female 01" />
             <Select label="性别" value={form.gender} onChange={v => setForm(f => ({ ...f, gender: v }))} options={GENDERS} />
@@ -172,7 +172,7 @@ export default function AdminModels() {
       {!models || models.length === 0 ? (
         <p className="text-sm text-secondary-text py-10 text-center">暂无模特预设</p>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {models.map(m => (
             <div key={m.id} className={`rounded-[12px] border overflow-hidden group ${m.isActive ? "border-divider bg-bg-card surface-lit" : "border-divider/50 opacity-50"}`}>
               <div className="relative aspect-[3/4] bg-bg-page">
@@ -194,14 +194,15 @@ export default function AdminModels() {
                     className="px-2 py-0.5 rounded bg-bg-card border border-divider text-xs font-medium cursor-pointer"
                   >{m.isActive ? "停用" : "启用"}</button>
                   <button
-                    onClick={() => remove(m)}
+                    aria-label={`删除模特 ${m.name}`}
+                      onClick={() => remove(m)}
                     disabled={saving === m.id}
-                    className="w-6 h-6 rounded bg-bg-card border border-danger/40 text-danger flex items-center justify-center cursor-pointer"
-                  ><Trash2 size={11} /></button>
+                    className="w-9 h-9 rounded bg-bg-card border border-danger/40 text-danger flex items-center justify-center cursor-pointer"
+                  ><Trash2 size={14} /></button>
                 </div>
               </div>
               <div className="px-2 py-1.5 text-xs text-secondary-text flex justify-between">
-                <span>{m.gender}/{m.ethnicity}/{m.bodyType}</span>
+                <span>{modelDescription(m)}</span>
                 <span>#{m.sortOrder}</span>
               </div>
             </div>
@@ -235,7 +236,7 @@ function Select({ label, value, onChange, options }) {
         onChange={e => onChange(e.target.value)}
         className="w-full bg-bg-page border border-divider rounded-[10px] px-3 py-2 text-xs text-primary-text cursor-pointer"
       >
-        {options.map(o => <option key={o} value={o}>{o}</option>)}
+        {options.map(o => <option key={o} value={o}>{modelTrait(o)}</option>)}
       </select>
     </label>
   );

@@ -1,21 +1,13 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useState } from "react";
+import { useRemoteResource } from "@/hooks/useRemoteResource";
 import toast from "react-hot-toast";
+import { modelDescription } from "@/components/admin/AdminUI";
 
 export default function AdminPresets() {
-  const [tab, setTab] = useState("models"); // models | scenes
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(() => {
-    fetch(`/api/admin/presets?type=${tab}`)
-      .then(r => r.json())
-      .then(setItems)
-      .finally(() => setLoading(false));
-  }, [tab]);
-
-  useEffect(() => { load(); }, [load]);
+  const [tab, setTab] = useState("scenes"); // models | scenes
+  const { data: items, loading, error, reload: load } = useRemoteResource(`/api/admin/presets?type=${tab}`);
 
   async function toggleActive(item) {
     const res = await fetch("/api/admin/presets", {
@@ -23,23 +15,23 @@ export default function AdminPresets() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: item.id, type: tab, isActive: !item.isActive }),
     });
-    if (res.ok) { toast.success("Saved"); load(); } else toast.error("Failed");
+    if (res.ok) { toast.success("已保存"); load(); } else toast.error("操作失败");
   }
 
   async function remove(item) {
     if (!confirm(`删除「${item.name}」？`)) return;
     const res = await fetch(`/api/admin/presets?type=${tab}&id=${item.id}`, { method: "DELETE" });
-    if (res.ok) { toast.success("Deleted"); load(); } else toast.error("Failed");
+    if (res.ok) { toast.success("已删除"); load(); } else toast.error("操作失败");
   }
 
   return (
-    <div className="space-y-5">
-      <div>
+    <div className="ac-page ac-settings">
+      <div className="ac-heading">
         <h1 className="text-lg font-black tracking-tight">预设管理</h1>
-        <p className="text-xs text-secondary-text mt-1">模特与场景预设——用户生图时的可选素材。</p>
+        <p className="text-xs text-secondary-text mt-1">管理用户生成图片时可选的场景与模特。</p>
       </div>
 
-      <div className="flex gap-2">
+      <div className="ac-tabs" role="group" aria-label="预设类型">
         {[
           { id: "models", label: `模特预设` },
           { id: "scenes", label: `场景预设` },
@@ -47,23 +39,21 @@ export default function AdminPresets() {
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`px-4 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
-              tab === t.id
-                ? "bg-primary/15 border-primary/40 text-primary"
-                : "bg-bg-card border-divider text-secondary-text hover:text-primary-text"
-            }`}
+            aria-pressed={tab === t.id}
           >
             {t.label}
           </button>
         ))}
       </div>
 
-      {loading ? (
-        <div className="text-secondary-text text-sm">Loading...</div>
-      ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      {error ? (
+        <div className="ac-empty" role="alert">加载失败，请重试。<button className="ac-btn" onClick={load}>重新加载</button></div>
+      ) : loading ? (
+        <div className="ac-empty" role="status">正在加载预设</div>
+      ) : !items?.length ? <div className="ac-empty">暂无预设</div> : (
+        <div className="ac-catalog">
           {items.map(item => (
-            <div key={item.id} className="bg-bg-card border border-divider rounded-xl p-3">
+            <div key={item.id} className="ac-panel ac-preset">
               <div className="flex items-start gap-3">
                 {tab === "models" && item.referenceImage && (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -73,7 +63,7 @@ export default function AdminPresets() {
                   <div className="text-sm font-bold truncate">{item.name}</div>
                   <div className="text-xs text-secondary-text mt-0.5">
                     {tab === "models"
-                      ? `${item.gender} · ${item.ethnicity} · ${item.bodyType}`
+                      ? modelDescription(item)
                       : item.category}
                   </div>
                   {tab === "scenes" && item.promptSnippet && (

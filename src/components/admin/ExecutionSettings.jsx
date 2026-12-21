@@ -14,7 +14,7 @@ export default function ExecutionSettings() {
       setMessage("配置已保存，Worker 将在一分钟内应用，无需重启。正在执行的任务会继续。");
     } catch { setMessage("保存失败，请检查权限与输入范围后重试。"); } finally { setBusy(false); }
   }
-  return <form onSubmit={save} className="mt-6 max-w-5xl space-y-4 rounded-2xl border border-divider bg-bg-card p-6">
+  return <form onSubmit={save} className="mt-5 ac-settings space-y-4 rounded-2xl border border-divider bg-bg-card p-6">
     {approval.dialog}<h2 className="font-medium">生图与图片处理并发</h2>
     <p className="text-xs leading-6 text-secondary-text">生图拥有独立队列，不再与导出、支付任务共用执行名额，也不再限制每分钟 30 次。以下数量为每个 Worker 实例的同时执行数。</p>
     {data && <fieldset disabled={!data.canManage || busy} className="grid sm:grid-cols-3 gap-4">{[

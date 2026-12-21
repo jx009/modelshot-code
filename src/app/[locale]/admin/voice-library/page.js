@@ -167,14 +167,14 @@ export default function VoiceLibrary() {
         error.code==="PROVIDER_CONFIGURATION_CHANGED"?"通道已被修改，请重新核对后再切换。":"未确认切换成功，请核对下方当前通道和样音审核状态。");
     } finally {lock(false);reload();}
   }
-  return <div className="space-y-5 text-sm" onPlayCapture={e=>{
+  return <div className="ac-page ac-settings" onPlayCapture={e=>{
     for (const player of e.currentTarget.querySelectorAll("audio")) if (player!==e.target) player.pause();
   }}>
     {reason.dialog}
-    <header className="flex flex-wrap justify-between gap-3">
+    <header className="ac-head">
       <div><h1 className="text-base font-medium">视频旁白与音色</h1>
         <p className="mt-2 text-xs text-secondary-text">系统旁白使用指定的火山通道。个人音色可单独设置，用户只需选择声音。</p></div>
-      <div className="flex gap-4 items-center text-primary"><button disabled={busy} onClick={()=>{notify("");reload();}}>刷新</button>
+      <div className="ac-actions text-primary"><button disabled={busy} onClick={()=>{notify("");reload();}}>刷新</button>
         <a href={settings}>设置火山密钥、音色与价格 →</a></div>
     </header>
     {message && <p role="status">{message}</p>}

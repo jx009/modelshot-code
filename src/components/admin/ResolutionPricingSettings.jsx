@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Layers3, Save } from "lucide-react";
+import { Save } from "lucide-react";
 import { useAdminReason } from "@/hooks/useAdminReason";
 
 async function read(response) {
@@ -32,9 +32,9 @@ export default function ResolutionPricingSettings() {
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
-  return <div className="max-w-4xl space-y-6">
+  return <div className="ac-page ac-settings">
     {reason.dialog}
-    <div><h1 className="flex items-center gap-3 text-xl font-semibold"><Layers3 size={23} />分辨率积分</h1><p className="mt-2 text-sm text-secondary-text">统一设置全站生图分辨率的附加积分，模型基础积分继续在「模型配置」中维护。</p></div>
+    <div className="ac-heading"><h1 className="flex items-center gap-3 text-xl font-semibold">分辨率积分</h1><p className="mt-2 text-sm text-secondary-text">统一设置全站生图分辨率的附加积分，模型基础积分继续在「模型配置」中维护。</p></div>
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
     {!prices ? <p className="text-secondary-text" role="status">正在加载配置…</p> : <form onSubmit={save} className="rounded-2xl border border-divider bg-bg-card p-5 sm:p-6 space-y-6">
       <div className="rounded-xl border border-divider bg-bg-page p-4"><p className="font-medium">每张图片积分 = 模型基础积分 + 分辨率附加积分</p><p className="mt-2 text-xs text-secondary-text">多张图片按张数累加。图像编辑使用实际调用模型的基础积分；OCR、超清放大等独立工具维持原有固定积分。</p></div>

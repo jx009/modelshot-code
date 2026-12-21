@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Music4, Upload, Trash2, ArrowUp, ArrowDown, LoaderCircle } from "lucide-react";
+import { Upload, Trash2, ArrowUp, ArrowDown, LoaderCircle } from "lucide-react";
 import {Choice,useDecision} from "@/components/animation/DirectorControls";
 import LoopPicker from "@/components/animation/LoopPicker";
 import {musicBeds,accents} from "@/lib/video/audio-library";
@@ -105,11 +105,11 @@ export default function MusicLibrarySettings() {
     if (other) void change(tracks[index], { sortOrder: other.sortOrder + (offset < 0 ? -1 : 1) });
   };
 
-  return <div className="max-w-4xl space-y-6">
+  return <div className="ac-page ac-settings">
     {reason.dialog}{dialog}
-    <div><h1 className="flex items-center gap-3 text-xl font-semibold"><Music4 size={23} />音乐与音效</h1><p className="mt-2 text-sm text-secondary-text">上传可商用的背景音乐，用户在「分镜成片」中选用。请只上传已取得授权或免版权的音乐。</p></div>
+    <div className="ac-heading"><h1 className="flex items-center gap-3 text-xl font-semibold">音乐与音效</h1><p className="mt-2 text-sm text-secondary-text">上传可商用的背景音乐，用户在「分镜成片」中选用。请只上传已取得授权或免版权的音乐。</p></div>
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
-    <details className="rounded-xl border border-divider p-4 text-sm"><summary>内置开放授权音频 · {musicBeds.length} 首音乐 / {accents.length} 个音效</summary>
+    <details className="ac-panel text-sm"><summary>内置开放授权音频 · {musicBeds.length} 首音乐 / {accents.length} 个音效</summary>
       {[...musicBeds,...accents].map(item=><div className="mt-3 flex flex-wrap items-center justify-between gap-2" key={item.id}><span>{item.zh} · {item.author||"Soundza"} · CC0 · {item.duration}s</span><audio className="h-8" controls preload="none" src={item.src}/></div>)}
     </details>
     {progress && <p role="status" className="text-xs">{progress}</p>}

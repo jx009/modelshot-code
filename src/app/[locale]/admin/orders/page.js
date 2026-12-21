@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { LoaderCircle, RefreshCw } from "lucide-react";
+import { Metric, PageHead, Pagination } from "@/components/admin/AdminUI";
 import { useRemoteResource } from "@/hooks/useRemoteResource";
 
+const labels = { pending: "待支付", paid: "已支付", failed: "支付失败", refunded: "已退款", subscription: "订阅", credits: "积分包" };
+const tones = { paid: "text-success", pending: "text-warning", failed: "text-danger", refunded: "text-secondary-text" };
 const STATUSES = ["", "pending", "paid", "failed", "refunded"];
 const TYPES = ["", "subscription", "credits"];
 
@@ -16,117 +18,60 @@ export default function AdminOrders() {
   const [page, setPage] = useState(1);
 
   const params = new URLSearchParams({ page: String(page), status, type });
-  const { data, loading, error, reload: load } = useRemoteResource(`/api/admin/orders?${params}`);
+  const { data, loading, refreshing, error, reload: load } = useRemoteResource(`/api/admin/orders?${params}`);
 
-  const statusCls = {
-    paid: "text-success bg-success/10 border-success/30",
-    pending: "text-warning bg-warning/10 border-warning/30",
-    failed: "text-danger bg-danger/10 border-danger/30",
-    refunded: "text-secondary-text bg-bg-page border-divider",
-  };
-
+  const summary = data?.summary;
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-base font-medium text-primary-text">订单管理</h1>
-          <p className="text-xs text-secondary-text mt-1">Stripe 支付记录（checkout 创建即落库，webhook 更新状态）</p>
-        </div>
-        <button onClick={load} className="flex items-center gap-1.5 text-xs text-secondary-text hover:text-primary-text cursor-pointer">
-          <RefreshCw size={12} /> 刷新
-        </button>
-      </div>
-
-      {/* 汇总卡 */}
-      {data?.summary && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <SummaryCard label="总收入（paid）" value={`$${data.summary.totalRevenue.toFixed(2)}`} />
-          <SummaryCard label="本月收入" value={`$${data.summary.monthRevenue.toFixed(2)}`} accent />
-          <SummaryCard label="退款合计" value={`$${data.summary.totalRefunded.toFixed(2)}`} />
-          <SummaryCard
-            label="漏单（pending>24h）"
-            value={String(data.summary.stalePending)}
-            warn={data.summary.stalePending > 0}
-          />
+    <div className="ac-page">
+      <PageHead title="订单管理" description="收入按美元订单统计，已扣除退款。" refresh={load} busy={refreshing} />
+      {summary && (
+        <div className="ac-stats">
+          <Metric label="累计收入" value={`$${summary.totalRevenue.toFixed(2)}`} />
+          <Metric label="本月收入" value={`$${summary.monthRevenue.toFixed(2)}`} tone="primary" />
+          <Metric label="累计退款" value={`$${summary.totalRefunded.toFixed(2)}`} />
+          <Metric label="待支付超过 24 小时" value={summary.stalePending} tone={summary.stalePending ? "warning" : undefined} />
         </div>
       )}
-
-      {/* 筛选 */}
-      <div className="flex gap-2 flex-wrap">
-        <Select value={status} onChange={v => { setStatus(v); setPage(1); }} options={STATUSES} labelAll="全部状态" />
-        <Select value={type} onChange={v => { setType(v); setPage(1); }} options={TYPES} labelAll="全部类型" />
+      <div className="ac-tabs" role="group" aria-label="订单状态">
+        {STATUSES.map(item => <button key={item} aria-pressed={status === item} onClick={() => { setStatus(item); setPage(1); }}>
+          {labels[item] || "全部订单"}
+        </button>)}
       </div>
-
-      {/* 列表 */}
+      <div className="ac-row">
+        <div className="ac-toolbar">
+          <select aria-label="订单类型" value={type} onChange={e => { setType(e.target.value); setPage(1); }}>
+            {TYPES.map(item => <option key={item} value={item}>{labels[item] || "全部类型"}</option>)}
+          </select>
+          {(status || type) && <button className="ac-btn" onClick={() => { setType(""); setStatus(""); setPage(1); }}>重置</button>}
+        </div>
+        {data && <span className="ac-note">共 {data.total} 笔订单</span>}
+      </div>
       {error ? <p role="alert" className="text-sm text-danger">加载失败，请刷新重试。</p> : loading ? (
-        <div className="flex items-center gap-2 text-secondary-text text-sm py-10"><LoaderCircle className="animate-spin" size={14} /> Loading…</div>
-      ) : !data || data.orders.length === 0 ? (
-        <p className="text-sm text-secondary-text py-10 text-center">暂无订单</p>
+        <div className="ac-empty" role="status">正在加载订单</div>
+      ) : !data?.orders.length ? (
+        <p className="ac-empty">暂无订单</p>
       ) : (
         <>
-          <div className="overflow-x-auto rounded-[12px] border border-divider">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-bg-card/60 text-secondary-text">
-                  <th className="text-left px-4 py-2.5 font-medium">订单</th>
-                  <th className="text-left px-4 py-2.5 font-medium">用户</th>
-                  <th className="text-left px-4 py-2.5 font-medium">类型/套餐</th>
-                  <th className="text-right px-4 py-2.5 font-medium">金额</th>
-                  <th className="text-left px-4 py-2.5 font-medium">状态</th>
-                  <th className="text-left px-4 py-2.5 font-medium">支付时间</th>
-                </tr>
-              </thead>
+          <div className="ac-table ac-stack">
+            <table>
+              <thead><tr><th>订单号</th><th>用户</th><th>类型 / 套餐</th><th className="text-right">金额</th><th>状态</th><th>支付时间</th></tr></thead>
               <tbody>
                 {data.orders.map(o => (
-                  <tr key={o.id} className="border-t border-divider/60 hover:bg-bg-card/40">
-                    <td className="px-4 py-2.5 text-secondary-text tabular-nums">{o.id.slice(-8)}</td>
-                    <td className="px-4 py-2.5 text-primary-text">{o.User?.email || "—"}</td>
-                    <td className="px-4 py-2.5">
-                      <span className="text-secondary-text">{o.type === "subscription" ? "订阅" : "积分包"}</span>
-                      <span className="text-tertiary-text ml-1">{o.planId}</span>
-                    </td>
-                    <td className="px-4 py-2.5 text-right text-primary-text tabular-nums">${o.amount.toFixed(2)}</td>
-                    <td className="px-4 py-2.5">
-                      <span className={`px-2 py-0.5 rounded-full border text-xs font-medium ${statusCls[o.status] || ""}`}>{o.status}</span>
-                    </td>
-                    <td className="px-4 py-2.5 text-secondary-text">{o.paidAt ? new Date(o.paidAt).toLocaleString() : "—"}</td>
+                  <tr key={o.id}>
+                    <td data-label="订单号" className="ac-wide"><bdi title={o.id}>{o.id.slice(-8)}</bdi></td>
+                    <td data-label="用户" className="ac-wide"><bdi>{o.User?.email || o.User?.name || o.userId || "—"}</bdi></td>
+                    <td data-label="类型 / 套餐">{labels[o.type] || o.type}<div className="ac-note">{o.planId}</div></td>
+                    <td data-label="金额" className="text-right font-medium">{new Intl.NumberFormat("en-US", { style: "currency", currency: o.currency || "USD" }).format(o.amount)}</td>
+                    <td data-label="状态"><span className={tones[o.status]}>{labels[o.status] || o.status}</span></td>
+                    <td data-label="支付时间" className="text-secondary-text">{o.paidAt ? new Date(o.paidAt).toLocaleString("zh-CN") : "—"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-
-          {/* 分页 */}
-          <div className="flex items-center justify-between text-xs text-secondary-text">
-            <span>共 {data.total} 条 · 第 {data.page} 页</span>
-            <div className="flex gap-2">
-              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1} className="px-3 py-1.5 rounded border border-divider hover:bg-bg-card disabled:opacity-40 cursor-pointer">上一页</button>
-              <button onClick={() => setPage(p => (p * data.pageSize < data.total ? p + 1 : p))} disabled={page * data.pageSize >= data.total} className="px-3 py-1.5 rounded border border-divider hover:bg-bg-card disabled:opacity-40 cursor-pointer">下一页</button>
-            </div>
-          </div>
+          <Pagination total={data.total} size={data.pageSize} page={page} setPage={setPage} unit="笔" />
         </>
       )}
     </div>
-  );
-}
-
-function SummaryCard({ label, value, accent, warn }) {
-  return (
-    <div className={`rounded-[12px] border p-4 ${warn ? "border-danger/40 bg-danger/5" : accent ? "border-primary/40 bg-primary-muted/20" : "border-divider bg-bg-card"}`}>
-      <div className="text-xs text-secondary-text">{label}</div>
-      <div className={`text-lg font-medium mt-1 tabular-nums ${warn ? "text-danger" : "text-primary-text"}`}>{value}</div>
-    </div>
-  );
-}
-
-function Select({ value, onChange, options, labelAll }) {
-  return (
-    <select
-      value={value}
-      onChange={e => onChange(e.target.value)}
-      className="bg-bg-card border border-divider rounded-full px-3 py-1.5 text-xs text-primary-text cursor-pointer"
-    >
-      {options.map(o => <option key={o} value={o}>{o || labelAll}</option>)}
-    </select>
   );
 }

@@ -79,8 +79,8 @@ async function processCheckout(tx, event) {
   await tx.user.update({ where: { id: order.userId }, data: { credits: { increment: snapshot.credits } } });
   await tx.creditTransaction.create({ data: { userId: order.userId, type: "purchase", channel: "credits", amount: snapshot.credits, businessKey, reason: order.id } });
   await tx.creditLot.create({ data: { userId: order.userId, orderId: order.id, remaining: snapshot.credits } });
-  await tx.order.update({ where: { id: order.id }, data: { status: "paid", paidAt: date(event.created) } });
-  await recordPaidCommission(tx, order);
+  const paidOrder = await tx.order.update({ where: { id: order.id }, data: { status: "paid", paidAt: date(event.created) } });
+  await recordPaidCommission(tx, paidOrder);
 }
 
 export function subscriptionSnapshot(subscription) {

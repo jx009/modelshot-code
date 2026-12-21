@@ -6,9 +6,10 @@ import { clientAddress, errorResponse, readJson } from "../../../../../lib/http.
 
 export async function POST(request) {
   try {
-    const { email, purpose } = await readJson(request, challengeSchema);
+    const { email, purpose, refCode } = await readJson(request, challengeSchema);
     await rateLimit("email-ip", clientAddress(request), 20, 600, prisma, "EMAIL_IP_RATE_LIMITED");
     const challenge = await issueChallenge(email, purpose, prisma, {
+      refCode,
       beforeIssue: tx => rateLimit("email-address", email, 5, 600, tx, "EMAIL_ADDRESS_RATE_LIMITED"),
     });
     try { await sendVerificationEmail(email, challenge.code, purpose); }

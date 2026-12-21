@@ -2,6 +2,8 @@
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useLocale } from "next-intl";
+import { useSession } from "next-auth/react";
+import { captureInvite, clearInvite } from "@/lib/invite-attribution";
 import Modal from "@/components/ui/Modal";
 import { authDestination } from "@/lib/auth-navigation";
 import dynamic from "next/dynamic";
@@ -13,22 +15,27 @@ export function useAuth() { return useContext(AuthContext); }
 
 function AuthRouteEntry({ open }) {
   const params = useSearchParams();
+  const { status } = useSession();
   const path = usePathname();
   const handled = useRef(null);
   const query = params.toString();
   useEffect(() => {
     const search = new URLSearchParams(query);
+    captureInvite();
+    if (status === "authenticated") clearInvite();
+    search.delete("ref");
+    search.delete("aff");
     if (search.get("auth") !== "login") { handled.current = null; return; }
-    const key = `${path}?${query}`;
+    const key = `${path}?${search}`;
     if (handled.current === key) return;
     handled.current = key;
-    open({ callbackUrl: search.get("callbackUrl"), refCode: search.get("ref"), error: search.get("error") });
-  }, [path, query, open]);
+    open({ callbackUrl: search.get("callbackUrl"), error: search.get("error") });
+  }, [path, query, open, status]);
   return null;
 }
 
 function withoutAuthQuery(url) {
-  for (const key of ["auth", "callbackUrl", "ref", "error"]) url.searchParams.delete(key);
+  for (const key of ["auth", "callbackUrl", "ref", "aff", "error"]) url.searchParams.delete(key);
   return `${url.pathname}${url.search}${url.hash}`;
 }
 

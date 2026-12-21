@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, LoaderCircle, Mail, X } from "lucide-react";
 import { BrandMark } from "@/components/BrandLogo";
 import { authDestination } from "@/lib/auth-navigation";
+import { clearInvite, storedInvite } from "@/lib/invite-attribution";
 import styles from "./auth.module.css";
 
 function GoogleIcon() {
@@ -42,7 +43,7 @@ export default function AuthPanel({ request, onClose, onSuccess }) {
     if (!input?.reportValidity()) return;
     sendLock.current = true; setSending(true); setError(""); setNotice("");
     try {
-      const response = await fetch("/api/auth/email/send-code", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim(), purpose: mode === "register" ? "REGISTER" : "RESET_PASSWORD" }) });
+      const response = await fetch("/api/auth/email/send-code", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim(), purpose: mode === "register" ? "REGISTER" : "RESET_PASSWORD", refCode: mode === "register" ? storedInvite() || undefined : undefined }) });
       const body = await response.json();
       if (!response.ok) {
         const code = body.code || body.error || "GENERIC";
@@ -63,10 +64,11 @@ export default function AuthPanel({ request, onClose, onSuccess }) {
     lock.current = true; setBusy(true); setError(""); setNotice("");
     try {
       if (mode !== "login") {
-        const response = await fetch(`/api/auth/email/${mode === "register" ? "register" : "reset-password"}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim().toLowerCase(), password, confirmPassword, code: code.trim(), ...(mode === "register" && request.refCode ? { refCode: request.refCode } : {}) }) });
+        const response = await fetch(`/api/auth/email/${mode === "register" ? "register" : "reset-password"}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim().toLowerCase(), password, confirmPassword, code: code.trim(), refCode: mode === "register" ? storedInvite() || undefined : undefined }) });
         const body = await response.json();
         if (!response.ok) { failure(body.code || body.error || "GENERIC"); return; }
         if (mode === "reset") { changeMode("login"); setNotice(t("resetOk")); return; }
+        clearInvite();
       }
       const result = await signIn("email", { email: email.trim().toLowerCase(), password, redirect: false, callbackUrl: callbackUrl || window.location.href });
       if (!result || result.error) { failure("INVALID_CREDENTIALS"); return; }
@@ -82,7 +84,7 @@ export default function AuthPanel({ request, onClose, onSuccess }) {
       <header className={styles.header}><span className={styles.brand}><BrandMark size={30} /><span className={styles.wordmark}><strong>来塔绘梦</strong><small>letaidraw</small></span></span><button className={styles.close} onClick={onClose} aria-label={zh ? "关闭登录" : "Close sign in"}><X size={18} /></button></header>
       <div className={styles.content}>
         <div className={styles.intro}><span className={styles.eyebrow}>{mode === "register" ? "YOUR NEXT CHAPTER" : mode === "reset" ? "ACCOUNT RECOVERY" : "YOUR CREATIVE SPACE"}</span><h1>{title}</h1><p>{mode === "reset" ? zh ? "验证邮箱后，为账号设置一个新密码。" : "Verify your email to set a new password." : zh ? "让下一份灵感，成为作品。" : "Turn your next inspiration into something beautiful."}</p></div>
-        {google && mode !== "reset" && <><button className={styles.google} disabled={busy} onClick={() => signIn("google", { callbackUrl: callbackUrl || window.location.href })}><GoogleIcon />{t("googleBtn")}</button><div className={styles.divider}><span>{zh ? "或使用邮箱" : "or continue with email"}</span></div></>}
+        {google && mode !== "reset" && <><button className={styles.google} disabled={busy} onClick={() => signIn("google", { refCode: storedInvite(), callbackUrl: callbackUrl || window.location.href })}><GoogleIcon />{t("googleBtn")}</button><div className={styles.divider}><span>{zh ? "或使用邮箱" : "or continue with email"}</span></div></>}
         <form onSubmit={submit} className={styles.form}>
           <fieldset disabled={busy}>
             <label htmlFor="auth-email">{t("emailLabel")}</label><div className={styles.inputWrap}><Mail size={16} /><input id="auth-email" type="email" required autoComplete="email" autoFocus value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" /></div>

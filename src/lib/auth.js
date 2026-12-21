@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import { getSiteConfigs } from "./site-config";
 import { rateLimit } from "./domain/identity/rate-limit.js";
 import { createRegisteredUser, registrationCredits } from "./domain/identity/registration.js";
+import { takeGoogleInvite } from "./domain/identity/google-invite.js";
 
 /**
  * 动态构建 authOptions（每次请求重建，Google 凭据 DB > env）
@@ -16,7 +17,7 @@ import { createRegisteredUser, registrationCredits } from "./domain/identity/reg
  * providers。默认不读，避免每个鉴权请求都多查一次数据库，也避免这次查询失败
  * 连累会话接口；登录入口需显式传 `{ providers: true }`。
  */
-export async function buildAuthOptions({ providers = false } = {}) {
+export async function buildAuthOptions({ providers = false, googleState } = {}) {
   const google = providers
     ? await getSiteConfigs(["google_client_id", "google_client_secret", "google_login_enabled"])
     : null;
@@ -25,7 +26,10 @@ export async function buildAuthOptions({ providers = false } = {}) {
     ...PrismaAdapter(prisma),
     async createUser(data) {
       const credits = await registrationCredits();
-      return prisma.$transaction(tx => createRegisteredUser(tx, data, credits));
+      return prisma.$transaction(async tx => {
+        const invite = await takeGoogleInvite(tx, googleState, data.email);
+        return createRegisteredUser(tx, { ...data, ...invite }, credits);
+      });
     },
   },
   session: {

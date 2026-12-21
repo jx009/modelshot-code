@@ -16,7 +16,6 @@ export default function UserMenu({ user }) {
   const recharge = useRecharge();
   const zh = useLocale() === "zh";
   const trigger = useRef(null);
-  const isAgent = ["agent", "admin", "root"].includes(user?.role);
   const t = useTranslations("common");
   const invite = useTranslations("invite");
   const [open, setOpen] = useState(false);
@@ -78,17 +77,10 @@ export default function UserMenu({ user }) {
 
           <button role="menuitem" onClick={() => { setOpen(false); recharge.open(trigger); }} className="flex items-center gap-2 px-3 py-2 text-sm"><CreditCard size={15} />{zh ? "购买积分" : "Buy credits"}</button>
           {[["usage", History, "使用记录", "Usage history"], ["orders", CreditCard, "购买记录", "Purchases"]].map(([id, Icon, cn, en]) => <button key={id} role="menuitem" onClick={() => { recharge.openRecords(id, trigger); setOpen(false); }} className="flex w-full items-center gap-2 px-3 py-2 text-sm"><Icon size={15} />{zh ? cn : en}</button>)}
-          {/* 邀请中心（agent+ 可见——普通用户看不到，制造升为流量手的动机） */}
-          {isAgent && (
-            <button
-              role="menuitem"
-              onClick={() => { recharge.openInvite(trigger); setOpen(false); }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-primary-text hover:bg-bg-card-hover transition-colors cursor-pointer"
-            >
-              <Users size={13} className="text-primary" />
-              <span>{invite("title")}</span>
-            </button>
-          )}
+          <button role="menuitem" onClick={() => { recharge.openInvite(trigger); setOpen(false); }}
+            className="flex w-full items-center gap-2 px-3 py-2 text-sm">
+            <Users size={15} /><span>{invite("title")}</span>
+          </button>
 
           <div className="h-px bg-divider/50 my-1 mx-1" />
 

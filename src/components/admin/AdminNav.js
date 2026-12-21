@@ -22,7 +22,7 @@ const LINKS = [
   { href: "/admin/orders", label: "订单管理" },
   { href: "/admin/billing", label: "充值与支付" },
   { href: "/admin/cost", label: "成本利润" },
-  { href: "/admin/commissions", label: "分销佣金" },
+  { href: "/admin/commissions", label: "邀请与佣金" },
   { href: "/admin/settings", label: "系统设置" },
   { href: "/admin/announcements", label: "公告管理" },
   { href: "/admin/models", label: "模特预设" },

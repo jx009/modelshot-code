@@ -13,6 +13,7 @@ import { recoverWork } from "../lib/domain/generation/recovery.js";
 import { processDelivery, processQuality } from "../lib/domain/generation/delivery.js";
 import { processExport } from "../lib/domain/generation/exports.js";
 import { processPaymentEvent } from "../lib/domain/billing/payments.js";
+import { maintainInviteRewards } from "../lib/domain/billing/commissions.js";
 import { getStripe } from "../lib/stripe.js";
 import { processRefundRequest } from "../lib/domain/billing/operations.js";
 import { cleanupStorage } from "../lib/domain/assets/lifecycle.js";
@@ -105,6 +106,10 @@ async function tick() {
     if (stopping) return;
     await dispatchOutbox(prisma, queue, 500, mirrorQueue, generationQueue, creationQueue, languageQueue, exportQueue);
     await prisma.serviceHeartbeat.upsert({ where: { id: "worker" }, create: { id: "worker", details: { queue: QUEUE_NAME } }, update: { updatedAt: new Date() } });
+    if (!stopping && iteration % 30 === 1) {
+      try { await maintainInviteRewards(prisma); }
+      catch { console.warn(JSON.stringify({ code: "INVITE_REWARDS_RETRY" })); }
+    }
   } catch { console.error(JSON.stringify({ code: "DISPATCH_RETRY_PENDING" })); }
   finally { dispatching = false; }
 }

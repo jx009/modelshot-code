@@ -1,193 +1,66 @@
 "use client";
 
 import { useState } from "react";
+import { RefreshCw, Search } from "lucide-react";
 import { useRemoteResource } from "@/hooks/useRemoteResource";
-import { LoaderCircle, RefreshCw, X } from "lucide-react";
-import toast from "react-hot-toast";
-import { useAdminReason } from "@/hooks/useAdminReason";
+import { InvitePager } from "@/components/InviteRecords";
+import { InviteManagement, InviteSettings, money } from "@/components/admin/InviteManagement";
+import "@/components/admin/invite-management.css";
 
-const statusCls = {
-  pending: "text-warning bg-warning/10 border-warning/30",
-  settled: "text-success bg-success/10 border-success/30",
-  cancelled: "text-secondary-text bg-bg-page border-divider",
-};
+const scopes = [["agent","流量手"],["ordinary","普通邀请人"],["all","全部账号"]];
 
-/**
- * 分销佣金管理（方案 4.8.5）— 流量手列表 / 改比例备注 / 结算 / 结算历史
- */
 export default function AdminCommissions() {
-  const reasonPrompt = useAdminReason();
-  const [currency, setCurrency] = useState("cny");
-  const money = (value, unit = currency) => new Intl.NumberFormat("zh-CN", { style: "currency", currency: unit.toUpperCase() }).format(value || 0);
-  const { data: agents, loading, error, reload: load } = useRemoteResource(`/api/admin/commissions?currency=${currency}`);
-  const [acting, setActing] = useState(null);
-  const [detail, setDetail] = useState(null); // { agentId, ...commissions/logs }
-
-
-  const openDetail = async (agentId) => {
-    const res = await fetch(`/api/admin/commissions?agentId=${agentId}`);
-    if (res.ok) setDetail({ agentId, ...(await res.json()) });
-  };
-
-  const settle = async (agent) => {
-    const approval = await reasonPrompt.ask();
-    if (!approval) return;
-    setActing(agent.id);
-    try {
-      const res = await fetch("/api/admin/commissions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": approval.key },
-        body: JSON.stringify({ agentId: agent.id, remark: approval.reason, currency }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed");
-      toast.success(`已结算 ${money(data.amount)}（${data.count} 笔）`);
-      await load();
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setActing(null);
-    }
-  };
-
-  const patch = async (agentId, body, note) => {
-    const approval = await reasonPrompt.ask();
-    if (!approval) return;
-    setActing(agentId);
-    try {
-      const res = await fetch("/api/admin/commissions", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": approval.key },
-        body: JSON.stringify({ agentId, ...body, reason: approval.reason }),
-      });
-      if (!res.ok) throw new Error();
-      toast.success(note);
-      await load();
-    } catch {
-      toast.error("Save failed");
-    } finally {
-      setActing(null);
-    }
-  };
-
-  return (
-    <div className="space-y-5">
-      {reasonPrompt.dialog}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-base font-medium text-primary-text">分销佣金</h1>
-          <p className="text-xs text-secondary-text mt-1">比例：个人覆盖 → 全局默认（10%）；结算 = 全部 pending 核销 + 日志快照（线下打款）</p>
-        </div>
-        <button onClick={load} className="flex items-center gap-1.5 text-xs text-secondary-text hover:text-primary-text cursor-pointer">
-          <RefreshCw size={12} /> 刷新
-        </button>
-      </div>
-
-      <select aria-label="结算币种" value={currency} onChange={e => setCurrency(e.target.value)} className="button compact"><option value="cny">人民币 CNY</option><option value="usd">美元 USD</option></select>
-      {error ? <p role="alert" className="text-sm text-danger">加载失败，请刷新重试。</p> : loading ? (
-        <div className="flex items-center gap-2 text-secondary-text text-sm py-10"><LoaderCircle className="animate-spin" size={14} /> Loading…</div>
-      ) : !agents || agents.agents.length === 0 ? (
-        <p className="text-sm text-secondary-text py-10 text-center">暂无流量手（用户管理页可升为 agent，或用户带邀请码注册后自动出现）</p>
-      ) : (
-        <div className="space-y-3">
-          {agents.agents.map(a => (
-            <div key={a.id} className="rounded-[16px] border border-divider bg-bg-card surface-lit p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3 flex-wrap">
-                <div>
-                  <div className="text-sm font-medium text-primary-text">{a.name || a.email}</div>
-                  <div className="text-xs text-tertiary-text">{a.email} · {a.role}</div>
-                  {a.agentNote && <div className="text-xs text-secondary-text mt-1">备注：{a.agentNote}</div>}
-                </div>
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="text-secondary-text">邀请 <b className="text-primary-text tabular-nums">{a.inviteeCount}</b></span>
-                  <span className="text-warning font-medium tabular-nums">待结算 {money(a.pendingCommission)}</span>
-                  <span className="text-success font-medium tabular-nums">已结算 {money(a.settledCommission)}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 flex-wrap">
-                <label className="flex items-center gap-1.5 text-xs text-secondary-text">
-                  个人比例
-                  <input
-                    type="number" step="0.01" min="0" max="1"
-                    defaultValue={a.agentCommissionRate ?? ""}
-                    placeholder="默认 10%"
-                    onBlur={e => {
-                      const v = e.target.value.trim();
-                      if (v && parseFloat(v) !== a.agentCommissionRate) patch(a.id, { agentCommissionRate: v }, "比例已更新");
-                    }}
-                    className="w-20 bg-bg-page border border-divider rounded px-2 py-1 text-xs tabular-nums"
-                  />
-                </label>
-                <input
-                  type="text"
-                  defaultValue={a.agentNote || ""}
-                  placeholder="渠道备注（如：闲鱼-学员A）"
-                  onBlur={e => {
-                    const v = e.target.value.trim();
-                    if (v !== (a.agentNote || "")) patch(a.id, { agentNote: v }, "备注已更新");
-                  }}
-                  className="flex-1 min-w-[180px] bg-bg-page border border-divider rounded px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  onClick={() => settle(a)}
-                  disabled={acting === a.id || a.pendingCommission <= 0}
-                  className="h-8 px-4 rounded-[10px] bg-primary hover:bg-primary-hover text-primary-btn-text text-xs font-medium cursor-pointer btn-sheen disabled:opacity-40"
-                >结算</button>
-                <button
-                  onClick={() => openDetail(a.id)}
-                  className="h-8 px-4 rounded-[10px] border border-divider hover:bg-bg-card text-primary-text text-xs font-medium cursor-pointer"
-                >明细</button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* 明细抽屉 */}
-      {detail && (
-        <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true">
-          <div className="absolute inset-0 bg-bg-page/70 backdrop-blur-sm" onClick={() => setDetail(null)} />
-          <div className="absolute inset-y-0 right-0 w-full max-w-md bg-bg-card border-l border-divider shadow-2xl flex flex-col animate-enter">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-divider">
-              <span className="text-sm font-medium text-primary-text">佣金明细</span>
-              <button onClick={() => setDetail(null)} className="p-2 rounded hover:bg-bg-card-hover text-secondary-text cursor-pointer"><X size={16} /></button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              <div>
-                <p className="text-xs text-secondary-text mb-2">佣金记录</p>
-                {detail.commissions.length === 0 ? (
-                  <p className="text-xs text-secondary-text">暂无</p>
-                ) : (
-                  <table className="w-full text-xs">
-                    <thead><tr className="text-secondary-text"><th className="text-left py-1.5">订单</th><th className="text-right py-1.5">佣金</th><th className="text-left py-1.5 pl-3">状态</th></tr></thead>
-                    <tbody>
-                      {detail.commissions.map(c => (
-                        <tr key={c.id} className="border-t border-divider/50">
-                          <td className="py-2 text-primary-text tabular-nums">{money(c.orderAmount, c.currency)}</td>
-                          <td className="py-2 text-right text-primary font-medium tabular-nums">{money(c.commissionAmount, c.currency)}</td>
-                          <td className="py-2 pl-3"><span className={`px-2 py-0.5 rounded-full border font-medium ${statusCls[c.status]}`}>{c.status}</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-              <div>
-                <p className="text-xs text-secondary-text mb-2">结算历史</p>
-                {detail.logs.length === 0 ? (
-                  <p className="text-xs text-secondary-text">暂无</p>
-                ) : detail.logs.map(l => (
-                  <div key={l.id} className="border border-divider rounded-[10px] p-3 mb-2 text-xs">
-                    <div className="flex justify-between"><span className="text-primary-text font-medium">{money(l.amount, l.currency)}</span><span className="text-secondary-text">{new Date(l.createdAt).toLocaleString()}</span></div>
-                    <div className="text-secondary-text mt-0.5">{l.settledRecordCount} 笔{l.remark ? ` · ${l.remark}` : ""}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+  const [currency,setCurrency] = useState("cny");
+  const [scope,setScope] = useState("agent");
+  const [page,setPage] = useState(1);
+  const [q,setQ] = useState("");
+  const [selected,select] = useState(null);
+  const stats = useRemoteResource("/api/admin/commissions?tab=stats");
+  const {data,error,loading,reload,refreshing} = useRemoteResource("/api/admin/commissions?" + new URLSearchParams({currency,scope,page,q}));
+  const account = data?.agents.find(row=>row.id === selected);
+  function refresh() { reload(); stats.reload(); }
+  const counts = stats.data && [
+    ["普通邀请人",stats.data.inviters],["邀请好友",stats.data.invitees],["付费好友",stats.data.paying],
+    ["累计返积分",stats.data.granted],["退款扣回",stats.data.reversed],["到期积分",stats.data.expired],
+  ];
+  return <main className="ia">
+    <div className="ia-heading"><h1>邀请与佣金</h1>
+      <button onClick={refresh} disabled={refreshing}><RefreshCw className={refreshing ? "animate-spin":""} size={14}/>刷新</button>
     </div>
-  );
+    <p>普通邀请人按好友充值的基础积分获得奖励。流量手按订单实付金额获得佣金，人民币和美元分别结算。</p>
+    {counts && <div className="ia-stats">{counts.map(([label,n])=><div key={label}><span>{label}</span><strong>{n.toLocaleString("zh-CN")}</strong></div>)}</div>}
+    {stats.error && <button onClick={stats.reload}>概览加载失败，点击重试</button>}
+    {data && <InviteSettings settings={data.settings} canConfigure={data.canConfigure} onSaved={refresh}/>}
+    <div className="ia-toolbar">
+      <div className="ia-line">{scopes.map(([id,name])=><button key={id} aria-pressed={id === scope} onClick={()=>{ setScope(id); setPage(1); }}>{name}</button>)}</div>
+      <select value={currency} aria-label="结算币种" onChange={event=>{ setCurrency(event.target.value); setPage(1); }}>
+        <option value="cny">人民币</option><option value="usd">美元</option>
+      </select>
+    </div>
+    <form className="ia-line ia-search" onSubmit={event=>{event.preventDefault(); setQ(event.currentTarget.elements.term.value.trim()); setPage(1);}}>
+      <input type="search" name="term" maxLength={128} placeholder="搜索邮箱、昵称、邀请码或渠道备注" aria-label="搜索邀请人"
+        onChange={event=>{if (!event.target.value && q) {setQ("");setPage(1);}}}/>
+      <button><Search size={14}/>搜索</button>
+    </form>
+    {loading ? <p role="status">正在加载邀请人…</p> : error ? <p role="alert">邀请数据加载失败。 <button onClick={refresh}>重试</button></p>
+      : data && <>
+        {!data.agents.length && <p className="ia-block">当前没有匹配的账号。可切换到“全部账号”，为普通用户开通渠道码或补绑好友。</p>}
+        {data.agents.map(a=><article key={a.id} className="ia-account">
+          <div className="ia-owner"><b>{a.email || a.name}</b><p>{a.role === "agent" ? "流量手" : "普通用户"} · {a.inviteCode || "尚无邀请码"}{a.multiInviteCodeEnabled ? " · 多码" : ""}{a.status !== "active" && " · 已停用"}</p>
+            {a.agentNote && <p>{a.agentNote}</p>}</div>
+          <div className="ia-metrics">
+            <div><span>好友</span><b>{a.inviteeCount}</b></div>
+            <div><span>累计返积分</span><b>{a.granted}</b></div>
+            <div><span>{a.role === "agent" ? "佣金比例" : "返积分比例"}</span><b>{(a.role === "agent" ?
+              a.agentCommissionRate == null ? data.settings.commissionRateBps : Math.round(a.agentCommissionRate*10000)
+              : data.settings.creditRateBps)/100}%</b></div>
+            <div><span>待结算</span><b>{money(a.pendingCommission,currency)}</b></div>
+            <div><span>已结算</span><b>{money(a.settledCommission,currency)}</b></div>
+          </div>
+          <button onClick={()=>select(a.id)}>管理与明细</button>
+        </article>)}
+        <InvitePager data={data} setPage={setPage}/>
+        {account && <InviteManagement key={account.id} account={account} settings={data.settings} currency={currency} onClose={()=>select(null)} onSaved={refresh}/>}
+      </>}
+  </main>;
 }

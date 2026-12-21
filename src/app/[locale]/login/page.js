@@ -9,6 +9,6 @@ export default async function Login({ params, searchParams }) {
   const query = new URLSearchParams({ auth: "login" });
   const callback = search.callbackUrl || search.next;
   if (typeof callback === "string") query.set("callbackUrl", authDestination(callback, locale));
-  for (const key of ["ref", "error"]) if (typeof search[key] === "string") query.set(key, search[key]);
+  for (const key of ["ref", "aff", "error"]) if (typeof search[key] === "string") query.set(key, search[key]);
   redirect(`/${locale}?${query}`);
 }

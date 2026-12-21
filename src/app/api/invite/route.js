@@ -1,74 +1,32 @@
-import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { buildAuthOptions } from "@/lib/auth";
-import { prisma } from "../../../lib/prisma";
-import { ensureInviteCode, getAgentSummary, commissionView } from "../../../lib/invite-service";
+import { z } from "zod";
+import { requireUser } from "@/lib/require-user";
+import { prisma } from "@/lib/prisma";
+import { readJson, errorResponse } from "@/lib/http";
+import { rateLimit } from "@/lib/domain/identity/rate-limit";
+import { changeInviteCode } from "@/lib/domain/identity/invite-codes";
+import { inviteQuery, invitePage, inviteOverview } from "@/lib/invite-report";
 
-/**
- * 邀请中心（agent 及以上角色可见）
- * GET /api/invite          → 业绩汇总 + 邀请码 + 邀请明细
- * GET /api/invite?tab=commissions → 佣金明细
- */
-export async function GET(req) {
-  const session = await getServerSession(await buildAuthOptions());
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+export async function GET(request) {
+  try {
+    const { id } = await requireUser();
+    const query = inviteQuery(new URL(request.url).searchParams);
+    const data = query.tab === "overview" ? await inviteOverview(prisma, id, query.currency) : await invitePage(prisma, id, query);
+    return Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) { return errorResponse(error); }
+}
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: { role: true, status: true },
-  });
-  // 权限：agent / admin / root（user 不可见——制造升为流量手的动机）
-  const LEVEL = { user: 0, agent: 1, admin: 2, root: 3 };
-  if (!user || user.status === "banned" || (LEVEL[user.role] ?? 0) < 1) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+const code = z.string().trim().regex(/^[a-zA-Z0-9]{4,20}$/);
+const mutation = z.discriminatedUnion("action", [
+  z.object({ action:z.literal("primary"), code }).strict(),
+  z.object({ action:z.literal("add"), code }).strict(),
+  z.object({ action:z.literal("toggle"), code, active:z.boolean() }).strict(),
+]);
 
-  const { searchParams } = new URL(req.url);
-  const tab = searchParams.get("tab") || "overview";
-  const currency = searchParams.get("currency") === "cny" ? "cny" : "usd";
-
-  // 邀请码（懒生成）
-  const inviteCode = await ensureInviteCode(session.user.id);
-
-  if (tab === "commissions") {
-    const commissions = await prisma.inviteCommission.findMany({
-      where: { inviterId: session.user.id },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-      select: {
-        id: true, orderAmountMinor: true, rateBps: true, amountMinor: true, reversedMinor: true, currency: true,
-        status: true, settledAt: true, createdAt: true,
-      },
-    });
-    return NextResponse.json({ inviteCode, commissions: commissions.map(commissionView) });
-  }
-
-  // 概览：业绩 + 邀请明细
-  const [summary, invitees] = await Promise.all([
-    getAgentSummary(session.user.id, currency),
-    prisma.user.findMany({
-      where: { inviterId: session.user.id },
-      orderBy: { invitedAt: "desc" },
-      take: 50,
-      select: {
-        id: true, name: true, email: true, invitedAt: true,
-        orders: { where: { status: { in: ["paid", "partially_refunded"] }, currency }, select: { amountMinor: true } },
-      },
-    }),
-  ]);
-
-  return NextResponse.json({
-    inviteCode,
-    summary,
-    invitees: invitees.map(i => ({
-      id: i.id,
-      name: i.name,
-      emailMasked: i.email ? i.email.replace(/^(.).*(@.*)$/, "$1***$2") : "",
-      invitedAt: i.invitedAt,
-      hasPaid: i.orders.length > 0,
-      paidAmount: i.orders.reduce((s, o) => s + o.amountMinor, 0) / 100,
-    })),
-  });
+export async function POST(request) {
+  try {
+    const { id } = await requireUser();
+    const input = await readJson(request, mutation);
+    await rateLimit("invite-code", id, 20, 3600);
+    return Response.json(await changeInviteCode(prisma, id, input));
+  } catch (error) { return errorResponse(error); }
 }

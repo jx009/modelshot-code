@@ -30,7 +30,7 @@ export async function usageSummary(userId, db = prisma) {
     db.user.findUnique({ where: { id: userId }, select: { credits: true } }),
     activeCycle(db, userId),
     db.creditReservation.aggregate({ where: { userId, state: "held", channel: "credits" }, _sum: { amount: true } }),
-    db.creditLot.aggregate({ where: { userId, frozen: true }, _sum: { remaining: true, reserved: true } }),
+    db.creditLot.aggregate({ where: { userId, OR: [{ frozen: true }, { expiresAt: { lte: new Date() } }] }, _sum: { remaining: true, reserved: true } }),
   ]);
   const reservedCredits = held._sum.amount || 0;
   const frozenCredits = (frozen._sum.remaining || 0) - (frozen._sum.reserved || 0);
@@ -116,13 +116,13 @@ export async function adjustOutputCharge(tx, userId, outputId, delta, reason) {
 
 export async function reserveCreditLots(tx, user, amount) {
   if (!amount) return [];
-  const lots = await tx.creditLot.findMany({ where: { userId: user.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  const lots = await tx.creditLot.findMany({ where: { userId: user.id }, orderBy: [{ expiresAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }] });
   const unassigned = user.credits - lots.reduce((sum, lot) => sum + lot.remaining, 0);
   if (unassigned > 0) lots.push(await tx.creditLot.create({ data: { userId: user.id, remaining: unassigned } }));
   const allocations = [];
   let need = amount;
   for (const lot of lots) {
-    if (lot.frozen) continue;
+    if (lot.frozen || (lot.expiresAt && lot.expiresAt <= new Date())) continue;
     const take = Math.min(need, lot.remaining - lot.reserved);
     if (take <= 0) continue;
     await tx.creditLot.update({ where: { id: lot.id }, data: { reserved: { increment: take } } });

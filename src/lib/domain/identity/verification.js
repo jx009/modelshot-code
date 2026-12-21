@@ -3,16 +3,17 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../../prisma.js";
 import { AppError } from "../../http.js";
-import { findInviter } from "./invite-codes.js";
+import { registrationInvite, resolveInvite } from "./invite-codes.js";
 import { createRegisteredUser, registrationCredits } from "./registration.js";
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).email();
 export const purposeSchema = z.enum(["REGISTER", "RESET_PASSWORD"]);
 export const passwordSchema = z.string().min(8).refine(value => Buffer.byteLength(value, "utf8") <= 72);
-export const challengeSchema = z.object({ email: emailSchema, purpose: purposeSchema }).strict();
+const refCodeSchema = z.string().regex(/^[a-zA-Z0-9]{4,32}$/).optional().or(z.literal(""));
+export const challengeSchema = z.object({ email: emailSchema, purpose: purposeSchema, refCode: refCodeSchema }).strict();
 export const identitySchema = z.object({
   email: emailSchema, password: passwordSchema, code: z.string().regex(/^\d{6}$/),
-  refCode: z.string().regex(/^[a-zA-Z0-9]{6,32}$/).optional().or(z.literal("")),
+  refCode: refCodeSchema,
 }).strict();
 
 // Public registration/reset forms require an explicit second entry. Keep the
@@ -29,7 +30,7 @@ async function lock(tx, email, purpose) {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`verification:${email}:${purpose}`}, 0))::text`;
 }
 
-export async function issueChallenge(email, purpose, db = prisma, { beforeIssue } = {}) {
+export async function issueChallenge(email, purpose, db = prisma, { beforeIssue, refCode } = {}) {
   return db.$transaction(async tx => {
     await lock(tx, email, purpose);
     if (purpose === "REGISTER" && await tx.user.findUnique({ where: { email }, select: { id: true } })) {
@@ -45,7 +46,9 @@ export async function issueChallenge(email, purpose, db = prisma, { beforeIssue 
     // clicks must not consume another send slot without issuing a new code.
     await beforeIssue?.(tx);
     const code = String(randomInt(100000, 1000000));
-    const record = { id: randomUUID(), email, purpose, keyVersion: process.env.VERIFICATION_KEY_VERSION || "1" };
+    const previous = !refCode && old && !old.consumedAt && old.expiresAt > new Date() ? old : null;
+    const invite = purpose === "REGISTER" ? await resolveInvite(tx, refCode, email, previous) : {};
+    const record = { id: randomUUID(), email, purpose, keyVersion: process.env.VERIFICATION_KEY_VERSION || "1", ...invite };
     await tx.verificationCode.deleteMany({ where: { email, purpose } });
     await tx.verificationCode.create({ data: { ...record, digest: digest(record, code), expiresAt: new Date(Date.now() + 300_000) } });
     return { id: record.id, code };
@@ -68,10 +71,10 @@ export async function changeIdentity(input, purpose, db = prisma) {
     const existing = await tx.user.findUnique({ where: { email } });
     if (purpose === "REGISTER") {
       if (existing) return { error: "EMAIL_ALREADY_REGISTERED" };
-      const inviter = await findInviter(tx, refCode);
+      const invite = await registrationInvite(tx, refCode, email, record);
       await createRegisteredUser(tx, {
         email, name: email.split("@")[0], passwordHash, emailVerified: new Date(),
-        ...(inviter?.status === "active" ? { inviterId: inviter.id, invitedAt: new Date() } : {}),
+        ...invite,
       }, credits);
     } else if (existing) {
       await tx.user.update({ where: { id: existing.id }, data: { passwordHash, sessionVersion: { increment: 1 } } });

@@ -59,7 +59,11 @@ model User {
   theme         String    @default("dark")   // 主题偏好 dark | light | system
   passwordHash  String?                        // 邮箱密码登录（bcrypt）；Google/API key 用户为 null
   // ── 分销流量手体系（P2，方案 4.8）──
-  inviteCode          String?  @unique          // 6 位邀请码（注册时生成）
+  inviteCode          String?  @unique          // 默认 6 位，可自定义主码
+  customInviteCode    Boolean @default(false)
+  multiInviteCodeEnabled Boolean @default(false)
+  inviteCodeUsed      String?
+  inviteSource        String?                   // email_code | email_signup | google | admin
   inviterId           String?                    // 邀请人（一次性绑定，不可改绑）
   invitedAt           DateTime?                  // 被邀请时间
   agentCommissionRate Float?                     // 个人佣金比例（null=用全局默认）
@@ -74,14 +78,45 @@ model User {
   quotes GenerationQuote[]
   inviteAliases InviteCodeAlias[]
 
+  @@index([inviterId, invitedAt])
+  @@index([inviterId, inviteCodeUsed])
   @@index([createdAt])
 }
 
 model InviteCodeAlias {
   code String @id
   userId String
+  isActive Boolean @default(true)
+  managed Boolean @default(false)
+  createdAt DateTime @default(now())
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId])
+}
+
+model PendingGoogleInvite {
+  stateHash String @id
+  inviterId String
+  inviteCodeUsed String
+  expiresAt DateTime
+  @@index([expiresAt])
+}
+
+model InviteCreditReward {
+  id String @id @default(cuid())
+  orderId String @unique
+  lotId String @unique
+  inviterId String
+  inviteeId String
+  baseCredits Int
+  rateBps Int
+  granted Int
+  refundTarget Int @default(0)
+  reversed Int @default(0)
+  expired Int @default(0)
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([inviterId, createdAt])
+  @@index([inviteeId])
 }
 
 // 扣费流水 — 「钱」的唯一真相源，每次消费/退款/充值/赠送都有独立记录
@@ -104,6 +139,7 @@ model InviteCommission {
   amountMinor      Int
   currency         String @default("usd")
   reversedMinor    Int @default(0)
+  settledMinor     Int @default(0)
   status           String    @default("pending") // pending | settled | cancelled
   settledAt        DateTime?
   createdAt        DateTime  @default(now())
@@ -120,6 +156,7 @@ model AgentCommissionSettlementLog {
   agentName              String?                    // 昵称快照
   amountMinor            Int
   pendingMinorAfter      Int
+  requestedMinor         Int?
   currency               String @default("usd")
   businessKey            String? @unique
   settledRecordCount     Int      @default(0)       // 本次影响记录数
@@ -250,6 +287,8 @@ model AdminAuditLog {
 
 model VerificationCode {
   id        String   @id @default(cuid())
+  inviterId String?
+  inviteCodeUsed String?
   email     String
   digest    String
   keyVersion String @default("1")
@@ -420,12 +459,14 @@ model CreditReservation {
 
 model CreditLot {
   id String @id @default(cuid())
+  expiresAt DateTime?
   userId String
   orderId String? @unique
   remaining Int
   reserved Int @default(0)
   frozen Boolean @default(false)
   createdAt DateTime @default(now())
+  @@index([expiresAt])
   @@index([userId, createdAt])
 }
 

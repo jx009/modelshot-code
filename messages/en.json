@@ -554,8 +554,7 @@
   },
   "invite": {
     "title": "Invite & Earn",
-    "subtitle": "Share your code — earn commission on every paid order.",
-    "forbidden": "The invite center is available to partners. Contact us to become one.",
+    "subtitle": "Share your personal link to invite friends.",
     "code": "Your invite code",
     "link": "Invite link",
     "copy": "Copy",

@@ -3,6 +3,7 @@ import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import AnimationStyles from "../../src/components/animation/AnimationStyles.jsx";
 import HeroWall,{templateColumns} from "../../src/components/discover/HeroWall.jsx";
+import AnimationLauncher from "../../src/components/video/AnimationLauncher.jsx";
 import VideoTemplates,{TemplateDialog} from "../../src/components/video/VideoTemplates.jsx";
 import {VideoDraftProvider,useVideoDrafts} from "../../src/components/video/VideoDrafts.jsx";
 import {api} from "@/lib/client-api";
@@ -24,6 +25,10 @@ vi.mock("@/components/ui/Modal",()=>({default:({children})=><div role="dialog">{
 vi.mock("next/image",()=>({default:({src})=><span data-image={src}/>}));
 vi.mock("@/lib/client-api",()=>({api:vi.fn(),requestKey:()=>"key"}));
 vi.mock("@/lib/studio/project-list",()=>({invalidateProjectLists:vi.fn()}));
+vi.mock("@/components/auth/AuthProvider",()=>({useAuth:()=>({})}));
+vi.mock("@/hooks/useNavigationRouter",()=>({useNavigationRouter:()=>({})}));
+vi.mock("@/components/video/LauncherVoices",()=>({default:()=>null}));
+vi.mock("@/components/video/VideoModes",()=>({default:()=>null}));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 const drawing='<svg viewBox="0 0 160 90"><use href="#cast-kit-base" width="160" height="90"/><g id="mark"><use href="#cast-kit-actor" width="160" height="90"/></g></svg>';
@@ -264,6 +269,37 @@ describe("versioned style templates",()=>{
       expect(document.activeElement).toBe(composer.current.querySelector("textarea"));
       expect(api).not.toHaveBeenCalled();
     } finally {composer.current.remove();}
+  });
+
+  it.each(["html","svg"])("highlights only the existing %s style control after confirmation and clears it on Auto",async kind=>{
+    const composer={current:null};
+    const touch=kind==="svg";
+    vi.stubGlobal("matchMedia",query=>({matches:touch && ["(pointer: coarse)","(prefers-reduced-motion: reduce)"].includes(query)}));
+    const styles=channelPresets.filter(s=>s.id==="formula");
+    render(<VideoDraftProvider>
+      <div ref={composer}><AnimationLauncher zh mode={kind} modes={[kind]} visible/></div>
+      <VideoTemplates zh kind={kind} styles={styles} composer={composer}/>
+    </VideoDraftProvider>);
+    composer.current.scrollIntoView=vi.fn();
+    const control=screen.getByRole("button",{name:"视觉风格"});
+    control.animate=vi.fn();
+    const prompt=screen.getByLabelText("视频创意");
+    const buttons=composer.current.querySelectorAll("button").length;
+    fireEvent.click(screen.getByRole("button",{name:"移项推导"}));
+    expect(control.hasAttribute("data-highlighted")).toBe(false);
+    fireEvent.click(screen.getByRole("button",{name:"用这个风格"}));
+    await waitFor(()=>expect(composer.current.scrollIntoView).toHaveBeenCalled());
+    expect(document.activeElement).toBe(touch?control:prompt);
+    expect(control.animate).toHaveBeenCalledTimes(touch?0:1);
+    expect(control.textContent).toBe("移项推导");
+    expect(control.dataset.highlighted).toBe("true");
+    expect(composer.current.querySelectorAll("button")).toHaveLength(buttons);
+    fireEvent.change(prompt,{target:{value:"讲解一元一次方程"}});
+    expect(control.dataset.highlighted).toBe("true");
+    fireEvent.click(screen.getByRole("button",{name:"AI 自动选"}));
+    expect(control.hasAttribute("data-highlighted")).toBe(false);
+    expect(prompt.value).toBe("讲解一元一次方程");
+    expect(api).not.toHaveBeenCalled();
   });
 
   it("uses the same catalog alone for finished-video revisions and respects removed styles",()=>{

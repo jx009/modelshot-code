@@ -9,11 +9,11 @@ import {validFilmSeconds,MAX_FILM_SECONDS,MAX_SVG_SECONDS} from '@/lib/video/sho
 import {canvasSize} from '@/lib/domain/studio/animation-templates';
 import './frame-parameters.css';
 
-export function FilmParameter({title,icon:Icon,children,disabled,label,width=296,variant}) {
+export function FilmParameter({title,icon:Icon,children,disabled,label,width=296,variant,highlighted}) {
   const id=useId();
   const styles=variant==='styles';
   const {expanded,position,host,trigger,panel,toggle,close}=useAnchoredPanel({disabled,width,center:styles,maxHeight:styles?406:600,closeOnScroll:true});
-  return <><button type="button" ref={trigger} data-parameter={variant} aria-label={title} aria-description={label} aria-controls={expanded?id:undefined} aria-haspopup="dialog" aria-expanded={expanded} className="isp-trigger vx-param" disabled={disabled} onClick={toggle}>
+  return <><button type="button" ref={trigger} data-parameter={variant} data-highlighted={highlighted || undefined} aria-label={title} aria-description={label} aria-controls={expanded?id:undefined} aria-haspopup="dialog" aria-expanded={expanded} className="isp-trigger vx-param" disabled={disabled} onClick={toggle}>
     <Icon size={15}/><span>{label}</span><ChevronDown size={12}/></button>
     {expanded && position && host && createPortal(<div ref={panel} style={position} data-parameter={variant} id={id} role="dialog" aria-label={title} className="isp-panel vx-param-panel">
       {!styles && variant!=='duration' && <header>{title}</header>}{children(close)}

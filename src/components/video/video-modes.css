@@ -105,6 +105,14 @@
 .cr-shell.ls .lh-composer .vx-launch .vx-param span {overflow:hidden;text-overflow:ellipsis;}
 .cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param:hover {background:var(--bg-card-hover);}
 .cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param[aria-expanded=true] {background:var(--bg-card-hover);border-color:var(--secondary-text);}
+.cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param[data-parameter=styles][data-highlighted],
+.vs-brief .vs-pills > button[data-parameter=styles][data-highlighted] {
+  border-color:var(--primary);
+  background:var(--primary-muted);
+  color:color-mix(in srgb, var(--primary) 62%, var(--primary-text));
+  & > svg {color:inherit;}
+  &:is(:hover,[aria-expanded=true]) {background:color-mix(in srgb, var(--primary) 22%, var(--bg-card));}
+}
 .cr-shell.ls .lh-composer .vx-launch .vx-tools .vx-param[data-parameter=sound] {max-width:195px;}
 .cr-shell.ls .lh-composer .vx-launch .vx-try span {display:none;}
 @media(min-width:541px) {

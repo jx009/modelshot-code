@@ -121,7 +121,9 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     <div className="vx-tools">
       <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
-      <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752} label={chosenStyle || (direction?t("自定义风格","Custom"):t("自动风格","Style"))}>
+      <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752}
+        highlighted={brief.styles.some(item => item.id === brief.style)}
+        label={chosenStyle || (direction?t("自定义风格","Custom"):t("自动风格","Style"))}>
         {close=><AnimationStyles compact allowGroup={!svg} styles={brief.styles} zh={zh} value={brief.style || (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
       </FilmParameter>
       {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> :

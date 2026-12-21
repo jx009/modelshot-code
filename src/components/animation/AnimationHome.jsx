@@ -167,7 +167,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   function returnToBrief() {
     setError("");showShelf(false);setMobilePreview(false);closePanel();
   }
-  const palette = svg ? null : styles.find(item => item.id === style);
+  const selectedTemplate = styles.find(item => item.id === style);
+  const palette = svg ? null : selectedTemplate;
   const example = animationExample(kind, subject, zh);
   function useExample() {
     const value=draft.prompt ? `${draft.prompt}\n${example}` : example;
@@ -278,7 +279,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
             <FrameParameters {...{zh,ratio,seconds,automatic,svg}} disabled={busy} edit={update}/>
             {!svg && <button type="button" onClick={()=>setPanel("voice")}><Mic size={15}/>{label}</button>}
             {svg && <SoundParameter {...{zh,autoSound}} disabled={busy} edit={update}/>}
-            <button type="button" onClick={()=>setPanel("style")}><Palette size={15}/>{styleName(style,styles,zh) || (direction?t("自定义","Custom"):t("风格","Style"))}</button>
+            <button type="button" data-parameter="styles" data-highlighted={selectedTemplate ? true : undefined}
+              onClick={()=>setPanel("style")}><Palette size={15}/>{styleName(style,styles,zh) || (direction?t("自定义","Custom"):t("风格","Style"))}</button>
             <button type="button" onClick={()=>setPanel("settings")}><SlidersHorizontal size={15}/>{selected?.label || t("高级","Settings")}</button>
             <span className="an-submit">
           <button disabled={processing || uploading || busy || (!guest && (!selected || !prompt.trim()))} type="submit">{busy ? <LoaderCircle size={15} className="animate-spin"/> : <ArrowUp size={16}/>}{guest ? t("登录后创作", "Sign in to create") : t("开始创作", "Create")}</button>

@@ -26,11 +26,21 @@ export function focusComposer(composer) {
   requestAnimationFrame(() => {
     const box = composer.current;
     if (!box?.isConnected) return;
+    const selected = box.querySelector('button[data-parameter="styles"][data-highlighted]');
     const input = box.querySelector(".ms-request textarea, .ms-source textarea");
-    input?.focus({ preventScroll: true });
+    // Keep the chosen style visible above a phone's virtual keyboard.
+    const target = selected && window.matchMedia?.("(pointer: coarse)").matches ? selected : input;
+    target?.focus({ preventScroll: true });
     if (box.closest(".lh-hero") && box.getBoundingClientRect().bottom + window.scrollY + 12 <= window.innerHeight) {
       window.scrollTo({ top: 0, behavior: "instant" });
     } else box.scrollIntoView({ block: "center" });
+    if (selected && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      selected.animate?.([
+        { boxShadow: "0 0 0 0 transparent" },
+        { boxShadow: "0 0 0 5px var(--primary-muted)", offset: 0.3 },
+        { boxShadow: "0 0 0 0 transparent" },
+      ], { duration: 950, easing: "ease-out" });
+    }
   });
 }
 

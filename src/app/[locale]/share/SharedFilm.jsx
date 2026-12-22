@@ -8,7 +8,7 @@ import { ArrowUpRight, Clapperboard, Link2Off, LoaderCircle, RefreshCw, Sparkles
 import BrandLogo from "@/components/BrandLogo";
 import { useAuth } from "@/components/auth/AuthProvider";
 import VideoPlayer from "@/components/ui/VideoPlayer";
-import { FILM_STREAM, readFilmStream } from "@/lib/video/film-stream";
+import { canStreamFilm, readFilm } from "@/lib/video/film-stream";
 import styles from "./share.module.css";
 
 const SharePlayer = dynamic(() => import("./SharePlayer"), {
@@ -22,23 +22,12 @@ async function openFilm(link, signal, allowStream) {
     method: "POST", signal, cache: "no-store", credentials: "same-origin",
     headers: mp4 ? { "Content-Type": "application/json" } : {
       Accept: "application/json", "X-Film-Score": "1",
-      ...(allowStream && typeof ReadableStream !== "undefined" && typeof TextDecoder !== "undefined" && "body" in Response.prototype ? { "X-Film-Stream": "1" } : {}),
+      ...(allowStream && canStreamFilm() ? { "X-Film-Stream": "1" } : {}),
     },
     body: mp4 ? JSON.stringify({ token: mp4[2] }) : new URLSearchParams({ link }),
   });
   if (!response.ok) return { error: response.status === 404 ? "unavailable" : response.status === 429 ? "busy" : "network" };
-  const streamed = response.headers?.get("content-type")?.split(";")[0] === FILM_STREAM;
-  const film = streamed ? await readFilmStream(response, signal) : await response.json();
-  if (mp4) return { film };
-  const { audio, tracks, ...screen } = film;
-  const sources = [];
-  const mix = tracks.map(({ input, type, length, ...track }) => {
-    if (Array.isArray(audio[input]?.cues)) return {...track,input,duration:length,cues:audio[input].cues};
-    if (streamed) return { ...track, input, duration: length, bytes: audio[input] };
-    sources[input] ??= `data:${type};base64,${audio[input]}`;
-    return { ...track, input, duration: length, src: sources[input] };
-  });
-  return { film: { ...screen, tracks: mix } };
+  return { film: await readFilm(response, signal) };
 }
 
 export default function SharedFilm({ locale, canCreate = true }) {

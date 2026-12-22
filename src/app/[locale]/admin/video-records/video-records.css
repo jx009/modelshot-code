@@ -227,8 +227,11 @@
 .vr-credits small { white-space: normal; color: var(--warning); }
 .vr-action .vr-link { font-size: 12px; gap: 2px; color: var(--primary-text); }
 .vr-action .vr-link:hover { color: var(--primary); }
+.vr-action .vr-play { display: flex; gap: 4px; margin: 0 0 6px auto; color: var(--primary); }
+.vr-action .vr-play svg { color: inherit; }
 .vr-action svg { color: var(--tertiary-text); transition: transform var(--transition-fast); }
 .vr-action .vr-link:hover svg { color: inherit; transform: translateX(2px); }
+.vr-action .vr-play:hover svg { transform: none; }
 .vr-footer, .vr-pagination { font-size: 12px; color: var(--secondary-text); }
 .vr-footer { margin-top: 16px; flex-wrap: wrap; gap: 14px; }
 .vr-pagination { gap: 14px; justify-content: flex-end; flex-wrap: wrap; }
@@ -299,6 +302,8 @@
 .vr-overview dd button { width: 24px; height: 24px; border-radius: 5px; }
 .vr-overview dd span { color: var(--secondary-text); }
 .vr-overview > button { font-size: 12px; margin-top: 8px; color: var(--primary); }
+.vr-film { --film-height: min(62dvh, 600px); }
+.vr-film-icon { display: inline; vertical-align: -2px; margin-right: 6px; }
 .vr-cost, .vr-fold { padding: 16px; background: var(--bg-canvas); border: 1px solid var(--vr-line); border-radius: 12px; }
 .vr-amount { color: var(--primary-text); font-size: 25px; line-height: 1.35; font-weight: 600; }
 .vr-fold { padding: 12px 16px; background: var(--bg-card); color: var(--secondary-text); font-size: 12px; }

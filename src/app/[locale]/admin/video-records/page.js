@@ -11,6 +11,7 @@ import {useDecision} from "@/components/animation/DirectorControls";
 import {
   date, phases, statuses, Pagination, RecordFilters, RecordList, RecordOverview, RecordsHeader, ToolPanel,
 } from "./RecordList";
+import {FilmDialog, RecordFilmSection} from "./RecordFilm";
 import "./video-records.css";
 
 const button="vr-btn";
@@ -242,6 +243,7 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
     <div className="vr-dialog-content">
     {!r?loading:<>
       <RecordOverview record={r} project={project}/>
+      <RecordFilmSection record={r}/>
       <CostSummary costs={costs} refresh={refresh}/>
       {r.kind!=="video" && <p className="text-xs">本版有提交时间记录的模型请求 {dispatchLabel(r)??missing} · 结算步骤 {r.calls} · 导出记录 {r.exports} · MP4 已扣 {r.exportCredits || 0} 积分{r.origin && !r.credits?" · 此版净扣费为零，不代表没有继承素材或执行过操作。":""}</p>}
       <Trace key={r.id} data={data}/>
@@ -330,6 +332,7 @@ function SampleRecords({filters,lookupSample}) {
 export default function VideoRecords() {
   const [panel, setPanel] = useState("");
   const [draft, edit] = useState({}), [filters, search] = useState({page:1}), [detail, open] = useState(null);
+  const [film, play] = useState(null);
   const [data, loading, reload] = useRecords(recordsUrl(filters));
   const top = useRef(null);
   const set = (key, value) => edit(prior => ({
@@ -366,7 +369,8 @@ export default function VideoRecords() {
       {panel === "samples" && <SampleRecords key={JSON.stringify(filters)} filters={filters} lookupSample={lookupSample}/>}
       {panel === "diagnostics" && <Diagnostics filters={filters} apply={values => {setPanel("");apply(values);}}/>}
     </ToolPanel>}
-    {data ? <RecordList data={data} page={filters.page} turn={turn} apply={apply} filtered={filtered} open={open}/> : loading}
+    {data ? <RecordList data={data} page={filters.page} turn={turn} apply={apply} filtered={filtered} open={open} play={play}/> : loading}
+    {film && <FilmDialog record={film} close={() => play(null)}/>}
     {detail && <RecordDetails lookupSample={lookupSample} changed={reload} id={detail} close={() => open(null)} project={project => apply({project})}/>}
   </div>;
 }

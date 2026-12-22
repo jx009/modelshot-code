@@ -2822,6 +2822,23 @@ export async function sharedAnimation(runId, token, options) {
   return sharedDocument(run.userId, session, files, options);
 }
 
+// An administrator reviews a finished version as its owner saved it. There is no
+// share token, and an unconfirmed recording does not hide the film from support.
+// The caller authorizes and audits the read.
+export async function savedAnimation(runId, options) {
+  const run=await prisma.animationRun.findFirst({where:{id:runId,status:"completed"},select:{userId:true,tokenUsage:true,
+    session:{select:{kind:true,promptDuration:true,promptRatio:true}}}});
+  if (!run) throw new AppError("ANIMATION_RUN_NOT_FOUND",404);
+  const session={...run.session,promptRatio:run.tokenUsage?.ratio || run.session.promptRatio,promptDuration:run.tokenUsage?.duration || run.session.promptDuration};
+  const files=await projectFiles(runId);
+  if (projectMode(session,files)!=="legacy") return sharedDocument(run.userId,session,files,options);
+  // Early HTML films predate the scene format and its audio mix.
+  try { checkProject(session,files); } catch { throw new AppError("ANIMATION_INVALID_FILE",422); }
+  const [width,height]=canvasSize(session.promptRatio),duration=session.promptDuration;
+  const preview=previewDocument(session.kind,files.get("index.html"),true,await animationEngine(),duration);
+  return {kind:session.kind,preview,width,height,duration,tracks:[],audio:[],notices:""};
+}
+
 // Export a pinned completed run, never the session's changing currentVersion.
 export async function renderSavedVersion(userId,runId,signal,jobId) {
   const run=await prisma.animationRun.findFirst({where:{id:runId,userId,status:"completed"},select:{tokenUsage:true,

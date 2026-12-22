@@ -1,9 +1,10 @@
 import {useEffect, useState} from "react";
 import {animationMessage} from "@/components/animation/messages";
+import {playable} from "./RecordFilm";
 import {
   Activity, ArrowDownWideNarrow, ArrowUpNarrowWide, Check, ChevronLeft, ChevronRight,
   CircleAlert, CircleCheck, CircleDashed, CirclePause, Clapperboard, Clock3, Copy, Film,
-  Headphones, PenTool, RefreshCw, Search, SearchX, Settings2, ShieldCheck, UserRound, X,
+  Headphones, PenTool, Play, RefreshCw, Search, SearchX, Settings2, ShieldCheck, UserRound, X,
 } from "lucide-react";
 
 export const statuses = {
@@ -174,7 +175,7 @@ function progressNotes(r) {
   ].filter(Boolean);
 }
 
-function RecordRow({record:r, project, account, open}) {
+function RecordRow({record:r, project, account, open, play}) {
   const Icon = r.kind === "video" ? Film : r.kind === "svg" ? PenTool : Clapperboard;
   const name = r.name || (r.project ? "项目 " + shortId(r.project) : "未命名视频");
   const progress = progressNotes(r);
@@ -216,6 +217,9 @@ function RecordRow({record:r, project, account, open}) {
       {balance.length > 0 && <small>{balance.join(" · ")}</small>}
     </td>
     <td className="vr-action">
+      {playable(r) && <button type="button" className="vr-link vr-play" aria-label={"播放视频 · " + name + (r.version ? " V" + r.version : "")} onClick={() => play(r)}>
+        <Play size={12} aria-hidden="true"/>播放视频
+      </button>}
       <button type="button" className="vr-link" aria-label={"查看明细 · " + name + (r.version ? " V" + r.version : "")} onClick={() => open(r.id)}>
         查看明细<ChevronRight size={14} aria-hidden="true"/>
       </button>
@@ -232,7 +236,7 @@ export function Pagination({page, more, turn, reload}) {
   </div>;
 }
 
-export function RecordList({data, page, turn, apply, open, filtered}) {
+export function RecordList({data, page, turn, apply, open, play, filtered}) {
   return <>
     {data.items.length ? <div className="vr-list">
       <table aria-label="视频生成记录">
@@ -241,7 +245,7 @@ export function RecordList({data, page, turn, apply, open, filtered}) {
           <th scope="col">片长 / 耗时</th><th scope="col">已扣积分</th><th scope="col">操作</th>
         </tr></thead>
         <tbody>{data.items.map(r => <RecordRow key={r.id} record={r} project={project => apply({project})}
-          account={account => apply({account})} open={open}/>)}</tbody>
+          account={account => apply({account})} open={open} play={play}/>)}</tbody>
       </table>
     </div> : <div className="vr-empty" role="status">
       <SearchX size={26} strokeWidth={1.5} aria-hidden="true"/>

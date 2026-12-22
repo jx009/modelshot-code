@@ -43,7 +43,7 @@ beforeEach(() => {
     return {items:q.project === "不存在" ? [] : [record], more:q.page === "1"};
   });
 });
-afterEach(() => {cleanup();vi.clearAllMocks();});
+afterEach(() => {cleanup();vi.unstubAllGlobals();vi.clearAllMocks();});
 
 it("keeps unfinished input separate from fast filters, submits dates inclusively and resets pagination", async () => {
   render(<VideoRecords/>);
@@ -171,4 +171,52 @@ it("drills into diagnostic failures and removes the bound channel with the time 
   click(/移除诊断区间/);
   await loaded();
   expect(latest()).toEqual({page:"1"});
+});
+
+it("plays a finished film from the list and offers a retry after a failure", async () => {
+  const load = vi.fn(async () => Response.json({code:"VIDEO_FILE_MISSING"}, {status:404}));
+  vi.stubGlobal("fetch", load);
+  render(<VideoRecords/>);
+  await loaded();
+  expect(load).not.toHaveBeenCalled();
+  click("播放视频 · 中国王朝的更替 V2");
+  const dialog = within(await screen.findByRole("dialog"));
+  expect((await dialog.findByRole("alert")).textContent).toContain("已被用户删除");
+  expect(load.mock.calls[0][0]).toBe("/api/admin/video-records/playback");
+  expect(JSON.parse(load.mock.calls[0][1].body)).toEqual({id:record.id});
+  load.mockImplementation(async () => Response.json({kind:"mp4", src:"/api/admin/assets/film", width:720, height:1280}));
+  fireEvent.click(dialog.getByRole("button",{name:"重新加载"}));
+  await dialog.findByRole("group",{name:"视频播放器"});
+  expect(document.querySelector("video").getAttribute("src")).toBe("/api/admin/assets/film#t=0.1");
+  expect(load.mock.calls[1][1].headers["X-Film-Stream"]).toBeUndefined();
+  click("关闭");
+  expect(document.querySelector("video")).toBeNull();
+});
+
+it("restores an animation in the sandboxed player only after a click in the details", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const load = vi.fn(async () => Response.json({kind:"html", preview:"<main>film</main>", width:1280, height:720, duration:4, tracks:[], audio:[]}));
+  vi.stubGlobal("fetch", load);
+  render(<VideoRecords/>);
+  await loaded();
+  click(/查看明细/);
+  const dialog = within(await screen.findByRole("dialog"));
+  const play = await dialog.findByRole("button",{name:"播放视频"});
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.click(play);
+  const frame = await dialog.findByTitle("视频作品");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("srcdoc")).toBe("<main>film</main>");
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("hides playback for unfinished versions, failed jobs and plans without footage", async () => {
+  const job = {...record, kind:"video", version:null, operation:"video", status:"succeeded"};
+  mock.api.mockResolvedValueOnce({more:false, items:[
+    {...record, id:"running", status:"running"}, {...job, id:"failed", status:"failed"},
+    {...job, id:"plan", operation:"motion-plan"}, {...job, id:"film", name:"可播放"},
+  ]});
+  render(<VideoRecords/>);
+  await loaded();
+  expect(screen.getAllByRole("button",{name:/播放视频/}).map(b => b.getAttribute("aria-label"))).toEqual(["播放视频 · 可播放"]);
 });

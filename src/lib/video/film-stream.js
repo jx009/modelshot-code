@@ -28,6 +28,25 @@ export function streamFilm(manifest, inputs, signal) {
   });
 }
 
+export const canStreamFilm = () => typeof ReadableStream !== "undefined" && typeof TextDecoder !== "undefined" && "body" in Response.prototype;
+
+// Turn a playback response, streamed or plain JSON, into the player's own mix.
+// An MP4 has no separate audio and passes through unchanged.
+export async function readFilm(response, signal) {
+  const streamed = response.headers?.get("content-type")?.split(";")[0] === FILM_STREAM;
+  const film = streamed ? await readFilmStream(response, signal) : await response.json();
+  if (film.kind === "mp4") return film;
+  const { audio, tracks, ...screen } = film;
+  const sources = [];
+  const mix = tracks.map(({ input, type, length, ...track }) => {
+    if (Array.isArray(audio[input]?.cues)) return { ...track, input, duration: length, cues: audio[input].cues };
+    if (streamed) return { ...track, input, duration: length, bytes: audio[input] };
+    sources[input] ??= `data:${type};base64,${audio[input]}`;
+    return { ...track, input, duration: length, src: sources[input] };
+  });
+  return { ...screen, tracks: mix };
+}
+
 export async function readFilmStream(response, signal) {
   const reader = response.body.getReader();
   let rest = new Uint8Array(0), timer;

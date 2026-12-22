@@ -10,8 +10,6 @@ import { getMigrationState, isMigrating, migrateBatch } from "../lib/domain/asse
 import { processInspirationMirror } from "../lib/server/inspiration-delivery.js";
 import { executeOutput } from "../lib/domain/generation/execution.js";
 import { recoverWork } from "../lib/domain/generation/recovery.js";
-import { processDelivery, processQuality } from "../lib/domain/generation/delivery.js";
-import { processExport } from "../lib/domain/generation/exports.js";
 import { processPaymentEvent } from "../lib/domain/billing/payments.js";
 import { maintainInviteRewards } from "../lib/domain/billing/commissions.js";
 import { getStripe } from "../lib/stripe.js";
@@ -66,7 +64,7 @@ async function migrateLoop() {
 const migrationTimer = setInterval(migrateLoop, Number(process.env.COS_MIGRATION_POLL_MS) || 10000).unref();
 const migrationStart = setTimeout(migrateLoop, 3000).unref();
 mirrorWorker.on("error", () => console.error(JSON.stringify({ code: "COS_WORKER_ERROR" })));
-const handlers = { generate: executeOutput, delivery: processDelivery, qa: processQuality, export: processExport, payment: async id => processPaymentEvent(id, { stripe: await getStripe() }), refund: async id => processRefundRequest(id, { stripe: await getStripe() }) };
+const handlers = { generate: executeOutput, payment: async id => processPaymentEvent(id, { stripe: await getStripe() }), refund: async id => processRefundRequest(id, { stripe: await getStripe() }) };
 handlers.subscription = async id => processSubscriptionChange(id, { stripe: await getStripe() });
 const worker = new Worker(QUEUE_NAME, async job => {
   if (job.data.version !== 1 || typeof job.data.id !== "string" || !handlers[job.name]) throw new Error("Unsupported queue payload");

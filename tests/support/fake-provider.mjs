@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { BaseAdapter } from "../../src/lib/ai/adapters/base.js";
 
 export class FakeProviderError extends Error {
   constructor(code, { retryable = false, requestId = null } = {}) {
@@ -13,9 +12,8 @@ export class FakeProviderError extends Error {
 }
 
 // Test-only provider; deliberately absent from the application provider registry.
-export class FakeProvider extends BaseAdapter {
+export class FakeProvider {
   constructor(outcomes = ["success"]) {
-    super("fake");
     this.outcomes = [...outcomes];
     this.requests = new Map();
     this.keys = new Map();
@@ -62,7 +60,7 @@ export class FakeProvider extends BaseAdapter {
     return { requestId, state: record.state };
   }
 
-  async generateTryOn(params) {
+  async generate(params) {
     const result = await this.submit(params);
     if (params.onSubmitted) {
       await params.onSubmitted(result.requestId);

@@ -3,7 +3,6 @@ import sharp from "sharp";
 import { decryptSecret, encryptSecret } from "../../src/lib/crypto.js";
 import { normalizeImage, assetId, IMAGE_LIMITS } from "../../src/lib/domain/assets/service.js";
 import { isPublicAddress, downloadProviderImage } from "../../src/lib/infra/storage/download.js";
-import { toFileObject, toInlineData } from "../../src/lib/ai/adapters/base.js";
 import { passwordSchema } from "../../src/lib/domain/identity/verification.js";
 import { readJson } from "../../src/lib/http.js";
 import { z } from "zod";
@@ -56,10 +55,8 @@ it("accepts uploads above 10 MB while retaining output and pixel limits", async 
   await expect(normalizeImage(tooManyPixels, undefined, { maxOutputBytes: UPSCALE_MAX_NORMALIZED_BYTES })).rejects.toThrow("INVALID_IMAGE");
 }, 15000);
 
-it.each(["/../../.env", "/uploads/image.png", "https://example.com/x.png", "http://127.0.0.1/x", "data:image/png;base64,aGVsbG8="])("blocks unowned image reference %s", async value => {
+it.each(["/../../.env", "/uploads/image.png", "https://example.com/x.png", "http://127.0.0.1/x", "data:image/png;base64,aGVsbG8="])("blocks unowned image reference %s", value => {
   expect(() => assetId(value)).toThrow();
-  await expect(toFileObject(value)).rejects.toThrow();
-  await expect(toInlineData(value)).rejects.toThrow();
 });
 
 it.each(["127.0.0.1", "169.254.169.254", "10.0.0.1", "192.168.1.1", "::1", "::ffff:127.0.0.1", "fc00::1", "100.64.0.1"])("rejects nonpublic IP %s", address => {

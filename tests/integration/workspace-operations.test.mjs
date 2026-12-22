@@ -1,17 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { domainFixture } from "../support/domain-fixture.mjs";
-import { saveDraft } from "../../src/lib/domain/generation/drafts.js";
-import { createImage } from "../../src/lib/domain/assets/service.js";
 import { deleteAsset, cleanupStorage } from "../../src/lib/domain/assets/lifecycle.js";
-import { executeOutput } from "../../src/lib/domain/generation/execution.js";
 import { recoverWork } from "../../src/lib/domain/generation/recovery.js";
 import { reconcileLedger } from "../../src/lib/domain/billing/reconciliation.js";
 import { billingOperation, processRefundRequest } from "../../src/lib/domain/billing/operations.js";
 import { acceptPaymentEvent, processPaymentEvent } from "../../src/lib/domain/billing/payments.js";
 import { CATALOG } from "../../src/lib/domain/billing/catalog.js";
 import { operationalSnapshot } from "../../src/lib/domain/operations.js";
-import { FakeProvider } from "../support/fake-provider.mjs";
 import { requestSubscriptionChange, processSubscriptionChange } from "../../src/lib/domain/billing/subscription-changes.js";
 
 let f;
@@ -28,19 +24,11 @@ afterAll(async () => {
   await f.cleanup();
 });
 
-it("rejects cross-owner drafts and assets, and preserves the newer draft on conflict", async () => {
+it("rejects cross-owner deletion and keeps assets that are in use", async () => {
   const user = await f.user(), stranger = await f.user();
-  const reference = await createImage(user.id, f.image, {}, f.db, f.store);
-  const data = { name: "SKU draft", config: { images: [user.asset.id], referenceImages: [{ id: reference.id, role: "style" }] } };
-  const draft = await saveDraft(user.id, data, f.db);
-  expect(await f.db.assetReference.count({ where: { assetId: reference.id, entityId: draft.id, kind: "draft" } })).toBe(1);
-  await expect(saveDraft(stranger.id, { ...data, id: draft.id, version: 1, config: { images: [] } }, f.db)).rejects.toMatchObject({ code: "DRAFT_NOT_FOUND" });
-  await expect(saveDraft(stranger.id, data, f.db)).rejects.toMatchObject({ code: "ASSET_NOT_FOUND" });
+  await f.submit(user);
   await expect(deleteAsset(stranger.id, user.asset.id, f.db)).rejects.toMatchObject({ code: "ASSET_NOT_FOUND" });
   await expect(deleteAsset(user.id, user.asset.id, f.db)).rejects.toMatchObject({ code: "ASSET_IN_USE" });
-  const outcomes = await Promise.allSettled([1, 2].map(() => saveDraft(user.id, { ...data, id: draft.id, version: 1 }, f.db)));
-  expect(outcomes.filter(row => row.status === "fulfilled")).toHaveLength(1);
-  expect((await f.db.draft.findUnique({ where: { id: draft.id } })).version).toBe(2);
 });
 
 it("marks unreferenced assets before deleting bytes after the retention interval", async () => {
@@ -55,21 +43,15 @@ it("marks unreferenced assets before deleting bytes after the retention interval
   expect((await f.db.asset.findUnique({ where: { id: user.asset.id } })).status).toBe("purged");
 });
 
-it("bounds a hung supplier and keeps its reservation for reconciliation", async () => {
+it("rebuilds missing dispatch records concurrently without duplicate business keys", async () => {
   const user = await f.user(), submitted = await f.submit(user);
-  await executeOutput(submitted.tryonId, { db: f.db, store: f.store, timeoutMs: 20, adapterFactory: async () => ({ generateTryOn: () => new Promise(() => {}) }) });
-  expect((await f.db.tryOn.findUnique({ where: { id: submitted.tryonId } })).status).toBe("reconciling");
-  expect((await f.db.creditReservation.findUnique({ where: { tryOnId: submitted.tryonId } })).state).toBe("held");
-});
-
-it("rebuilds missing postprocessing dispatch records concurrently without duplicate business keys", async () => {
-  const user = await f.user(), submitted = await f.submit(user);
-  await executeOutput(submitted.tryonId, { db: f.db, store: f.store, adapterFactory: async () => new FakeProvider() });
   await f.db.outboxEvent.deleteMany({ where: { entityId: submitted.tryonId } });
   const now = new Date();
   await Promise.all([recoverWork(f.db, now), recoverWork(f.db, now)]);
   const rows = await f.db.outboxEvent.findMany({ where: { entityId: submitted.tryonId } });
-  expect(rows.map(row => row.kind).sort()).toEqual(["delivery", "qa"]);
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.every(row => row.kind === "generate")).toBe(true);
+  expect(new Set(rows.map(row => row.businessKey)).size).toBe(rows.length);
   expect((await reconcileLedger(f.db)).ok).toBe(true);
 });
 
@@ -104,7 +86,7 @@ it("reports stale service heartbeats and exposes only operational counts", async
 it("atomically audits generation compensation and rejects unauthorized operators", async () => {
   const user = await f.user(), root = await f.user(0), submitted = await f.submit(user);
   await f.db.user.update({ where: { id: root.id }, data: { role: "root" } });
-  await executeOutput(submitted.tryonId, { db: f.db, store: f.store, adapterFactory: async () => new FakeProvider() });
+  await f.deliver(submitted.tryonId);
   const key = randomUUID(), input = { action: "compensate", id: submitted.tryonId, reason: "Quality compensation" };
   await expect(billingOperation(user.id, key, input, f.db)).rejects.toMatchObject({ code: "ADMIN_SCOPE_DENIED" });
   await Promise.all([billingOperation(root.id, key, input, f.db), billingOperation(root.id, key, input, f.db)]);

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "@/i18n/navigation";
 import {
   Activity, ArrowLeft, AudioLines, BadgeDollarSign, Boxes, ChartNoAxesCombined, ChevronDown,
-  Clapperboard, Cloud, ContactRound, CreditCard, FileText, Images, LayoutDashboard,
+  Clapperboard, Cloud, CreditCard, LayoutDashboard,
   Megaphone, Menu, Music2, ReceiptText, ScanSearch, Search, Settings2, SlidersHorizontal,
   Sparkles, UserRoundPlus, UsersRound, Video, X,
 } from "lucide-react";
@@ -34,12 +34,9 @@ const GROUPS = [
     ["/admin/studio-tools", "工具配置", SlidersHorizontal],
     ["/admin/voice-library", "视频旁白与音色", AudioLines],
     ["/admin/music", "曲库管理", Music2],
-    ["/admin/prompts", "Prompt 模板", FileText],
   ]],
   ["内容管理", [
     ["/admin/inspiration", "灵感管理", Sparkles],
-    ["/admin/models", "模特预设", ContactRound],
-    ["/admin/presets", "场景预设", Images],
     ["/admin/film-templates", "旧版视频案例", Video],
     ["/admin/announcements", "公告管理", Megaphone],
   ]],

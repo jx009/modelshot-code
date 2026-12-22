@@ -3,121 +3,30 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import Redis from "ioredis";
 import { Queue } from "bullmq";
 import { domainFixture } from "../support/domain-fixture.mjs";
-import { FakeProvider } from "../support/fake-provider.mjs";
-import { submitGeneration } from "../../src/lib/domain/generation/submission.js";
 import { usageSummary, compensateOutput } from "../../src/lib/domain/billing/ledger.js";
-import { executeOutput, claimOutput, finishOutput, cancelOutput } from "../../src/lib/domain/generation/execution.js";
+import { executeOutput, claimOutput, finishOutput, deferOutput, cancelOutput } from "../../src/lib/domain/generation/execution.js";
 import { createImage } from "../../src/lib/domain/assets/service.js";
 import { dispatchOutbox } from "../../src/lib/infra/queue/index.js";
 
 let f;
-async function run(id, options) {
-  await f.db.tryOn.update({ where: { id }, data: { nextAttemptAt: null } });
-  return executeOutput(id, options);
-}
+const row = id => f.db.tryOn.findUnique({ where: { id } });
 beforeAll(async () => { f = await domainFixture(); });
 afterAll(async () => { await f?.cleanup(); });
 
-it("allows exactly one of 20 concurrent submissions when balance covers one output", async () => {
-  const user = await f.user(18);
-  const quotes = await Promise.all(Array.from({ length: 20 }, () => f.quote(user)));
-  const results = await Promise.allSettled(quotes.map(quote => submitGeneration(user.id, quote.quoteId, quote.digest, randomUUID(), f.db)));
-  expect(results.filter(row => row.status === "fulfilled")).toHaveLength(1);
-  expect(await f.db.creditReservation.count({ where: { userId: user.id, state: "held" } })).toBe(1);
-  expect((await usageSummary(user.id, f.db)).credits).toBe(0);
-  expect((await f.db.user.findUnique({ where: { id: user.id } })).credits).toBe(18);
-});
-
-it("rolls back the entire batch when total funds are insufficient", async () => {
-  const user = await f.user(18);
-  await expect(f.submit(user, { variants: 2 })).rejects.toThrow("INSUFFICIENT_CREDITS");
-  expect(await f.db.tryOn.count({ where: { userId: user.id } })).toBe(0);
-  expect(await f.db.batchJob.count({ where: { userId: user.id } })).toBe(0);
-  expect(await f.db.creditReservation.count({ where: { userId: user.id } })).toBe(0);
-});
-
-it("deduplicates simultaneous identical submission keys and rejects changed intent", async () => {
-  const user = await f.user();
-  const quote = await f.quote(user);
-  const key = randomUUID();
-  const results = await Promise.all(Array.from({ length: 10 }, () => submitGeneration(user.id, quote.quoteId, quote.digest, key, f.db)));
-  expect(new Set(results.map(row => row.tryonId)).size).toBe(1);
-  await expect(submitGeneration(user.id, quote.quoteId, "0".repeat(64), key, f.db)).rejects.toThrow("IDEMPOTENCY_CONFLICT");
-});
-
-it("persists a distinct task and prompt for every SKU-kit deliverable", async () => {
-  const user = await f.user(108);
-  const quote = await f.quote(user, { workflowId: "sku-kit", productName: "Test jacket" });
-  expect(quote.pricing.count).toBe(6);
-  expect(new Set(quote.snapshot.tasks.map(task => task.prompt)).size).toBe(6);
-  const batch = await submitGeneration(user.id, quote.quoteId, quote.digest, randomUUID(), f.db);
-  const outputs = await f.db.tryOn.findMany({ where: { id: { in: batch.tryonIds } }, orderBy: { createTime: "asc" } });
-  expect(outputs).toHaveLength(6);
-  expect(new Set(outputs.map(output => output.snapshot.task.role)).size).toBe(6);
-  expect(outputs.every(output => output.prompt === output.snapshot.task.prompt)).toBe(true);
-});
-
-it("plans a commerce suite without a model and retains owned role references", async () => {
-  const user = await f.user(0, 11);
-  const reference = await createImage(user.id, f.image, {}, f.db, f.store);
-  const quote = await f.quote(user, {
-    workflowId: "commerce-suite",
-    personImage: null,
-    productName: "Desk lamp",
-    referenceImages: [{ id: reference.id, role: "style" }],
-  });
-
-  expect(quote.pricing).toMatchObject({ count: 11, quotaCount: 11, creditCount: 0 });
-  expect(quote.snapshot.person).toBeNull();
-  expect(quote.snapshot.references).toEqual([{ id: reference.id, checksum: reference.checksum, role: "style" }]);
-  expect(new Set(quote.snapshot.tasks.map(task => task.aspectRatio))).toEqual(new Set(["1:1", "4:3", "3:4"]));
-
-  const batch = await submitGeneration(user.id, quote.quoteId, quote.digest, randomUUID(), f.db);
-  const outputs = await f.db.tryOn.findMany({ where: { id: { in: batch.tryonIds } } });
-  expect(outputs).toHaveLength(11);
-  expect(outputs.find(output => output.snapshot.task.id === "lifestyle").aspectRatio).toBe("4:3");
-  expect(await f.db.assetReference.count({ where: { assetId: reference.id, kind: "generation_input" } })).toBeGreaterThan(0);
-});
-
-it("rejects a reference image owned by another account", async () => {
-  const user = await f.user();
-  const stranger = await f.user();
-  await expect(f.quote(user, {
-    workflowId: "reference-remix",
-    personImage: null,
-    referenceImages: [{ id: stranger.asset.id, role: "style" }],
-  })).rejects.toMatchObject({ code: "ASSET_NOT_FOUND" });
-});
-
-it("retries only the failed SKU-kit deliverable with its original production contract", async () => {
-  const user = await f.user(126);
-  const quote = await f.quote(user, { workflowId: "sku-kit", productName: "Test jacket" });
-  const batch = await submitGeneration(user.id, quote.quoteId, quote.digest, randomUUID(), f.db);
-  const failed = await f.db.tryOn.findFirst({ where: { id: { in: batch.tryonIds }, snapshot: { path: ["task", "id"], equals: "detail" } } });
-  await f.db.tryOn.update({ where: { id: failed.id }, data: { status: "failed" } });
-
-  const retry = await f.quote(user, { workflowId: "single-shot", retryOfId: failed.id });
-
-  expect(retry.pricing.count).toBe(1);
-  expect(retry.snapshot.workflow.id).toBe("sku-kit");
-  expect(retry.snapshot.tasks).toEqual([failed.snapshot.task]);
-});
-
-it("captures only the delivered output in a partially failed batch, once", async () => {
+it("captures only the delivered output, once, and releases the failed one", async () => {
   const user = await f.user(36);
-  const batch = await f.submit(user, { variants: 2 });
-  const provider = new FakeProvider(["success", "failure"]);
-  for (const id of batch.tryonIds) await run(id, { db: f.db, store: f.store, adapterFactory: async () => provider });
-  await run(batch.tryonIds[0], { db: f.db, store: f.store, adapterFactory: async () => provider });
-  expect((await f.db.batchJob.findUnique({ where: { id: batch.batchJobId } })).status).toBe("partial_success");
+  const batch = await f.submit(user, { count: 2 });
+  await f.deliver(batch.tryonIds[0]);
+  const failing = await claimOutput(batch.tryonIds[1], f.db);
+  await finishOutput(batch.tryonIds[1], failing.output.fence, { errorCode: "PROVIDER_REJECTED" }, f.db);
+  expect(await claimOutput(batch.tryonIds[0], f.db)).toBeNull();
   const usage = await usageSummary(user.id, f.db);
   expect([usage.totalCredits, usage.reservedCredits, usage.credits]).toEqual([18, 0, 18]);
   expect(await f.db.creditTransaction.count({ where: { userId: user.id, type: "consume" } })).toBe(1);
   expect(await f.db.creditTransaction.count({ where: { userId: user.id, type: "release" } })).toBe(1);
-  expect(provider.requests.size).toBe(1);
 });
 
-it("cancels queued work without calling a supplier and rejects cross-owner cancellation", async () => {
+it("cancels queued work and rejects cross-owner cancellation", async () => {
   const user = await f.user(18);
   const batch = await f.submit(user);
   await expect(cancelOutput("someone-else", batch.tryonId, f.db)).rejects.toThrow("JOB_NOT_FOUND");
@@ -137,54 +46,56 @@ it("rejects an expired worker completion, recovers a saved original and confirms
   expect(await finishOutput(batch.tryonId, first.output.fence, { asset }, f.db)).toBe(false);
   expect(await finishOutput(batch.tryonId, second.output.fence, { asset }, f.db)).toBe(true);
   expect(await finishOutput(batch.tryonId, first.output.fence, { errorCode: "late" }, f.db)).toBe(false);
-  expect((await f.db.tryOn.findUnique({ where: { id: batch.tryonId } })).status).toBe("succeeded");
+  expect((await row(batch.tryonId)).status).toBe("succeeded");
   expect(await f.db.creditTransaction.count({ where: { userId: user.id, type: "consume" } })).toBe(1);
 });
 
-it("reconciles lost submission responses without calling the supplier again and quarantines late output", async () => {
+it("quarantines a result that arrives after the job was closed", async () => {
   const user = await f.user(18);
   const batch = await f.submit(user);
-  const provider = new FakeProvider(["lost_response"]);
-  await run(batch.tryonId, { db: f.db, store: f.store, adapterFactory: async () => provider });
-  expect((await f.db.tryOn.findUnique({ where: { id: batch.tryonId } })).status).toBe("reconciling");
-  await run(batch.tryonId, { db: f.db, store: f.store, adapterFactory: async () => provider });
-  expect(provider.requests.size).toBe(1);
-  await f.db.tryOn.update({ where: { id: batch.tryonId }, data: { reconcileUntil: new Date(0) } });
-  await run(batch.tryonId, { db: f.db, store: f.store, adapterFactory: async () => provider });
+  const claim = await claimOutput(batch.tryonId, f.db);
+  await finishOutput(batch.tryonId, claim.output.fence, { errorCode: "RECONCILIATION_EXPIRED" }, f.db);
   expect((await usageSummary(user.id, f.db)).credits).toBe(18);
   const asset = await createImage(user.id, f.image, { kind: "original" }, f.db, f.store);
-  expect(await finishOutput(batch.tryonId, 1, { asset }, f.db)).toBe(false);
+  expect(await finishOutput(batch.tryonId, claim.output.fence, { asset }, f.db)).toBe(false);
   expect((await f.db.asset.findUnique({ where: { id: asset.id } })).status).toBe("quarantined");
 });
 
-it("queries delayed requests and bills a completed output despite a concurrent cancellation request", async () => {
+it("bills a completed output despite a concurrent cancellation request", async () => {
   const user = await f.user(18);
   const batch = await f.submit(user);
-  const provider = new FakeProvider(["delayed"]);
-  await run(batch.tryonId, { db: f.db, store: f.store, adapterFactory: async () => provider });
-  await cancelOutput(user.id, batch.tryonId, f.db);
-  provider.complete([...provider.requests.keys()][0]);
-  await run(batch.tryonId, { db: f.db, store: f.store, adapterFactory: async () => provider });
-  expect((await f.db.tryOn.findUnique({ where: { id: batch.tryonId } })).status).toBe("succeeded");
+  const claim = await claimOutput(batch.tryonId, f.db);
+  expect(await cancelOutput(user.id, batch.tryonId, f.db)).toMatchObject({ status: "cancel_requested" });
+  const asset = await createImage(user.id, f.image, { kind: "original" }, f.db, f.store);
+  await finishOutput(batch.tryonId, claim.output.fence, { asset }, f.db);
+  expect((await row(batch.tryonId)).status).toBe("succeeded");
   expect((await usageSummary(user.id, f.db)).credits).toBe(0);
 });
 
-it("retries explicit rate limiting without double reserving and releases invalid images", async () => {
+it("retries after rate limiting without reserving credits twice", async () => {
   const user = await f.user(36);
-  const batch = await f.submit(user, { variants: 2 });
-  const provider = new FakeProvider(["rate_limit", "success", "invalid_image"]);
-  const opts = { db: f.db, store: f.store, adapterFactory: async () => provider };
-  await run(batch.tryonIds[0], opts);
-  expect((await f.db.tryOn.findUnique({ where: { id: batch.tryonIds[0] } })).status).toBe("queued");
-  await run(batch.tryonIds[0], opts);
-  await run(batch.tryonIds[1], opts);
-  expect((await usageSummary(user.id, f.db)).credits).toBe(18);
+  const batch = await f.submit(user);
+  await deferOutput(await claimOutput(batch.tryonId, f.db), "PROVIDER_RATE_LIMITED", true, f.db);
+  expect((await row(batch.tryonId)).status).toBe("queued");
+  expect((await usageSummary(user.id, f.db)).reservedCredits).toBe(18);
+  await f.db.tryOn.update({ where: { id: batch.tryonId }, data: { nextAttemptAt: null } });
+  await f.deliver(batch.tryonId);
+  expect((await usageSummary(user.id, f.db))).toMatchObject({ credits: 18, reservedCredits: 0 });
+});
+
+it("closes a leftover try-on job and returns its credits", async () => {
+  const user = await f.user(18);
+  const batch = await f.submit(user);
+  await f.db.tryOn.update({ where: { id: batch.tryonId }, data: { snapshot: { garment: { id: user.asset.id }, config: { garmentType: "top" } } } });
+  await executeOutput(batch.tryonId, { db: f.db, store: f.store });
+  expect(await row(batch.tryonId)).toMatchObject({ status: "failed", errorCode: "WORKFLOW_RETIRED" });
+  expect((await usageSummary(user.id, f.db))).toMatchObject({ credits: 18, reservedCredits: 0 });
 });
 
 it("refunds the original cycle once, without increasing a new billing cycle", async () => {
   const user = await f.user(0, 1);
-  const batch = await f.submit(user);
-  await run(batch.tryonId, { db: f.db, store: f.store, adapterFactory: async () => new FakeProvider() });
+  const batch = await f.submit(user, { channel: "subscription" });
+  await f.deliver(batch.tryonId);
   const old = await f.db.billingCycle.findFirst({ where: { userId: user.id } });
   await f.db.billingCycle.update({ where: { id: old.id }, data: { endsAt: new Date(Date.now() - 1) } });
   const paidId = randomUUID();

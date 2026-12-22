@@ -29,9 +29,6 @@ const modules = {
   "/admin/commissions": lazy(() => import("../../app/[locale]/admin/commissions/page.js")),
   "/admin/settings": lazy(() => import("../../app/[locale]/admin/settings/page.js")),
   "/admin/announcements": lazy(() => import("../../app/[locale]/admin/announcements/page.js")),
-  "/admin/models": lazy(() => import("../../app/[locale]/admin/models/page.js")),
-  "/admin/presets": lazy(() => import("../../app/[locale]/admin/presets/page.js")),
-  "/admin/prompts": lazy(() => import("../../app/[locale]/admin/prompts/page.js")),
 };
 const ModuleContext = createContext(null);
 const retained = new Set(["/admin", "/admin/users", "/admin/operations", "/admin/orders", "/admin/tryons", "/admin/commissions"]);

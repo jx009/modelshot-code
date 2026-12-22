@@ -1,8 +1,6 @@
-import { BaseAdapter } from "./base.js";
 import { IMAGE_REQUEST_TIMEOUT_MS, imageFetch } from "../image-request.js";
 import { GEMINI_ASPECT_RATIOS, imageSizeChoice } from "../../studio/image-size.js";
 
-const DEFAULT_MODEL = "gemini-2.0-flash-preview-image-generation";
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
 // Gemini 的 error.status 映射到执行层重试策略能识别的 HTTP 状态：
@@ -98,32 +96,4 @@ export async function geminiGenerate({ baseURL, apiKey, model, prompt, images = 
     promptFeedback: payload.promptFeedback || null,
     raw: { model: payload.modelVersion || model },
   };
-}
-
-export class GeminiAdapter extends BaseAdapter {
-  constructor(config = {}) {
-    super("gemini", config);
-    this.apiKey = config.apiKey || process.env.GOOGLE_GEMINI_API_KEY;
-    this.baseURL = config.baseURL;
-    this.model = config.model || DEFAULT_MODEL;
-  }
-
-  async generateTryOn({ garmentImage, modelRef, sceneRef, referenceImages = [], prompt, size = "1024x1024", signal }) {
-    if (!garmentImage) throw new Error("garmentImage is required");
-    if (!prompt) throw new Error("prompt is required");
-    const images = [garmentImage, ...(modelRef ? [modelRef] : []), ...(sceneRef ? [sceneRef] : []), ...referenceImages.map(reference => reference.image)];
-    const choice = imageSizeChoice(size);
-    const result = await geminiGenerate({ baseURL: this.baseURL, apiKey: this.apiKey, model: this.model, prompt, images,
-      aspectRatio: geminiAspectRatio(choice, null), imageSize: choice.resolution, signal });
-    return { imageBase64: result.imageBase64, imageUrl: null, costUsd: 0.04, raw: result.raw };
-  }
-
-  async healthCheck() {
-    if (!this.apiKey) return { ok: false, provider: "gemini", error: "missing api key" };
-    try {
-      const response = await imageFetch(`${geminiBaseURL(this.baseURL)}/models`, { redirect: "error", signal: AbortSignal.timeout(15000),
-        headers: { "x-goog-api-key": this.apiKey, Accept: "application/json" } });
-      return response.ok ? { ok: true, provider: "gemini" } : { ok: false, provider: "gemini", error: `HTTP ${response.status}` };
-    } catch (error) { return { ok: false, provider: "gemini", error: error.message }; }
-  }
 }

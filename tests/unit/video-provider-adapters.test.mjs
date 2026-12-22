@@ -4,7 +4,6 @@ import { videoRequest, downloadVideoContent } from "../../src/lib/domain/studio/
 import { videoModelOptions, videoInputError } from "../../src/lib/video/model-protocols.js";
 import { videoModelChange, videoModelOffer } from "../../src/lib/video/model-choice.js";
 import { validChannel } from "../../src/lib/studio/model-channels.js";
-import { availableProviders } from "../../src/lib/domain/generation/providers.js";
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), download: vi.fn() }));
 vi.mock("../../src/lib/infra/storage/download.js", () => ({ downloadProviderVideo: mocks.download }));
@@ -176,9 +175,4 @@ it("preserves all draft inputs when switching models for explicit compatibility 
   expect(videoModelChange(caps, "custom", video)).toEqual({ provider: "custom" });
   expect(videoModelOffer(caps, "custom", video)).toMatchObject({ available: false, reason: "VIDEO_DURATION_UNSUPPORTED" });
   expect(video.media).toHaveLength(1);
-});
-
-it("does not expose OpenAI-compatible video channels as ecommerce image models", async () => {
-  const db = { modelProvider: { findMany: async () => [{ name: "video", kind: "openai", config: JSON.stringify({ studioCapability: "video", scope: "public", apiKeyEnc: "secret" }) }] } };
-  expect(await availableProviders("owner", db)).toEqual([]);
 });

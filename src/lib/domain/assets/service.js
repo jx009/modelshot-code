@@ -1,6 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
-import path from "node:path";
 import sharp from "sharp";
 import { prisma } from "../../prisma.js";
 import { AppError } from "../../http.js";
@@ -67,13 +65,4 @@ export async function createImage(userId, bytes, { kind = "upload", id = randomU
   const asset = await db.asset.create({ data: { id, userId, objectKey, kind, ...metadata } });
   await enqueueCosAsset(asset.id, { db });
   return asset;
-}
-
-export async function readPreset(reference) {
-  if (typeof reference !== "string" || !/^\/presets\/[a-zA-Z0-9/_-]+\.(png|jpg|jpeg|webp)$/.test(reference)) throw new AppError("INVALID_PRESET");
-  const root = await realpath(path.join(process.cwd(), "public", "presets"));
-  const file = await realpath(path.join(process.cwd(), "public", reference));
-  const relative = path.relative(root, file);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) throw new AppError("INVALID_PRESET");
-  return (await normalizeImage(await readFile(file))).data;
 }

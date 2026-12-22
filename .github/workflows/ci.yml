@@ -40,7 +40,6 @@ jobs:
       DIRECT_URL: postgresql://modelshot:local-modelshot-only@127.0.0.1:55432/modelshot_test
       NEXTAUTH_URL: http://127.0.0.1:3100
       NEXTAUTH_SECRET: isolated-ci-session-secret-not-for-deployment
-      C2PA_ENABLED: "0"
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

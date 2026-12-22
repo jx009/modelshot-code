@@ -52,7 +52,7 @@ docker run --rm modelshot:local node node_modules/prisma/build/index.js version
 
 镜像包含 Next.js 生产构建、生产依赖、Worker 和迁移文件。Prisma CLI 保留为生产依赖，以便发布时执行同版本迁移。`.dockerignore` 排除环境密钥、用户公开上传旧目录、IDE 文件和测试产物。默认官方 Node Debian slim 基础镜像，也可通过 `--build-arg NODE_IMAGE=...` 指定受信任的等价 Node 22 镜像。
 
-发布镜像固定为无 C2PA 签名构建，设置 `C2PA_ENABLED=1` 会在启动时明确拒绝，避免 Web 与 Worker 签名行为不一致。真实签名仍需专门构建与验收。Docker 镜像的 Cosign 签名属于软件供应链签名，与生成图片的 C2PA 无关。
+Docker 镜像的 Cosign 签名属于软件供应链签名，只证明镜像来源，与生成图片的内容无关。
 
 ## 本地验证记录（2026-09-11）
 

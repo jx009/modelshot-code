@@ -8,7 +8,7 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)) throw new Erro
 const config = { toolsURL: base.href.replace(/\/$/, ""), toolsKey: process.env.STUDIO_TOOLS_KEY };
 const capabilities = await fetch(`${config.toolsURL}/capabilities`, { headers: { Authorization: `Bearer ${config.toolsKey}` } });
 if (!capabilities.ok || !(await capabilities.json()).tools.includes("remove-bg")) throw new Error("rembg service is not ready");
-const source = await sharp(await readFile("public/presets/models/model-01.png")).resize({ width: 512, height: 512, fit: "inside" }).png().toBuffer();
+const source = await sharp(await readFile("public/inspiration/thumbs/cocoa-lux.0721fd6f8d88-480.webp")).resize({ width: 512, height: 512, fit: "inside" }).png().toBuffer();
 const start = Date.now();
 const output = await toolService(config, "remove-bg", source, {}, AbortSignal.timeout(180000));
 const original = await sharp(source).metadata(), result = await sharp(output).metadata();

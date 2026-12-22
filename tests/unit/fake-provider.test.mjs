@@ -5,8 +5,8 @@ import { FakeProvider } from "../support/fake-provider.mjs";
 describe("provider failure fixtures", () => {
   it("produces decodable image bytes after a retryable rejection", async () => {
     const provider = new FakeProvider(["rate_limit", "success"]);
-    await expect(provider.generateTryOn({})).rejects.toMatchObject({ code: "RATE_LIMIT", retryable: true });
-    const result = await provider.generateTryOn({});
+    await expect(provider.generate({})).rejects.toMatchObject({ code: "RATE_LIMIT", retryable: true });
+    const result = await provider.generate({});
     expect(await sharp(Buffer.from(result.imageBase64, "base64")).metadata()).toMatchObject({ width: 64, height: 96, format: "png" });
   });
   it("keeps an accepted request queryable when its response is lost", async () => {
@@ -26,7 +26,7 @@ describe("provider failure fixtures", () => {
     expect((await provider.query(job.requestId)).state).toBe("cancelled");
   });
   it("simulates malformed supplier output", async () => {
-    const result = await new FakeProvider(["invalid_image"]).generateTryOn({});
+    const result = await new FakeProvider(["invalid_image"]).generate({});
     await expect(sharp(Buffer.from(result.imageBase64, "base64")).metadata()).rejects.toThrow();
   });
 });

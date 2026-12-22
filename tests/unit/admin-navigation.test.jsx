@@ -95,7 +95,7 @@ test("selects the destination and replaces admin content without waiting for rou
 test("finds admin pages by group or name without hiding the selected destination after navigation", () => {
   render(<AdminNav />);
   const menu = screen.getByRole("navigation");
-  expect(within(menu).getAllByRole("link")).toHaveLength(22);
+  expect(within(menu).getAllByRole("link")).toHaveLength(19);
   const input = screen.getByRole("textbox", { name: "查找菜单" });
   fireEvent.change(input, { target: { value: "视频生成" } });
   expect(within(menu).getAllByRole("link")).toHaveLength(1);
@@ -105,7 +105,7 @@ test("finds admin pages by group or name without hiding the selected destination
   fireEvent.change(input, { target: { value: "交易与增长" } });
   expect(within(menu).getAllByRole("link")).toHaveLength(5);
   fireEvent.click(screen.getByRole("button", { name: "清空菜单搜索" }));
-  expect(within(menu).getAllByRole("link")).toHaveLength(22);
+  expect(within(menu).getAllByRole("link")).toHaveLength(19);
 });
 
 test("opens the mobile menu on demand and closes it after switching modules", () => {

@@ -14,5 +14,5 @@ export default function proxy(request) {
 }
 
 export const config = {
-  matcher: ["/uploads/:path*", "/((?!api|_next|_vercel|uploads|presets|.*\\..*).*)"],
+  matcher: ["/uploads/:path*", "/((?!api|_next|_vercel|uploads|.*\\..*).*)"],
 };

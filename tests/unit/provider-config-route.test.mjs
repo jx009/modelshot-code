@@ -1,9 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), audit: vi.fn(), update: vi.fn(), create: vi.fn(), invalidate: vi.fn(), list: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), audit: vi.fn(), update: vi.fn(), create: vi.fn(), list: vi.fn() }));
 vi.mock("../../src/lib/admin-auth", () => ({ requireAdmin: mocks.auth }));
 vi.mock("../../src/lib/prisma", () => ({ prisma: { modelProvider: { findMany: mocks.list } } }));
 vi.mock("../../src/lib/domain/identity/admin-operation.js", () => ({ auditedOperation: mocks.audit }));
-vi.mock("../../src/lib/ai/runner", () => ({ invalidateProviderConfig: mocks.invalidate, invokeModel: vi.fn() }));
 vi.mock("../../src/lib/domain/studio/providers", () => ({ vision: vi.fn(), studioConfig: vi.fn(), generateImage: vi.fn() }));
 vi.mock("../../src/lib/domain/studio/cloud", () => ({ segmentCloudImage: vi.fn(), splitCloudImage: vi.fn() }));
 vi.mock("../../src/lib/domain/studio/volc-visual", () => ({ entityLabels: vi.fn() }));
@@ -48,7 +47,6 @@ it("saves the screenshot's HTTP gateway, preserves its key and normalizes pasted
     expect(JSON.parse(mocks.update.mock.calls.at(-1)[0].data.config)).toMatchObject({ baseURL: "http://152.53.36.159:3000/v1", apiKeyEnc: "existing-encrypted-key" });
   }
   expect(mocks.auth).toHaveBeenCalledWith(expect.any(Request), "root");
-  expect(mocks.invalidate).toHaveBeenCalledTimes(2);
 });
 it("creates HTTP channels and keeps ordinary configuration edits working", async () => {
   expect((await PUT(request("PUT", { kind: "openai", displayName: "Gateway", model: "image-model", baseURL: "http://152.53.36.159:3000/v1" }))).status).toBe(201);

@@ -4,9 +4,9 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, DeleteBucketCommand } from "@aws-sdk/client-s3";
 import { getTestEnvironment } from "./environment.mjs";
 import { FakeProvider } from "./fake-provider.mjs";
-import { createImage } from "../../src/lib/domain/assets/service.js";
-import { quoteGeneration, submitGeneration } from "../../src/lib/domain/generation/submission.js";
-import { freeCycle } from "../../src/lib/domain/billing/ledger.js";
+import { createImage, assetUrl } from "../../src/lib/domain/assets/service.js";
+import { claimOutput, finishOutput } from "../../src/lib/domain/generation/execution.js";
+import { activeCycle, freeCycle, lockUser, reserveCreditLots } from "../../src/lib/domain/billing/ledger.js";
 
 export async function domainFixture() {
   const environment = getTestEnvironment();
@@ -21,11 +21,7 @@ export async function domainFixture() {
     async get(key) { const row = await client.send(new GetObjectCommand({ Bucket: prefix, Key: key })); return Buffer.from(await row.Body.transformToByteArray()); },
   };
   const provider = new FakeProvider();
-  const image = Buffer.from((await provider.generateTryOn({})).imageBase64, "base64");
-  const dependencies = {
-    resolveProvider: async () => ({ id: "openai", model: "fixture", version: "fixture-1", nativeSizes: ["1024x1024"] }),
-    buildPrompt: async () => "Test fixture fashion image",
-  };
+  const image = Buffer.from((await provider.generate({})).imageBase64, "base64");
   return {
     db, store, image, environment,
     async user(credits = 100, quota = 0) {
@@ -35,31 +31,43 @@ export async function domainFixture() {
       const asset = await createImage(user.id, image, {}, db, store);
       return { ...user, asset };
     },
-    async quote(user, overrides = {}) {
-      return quoteGeneration(user.id, { images: [user.asset.id], personImage: user.asset.id, workflowId: "single-shot", ...overrides }, db, dependencies);
+    // Queues paid work the way a live submission does, without a canvas or supplier.
+    async submit(user, { count = 1, channel = "credits", amount = 18 } = {}) {
+      const ids = await db.$transaction(async tx => {
+        const owner = await lockUser(tx, user.id), rows = [];
+        const cycle = channel === "subscription" ? await activeCycle(tx, user.id, new Date(), true) : null;
+        for (let index = 0; index < count; index++) {
+          const id = randomUUID();
+          await tx.tryOn.create({ data: { id, userId: user.id, requestId: randomUUID(), status: "queued", provider: "fixture", prompt: "Fixture image",
+            personImage: "", clothesImage: assetUrl(user.asset.id), billingType: channel, creditCost: cycle ? 0 : amount,
+            snapshot: { kind: "studio", tool: "edit", assetId: user.asset.id, params: { prompt: "Fixture image" } } } });
+          const allocations = cycle ? [] : await reserveCreditLots(tx, owner, amount);
+          await tx.creditReservation.create({ data: { userId: user.id, tryOnId: id, channel, amount: cycle ? 1 : amount, allocations, cycleId: cycle?.id || null } });
+          await tx.assetReference.create({ data: { assetId: user.asset.id, entityId: id, kind: "generation_input" } });
+          await tx.outboxEvent.create({ data: { businessKey: `generate:${id}:0`, kind: "generate", entityId: id } });
+          rows.push(id);
+        }
+        if (cycle) await tx.billingCycle.update({ where: { id: cycle.id }, data: { reserved: { increment: count } } });
+        return rows;
+      });
+      return { tryonId: ids[0], tryonIds: ids };
     },
-    async submit(user, overrides = {}) {
-      const quote = await this.quote(user, overrides);
-      return submitGeneration(user.id, quote.quoteId, quote.digest, randomUUID(), db);
+    async deliver(id) {
+      const claim = await claimOutput(id, db);
+      const asset = await createImage(claim.output.userId, image, { id: `${id}_original`, kind: "original" }, db, store);
+      await finishOutput(id, claim.output.fence, { asset }, db);
+      return asset;
     },
     async cleanup() {
       const outputs = await db.tryOn.findMany({ where: { userId: { in: users } }, select: { id: true } });
       const ids = outputs.map(row => row.id);
-      const exports = await db.exportJob.findMany({ where: { userId: { in: users } }, select: { id: true } });
-      const entities = [...ids, ...exports.map(row => row.id)];
-      await db.processingStep.deleteMany({ where: { entityId: { in: entities } } });
-      await db.outboxEvent.deleteMany({ where: { entityId: { in: entities } } });
-      await db.exportJob.deleteMany({ where: { userId: { in: users } } });
+      await db.processingStep.deleteMany({ where: { entityId: { in: ids } } });
       await db.outboxEvent.deleteMany({ where: { entityId: { in: ids } } });
       await db.generationAttempt.deleteMany({ where: { tryOnId: { in: ids } } });
       await db.creditReservation.deleteMany({ where: { userId: { in: users } } });
       await db.assetReference.deleteMany({ where: { asset: { userId: { in: users } } } });
       await db.libraryItem.deleteMany({ where: { userId: { in: users } } });
-      await db.draft.deleteMany({ where: { userId: { in: users } } });
-      await db.project.deleteMany({ where: { userId: { in: users } } });
       await db.tryOn.deleteMany({ where: { userId: { in: users } } });
-      await db.batchJob.deleteMany({ where: { userId: { in: users } } });
-      await db.generationQuote.deleteMany({ where: { userId: { in: users } } });
       await db.billingCycle.deleteMany({ where: { userId: { in: users } } });
       await db.asset.deleteMany({ where: { userId: { in: users } } });
       await db.creditLot.deleteMany({ where: { userId: { in: users } } });

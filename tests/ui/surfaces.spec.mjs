@@ -20,7 +20,6 @@ test.beforeEach(async ({ page }) => {
       "/api/library/categories": [],
       "/api/account": { orders: [], transactions: [], subscriptions: [], subscriptionChanges: [] },
       "/api/assets": { items: [] },
-      "/api/exports": [],
       "/api/catalog": { products: [], paymentsEnabled: false },
       "/api/usage": { credits: 500, remaining: 0 },
     };

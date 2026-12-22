@@ -1,6 +1,5 @@
 /* Configuration screens share field dimensions and surfaces, including nested editors. */
 .ac-settings :where(.grid, .flex) > :where(label, div, fieldset) { min-width: 0; }
-.ac-settings :where(.admin-model-actions button) { min-width: 34px; }
 .ac-heading > p { color: var(--secondary-text); font-size: 12px; line-height: 1.7; margin-top: 4px; }
 .ac-settings :where(.bg-bg-card.border, .surface-lit, .ac-panel) {
   border-radius: 14px;

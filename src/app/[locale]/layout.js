@@ -7,7 +7,8 @@ import { Providers } from "../providers";
 import NavigationContent from "@/components/ui/NavigationContent";
 import AnnouncementBanner from "../../components/AnnouncementBanner";
 import { ThemeProvider } from "next-themes";
-import { NextIntlClientProvider } from "next-intl";
+import { notFound } from "next/navigation";
+import { NextIntlClientProvider, hasLocale } from "next-intl";
 import { getMessages, setRequestLocale } from "next-intl/server";
 import { routing } from "@/i18n/routing";
 import { SITE_URL } from "@/lib/seo/site";
@@ -59,6 +60,8 @@ export async function generateMetadata({ params }) {
 
 export default async function LocaleLayout({ children, params }) {
   const { locale } = await params;
+  // /api/* 不经过语言中间件，未匹配到接口的地址会落到这里，不能当成网页返回。
+  if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
   const [messages, announcement] = await Promise.all([getMessages(), initialAnnouncement()]);
 

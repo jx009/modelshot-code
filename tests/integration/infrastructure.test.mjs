@@ -47,7 +47,7 @@ it("persists a queued request before a worker starts and retries a rejected call
     const job = await queue.add("generate", { idempotencyKey: runId }, { jobId: runId, attempts: 2, backoff: { type: "fixed", delay: 20 } });
     await queue.add("generate", { idempotencyKey: runId }, { jobId: runId });
     expect(await queue.getWaitingCount()).toBe(1);
-    worker = new Worker(name, job => provider.generateTryOn(job.data), { connection });
+    worker = new Worker(name, job => provider.generate(job.data), { connection });
     const result = await job.waitUntilFinished(events, 15_000);
     expect(result.state).toBe("succeeded");
     expect((await queue.getJob(job.id)).attemptsMade).toBe(2);
@@ -68,7 +68,7 @@ it("stores a real image privately and denies anonymous reads", async () => {
   try {
     await client.send(new CreateBucketCommand({ Bucket: bucket }));
     created = true;
-    const result = await new FakeProvider().generateTryOn({});
+    const result = await new FakeProvider().generate({});
     const body = Buffer.from(result.imageBase64, "base64");
     await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: "image/png" }));
     const stored = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));

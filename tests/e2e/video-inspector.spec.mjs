@@ -16,7 +16,7 @@ test("video discovery uses one continuous template grid and matching wallpaper w
   const cards = grid.locator("[data-preset]");
   const wall = page.locator(".lh-wall[data-templates]");
   await expect(wall.locator(".lt-study:visible svg").first()).toBeAttached();
-  await expect(page.locator("#film-inspiration, #film-start, .lh-scenes, .film-tile")).toHaveCount(0);
+  await expect(page.locator("#film-inspiration, #film-start, .hh, .film-tile")).toHaveCount(0);
   await expect(gallery).toHaveCount(1);
   await expect(cards).toHaveCount(animationStyles.length);
   const prompt = page.getByRole("textbox", {name:"视频创意"});
@@ -44,7 +44,7 @@ test("video discovery uses one continuous template grid and matching wallpaper w
   await expect(cards).toHaveCount(animationStyles.length);
   await tab("图片").click();
   await expect(gallery).toHaveCount(0);
-  await expect(page.locator(".lh-wall img").first()).toBeVisible();
+  await expect(page.locator(".hs-stage img").first()).toBeVisible();
   expect(legacyRequests).toEqual([]);
 });
 

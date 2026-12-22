@@ -18,6 +18,8 @@ export function auditMedia(row) {
   function add(list, id, label, url, contentType) {
     if (url?.startsWith("/api/assets/")) { id = url.slice("/api/assets/".length).split(/[/?#]/)[0]; url = null; }
     if (id) url = `/api/admin/assets/${encodeURIComponent(id)}`;
+    // Old try-on records may still point at preset pictures that are no longer shipped.
+    if (url?.startsWith("/presets/")) return;
     if (!url || !/^(\/(?!\/)|https?:\/\/|data:image\/(png|jpeg|webp|gif);base64,)/i.test(url)) return;
     const existing = list.find(item => item.url === url);
     if (existing) { if (contentType) existing.contentType = contentType; return; }
@@ -32,8 +34,6 @@ export function auditMedia(row) {
   add(inputs, snapshot.input?.referenceAssetId, "风格参考图");
   add(inputs, snapshot.moveBundle?.objectAssetId, "移动主体");
   add(inputs, snapshot.moveBundle?.holeAssetId, "移动背景");
-  add(inputs, null, "预设模特", snapshot.modelPreset?.referenceImage);
-  add(inputs, null, "预设场景", snapshot.scenePreset?.referenceImage);
   add(outputs, row.deliveryAssetId, "交付结果");
   add(outputs, row.originalAssetId, "原始生成结果");
   (result.assets || []).forEach((asset, index) => add(outputs, asset.id, asset.label || `生成结果 ${index + 1}`, null, asset.contentType));

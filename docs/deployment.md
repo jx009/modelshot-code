@@ -240,15 +240,8 @@ root 只绕过创作开放权限，不能绕过服务就绪条件。另有独立
 ## 3. 首次初始化
 
 ```bash
-# 供应商、预设模特、场景、提示词模板（幂等，可重复执行）
+# 默认供应商（幂等，可重复执行）
 docker compose --profile tools run --rm seed
-```
-
-需要一套可直接测试的模特、场景和服装时，先在网页注册测试账号，再执行下面的幂等命令。素材来源与授权说明见 `docs/demo-assets.md`：
-
-```bash
-docker compose --env-file .env.production -f compose.prod.yaml \
-  --profile tools run --rm demo-seed --user-email=you@example.com
 ```
 
 浏览器注册第一个账号，然后提权为 root：
@@ -373,10 +366,34 @@ curl -sI https://letaidraw.cn/zh | grep -iE '^HTTP|^location'       # 期望 200
 - 打开 `https://letaidraw.cn/robots.txt`，确认站点地图地址是 `letaidraw.cn`。
 - 访问一个不存在的作品地址，例如 `/zh/explore/not-exist`，确认返回 404。
 
+## 模特换装功能下线
+
+模特换装（虚拟试穿）的页面、接口、后台预设和生成流程已经删除。网站和 Worker 必须在同一次发布里更新，不能只更新其中一个。
+
+发布前先查有没有没跑完的旧任务。以下语句只读，不会修改数据：
+
+```sql
+-- 未结束的换装任务
+SELECT id, status, "createdAt" FROM "TryOn"
+WHERE status NOT IN ('succeeded', 'failed', 'cancelled')
+  AND COALESCE("snapshot"->>'kind', '') NOT IN ('studio', 'language');
+
+-- 还没投递的旧流程事件
+SELECT kind, count(*) FROM "OutboxEvent"
+WHERE "deliveredAt" IS NULL AND kind IN ('delivery', 'qa', 'export')
+GROUP BY kind;
+```
+
+- **两条都没有结果**：可以直接发布。
+- **有未结束的任务**：最好等它们跑完再发布。发布后才被处理的旧任务会以 `WORKFLOW_RETIRED` 结束，预扣的积分自动退回。
+- **有旧流程事件**：发布后这类事件会在队列里报 `Unsupported queue payload`，不影响其他任务。
+
+数据库表没有改动，`ModelPreset`、`ScenePreset`、`PromptTemplate`、`Draft`、`Project`、`GenerationQuote`、`BatchJob`、`ExportJob` 里的历史数据仍然保留。`ops cleanup` 仍会清理过期的旧导出文件。
+
 ## 已知限制
 
 - Redis 未设密码，仅靠 Compose 内部网络隔离，端口不对宿主机开放。要求更高可自行加 `--requirepass` 并同步改 `REDIS_URL`。
-- 发布镜像固定为无 C2PA 签名构建，`C2PA_ENABLED=1` 会在启动时被入口脚本拒绝，真实签名需要另有专门构建与验收。
-- 支付（`PAYMENTS_ENABLED`）、自动 QA（`QA_ENABLED`）默认关闭，通过各自真实验收后再打开。
+- 支付（`PAYMENTS_ENABLED`）默认关闭，通过真实验收后再打开。
+- 生成图片不带 C2PA 内容签名。原来的签名和自动 QA 只用于已删除的换装交付流程，已随之移除。
 
 静态资源发布只面向香港节点，由 `HK_STATIC_DEPLOY_ENABLED` 控制，见 [香港静态资源发布](./hong-kong-static-deployment.md)。国内入口只做反向代理，静态资源仍由美国源站提供。

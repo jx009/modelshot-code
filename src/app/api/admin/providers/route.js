@@ -8,7 +8,6 @@ import { auditedOperation } from "../../../../lib/domain/identity/admin-operatio
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma";
 import { requireAdmin } from "../../../../lib/admin-auth";
-import { invalidateProviderConfig, invokeModel } from "../../../../lib/ai/runner";
 import { encryptSecret, decryptSecret, maskSecret } from "../../../../lib/crypto";
 import { vision, studioConfig, generateImage } from "../../../../lib/domain/studio/providers";
 import { testAnimationChannel } from "../../../../lib/domain/studio/animation-agent.js";
@@ -25,7 +24,7 @@ import { GPTBEST_VIDEO_APIS, validVideoParameters } from "../../../../lib/video/
 import { videoVariantsSchema, videoFieldChoicesSchema } from "../../../../lib/video/variants.js";
 import { videoPricingSchema, perSecondCredits, pricedResolutions, RESOLUTIONS } from "../../../../lib/video/pricing.js";
 
-const kindSchema = z.enum(["openai", "gemini", "fashn", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"]);
+const kindSchema = z.enum(["openai", "gemini", "dashscope", "volcengine", "minimax", "volc-visual", "fal", "zzshu", "gptbest", "iagent"]);
 const reuseConnection = { reuseConnectionFrom: z.string().trim().min(1).max(128).optional() };
 function assertVideoSettings(kind, config) {
   if (kind !== "gptbest" || config.studioCapability !== "video") return;
@@ -333,7 +332,7 @@ export async function PATCH(req) {
       }
       if (input.isDefault) {
         if (["video", "animation"].includes(channelCapability({ kind }, cfg))) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
-        if (!["openai", "gemini", "fashn"].includes(kind)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
+        if (!["openai", "gemini"].includes(kind)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
         await tx.modelProvider.updateMany({ data: { isDefault: false } });
       }
       if (input.isPlanner) {
@@ -344,7 +343,6 @@ export async function PATCH(req) {
       await tx.modelProvider.update({ where: { id: input.id }, data: { kind: input.kind, isActive: input.isActive, isDefault: input.scope && input.scope !== "public" ? false : input.isDefault, isPlanner: channelCapability({ kind }, cfg) === "language" ? input.isPlanner : false, priority: input.priority, displayName: input.displayName, creditCost: input.creditCost, costPerImage: input.costPerImage, config: JSON.stringify(cfg) } });
       return { audit: { provider: existing.name, keyChanged: Boolean(input.apiKey || input.accessKeyId || input.secretAccessKey), fields: Object.keys(input).filter(key => !["apiKey", "pexelsKey", "accessKeyId", "secretAccessKey", "reason"].includes(key)) } };
     }, prisma, "root");
-    invalidateProviderConfig();
     return Response.json(result);
   } catch (error) { return errorResponse(error); }
 }
@@ -381,7 +379,6 @@ export async function PUT(req) {
       const row = await tx.modelProvider.create({ data: { ...(config.studioCapability==="voice"?{isActive:false}:{}), isPlanner: input.scope === "language", name: `${input.kind}-${randomUUID().slice(0, 12)}`, kind: input.kind, displayName: input.displayName, priority: priority + 1, creditCost: input.creditCost, costPerImage: input.costPerImage, config: JSON.stringify(config) } });
       return { response: { id: row.id }, audit: { provider: row.name, kind: row.kind, displayName: row.displayName, keyConfigured: Boolean(input.apiKey || input.accessKeyId && input.secretAccessKey) } };
     }, prisma, "root");
-    invalidateProviderConfig();
     return Response.json(result, { status: 201 });
   } catch (error) { return errorResponse(error); }
 }
@@ -429,20 +426,6 @@ export async function POST(req) {
       else await generateImage(config, { ...(config.imageMode !== "generate" ? { image } : {}), prompt: "A red square on a white background.", size: "1024x1024", signal });
       return NextResponse.json({ ok: true, provider: provider.name, durationMs: Date.now() - started });
     }
-    // 最小测试：小尺寸低质量，验证 key/baseURL/model 全链路
-    const result = await invokeModel({
-      provider: provider.name,
-      garmentImage: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"), // 1x1 px
-      prompt: "A plain white square. Test call.",
-      size: "1024x1024",
-      quality: "low",
-    });
-
-    return NextResponse.json({
-      ok: result.success,
-      provider: provider.name,
-      durationMs: Date.now() - started,
-      error: result.success ? null : result.error,
-    });
+    throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
   } catch (error) { return errorResponse(error); }
 }

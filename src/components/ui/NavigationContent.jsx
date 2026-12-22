@@ -31,9 +31,6 @@ const TITLES = {
   "/admin/commissions": ["分销佣金", "Commissions"],
   "/admin/settings": ["系统设置", "Settings"],
   "/admin/announcements": ["公告管理", "Announcements"],
-  "/admin/models": ["模特预设", "Model presets"],
-  "/admin/presets": ["场景预设", "Scene presets"],
-  "/admin/prompts": ["Prompt 模板", "Prompt templates"],
 };
 
 export default function NavigationContent({ children, section = "root" }) {

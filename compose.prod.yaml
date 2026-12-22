@@ -34,8 +34,6 @@ x-modelshot-image: &modelshot-image
 x-app-environment: &app-environment
   NODE_ENV: production
   PORT: "3000"
-  # 发布镜像固定为无签名构建，置 1 会被入口脚本直接拒绝启动。
-  C2PA_ENABLED: "0"
   DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
   DIRECT_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
   REDIS_URL: redis://redis:6379/0
@@ -397,7 +395,7 @@ services:
     stop_grace_period: 60s
 
   # ---- 以下为一次性工具，不会随 up 启动，用 --profile tools run 调用 ----
-  # 初始化供应商、预设模特、场景和提示词模板（幂等，可重复执行）。
+  # 初始化默认供应商（幂等，可重复执行）。
   seed:
     <<: *modelshot-service
     profiles: [tools]
@@ -405,21 +403,6 @@ services:
     command: ["node", "prisma/seed.js"]
     depends_on:
       migrate:
-        condition: service_completed_successfully
-    networks:
-      - app
-
-  # 为已注册账号导入 5 张 CC0 服装样例，同时更新合成模特与场景预设：
-  #   ... --profile tools run --rm demo-seed --user-email=you@example.com
-  demo-seed:
-    <<: *modelshot-service
-    profiles: [tools]
-    restart: "no"
-    entrypoint: ["node", "scripts/seed-demo-assets.mjs"]
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      storage-init:
         condition: service_completed_successfully
     networks:
       - app

@@ -20,19 +20,6 @@ export function Metric({ label, value, sub, icon: Icon, tone }) {
   </div>;
 }
 
-const traits = {
-  female: "女性", male: "男性", asian: "亚裔", caucasian: "白人", african: "非裔", latin: "拉丁裔",
-  slim: "纤瘦", standard: "标准", plus: "大码",
-};
-
-export function modelTrait(value) {
-  return traits[value] ?? value;
-}
-
-export function modelDescription(model) {
-  return [model.gender, model.ethnicity, model.bodyType].filter(Boolean).map(modelTrait).join(" · ");
-}
-
 export function SearchForm({ value, onChange, onSubmit, placeholder }) {
   return <form className="ac-search-form" role="search" onSubmit={onSubmit}>
     <label className="ac-search">

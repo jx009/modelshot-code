@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import Settings from "../../src/app/[locale]/admin/settings/page.js";
 import Orders from "../../src/app/[locale]/admin/orders/page.js";
-import Presets from "../../src/app/[locale]/admin/presets/page.js";
 import Cost from "../../src/app/[locale]/admin/cost/page.js";
 import Operations from "../../src/app/[locale]/admin/operations/page.js";
 
@@ -48,14 +47,6 @@ test("order filters reset pagination and display the currency of the individual 
   expect(mocks.resource).toHaveBeenLastCalledWith("/api/admin/orders?page=1&status=paid&type=credits");
   click("重置");
   expect(mocks.resource).toHaveBeenLastCalledWith("/api/admin/orders?page=1&status=&type=");
-});
-
-test("opens the scene entry on scenes, with the model preset tab still available", () => {
-  mocks.resource.mockReturnValue({ data: [] });
-  render(<Presets />);
-  expect(mocks.resource).toHaveBeenCalledWith("/api/admin/presets?type=scenes");
-  click("模特预设");
-  expect(mocks.resource).toHaveBeenLastCalledWith("/api/admin/presets?type=models");
 });
 
 test("switching operation views does not replay, refund or change a subscription", () => {

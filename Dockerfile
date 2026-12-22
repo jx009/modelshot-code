@@ -9,6 +9,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
     && rm -rf /var/lib/apt/lists/*
 
 FROM base AS build
+# Baked into static pages, so they are build-time only. Defaults: https://letaidraw.cn, no ICP number.
+ARG NEXT_PUBLIC_SITE_URL
+ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_ICP_NUMBER
+ENV NEXT_PUBLIC_ICP_NUMBER=$NEXT_PUBLIC_ICP_NUMBER
 COPY package.json package-lock.json .npmrc ./
 RUN --mount=type=cache,target=/root/.npm NODE_OPTIONS=--use-env-proxy npm ci --no-audit --no-fund
 COPY . .

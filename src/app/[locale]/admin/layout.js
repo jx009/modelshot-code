@@ -13,6 +13,8 @@ import BrandLogo from "@/components/BrandLogo";
 import { ROLE_LEVEL } from "@/lib/admin-auth";
 import AdminModules, { AdminModuleContent } from "@/components/admin/AdminModules";
 
+export const metadata = { title: "管理后台 - 来塔绘梦", robots: { index: false, follow: false } };
+
 /**
  * Admin 布局 — 服务端鉴权守卫（层级校验：admin 及以上可进，agent/user 一律踢回首页）
  */

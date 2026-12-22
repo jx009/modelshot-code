@@ -12,7 +12,7 @@ vi.mock("@/lib/studio/image-capabilities-client", () => ({ readImageCapabilities
 vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => ({ open: mocks.open }) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ status: "authenticated", data: { user: { id: "user-a" } } }) }));
 vi.mock("next-intl", () => ({ useLocale: () => "zh" }));
-vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname }));
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useSelectedLayoutSegments: () => [] }));
 vi.mock("../../src/components/discover/CreativeShell", () => ({ default: ({ children }) => <main>{children}</main> }));
 vi.mock("../../src/components/discover/CreativeProjects", () => ({ default: () => <h1>项目页面</h1> }));
 vi.mock("@/hooks/useNavigationRouter", () => ({ useNavigationRouter: () => ({ push: mocks.push }) }));

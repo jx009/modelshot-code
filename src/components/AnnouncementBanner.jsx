@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale } from "next-intl";
 import { usePathname } from "@/i18n/navigation";
 import { ArrowUpRight, Megaphone, QrCode, X } from "lucide-react";
@@ -27,15 +27,22 @@ export function AnnouncementContent({ announcement: a, locale = "zh", onClose, a
   </div>;
 }
 
-export default function AnnouncementBanner() {
+const noSubscription = () => () => {};
+function dismissedInSession(item) {
+  try { return Boolean(item) && sessionStorage.getItem(`letai:announcement:${item.id}`) === item.revision; } catch { return false; }
+}
+
+export default function AnnouncementBanner({ initial = null }) {
   const locale = useLocale();
   const pathname = usePathname();
   const suppressed = pathname === "/share" || /^\/admin(\/|$)/.test(pathname);
-  const [announcement, setAnnouncement] = useState(null);
+  const [announcement, setAnnouncement] = useState(initial);
   const [dismissed, setDismissed] = useState(null);
   const banner = useRef(null);
   const token = announcement ? `${announcement.id}:${announcement.revision}` : null;
-  const visible = !suppressed && announcement && (!announcement.closable || dismissed !== token);
+  // 服务端不知道本次会话是否已关闭公告；接管页面前由 layout 里的脚本先隐藏。
+  const stored = useSyncExternalStore(noSubscription, () => dismissedInSession(announcement), () => false);
+  const visible = !suppressed && announcement && (!announcement.closable || dismissed !== token && !stored);
 
   useEffect(() => {
     if (suppressed) return;
@@ -61,6 +68,7 @@ export default function AnnouncementBanner() {
 
   useLayoutEffect(() => {
     const root = document.documentElement;
+    if (!visible) root.removeAttribute("data-announcement-dismissed");
     function measure() {
       root.style.setProperty("--site-announcement-height", `${visible ? banner.current?.getBoundingClientRect().height || 0 : 0}px`);
       root.toggleAttribute("data-announcement", Boolean(visible));
@@ -76,5 +84,5 @@ export default function AnnouncementBanner() {
     setDismissed(token);
     try { sessionStorage.setItem(`letai:announcement:${announcement.id}`, announcement.revision); } catch { /* Optional persistence. */ }
   }
-  return <><div className="announcement-spacer" aria-hidden="true" /><section ref={banner} className="site-announcement" aria-label={locale === "zh" ? "网站公告" : "Site announcement"}><AnnouncementContent announcement={announcement} locale={locale} onClose={dismiss} /></section></>;
+  return <><div className="announcement-spacer" aria-hidden="true" /><section ref={banner} className="site-announcement" data-id={announcement.id} data-revision={announcement.revision} data-closable={announcement.closable || undefined} aria-label={locale === "zh" ? "网站公告" : "Site announcement"}><AnnouncementContent announcement={announcement} locale={locale} onClose={dismiss} /></section></>;
 }

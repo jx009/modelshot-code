@@ -1,7 +1,7 @@
-import { redirect } from "next/navigation";
+import { permanentRedirect } from "next/navigation";
 import { rechargeReturnPath } from "@/lib/billing-return";
 
 export default async function RetiredPricingPage({ params, searchParams }) {
   const { locale } = await params;
-  redirect(rechargeReturnPath(locale, await searchParams));
+  permanentRedirect(rechargeReturnPath(locale, await searchParams));
 }

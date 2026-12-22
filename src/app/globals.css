@@ -789,9 +789,6 @@ button:disabled, select:disabled, textarea:disabled { cursor: not-allowed; opaci
 .model-loading > div { aspect-ratio: 3/4; background: var(--bg-elevated); animation: skeleton 1.3s ease-in-out infinite alternate; }
 @keyframes skeleton { from { opacity: .45; } to { opacity: 1; } }
 
-/* Keep route transitions responsive while a dynamic page and its client bundle load. */
-/* 路由级加载：品牌加载动画占满首屏（动画样式见 components/ui/brand-loader.css） */
-.route-loading { min-height: calc(100dvh - 24px); background: var(--bg-page); }
 .custom-model { position: relative; min-height: 130px; border: 1px dashed var(--divider-strong); background: var(--bg-page); overflow: hidden; }.custom-model > img { width: 100%; height: 155px; object-fit: contain; }.custom-model > button { position: absolute; top: 6px; right: 6px; background: var(--bg-card); }.custom-model > label { min-height: 130px; margin: 0; display: flex; flex-direction: column; justify-content: center; color: var(--secondary-text); cursor: pointer; }
 .ratio-options { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }.ratio-options button { height: 48px; padding: 4px 2px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; border: 1px solid var(--divider); border-radius: 2px; background: var(--bg-page); color: var(--secondary-text); font-size: 12px; }.ratio-options button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); background: var(--primary-muted); }.ratio-symbol { height: 24px; display: flex; align-items: center; }.ratio-symbol i { display: block; border: 1px solid currentColor; width: auto; }
 .parameter-details { border-bottom: 1px solid var(--divider); }.parameter-details summary { height: 45px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; color: var(--primary-text); font-size: 12px; list-style: none; }.parameter-details summary span { display: flex; align-items: center; gap: 7px; }.parameter-details[open] summary > svg { transform: rotate(180deg); }.details-body { padding: 0 16px 16px; display: grid; gap: 10px; }
@@ -878,12 +875,12 @@ input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--primary)
   .group:hover .admin-model-actions,.group:focus-within .admin-model-actions { opacity:1; }
 }
 
-.cr-main > .creative-loading { min-height: calc(100dvh - 130px); }
 
 /* The banner owns its measured height; fixed workspaces share the same offset. */
 :root { --site-announcement-height: 0px; }
 .announcement-spacer { height: var(--site-announcement-height); flex: 0 0 var(--site-announcement-height); }
 .site-announcement { position: fixed; inset: 0 0 auto; z-index: 60; }
+:root[data-announcement-dismissed] .site-announcement { display: none; }
 .announcement-content { --announcement-accent: var(--primary); position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 48px; padding: 9px 52px; border-bottom: 1px solid color-mix(in srgb, var(--announcement-accent) 35%, var(--divider)); color: var(--primary-text); background: color-mix(in srgb, var(--announcement-accent) var(--announcement-tint), var(--bg-elevated)); font-size: 13px; line-height: 1.6; }
 .announcement-content[data-style="success"] { --announcement-accent: var(--success); }
 .announcement-content[data-style="warning"] { --announcement-accent: var(--warning); }

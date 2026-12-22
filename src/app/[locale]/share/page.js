@@ -7,7 +7,7 @@ export async function generateMetadata({ params }) {
   const zh = locale === "zh";
   const title = zh ? "来塔绘梦 · 视频作品" : "A film made with Letai Draw";
   const description = zh ? "朋友分享了一条视频，打开即可观看。" : "A friend shared a video with you. Watch without signing in.";
-  return { title, description, openGraph: { title, description }, referrer: "same-origin", robots: { index: false, follow: false } };
+  return { title, description, openGraph: { title, description, images: [{ url: `/og/${zh ? "zh" : "en"}.png`, width: 1200, height: 630, alt: title }] }, referrer: "same-origin", robots: { index: false, follow: false } };
 }
 
 // Outside the creative workspace: no project load, access gate or prompt data.

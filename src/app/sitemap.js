@@ -1,26 +1,32 @@
 import { routing } from "@/i18n/routing";
-import { CASES } from "@/lib/commerce/catalog";
+import { CASES, caseImage } from "@/lib/commerce/catalog";
+import { getCreationAccessConfig } from "@/lib/creation/access";
+import { inspirationImage } from "@/lib/inspiration/presentation";
+import { FEATURE_LINKS } from "@/lib/seo/feature-links";
+import { absoluteUrl, languageUrls, localeUrl } from "@/lib/seo/site";
+import { buildingSite } from "@/lib/server/build-phase";
+import { renderedGallery } from "@/lib/server/public-gallery";
 
-/**
- * 多语言 sitemap — 全 locale × 页面组合
- */
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://modelshot.app";
+// 作品来自后台配置，每小时更新一次；不写 lastModified，避免每次都声称全部页面刚更新。
+export const revalidate = 3600;
 
-const PATHS = ["", ...CASES.map(item => `/explore/${item.id}`), "/commerce", "/studio-v2", "/projects", "/assets"];
+async function videoPublic() {
+  if (buildingSite()) return false;
+  const access = await getCreationAccessConfig();
+  return !access.videoAdminOnly && Boolean(access.video || access.motion || access.animation);
+}
 
-export default function sitemap() {
-  const entries = [];
-  const now = new Date();
-
-  for (const locale of routing.locales) {
-    for (const path of PATHS) {
-      entries.push({
-        url: `${BASE_URL}/${locale}${path}`,
-        lastModified: now,
-        changeFrequency: path === "" ? "weekly" : "monthly",
-        priority: path === "" ? 1.0 : 0.7,
-      });
-    }
-  }
-  return entries;
+export default async function sitemap() {
+  const [{ items }, video] = await Promise.all([renderedGallery(), videoPublic()]);
+  const works = new Map(CASES.map(item => [item.id, caseImage(item)]));
+  for (const item of items) works.set(item.id, inspirationImage(item));
+  const pages = [
+    { path: "", changeFrequency: "daily", priority: 1 },
+    ...FEATURE_LINKS.map(({ slug }) => ({ path: `/features/${slug}`, changeFrequency: "monthly", priority: 0.9 })),
+    ...["/commerce", "/studio-v2", "/creation", ...(video ? ["/video"] : [])].map(path => ({ path, changeFrequency: "monthly", priority: 0.8 })),
+    ...[...works].map(([id, image]) => ({ path: `/explore/${id}`, changeFrequency: "monthly", priority: 0.6, images: [absoluteUrl(image)] })),
+  ];
+  return routing.locales.flatMap(locale => pages.map(({ path, ...entry }) => ({
+    url: localeUrl(locale, path), ...entry, alternates: { languages: languageUrls(path) },
+  })));
 }

@@ -237,6 +237,23 @@
 .cr-shell.ls .lh-scene-label svg { color: var(--tertiary-text); transition: color var(--dur-fast); }
 .cr-shell.ls .lh-scene:hover .lh-scene-label, .cr-shell.ls .lh-scene:hover .lh-scene-label svg { color: var(--primary-text); }
 
+/* ══════════ 功能介绍入口 ══════════ */
+.cr-shell.ls .lh-features { max-width: 1680px; margin: 0 auto; padding: 48px 40px 16px; }
+.cr-shell.ls .lh-features h2 { margin: 0; font-size: clamp(22px, 2.1vw, 30px); font-weight: 700; letter-spacing: -.02em; }
+.cr-shell.ls .lh-features > p { max-width: 48em; margin: 10px 0 24px; color: var(--secondary-text); font-size: var(--text-base); line-height: 1.75; }
+.cr-shell.ls .lh-features > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 32px; border-top: 1px solid var(--divider); }
+.cr-shell.ls .lh-features a { display: block; padding: 20px 0; border-radius: var(--radius-sm); outline-offset: 4px; }
+.cr-shell.ls .lh-features h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: var(--text-md); font-weight: 600; transition: color var(--dur-fast); }
+.cr-shell.ls .lh-features h3 svg { flex: none; color: var(--tertiary-text); }
+.cr-shell.ls .lh-features a:hover h3 { color: var(--primary); }
+.cr-shell.ls .lh-features a span { color: var(--secondary-text); font-size: var(--text-sm); line-height: 1.65; }
+@media (max-width: 1000px) { .cr-shell.ls .lh-features > div { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .cr-shell.ls .lh-features { padding: 32px 16px 8px; }
+  .cr-shell.ls .lh-features > div { grid-template-columns: 1fr; }
+  .cr-shell.ls .lh-features a { padding: 14px 0; }
+}
+
 /* ══════════ 灵感瀑布流 ══════════ */
 .cr-shell.ls .cr-inspiration.ig-section { max-width: 1680px; margin: 0 auto; padding: 40px 40px 24px; }
 .cr-shell.ls .ig-section .cr-section-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 18px; padding: 0; border: 0; }
@@ -351,6 +368,7 @@
 .cr-shell.ls .lh-hero-inner,
 .cr-shell.ls .lh-scroll-hint,
 .cr-shell.ls .lh-scenes,
+.cr-shell.ls .lh-features,
 .cr-shell.ls .lt-templates,
 .cr-shell.ls .lh-error-slot,
 .cr-shell.ls .cr-inspiration.ig-section { zoom: var(--ls-zoom, 1); }

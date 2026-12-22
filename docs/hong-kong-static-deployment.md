@@ -245,7 +245,7 @@ docker compose --env-file .env.production -f compose.prod.yaml up -d web worker
 
 ### 不要开启全局 proxy_cache
 
-`/www/server/nginx/conf/proxy.conf` 中的 `proxy_cache cache_one;` 必须保持注释。Next.js 预渲染页发送 `Cache-Control: s-maxage=31536000`，Nginx 会按 `Accept-Encoding` 分别缓存多份副本，导致部署后浏览器持续拿到旧构建（curl 却是新的）。香港节点的缓存策略由 `letaidraw_hk_cn_static` 精确限定在 `/_next/static/`，不要另外放开。
+`/www/server/nginx/conf/proxy.conf` 中的 `proxy_cache cache_one;` 必须保持注释。Next.js 预渲染页发送带 `s-maxage` 的 `Cache-Control`，Nginx 会按 `Accept-Encoding` 分别缓存多份副本，导致部署后浏览器持续拿到旧构建（curl 却是新的）。香港节点的缓存策略由 `letaidraw_hk_cn_static` 精确限定在 `/_next/static/`，不要另外放开。
 
 香港机器的 `/www/server/nginx/conf/proxy.conf` 同样要确认为注释状态。
 

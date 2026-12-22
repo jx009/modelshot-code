@@ -4,6 +4,8 @@ import dynamic from "next/dynamic";
 import { preloadCanvas } from "@/lib/studio/preload-canvas";
 import CreditIcon from "@/components/ui/CreditIcon";
 import { SHOW_LANGUAGE_SWITCHER } from "@/lib/ui-features";
+import { FEATURE_LINKS, featureLink } from "@/lib/seo/feature-links";
+import { ICP_NUMBER } from "@/lib/seo/site";
 import { useRecharge } from "@/components/billing/RechargeProvider";
 import { useLocale } from "next-intl";
 import { useVideoVisible } from "@/components/video/VideoAccess";
@@ -86,7 +88,8 @@ function CreativeShellContent({ children }) {
       </header>
       {children}
       {!hasWorkspaceHeader && <footer className="cr-footer">
-        <span>来塔绘梦 © {new Date().getFullYear()}</span>
+        <span>来塔绘梦 © {new Date().getFullYear()}{ICP_NUMBER && <> · <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{ICP_NUMBER}</a></>}</span>
+        <nav aria-label={zh ? "功能介绍" : "Features"}>{FEATURE_LINKS.map(item => featureLink(item, zh ? "zh" : "en")).map(item => <Link key={item.href} href={item.href}>{item.title}</Link>)}</nav>
         <span>{zh ? "让想象，一键成真" : "Make imagination visible"}</span>
       </footer>}
     </div>

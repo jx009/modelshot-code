@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { permanentRedirect } from "next/navigation";
 
 /** V1 的电商试衣工作台已由项目画布取代。 */
 export default async function LegacyStudioRedirect({ params, searchParams }) {
@@ -10,5 +10,5 @@ export default async function LegacyStudioRedirect({ params, searchParams }) {
       if (item != null) search.append(key, item);
     }
   }
-  redirect(`/${locale}/studio-v2${search.toString() ? `?${search}` : ""}`);
+  permanentRedirect(`/${locale}/studio-v2${search.toString() ? `?${search}` : ""}`);
 }

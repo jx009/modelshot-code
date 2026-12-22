@@ -41,7 +41,7 @@ export default function NavigationContent({ children, section = "root" }) {
   const zh = useLocale() === "zh";
   const active = contentTransition(navigation, section);
   const pathname = active ? destinationPath(navigation.href) : "";
-  const title = TITLES[pathname] || (pathname.startsWith("/animation") ? TITLES["/video"] : pathname.startsWith("/explore/") ? ["灵感详情", "Inspiration details"] : ["页面内容", "Page content"]);
+  const title = TITLES[pathname] || (pathname.startsWith("/animation") ? TITLES["/video"] : pathname.startsWith("/explore/") ? ["灵感详情", "Inspiration details"] : pathname.startsWith("/features/") ? ["功能介绍", "Features"] : ["页面内容", "Page content"]);
   const table = pathname === "/admin/users" || pathname === "/admin/orders";
   const canvas = pathname === "/studio-v2" || pathname === "/studio";
   return <div className="navigation-content" aria-busy={active || undefined}>

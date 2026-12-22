@@ -10,6 +10,8 @@ import { ThemeProvider } from "next-themes";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages, setRequestLocale } from "next-intl/server";
 import { routing } from "@/i18n/routing";
+import { SITE_URL } from "@/lib/seo/site";
+import { initialAnnouncement } from "@/lib/server/announcements";
 import enMessages from "../../../messages/en.json";
 import zhMessages from "../../../messages/zh.json";
 
@@ -37,29 +39,28 @@ const geist = localFont({
   display: "swap",
 });
 
+// 首屏直出公告与作品链接，静态页面最多 5 分钟更新一次。
+export const revalidate = 300;
+
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));
 }
 
 export async function generateMetadata({ params }) {
   const { locale } = await params;
-  const meta = MESSAGES[locale]?.meta || MESSAGES.en.meta;
+  const meta = MESSAGES[locale]?.meta || MESSAGES[routing.defaultLocale].meta;
   return {
-    metadataBase: new URL(process.env.NEXTAUTH_URL || "http://127.0.0.1:3000"),
+    metadataBase: new URL(SITE_URL),
     title: meta.title,
     description: meta.description,
-    alternates: {
-      languages: Object.fromEntries(
-        routing.locales.map((l) => [l, `/${l}`])
-      ),
-    },
+    // canonical 与 hreflang 由各页面给出（见 lib/seo/metadata.js），写在这里会被子页面继承成首页地址。
   };
 }
 
 export default async function LocaleLayout({ children, params }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  const messages = await getMessages();
+  const [messages, announcement] = await Promise.all([getMessages(), initialAnnouncement()]);
 
   return (
     <html lang={locale} data-theme="dark" className={`${instrumentSerif.variable} ${geist.variable} h-full w-full`} suppressHydrationWarning>
@@ -75,7 +76,9 @@ export default async function LocaleLayout({ children, params }) {
         <ThemeProvider attribute="data-theme" defaultTheme="dark" forcedTheme="dark" enableSystem={false} disableTransitionOnChange={false}>
           <NextIntlClientProvider messages={Object.fromEntries(Object.entries(messages).filter(([key]) => !SERVER_ONLY_NAMESPACES.has(key)))}>
             <Providers>
-              <AnnouncementBanner />
+              <AnnouncementBanner initial={announcement} />
+              {/* 首次绘制前量好公告高度，并隐藏本次会话已关闭的公告，避免页面加载后整体下移。 */}
+              {announcement && <script dangerouslySetInnerHTML={{ __html: `(function(){var b=document.querySelector(".site-announcement"),d=document.documentElement;if(!b)return;try{if(b.dataset.closable&&sessionStorage.getItem("letai:announcement:"+b.dataset.id)===b.dataset.revision){d.setAttribute("data-announcement-dismissed","");return;}}catch(e){}d.style.setProperty("--site-announcement-height",b.getBoundingClientRect().height+"px");d.setAttribute("data-announcement","");})();` }} />}
               <div className="flex-1 flex flex-col min-h-0">
                 <NavigationContent>{children}</NavigationContent>
               </div>

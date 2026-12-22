@@ -8,7 +8,7 @@ import { usePageVisible, useLocalNavigation } from "../../src/components/ui/Loca
 import { registerNavigationGuard } from "../../src/lib/navigation-guard.js";
 import { writeGalleryCache } from "../../src/lib/inspiration/client-cache.js";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), user: "user-a", pathname: null }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), user: "user-a", pathname: null, segments: ["projects"] }));
 vi.mock("next-intl", () => ({ useLocale: () => "zh" }));
 vi.mock("@/lib/client-api", () => ({ api: async () => ({ visible: true }) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: mocks.user ? { user: { id: mocks.user } } : null }) }));
@@ -23,7 +23,7 @@ vi.mock("@/components/studio/AssetLibrary", () => ({ default: function Assets() 
 vi.mock("../../src/components/discover/CommercePage", () => ({ default: () => <h1>电商内容</h1> }));
 vi.mock("@/components/studio/StudioPage", () => ({ default: () => <h1>画布内容</h1> }));
 vi.mock("@/components/video/VideoEntry", () => ({ default: () => <h1>视频内容</h1> }));
-vi.mock("next/navigation", () => ({ usePathname: () => {
+vi.mock("next/navigation", () => ({ useSelectedLayoutSegments: () => mocks.segments, usePathname: () => {
   const pathname = useSyncExternalStore(subscribe, () => window.location.pathname);
   return mocks.pathname ?? pathname;
 } }));
@@ -69,6 +69,7 @@ function Shell({ children = <h1>其他页面</h1> }) {
 beforeEach(() => {
   mocks.user = "user-a"; mocks.navigate.mockReset();
   mocks.pathname = null;
+  mocks.segments = ["projects"];
   writeGalleryCache({ items: [], layout: { mode: "masonry", columns: 4, gap: 16 } });
   window.history.replaceState(null, "", "/zh");
   const push = window.history.pushState.bind(window.history);

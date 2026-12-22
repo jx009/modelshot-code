@@ -278,10 +278,10 @@ Web 默认只绑 `127.0.0.1:3000`，由宿主机 Nginx/Caddy 终止 TLS 再转�
 
 ### 同时开放多个访问域名
 
-`PUBLIC_URL=https://www.letaidraw.com` 时，`https://letaidraw.com` 自动通过本站 API 来源校验；反过来设置也支持。协议和端口保持一致，不自动允许其他子域名。若美国域名也用作用户入口，配置：
+`PUBLIC_URL=https://letaidraw.cn` 时，`https://www.letaidraw.cn` 自动通过本站 API 来源校验；反过来设置也支持。协议和端口保持一致，不自动允许其他子域名。若美国域名也用作用户入口，配置：
 
 ```ini
-PUBLIC_URL=https://www.letaidraw.com
+PUBLIC_URL=https://letaidraw.cn
 ALLOWED_ORIGINS=https://acm.letaidraw.com
 ```
 
@@ -324,9 +324,57 @@ docker compose --env-file .env.production -f compose.prod.yaml down      # 保�
 docker compose --env-file .env.production -f compose.prod.yaml down -v   # 连数据一起删，谨慎
 ```
 
+## 搜索引擎收录（SEO）
+
+搜索引擎看到的主域名是 `https://letaidraw.cn`，定义在 `src/lib/seo/site.js`。它会写进静态页面，只在构建镜像时读取，运行时改环境变量无效。
+
+| 构建参数 | 默认值 | 用途 |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SITE_URL` | `https://letaidraw.cn` | 规范网址、语言标签、站点地图和分享图的域名，不带结尾斜杠 |
+| `NEXT_PUBLIC_ICP_NUMBER` | 空 | 填写后在页脚显示 ICP 备案号，并链接到工信部备案网站 |
+
+GitHub Actions 从仓库的 Variables 读取这两个同名变量，不设置就用默认值。
+
+- **更新时间**：首页、作品页和功能页最长 5 分钟更新一次，站点地图 1 小时。镜像构建时没有数据库，先使用内置作品，上线后的首次访问会触发更新。
+- **新增公开页面**：在 `src/lib/seo/pages.js` 写标题和描述，页面用 `routeMetadata` 输出，再加入 `src/app/sitemap.js`。登录后的个人页面设置 `index: false`。
+- **功能介绍页**：入口在 `src/lib/seo/feature-links.js`，正文在 `src/lib/seo/features.js`。
+- **不要在 `src/app/[locale]` 或 `(creative)` 下重新添加 `loading.js`**：它会让不存在的作品页和旧地址跳转都返回 200。
+
+### 把 www 统一到 letaidraw.cn
+
+现在两个地址都能打开同样的内容。页面里的规范网址已经指向 `letaidraw.cn`，但仍建议做 301。按下面的顺序操作，顺序错了会影响登录，或让海外访问无限跳转：
+
+1. 在 Google 登录后台新增回调地址 `https://letaidraw.cn/api/auth/callback/google`，保留原来的 www 地址。
+2. 检查支付后台，以及管理台里的支付公开地址（`PAYMENT_PUBLIC_URL`），需要时改为 `https://letaidraw.cn`。
+3. 把 `.env.production` 的 `PUBLIC_URL` 改为 `https://letaidraw.cn`，重新创建 Web 和 Worker 容器。
+4. 香港节点：把配置中每一处 `proxy_set_header Host www.letaidraw.cn;` 改为 `proxy_set_header Host letaidraw.cn;`。国内源站的 `server_name` 要包含 `letaidraw.cn`。**这一步必须先于第 5 步**，否则源站会把香港转发来的请求都当成 www，再次跳转。
+5. 国内和香港两个节点都在 HTTPS 的 `server` 块里、所有 `location` 之前加入：
+
+```nginx
+set $to_apex "";
+if ($host = www.letaidraw.cn) { set $to_apex 1; }
+# 支付通知等 POST 请求不能跳转，接口和静态资源保持原样
+if ($uri ~ ^/(api|_next)/) { set $to_apex ""; }
+if ($to_apex) { return 301 https://letaidraw.cn$request_uri; }
+```
+
+6. 执行 `nginx -t` 后重载，再分别从国内和海外验证：
+
+```bash
+curl -sI https://www.letaidraw.cn/zh | grep -iE '^HTTP|^location'   # 期望 301，location 为 https://letaidraw.cn/zh
+curl -sI https://letaidraw.cn/zh | grep -iE '^HTTP|^location'       # 期望 200，没有 location
+```
+
+登录 Cookie 按域名保存，原来在 www 登录的用户需要重新登录一次。
+
+### 上线后
+
+- 在百度搜索资源平台和 Google Search Console 提交 `https://letaidraw.cn/sitemap.xml`。
+- 打开 `https://letaidraw.cn/robots.txt`，确认站点地图地址是 `letaidraw.cn`。
+- 访问一个不存在的作品地址，例如 `/zh/explore/not-exist`，确认返回 404。
+
 ## 已知限制
 
-- `NEXT_PUBLIC_SITE_URL` 影响 `sitemap.js` / `robots.js`，这两个在构建期读取，目前 Dockerfile 没有暴露对应构建参数，站内会回落到默认域名。需要自定义时得给 Dockerfile 加一个 build arg。
 - Redis 未设密码，仅靠 Compose 内部网络隔离，端口不对宿主机开放。要求更高可自行加 `--requirepass` 并同步改 `REDIS_URL`。
 - 发布镜像固定为无 C2PA 签名构建，`C2PA_ENABLED=1` 会在启动时被入口脚本拒绝，真实签名需要另有专门构建与验收。
 - 支付（`PAYMENTS_ENABLED`）、自动 QA（`QA_ENABLED`）默认关闭，通过各自真实验收后再打开。

@@ -38,6 +38,7 @@ import "./home-launchers.css";
 import { sceneImage } from "./hero-wall";
 import HeroWall from "./HeroWall";
 import { HOME_SCENES, HOME_CHIPS } from "./home-scenes";
+import { FEATURE_LINKS, featureLink } from "@/lib/seo/feature-links";
 import { useHeroPointer } from "./use-hero-pointer";
 import BrandLoader from "@/components/ui/BrandLoader";
 import CountPicker from "@/components/ui/CountPicker";
@@ -314,5 +315,10 @@ export default function DiscoverHome() {
     </button>)}</div>
   </section>}
   <div className="lh-error-slot" hidden={videoHome}>{modelsError && <p className="lh-error" role="alert">{zh ? "模型列表刷新失败，页面仍可使用。" : "Could not refresh models. You can still use this page."}<button type="button" aria-label={zh ? "重试加载模型" : "Retry models"} onClick={() => { clearImageCapabilities(); setModelsRevision(value => value + 1); }}>{zh ? "重试" : "Retry"}</button></p>}</div>
-    <InspirationGallery zh={zh} hidden={videoHome} /></>;
+    <InspirationGallery zh={zh} hidden={videoHome} />
+  {!videoHome && <section className="lh-features" aria-labelledby="lh-features-title">
+    <h2 id="lh-features-title">{zh ? "用来塔绘梦做什么" : "What you can make"}</h2>
+    <p>{zh ? "来塔绘梦是在线 AI 创作工具，图片、电商套图和 PPT 都从一句话或一张图开始，生成后还能继续修改。" : "Letai Draw is an online AI studio. Images, product sets and slides start from a sentence or a picture, and stay editable."}</p>
+    <div>{FEATURE_LINKS.map(item => featureLink(item, zh ? "zh" : "en")).map(item => <Link key={item.href} href={item.href}><h3>{item.title}<ArrowUpRight size={15} /></h3><span>{item.summary}</span></Link>)}</div>
+  </section>}</>;
 }

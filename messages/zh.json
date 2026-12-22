@@ -471,8 +471,8 @@
     "INVALID_CREDENTIALS": "邮箱或密码错误"
   },
   "meta": {
-    "title": "来塔绘梦 — AI 图片创作与电商设计",
-    "description": "从灵感发现、产品摄影到电商套图与自由画布，让想象有形。"
+    "title": "来塔绘梦 - AI 图片生成、电商套图与 PPT 制作",
+    "description": "来塔绘梦是在线 AI 创作工具：输入一句话或上传商品图，生成电商主图、产品海报、详情页套图和 PPT，并在画布里继续修改。"
   },
   "landing": {
     "heroBadge": "电商卖家的 AI 模特图",

@@ -1,7 +1,7 @@
 "use client";
 
 import { Activity, Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSelectedLayoutSegments } from "next/navigation";
 import { useLocale } from "next-intl";
 import { useSession } from "next-auth/react";
 import { destinationPath } from "@/lib/navigation-destination";
@@ -14,6 +14,7 @@ import { VideoDraftProvider } from "@/components/video/VideoDrafts";
 import { VideoAccessProvider, VideoRoute, isVideoPath } from "@/components/video/VideoAccess";
 import DiscoverHome from "./DiscoverHome";
 import InspirationDetailImage from "./InspirationDetailImage";
+import { GalleryPreviewContext } from "./GalleryPreview";
 import { HomeGuestPromptContext } from "./home-guest-prompt";
 import BrandLoader from "@/components/ui/BrandLoader";
 
@@ -113,6 +114,8 @@ class PageError extends Component {
 
 function RetainedPages({ children }) {
   const { path, entry, visited, details } = useLocalNavigation(), locale = useLocale();
+  // 站内切换用 pushState，地址会变但 children 不变；只有路由本身是首页时 children 才是作品列表。
+  const galleryPreview = useSelectedLayoutSegments().length ? null : children;
   const detail = details[path];
   const supported = Object.hasOwn(pages, path);
   const standalone = path === "/studio-v2";
@@ -120,7 +123,7 @@ function RetainedPages({ children }) {
   const active = supported && !retained.has(path) && <PageError key={`${path}:${entry}`} href={`/${locale}${path}`} zh={locale === "zh"}>
     <Suspense fallback={<BrandLoader label={locale === "zh" ? "正在打开模块" : "Opening module"} />}><ActivePage /></Suspense>
   </PageError>;
-  return <><Activity mode={standalone ? "hidden" : "visible"}><CreativeShell>
+  return <GalleryPreviewContext.Provider value={galleryPreview}><Activity mode={standalone ? "hidden" : "visible"}><CreativeShell>
     {visited.map(route => {
       const Page = pages[route], visible = route === path;
       return <Activity key={route} mode={visible ? "visible" : "hidden"}>
@@ -137,7 +140,7 @@ function RetainedPages({ children }) {
         <InspirationDetail item={detail} />
       </Suspense>
     </PageError> : !supported && !isVideoPath(path) && children}
-  </CreativeShell></Activity>{standalone && active}</>;
+  </CreativeShell></Activity>{standalone && active}</GalleryPreviewContext.Provider>;
 }
 
 export function CreativePageContent({ children }) {

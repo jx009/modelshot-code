@@ -71,5 +71,6 @@ export function VideoRoute({ children }) {
     {zh ? "暂时无法确认访问权限。" : "Could not verify access. "}
     <button type="button" className="text-primary" onClick={() => window.location.reload()}>{zh ? "重新加载" : "Reload"}</button>
   </div>;
-  return visible === true ? children : <BrandLoader label={zh ? "正在打开页面" : "Opening page"} />;
+  // 权限确认前服务端只能输出加载状态，主标题一并输出，供搜索引擎识别页面。
+  return visible === true ? children : <><h1 className="sr-only">{zh ? "AI 视频制作" : "AI video maker"}</h1><BrandLoader label={zh ? "正在打开页面" : "Opening page"} /></>;
 }

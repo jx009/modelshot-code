@@ -163,6 +163,8 @@ jobs:
             NODE_IMAGE=node-base
             NEXT_DEPLOYMENT_ID=${{ env.BUILD_TAG }}
             NEXT_STATIC_ASSET_NAMESPACE=${{ env.BUILD_TAG }}-${{ matrix.arch }}
+            NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
+            NEXT_PUBLIC_ICP_NUMBER=${{ vars.NEXT_PUBLIC_ICP_NUMBER }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=modelshot-${{ matrix.arch }}
           cache-to: type=gha,scope=modelshot-${{ matrix.arch }},mode=max,ignore-error=true

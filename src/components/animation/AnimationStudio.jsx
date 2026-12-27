@@ -23,6 +23,7 @@ import {canReviseLine,fillableShots} from "@/lib/video/production-revision";
 import {ShotRevision,PendingRevision} from "./ShotRevision";
 import ChatShotEdit from "./ChatShotEdit";
 import ExportPanel, {useFilmExports} from "./ExportPanel";
+import NarrationExport from "./NarrationExport";
 import {splitWarning} from "@/lib/video/film-splice";
 import TimelineReview from "./TimelineReview";
 import FrameReference from "./FrameReference";
@@ -1548,6 +1549,7 @@ export default function AnimationStudio({ sessionId }) {
         </> : !snapshot.serverExport && <p>{t("未启用云端 MP4，当前浏览器无法录制此预览。", "Cloud MP4 unavailable. This preview cannot be recorded here.")}</p>}
         {completed && file?.notices && <button type="button" onClick={()=>downloadBlob(new Blob([file.notices],{type:"text/plain;charset=utf-8"}),`${session.name}-credits.txt`)}>{t("下载素材署名与许可","Download credits & licenses")}</button>}
         {session.kind === "svg" && completed && file?.preview && <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={() => downloadBlob(new Blob([standaloneDocument(file.preview, width, height, file.tracks,file.notices)], { type: "text/html;charset=utf-8" }), `${session.name}.html`)}>{t("下载 HTML", "Download HTML")}</button>}
+        <NarrationExport key={file.id} tracks={file.tracks} duration={duration} name={session.name} zh={zh} disabled={recording || sending}/>
         {file.scenes?.some(scene => scene.narration || scene.subtitles?.length) && <>
           <button type="button" onClick={() => downloadBlob(new Blob([subtitleFile(file.scenes,width)], { type:"application/x-subrip;charset=utf-8" }), `${session.name}.srt`)}>{t("下载字幕 SRT", "Download SRT")}</button>
           <button type="button" onClick={() => downloadBlob(new Blob([file.scenes.map(scene => scene.narration).filter(Boolean).join(file.manuscriptMode==="exact"?"":"\n\n")], { type:"text/plain;charset=utf-8" }), `${session.name}.txt`)}>{t("下载逐字稿 TXT", "Download transcript")}</button>

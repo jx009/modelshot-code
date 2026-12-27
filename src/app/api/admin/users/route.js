@@ -30,12 +30,9 @@ export async function GET(req) {
       ...(status && { status }),
     };
 
-    // User 模型无注册时间字段，newest 用 id 排序（cuid 内含时间序）
-    const orderBy = {
-      newest: { id: "desc" },
-      credits: { credits: "desc" },
-      tryons: { tryons: { _count: "desc" } },
-    }[sort] || { id: "desc" };
+    const orderBy = sort === "credits" ? { credits: "desc" }
+      : sort === "tryons" ? { tryons: { _count: "desc" } }
+      : [{ createdAt: "desc" }, { id: "desc" }];
 
     const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 
@@ -43,7 +40,7 @@ export async function GET(req) {
     const pageData = prisma.user.findMany({
       where,
       select: {
-        id: true, name: true, email: true, image: true,
+        id: true, name: true, email: true, image: true, createdAt: true,
         credits: true, role: true, status: true, plan: true,
         passwordHash: true,
         _count: { select: { tryons: true } },

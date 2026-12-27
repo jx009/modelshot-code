@@ -13,6 +13,7 @@ const user = {
   id: "user_1234567890123456",
   name: "测试用户",
   email: "user@example.com",
+  createdAt: new Date(2026, 0, 8, 0, 4, 6).toISOString(),
   image: null,
   role: "user",
   status: "active",
@@ -31,6 +32,23 @@ beforeEach(() => {
     error: null,
     reload: vi.fn(),
   });
+});
+
+it("shows signup date and local time next to the account with a mobile label", () => {
+  render(<AdminUsers />);
+  const heading = screen.getByRole("columnheader", { name: "注册时间" });
+  expect(heading.previousElementSibling.textContent).toBe("用户");
+  const cell = screen.getByText(user.email).closest("td").nextElementSibling;
+  expect(cell.dataset.label).toBe("注册时间");
+  expect(cell.querySelector("time").dateTime).toBe(user.createdAt);
+  expect(cell.textContent).toBe("2026/01/08 00:04:06");
+  expect(screen.getByLabelText("用户排序").value).toBe("newest");
+});
+
+it("shows a placeholder when the signup time is unavailable", () => {
+  useRemoteResource.mockReturnValue({ data: { users: [{ ...user, createdAt: null }], total: 1, limit: 20 } });
+  render(<AdminUsers />);
+  expect(screen.getByText(user.email).closest("td").nextElementSibling.textContent).toBe("—");
 });
 
 describe("admin role selection", () => {

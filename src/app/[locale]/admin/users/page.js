@@ -18,6 +18,20 @@ const SORTS = [
   { v: "tryons", l: "生成最多" },
 ];
 
+const registrationDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+const registrationClock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+
+function RegistrationTime({ value }) {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return "—";
+  return (
+    <time dateTime={value} className="whitespace-nowrap tabular-nums">
+      {registrationDate.format(date)}{" "}
+      <span className="ac-note block max-[681px]:inline">{registrationClock.format(date)}</span>
+    </time>
+  );
+}
+
 const roleCls = {
   user: "text-secondary-text bg-bg-page border-divider",
   agent: "text-warning bg-warning/10 border-warning/30",
@@ -138,6 +152,7 @@ export default function AdminUsers() {
               <thead>
                 <tr className="bg-bg-card/60 text-secondary-text">
                   <th className="text-left px-4 py-2.5 font-medium">用户</th>
+                  <th className="text-left px-4 py-2.5 font-medium" title="按浏览器本地时间显示">注册时间</th>
                   <th className="text-left px-4 py-2.5 font-medium">角色</th>
                   <th className="text-left px-4 py-2.5 font-medium">状态</th>
                   <th className="text-left px-4 py-2.5 font-medium">套餐</th>
@@ -161,6 +176,9 @@ export default function AdminUsers() {
                           <bdi>{u.email || u.id}</bdi>
                         </div>
                       </div>
+                    </td>
+                    <td data-label="注册时间" className="px-4 py-2.5 max-[681px]:col-span-2">
+                      <RegistrationTime value={u.createdAt} />
                     </td>
                     <td data-label="角色" className="px-4 py-2.5">
                       <span className={`ac-tag ${roleCls[u.role]}`} title={u.role}>{roleNames[u.role] || u.role}</span>

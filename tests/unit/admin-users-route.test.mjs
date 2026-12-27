@@ -29,6 +29,25 @@ test("starts total count alongside the page and limits usage to visible users", 
   expect(mocks.usage).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: { in: ["user"] } }) }));
 });
 
+test("returns the recorded signup time and orders newest registrations consistently across pages", async () => {
+  const createdAt = new Date("2026-01-08T00:04:06.123Z");
+  mocks.users.mockResolvedValueOnce([{ id: "user", createdAt, _count: { tryons: 0 } }]);
+  const response = await GET(new Request("http://localhost/api/admin/users?sort=newest"));
+  expect(mocks.users).toHaveBeenCalledWith(expect.objectContaining({
+    select: expect.objectContaining({ createdAt: true }),
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  }));
+  expect((await response.json()).users[0].createdAt).toBe(createdAt.toISOString());
+});
+
+test.each([
+  ["credits", { credits: "desc" }],
+  ["tryons", { tryons: { _count: "desc" } }],
+])("keeps the %s sort when requested", async (sort, orderBy) => {
+  await GET(new Request(`http://localhost/api/admin/users?sort=${sort}`));
+  expect(mocks.users).toHaveBeenCalledWith(expect.objectContaining({ orderBy }));
+});
+
 test("skips usage aggregation for an empty page", async () => {
   mocks.users.mockResolvedValueOnce([]);
   const response = await GET(new Request("http://localhost/api/admin/users"));

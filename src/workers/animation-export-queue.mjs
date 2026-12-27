@@ -12,8 +12,12 @@ import {MAX_FILM_SECONDS,renderTimeoutMs} from "../lib/video/film-capacity.mjs";
 
 const lease=()=>new Date(Date.now()+60000);
 const queue={stage:"export",progress:{not:null}};
-async function expireOne() {
-  const job=await prisma.videoOperation.findFirst({where:{...queue,status:"succeeded",saved:true,expiresAt:{lt:new Date()}},select:{id:true,attempt:true,run:{select:{userId:true}}}});
+export async function expireOne() {
+  // Only a reviewed public film retains its MP4. Private download deadlines
+  // and seven-day share links are independent and remain unchanged.
+  const job=await prisma.videoOperation.findFirst({where:{...queue,status:"succeeded",saved:true,expiresAt:{lt:new Date()},
+    OR:[{publication:null},{publication:{is:{status:{not:"published"}}}}]},
+    select:{id:true,attempt:true,run:{select:{userId:true}}}});
   if (!job) return;
   await objectStorage().delete(exportKey(job.run.userId,job.id,job.attempt));
   await prisma.videoOperation.updateMany({where:{id:job.id,status:"succeeded"},data:{status:"expired",saved:false}});

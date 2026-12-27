@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, Link2, Link2Off, Send, Share2, X } from "lucide-react";
 import { api } from "@/lib/client-api";
 import { animationMessage } from "@/components/animation/messages";
 import Modal from "@/components/ui/Modal";
 import styles from "./VideoShare.module.css";
+const PublishFilm = lazy(()=>import("./PublishFilm"));
 
 function mp4Request(assetId, share, signal) {
   return api("/api/video/share", { method: "POST", body: { assetId, share }, signal, timeoutMs: 20000 });
@@ -20,7 +21,8 @@ export function VideoShareButton({ assetId, zh, className }) {
   </>;
 }
 
-export default function VideoShareDialog({ zh, assetId, sessionId, runId, version, steps, name, onChange, onClose }) {
+export default function VideoShareDialog({ zh, assetId, sessionId, runId, version, steps, name, onChange, onClose, canPublish }) {
+  const [publishing,setPublishing]=useState(false);
   const t = (cn, en) => zh ? cn : en;
   const [info, setInfo] = useState(null), [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(""), [revision, setRevision] = useState(0);
@@ -87,5 +89,9 @@ export default function VideoShareDialog({ zh, assetId, sessionId, runId, versio
       </> : <button type="button" disabled={busy} className={styles.primary} onClick={() => change(true)}><Link2 size={16}/>{busy ? t("正在创建…", "Creating…") : t("创建分享链接 · 7 天有效", "Create link · 7 days")}</button>}
       {message && <p className={styles.notice} role="status">{message}</p>}
     </>}
+    {canPublish && runId && !confirm && <details className={styles.publication} onToggle={e=>setPublishing(e.currentTarget.open)}>
+      <summary>{t("投稿到视频广场 / 管理公开状态","Submit to gallery / Manage publication")}</summary>
+      {publishing && <Suspense fallback={<p role="status">{t("加载中…","Loading…")}</p>}><PublishFilm key={runId} zh={zh} runId={runId}/></Suspense>}
+    </details>}
   </Modal>, document.body);
 }

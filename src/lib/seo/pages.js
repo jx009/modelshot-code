@@ -1,8 +1,8 @@
 // 固定页面的标题与描述，键为去掉语言前缀后的路径。index: false 表示登录后的个人页面，不进搜索结果。
 export const PAGE_META = {
   "": {
-    zh: ["来塔绘梦 - AI 图片生成、电商套图与 PPT 制作", "来塔绘梦是在线 AI 创作工具：输入一句话或上传商品图，生成电商主图、产品海报、详情页套图和 PPT，并在画布里继续修改。站内公开作品附完整提示词。"],
-    en: ["Letai Draw - AI Images, Product Visuals and Slides", "Create product images, posters, store listing sets and slide decks from a sentence or a product photo, then keep editing on a canvas. Public works include their full prompts."],
+    zh: ["来塔绘梦 - AI 视频制作、图片生成、电商套图与 PPT", "用来塔绘梦把文章和逐字稿制作成带配音的动画视频，预览教学、地图和数据动画模板。也可以生成 AI 图片、电商详情页与可编辑的 PPT。"],
+    en: ["Letai Draw - AI Video Maker, Images, Product Visuals and Slides", "Turn articles and scripts into narrated videos. Preview animation templates, generate images and product visuals, and create editable slide decks."],
   },
   "/commerce": {
     zh: ["AI 电商套图制作 - 商品主图与详情页在线生成", "上传商品原图并填写卖点，AI 先策划整套图片，再逐张生成主图、卖点图和细节图。每张都能单独修改和重做，支持中文与英文文案。"],
@@ -17,7 +17,7 @@ export const PAGE_META = {
     en: ["AI Presentation Maker - From Topic to Slides", "Type a topic and AI plans the outline, layout and visuals. Edit the deck page by page and export it as PPTX."],
   },
   "/video": {
-    zh: ["AI 视频制作 - 用文字生成动画和视频", "写下创意，选择一种表现方式，用 AI 生成动画和视频，并在工作台里继续调整画面、配音和配乐。"],
+    zh: ["AI 视频制作 - 文字、文章与逐字稿生成动画视频", "输入创意或导入 PDF、Word、Markdown 稿件，选择严格照稿或总结改编，用 AI 编排分镜、旁白与字幕，制作科普动画、教学视频和产品演示。"],
     en: ["AI Video Maker - Turn Ideas into Motion", "Describe an idea, choose a style and create animations and videos with AI, then refine visuals, voiceover and music in the workspace."],
   },
   "/projects": { index: false, zh: ["我的项目", "查看和继续编辑你的创作项目。"], en: ["My projects", "Open and continue your projects."] },

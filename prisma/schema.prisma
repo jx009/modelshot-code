@@ -35,6 +35,8 @@ model Session {
 }
 
 model User {
+  publishedFilms PublishedFilm[]
+  searchSignup SearchSignup?
   personalVoices PersonalVoice[]
   id            String    @id @default(cuid())
   name          String?
@@ -126,6 +128,61 @@ model SystemConfig {
   key       String   @id                // smtp_host | smtp_port | smtp_user | smtp_pass | smtp_from | google_client_id | google_client_secret | stripe_secret_key | stripe_publishable_key | stripe_webhook_secret
   value     String?  @db.Text           // 敏感 key 存 aes:gcm: 密文
   updatedAt DateTime @updatedAt
+}
+
+// Each editorial post is monolingual. A future publishAt is a scheduled post.
+model SeoGuide {
+  id String @id @default(cuid())
+  locale String
+  slug String
+  title String
+  summary String
+  body String @db.Text
+  tool String
+  cover String?
+  publishAt DateTime?
+  updatedAt DateTime @updatedAt
+  @@unique([locale,slug])
+  @@index([locale,publishAt])
+}
+
+// A public film pins one immutable MP4. No reference to a temporary share token.
+model PublishedFilm {
+  id String @id @default(cuid())
+  ownerId String
+  runId String @unique
+  exportId String @unique
+  locale String
+  title String
+  summary String
+  transcript String?
+  tool String
+  status String @default("pending")
+  consentAt DateTime
+  poster Bytes?
+  publishedAt DateTime?
+  updatedAt DateTime @updatedAt
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Cascade)
+  video VideoOperation @relation(fields:[exportId],references:[id],onDelete:Cascade)
+  @@index([status,locale,publishedAt])
+  @@index([ownerId,updatedAt])
+}
+
+model SearchSignup {
+  userId String @id
+  source String
+  landing String
+  registeredAt DateTime
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  @@index([registeredAt])
+}
+
+model SearchArrival {
+  date DateTime @db.Date
+  source String
+  landing String
+  visits Int @default(1)
+  @@id([date,source,landing])
 }
 
 // 佣金记录（分销：被邀请人付费成功 → pending；管理员结算 → settled；退款 → cancelled）
@@ -1117,6 +1174,7 @@ model VerificationToken {
 
 // Metadata only: no private requests, response payloads or temporary asset URLs.
 model VideoOperation {
+  publication PublishedFilm?
   id String @id @default(cuid())
   auditionId String?
   runId String

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin-auth";
 import { readJson, errorResponse } from "@/lib/http";
 import { creationAccessSchema, getCreationAccessConfig } from "@/lib/creation/access";
@@ -24,6 +25,8 @@ export async function PATCH(request) {
       return { audit: { before, after } };
     }, prisma, "root");
     invalidateSiteConfig();
+    // Invalidate only the public landing pages and the static URL list.
+    for (const path of ["/zh","/en","/zh/video","/en/video","/sitemap.xml"]) revalidatePath(path);
     return Response.json(result);
   } catch (error) { return errorResponse(error); }
 }

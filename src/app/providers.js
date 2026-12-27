@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
+import SearchAttribution from "@/components/seo/SearchAttribution";
 import { AuthProvider } from "@/components/auth/AuthProvider";
 import { ResilientSessionProvider } from "@/components/auth/ResilientSessionProvider";
 import { RechargeProvider } from "@/components/billing/RechargeProvider";
@@ -23,6 +24,7 @@ export function Providers({ children }) {
   return (
     <ResilientSessionProvider>
       <SessionBindings />
+      <SearchAttribution />
       <AuthProvider><RechargeProvider><NavigationFeedback>{children}</NavigationFeedback></RechargeProvider></AuthProvider>
     </ResilientSessionProvider>
   );

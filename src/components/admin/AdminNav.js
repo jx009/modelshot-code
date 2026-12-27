@@ -23,6 +23,7 @@ const GROUPS = [
     ["/admin/tryons", "生成审计", ScanSearch],
   ]],
   ["交易与增长", [
+    ["/admin/seo", "SEO 与内容", Search],
     ["/admin/orders", "订单管理", ReceiptText],
     ["/admin/commissions", "邀请与佣金", UserRoundPlus],
     ["/admin/cost", "成本利润", ChartNoAxesCombined],

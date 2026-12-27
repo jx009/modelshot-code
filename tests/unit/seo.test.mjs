@@ -9,6 +9,8 @@ vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NOT_FOUND
 vi.mock("@/components/discover/CaseDetail", () => ({ default: () => null }));
 vi.mock("@/components/discover/InspirationDetail", () => ({ default: () => null }));
 vi.mock("@/components/seo/FeaturePage", () => ({ default: () => null }));
+vi.mock("@/components/ui/NavigationLink", () => ({ default: () => null }));
+vi.mock("@/lib/prisma", () => ({prisma:{ modelProvider:{findMany:async()=>[]} }}));
 
 const { pageMetadata, routeMetadata } = await import("@/lib/seo/metadata");
 const { PAGE_META } = await import("@/lib/seo/pages");
@@ -30,7 +32,7 @@ const params = value => ({ params: Promise.resolve(value) });
 
 beforeEach(() => {
   mocks.gallery.mockResolvedValue({ items: [item], layout: { mode: "masonry", columns: 4, gap: 16 } });
-  mocks.access.mockResolvedValue({ videoAdminOnly: false, video: true });
+  mocks.access.mockResolvedValue({ workspace:true, videoAdminOnly: false, video: true });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -73,7 +75,9 @@ test("robots blocks the localized admin and keeps the public gallery API crawlab
   const { rules: [rule], sitemap: url } = robots();
   expect(rule.disallow).toEqual(expect.arrayContaining(["/api/", "/zh/admin", "/en/admin"]));
   expect(rule.allow).toContain("/api/inspiration");
-  expect(url).toBe("https://letaidraw.cn/sitemap.xml");
+  expect(rule.allow).toContain("/api/public-films/");
+  expect(rule.disallow).toContain("/api/public-films/*/review.mp4$");
+  expect(url).toEqual(["https://letaidraw.cn/sitemap.xml","https://letaidraw.cn/published-sitemap.xml"]);
 });
 
 test("sitemap lists configured works and features, never personal pages", async () => {
@@ -86,7 +90,7 @@ test("sitemap lists configured works and features, never personal pages", async 
 });
 
 test("sitemap leaves out video while it is limited to administrators", async () => {
-  mocks.access.mockResolvedValue({ videoAdminOnly: true, video: true });
+  mocks.access.mockResolvedValue({ workspace:true, videoAdminOnly: true, video: true });
   expect((await sitemap()).some(row => row.url.endsWith("/video"))).toBe(false);
 });
 

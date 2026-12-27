@@ -134,7 +134,7 @@ function RetainedPages({ children }) {
         </PageVisibilityContext.Provider>
       </Activity>;
     })}
-    {!standalone && (isVideoPath(path) ? <VideoRoute>{supported ? active : children}</VideoRoute> : active)}
+    {!standalone && (isVideoPath(path) ? <VideoRoute entry={path==="/video"}>{supported ? active : children}</VideoRoute> : active)}
     {detail ? <PageError key={path} href={`/${locale}${path}`} zh={locale === "zh"}>
       <Suspense fallback={<article className="ig-detail"><h1>{locale === "zh" ? detail.title : detail.titleEn || detail.title}</h1><div className="ig-full-image"><InspirationDetailImage item={detail} /></div></article>}>
         <InspirationDetail item={detail} />

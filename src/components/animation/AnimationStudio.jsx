@@ -1240,7 +1240,7 @@ export default function AnimationStudio({ sessionId }) {
       onRename={(name, revision) => setSnapshot(prev => prev?.session.id === session.id && prev.session.revision === session.revision
         ? { ...prev, session: { ...prev.session, name, revision } } : prev)} />}
     {decision}
-    {shareTarget && <VideoShareDialog key={shareTarget.runId} {...shareTarget} sessionId={sessionId} steps={steps} name={session.name} zh={zh}
+    {shareTarget && <VideoShareDialog key={shareTarget.runId} {...shareTarget} sessionId={sessionId} steps={steps} name={session.name} zh={zh} canPublish={session.kind==="html"}
       onClose={()=>setShareTarget(null)} onChange={share=>command("feedback",{runId:shareTarget.runId,share})} />}
     {shelf && <TemplateDialog revision styles={director?.styles} value={styleId} kind={session.kind} zh={zh} onClose={()=>showShelf(false)} onChange={styleKey=>{
       showShelf(false);

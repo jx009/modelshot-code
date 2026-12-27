@@ -21,3 +21,12 @@
 .dialog footer button { margin-left:auto; padding:0 8px; }
 .dialog a:hover { color:var(--primary); }
 .dialog p.notice { color:var(--success); margin:12px 0 0; }
+.publication { border-top:1px solid var(--divider); margin-top:18px; padding-top:12px; }
+.publication summary { cursor:pointer; padding:8px 0; }
+.publish form,.publish label { display:grid; gap:8px; }
+.publish form { gap:14px; margin-top:14px; }
+.publish input,.publish textarea,.publish select { width:100%; padding:10px; border:1px solid var(--divider-strong); border-radius:10px; background:var(--bg-canvas); margin:0; }
+.publish label.agree { display:flex; align-items:flex-start; gap:10px; font-size:13px; line-height:1.65; }
+.publish label.agree input { width:17px; height:17px; margin-top:3px; flex:none; }
+.publish button { width:100%; }
+.publish [role=alert] { color:var(--danger); }

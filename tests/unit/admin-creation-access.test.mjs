@@ -1,4 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { revalidatePath } from "next/cache";
+vi.mock("next/cache", () => ({revalidatePath:vi.fn()}));
 const ports = vi.hoisted(() => ({ role: "root", raw: null, write: vi.fn(), audit: vi.fn(), invalidate: vi.fn() }));
 vi.mock("../../src/lib/prisma", () => ({ prisma: {} }));
 vi.mock("../../src/lib/admin-auth", () => ({ requireAdmin: async (_request, minimum = "admin") =>
@@ -41,6 +43,11 @@ it("lets administrators inspect the seven switches but only root may save", asyn
 it("saves the video override separately from its underlying module flags and preserves it on legacy writes", async () => {
   const restricted = { ...config, videoAdminOnly: true };
   expect((await PATCH(request({ config: restricted, reason: "视频灰度测试" }))).status).toBe(200);
+  expect(revalidatePath).toHaveBeenCalledWith("/sitemap.xml");
+  expect(revalidatePath).toHaveBeenCalledWith("/zh");
+  expect(revalidatePath).toHaveBeenCalledWith("/en");
+  expect(revalidatePath).toHaveBeenCalledWith("/zh/video");
+  expect(revalidatePath).toHaveBeenCalledWith("/en/video");
   expect(JSON.parse(ports.write.mock.calls[0][1])).toEqual(restricted);
   ports.raw = JSON.stringify(restricted);
   await PATCH(request({ config, reason: "修改其他设置" }));

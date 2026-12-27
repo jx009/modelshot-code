@@ -5,10 +5,11 @@ import { preloadCanvas } from "@/lib/studio/preload-canvas";
 import CreditIcon from "@/components/ui/CreditIcon";
 import { SHOW_LANGUAGE_SWITCHER } from "@/lib/ui-features";
 import { FEATURE_LINKS, featureLink } from "@/lib/seo/feature-links";
+import { LibraryLinks, usePublicCatalog } from "@/components/seo/SearchLinks";
 import { ICP_NUMBER } from "@/lib/seo/site";
 import { useRecharge } from "@/components/billing/RechargeProvider";
 import { useLocale } from "next-intl";
-import { useVideoVisible } from "@/components/video/VideoAccess";
+import { useVideoVisible, useVideoRestricted } from "@/components/video/VideoAccess";
 import { useSession } from "next-auth/react";
 import { usePathname } from "@/i18n/navigation";
 import Link from "@/components/ui/NavigationLink";
@@ -50,10 +51,12 @@ function CreativeShellContent({ children }) {
   const hasWorkspaceHeader = path === "/video" || animation;
   const compactWorkspace = path === "/creation" || hasWorkspaceHeader;
   const videoVisible = useVideoVisible();
+  const restricted = useVideoRestricted();
+  const catalog = usePublicCatalog();
   const links = [
     ["/", House, "首页", "Home"],
     ["/studio-v2", ImagePlus, "图像", "Image"],
-    ...(videoVisible ? [["/video", Clapperboard, "视频", "Video"]] : []),
+    ...(videoVisible || (!restricted && catalog.animation) ? [["/video", Clapperboard, "视频", "Video"]] : []),
     ["/creation", Presentation, "PPT", "Slides"],
     ["/commerce", ShoppingBag, "电商", "Commerce"],
     ["/projects", Images, "作品", "Works"],
@@ -89,7 +92,7 @@ function CreativeShellContent({ children }) {
       {children}
       {!hasWorkspaceHeader && <footer className="cr-footer">
         <span>来塔绘梦 © {new Date().getFullYear()}{ICP_NUMBER && <> · <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{ICP_NUMBER}</a></>}</span>
-        <nav aria-label={zh ? "功能介绍" : "Features"}>{FEATURE_LINKS.map(item => featureLink(item, zh ? "zh" : "en")).map(item => <Link key={item.href} href={item.href}>{item.title}</Link>)}</nav>
+        <nav aria-label={zh ? "功能介绍" : "Features"}><LibraryLinks zh={zh} restricted={restricted}/>{FEATURE_LINKS.map(item => featureLink(item, zh ? "zh" : "en")).map(item => <Link key={item.href} href={item.href}>{item.title}</Link>)}</nav>
         <span>{zh ? "让想象，一键成真" : "Make imagination visible"}</span>
       </footer>}
     </div>

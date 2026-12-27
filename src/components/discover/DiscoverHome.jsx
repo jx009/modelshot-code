@@ -38,7 +38,7 @@ import "./home-launchers.css";
 import { sceneImage } from "./hero-wall";
 import HeroWall from "./HeroWall";
 import { HOME_SCENES, HOME_CHIPS } from "./home-scenes";
-import { FEATURE_LINKS, featureLink } from "@/lib/seo/feature-links";
+import { discoveryLinks, usePublicCatalog } from "@/components/seo/SearchLinks";
 import { useHeroPointer } from "./use-hero-pointer";
 import BrandLoader from "@/components/ui/BrandLoader";
 import CountPicker from "@/components/ui/CountPicker";
@@ -92,7 +92,9 @@ export default function DiscoverHome() {
   const [models, setModels] = useState([]), [provider, setProvider] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const launcherVisibility = creationCaps?.launcherVisibility;
   const videoVisible = useVideoVisible();
+  const publicCatalog = usePublicCatalog();
   const videoRestricted = useVideoRestricted();
+  const catalog = videoRestricted ? {} : publicCatalog;
   const videoModes = videoVisible ? availableVideoModes(status === "unauthenticated" ? { animation: true } : creationCaps) : [];
   const kindVisible = kind => kind === "video" ? videoVisible && (!creationCaps || videoModes.length > 0) : launcherVisibility?.[kind] !== false;
   const creationType = !kindVisible(creationTypeState)
@@ -318,7 +320,7 @@ export default function DiscoverHome() {
     <InspirationGallery zh={zh} hidden={videoHome} />
   {!videoHome && <section className="lh-features" aria-labelledby="lh-features-title">
     <h2 id="lh-features-title">{zh ? "用来塔绘梦做什么" : "What you can make"}</h2>
-    <p>{zh ? "来塔绘梦是在线 AI 创作工具，图片、电商套图和 PPT 都从一句话或一张图开始，生成后还能继续修改。" : "Letai Draw is an online AI studio. Images, product sets and slides start from a sentence or a picture, and stay editable."}</p>
-    <div>{FEATURE_LINKS.map(item => featureLink(item, zh ? "zh" : "en")).map(item => <Link key={item.href} href={item.href}><h3>{item.title}<ArrowUpRight size={15} /></h3><span>{item.summary}</span></Link>)}</div>
+    <p>{catalog.animation ? (zh ? "把文章做成有旁白的动画，或从一张图开始制作海报、电商套图和 PPT。" : "Turn an article into a narrated film, or make posters, product images and slides from a picture.") : (zh ? "从一句话或一张图开始制作海报、电商套图和 PPT。" : "Make posters, product images and slides from a sentence or a picture.")}</p>
+    <div>{discoveryLinks(zh,catalog).map(item => <Link key={item.href} href={item.href}><h3>{item.title}<ArrowUpRight size={15} /></h3><span>{item.summary}</span></Link>)}</div>
   </section>}</>;
 }

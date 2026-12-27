@@ -115,6 +115,7 @@ test.each(["PPT"])("opens the %s form synchronously and preserves its draft whil
 
 
 test("the video restriction overrides stale capabilities and hides the scene shortcut", async () => {
+  mocks.read.mockResolvedValue({imageModels:[]});
   mocks.api.mockImplementation(async url => url === "/api/creation/video-access" ? { visible: false } : { video: true, animation: true });
   render(<VideoAccessProvider path="/"><DiscoverHome /></VideoAccessProvider>);
   await act(async () => {});
@@ -189,9 +190,10 @@ test("keeps HTML and SVG briefs and opens the created SVG session without puttin
   fireEvent.change(input, { target: { value: "" } });
   fireEvent.change(input, { target: { value: suggested } });
   fireEvent.keyDown(input, { key:"Enter" });
-  expect(screen.getByRole("button", {name:"视频时长"}).textContent).toBe(`${suggested}s`);
+  expect(suggested).toBe("60");
+  expect(screen.getByRole("button", {name:"视频时长"}).textContent).toBe("1 分钟");
   open("视频时长");
-  open("90s");
+  open("2 分钟");
   expect(screen.getByRole("switch", {name:"自动时长"}).getAttribute("aria-checked")).toBe("false");
   fireEvent.click(screen.getByRole("switch", {name:"自动时长"}));
   expect(screen.getByRole("button", {name:"视频时长"}).textContent).toBe("自动时长");
@@ -237,9 +239,9 @@ test("sends a single HTML brief directly from home, preserving the selected styl
   expect(start.disabled).toBe(true);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit.mock.calls[0][0].body).toMatchObject({
-    kind: "html", prompt, ratio: "16:9", flexible: true, style: "scroll", model: "director", terms: "terms-1",
+    kind: "html", prompt: `  ${prompt}  `, ratio: "16:9", flexible: true, style: "scroll", model: "director", terms: "terms-1",
     storyPass: true, recommended: true, sound: { voice: { mode: "library", id: "zh-1", quote: "voice-1" } },
-    autoApprove: false, background: false, research: false,
+    autoApprove: false, background: true, research: false,
   });
   expect(mocks.push).not.toHaveBeenCalled();
   await act(async () => finish({ sessionId: "new-film" }));
@@ -260,7 +262,9 @@ test("preserves the prompt and reuses the request key after a lost creation resp
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/animation/recovered"));
   expect(submit).toHaveBeenCalledTimes(2);
   expect(mocks.key).toHaveBeenCalledTimes(1);
-  expect(submit.mock.calls[1][0].body.sound.voice.mode).toBe("off");
+  // Auto writing sends the full request to the director instead of parsing keywords on the client.
+  expect(submit.mock.calls[1][0].body.prompt).toBe("星空，无旁白");
+  expect(submit.mock.calls[1][0].body).toEqual(submit.mock.calls[0][0].body);
 });
 
 test("requires explicit consent for attached notes before sending a home brief directly", async () => {
@@ -269,6 +273,9 @@ test("requires explicit consent for attached notes before sending a home brief d
   fireEvent.change(editor, { target: { value: "讲解资料" } });
   fireEvent.click(screen.getByRole("button", { name: "添加资料" }));
   const start = screen.getByRole("button", { name: "开始创作" });
+  const consent = screen.getByRole("checkbox", { name: /notes.txt/ });
+  expect(consent.checked).toBe(true);
+  fireEvent.click(consent);
   expect(start.disabled).toBe(true);
   fireEvent.keyDown(editor, { key: "Enter" });
   expect(submit).not.toHaveBeenCalled();

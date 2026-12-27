@@ -36,6 +36,16 @@
 .others span { color: var(--secondary-text); font-size: clamp(14px, 1.1vw, 18px); line-height: 1.7; }
 .others a:hover b { color: var(--primary); }
 .page a:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
+.example { margin:48px var(--pad) 0; }
+.example h2 { font-size:clamp(22px,2vw,32px); font-weight:650; }
+.example>div { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-top:22px; }
+.example article { display:grid; gap:8px; padding:6%; color:#142b31; background:#ece7d8; border-radius:14px; }
+.example article:nth-child(2) { background:#183c43; color:#e7fbce; }
+.example article:last-child { background:#b9e2ce; }
+.example article svg { width:100%; height:clamp(72px,10vw,180px); }
+.example article h3 { font-size:clamp(17px,1.7vw,26px); font-weight:640; }
+.example article p { line-height:1.55; font-size:14px; }
+@media (max-width:760px){.example>div{grid-template-columns:1fr}.example article svg{height:116px}}
 
 @media (max-width: 900px) {
   .hero, .section, .others a { grid-template-columns: minmax(0, 1fr); }

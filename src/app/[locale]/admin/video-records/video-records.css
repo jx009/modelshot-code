@@ -308,6 +308,24 @@
 .vr-amount { color: var(--primary-text); font-size: 25px; line-height: 1.35; font-weight: 600; }
 .vr-fold { padding: 12px 16px; background: var(--bg-card); color: var(--secondary-text); font-size: 12px; }
 .vr-fold > summary { color: var(--primary-text); }
+.vr-original > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.vr-original > p, .vr-source { margin-top: 12px; }
+.vr-source > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.vr-source strong { color: var(--primary-text); }
+.vr-source pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(36vh, 320px);
+  overflow: auto;
+  margin: 7px 0 0;
+  padding: 12px 14px;
+  background: var(--bg-canvas);
+  border-radius: 8px;
+  color: var(--primary-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.8;
+}
 .vr-input { width: 100%; }
 .vr-grid { container: audit / inline-size; font-size: 12px; }
 .vr-grid th, .vr-grid td { padding: 10px 12px; vertical-align: middle; overflow-wrap: anywhere; }

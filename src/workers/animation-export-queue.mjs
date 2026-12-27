@@ -8,6 +8,7 @@ import {renderSavedVersion} from "../lib/domain/studio/animation-agent.js";
 import {renderProgress,rendererEnabled} from "../lib/domain/studio/animation-render.js";
 import {exportKey,queueHeartbeat,publishExport} from "../lib/domain/studio/animation-exports.js";
 import {waitForIdle} from "./shutdown.mjs";
+import {MAX_FILM_SECONDS,renderTimeoutMs} from "../lib/video/film-capacity.mjs";
 
 const lease=()=>new Date(Date.now()+60000);
 const queue={stage:"export",progress:{not:null}};
@@ -35,7 +36,7 @@ async function execute(job,stop,isStopping) {
   const {id,attempt,runId,run:{userId}}=job;
   const where={id,attempt,status:"running"};
   const key=exportKey(userId,id,attempt),controller=new AbortController();
-  const signal=AbortSignal.any([stop,controller.signal,AbortSignal.timeout(840000)]);
+  const signal=AbortSignal.any([stop,controller.signal,AbortSignal.timeout(renderTimeoutMs(MAX_FILM_SECONDS)+240000)]);
   const request=`${id}-${attempt}`;
   let polling=false,storing=false,uploaded=false;
   const interval=setInterval(async()=>{

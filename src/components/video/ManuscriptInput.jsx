@@ -59,7 +59,7 @@ export function ManuscriptParameter({brief,zh,edit,disabled}) {
   </FilmParameter>;
 }
 
-export default function ManuscriptInput({brief,zh,edit,disabled,children,reading,setReading}) {
+export default function ManuscriptInput({brief,zh,edit,disabled,children,reading,setReading,draftError}) {
   const {draft,manuscript,prepared}=brief;
   const t=(cn,en)=>zh?cn:en;
   const id=useId();
@@ -92,6 +92,8 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
   const loadFile=<button type="button" className="ms-import" title={formats} disabled={disabled || reading} onClick={()=>picker.current?.click()}><FileUp size={15}/>{reading?t("读取中…","Reading…"):t("导入文件","Import file")}</button>;
   const exact=mode==="exact";
   const outline=manuscript?.level==="expand";
+  const notesError=!!manuscript && brief.prompt?.length>4000;
+  const sourceError=!notesError && !!manuscript?.text && !!prepared?.error;
   return <>
     <input hidden ref={picker} type="file" accept={manuscriptTypes} onChange={e=>{importText(e.target.files?.[0]);e.target.value="";}}/>
     {!manuscript ? <div className="ms-request">{children}<div className="ms-add">
@@ -99,13 +101,17 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
       {loadFile}
       {draft.removed && <button type="button" disabled={disabled || reading} onClick={()=>edit({...draft.removed,removed:null,scriptNotes:draft.prompt})}>{t("恢复原稿","Restore text")}</button>}
       {error && <span role="alert">{error}</span>}
-    </div></div> : <fieldset disabled={disabled || reading} className="ms-editor ms-writing">
+    </div>
+      {notes.length>MANUSCRIPT_LIMIT && notes.length<=MIXED_INPUT_LIMIT && <small className="ms-limit-hint" role="status">
+        {t(`智能创作会分别核对要求和正文。正文最多 ${MANUSCRIPT_LIMIT} 字符，创作要求另计 4000 字符。`,`AI checks the two limits separately. Up to ${MANUSCRIPT_LIMIT} characters of source text and 4000 characters of instructions.`)}
+      </small>}
+    </div> : <fieldset disabled={disabled || reading} className="ms-editor ms-writing">
       <div className="ms-field ms-requirements">
         <div className="ms-caption">
           <label htmlFor={id+"-notes"}>{t("创作要求","Production notes")}</label>
           <small id={id+"-notes-hint"}>{t("选填 · 这部分不朗读","Optional · Excluded from narration")}</small>
         </div>
-        <textarea id={id+"-notes"} aria-describedby={id+"-notes-hint"} className="ms-note" rows={2} maxLength={4000} value={notes}
+        <textarea id={id+"-notes"} aria-describedby={id+"-notes-hint"} aria-invalid={notesError} aria-errormessage={notesError?id+"-error":undefined} className="ms-note" rows={2} value={notes}
           placeholder={exact ? t("例如，用时间轴标出关键年份","For example, highlight the dates on a timeline")
             : summary ? t("例如，提炼成两分钟口播","For example, write a two-minute summary")
             : t("例如，多举例子，语气轻松","For example, use a friendly tone and everyday examples")}
@@ -124,7 +130,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
           </select>}
           {loadFile}
         </div>
-        <textarea id={id+"-source"} aria-describedby={id+"-source-hint"} aria-required="true" className="ms-text" rows={5} value={manuscript.text}
+        <textarea id={id+"-source"} aria-describedby={id+"-source-hint"} aria-required="true" aria-invalid={sourceError} aria-errormessage={sourceError?id+"-error":undefined} className="ms-text" rows={5} value={manuscript.text}
           placeholder={exact ? t("输入或粘贴要逐字朗读的原文…","Type or paste the exact narration here…")
             : outline ? t("输入或粘贴大纲，每行一个要点…","Type or paste your outline, one point per line…")
             : t("输入或粘贴文章、讲稿或参考资料…","Type or paste your article, script or source material here…")}
@@ -133,6 +139,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
             patch({text:e.target.value,name:"",locks:[]});
           }}/>
       </div>
+      {draftError && (manuscript.text || notesError) && <div id={id+"-error"} className="ms-input-error" role="alert">{draftError}</div>}
       <div className="ms-line ms-meta">
         {!manuscript.text && <span className="ms-formats">{formats}</span>}
         {manuscript.name && <span className="ms-file"><span title={manuscript.name}>{manuscript.name}</span>{t("请核对正文和朗读顺序","Check the text and reading order")}</span>}

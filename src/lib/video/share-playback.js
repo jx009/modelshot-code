@@ -1,9 +1,9 @@
 import { mixGain } from "./audio-plan.js";
 import { musicPosition } from "./music-region.js";
-import { SCORE_RATE } from "./film-capacity.mjs";
+import { scoreRate } from "./film-capacity.mjs";
 import { fitVoiceBuffer } from "./voice-tempo.js";
 
-// Use the same sampler as export. Keep its 24 kHz PCM, converting just the
+// Use the same sampler as export. Keep its original PCM, converting just the
 // next few seconds to floats rather than resampling a whole film on a phone.
 const PIECE = 8;
 async function synthesize({ cues, duration }, signal) {
@@ -25,9 +25,10 @@ async function synthesize({ cues, duration }, signal) {
 
 function scoreBuffer(context, pcm, offset) {
   const channels = pcm[22];
-  const first = offset * SCORE_RATE;
-  const frames = Math.min(PIECE * SCORE_RATE, (pcm.byteLength - 44) / (2 * channels) - first);
-  const buffer = context.createBuffer(channels, frames, SCORE_RATE);
+  const rate = new DataView(pcm.buffer, pcm.byteOffset, 44).getUint32(24, true);
+  const first = offset * rate;
+  const frames = Math.min(PIECE * rate, (pcm.byteLength - 44) / (2 * channels) - first);
+  const buffer = context.createBuffer(channels, frames, rate);
   const samples = new DataView(pcm.buffer, pcm.byteOffset + 44);
   for (let channel = 0; channel < channels; channel++) {
     const values = buffer.getChannelData(channel);
@@ -81,7 +82,8 @@ export function sharePlayback({ tracks, duration, draw, update, output, onEnd })
     if (!track.volume) continue;
     if (track.cues || track.readPiece) {
       const pcm = track.readPiece ? null : synthesize(track, lifetime.signal).catch(() => null);
-      for (let offset = 0; offset * SCORE_RATE < Math.round(track.duration * SCORE_RATE); offset += PIECE) {
+      const rate = scoreRate(track.duration);
+      for (let offset = 0; offset * rate < Math.round(track.duration * rate); offset += PIECE) {
         const start = track.start + offset;
         clips.push({ track, start, end: Math.min(start + PIECE, track.start + track.duration), key: { pcm, offset } });
       }

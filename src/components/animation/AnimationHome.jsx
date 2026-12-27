@@ -71,6 +71,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const brief = animationBrief(kind, draft, selected, library, zh, storyChoice);
   const { preferredSound, sound, intent, automatic, seconds, storyPass, styles, style, direction, voiceUnavailable } = brief;
   const {manuscript,prompt}=brief;
+  const draftError = animationDraftError(brief, zh);
   const autoApprove=!manuscript && allowAuto;
   const setStyle = value => update({ style:value });
   const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
@@ -119,8 +120,10 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     event.preventDefault();
     if (guest) { auth.open(); return; }
     if (submitting.current || busy || uploading || processing || !selected || !prompt.trim()) return;
-    const problem = animationDraftError(brief, zh);
-    if (problem) return setError(problem);
+    if (draftError) {
+      if (!manuscript || !manuscript.text) setError(draftError);
+      return;
+    }
     if (voiceUnavailable) {setPanel("voice");return;}
     if (pauseAt && (!Number.isInteger(Number(pauseAt)) || Number(pauseAt)<1 || Number(pauseAt)>1000000)) {setPanel("settings");return;}
     submitting.current = true; setBusy(true); setError("");
@@ -270,7 +273,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <h1>{t("想做一部怎样的","What will your next ")}<em>{svg?t("动画","animation"):t("视频","film")}</em>{t("？"," be?")}</h1>
         <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing || uploading} onMode={next => { closePanel();setError(""); setAutoApprove(false); setResearch(false); onMode(next); }} />
         <form className="an-composer" ref={composer} onSubmit={create}>
-        <ManuscriptInput key={kind} {...{brief,zh}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
+        <ManuscriptInput key={kind} {...{brief,zh,draftError}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
           <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest} value={draft.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("描述你想做的视频，也可以把要求和文章一起粘贴进来…", "Describe the video or paste your instructions and article together…")} />
         </ManuscriptInput>
           <div className="vs-pills">

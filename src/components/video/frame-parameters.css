@@ -82,6 +82,9 @@
 }
 .vx-duration input::-moz-range-thumb { width: 13px; height: 13px; border: 2px solid var(--bg-popover); border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
 .vx-duration-scale { display: flex; justify-content: space-between; align-items: center; margin: -3px -5px 0; }
+.vx-duration-scale[data-long="true"] { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; margin: 0 0 8px; }
+.vx-duration-scale[data-long="true"] button { min-height: 32px; padding: 0; }
+.vx-duration-scale[data-long="true"] button[data-selected=true] { background: var(--primary-muted); }
 .vx-duration-scale button { min-height: 28px; padding: 0 5px; border: 0; border-radius: 6px; background: transparent; color: var(--secondary-text); font-size: 12px; }
 .vx-duration-scale button:hover { background: var(--bg-card-hover); color: var(--primary-text); }
 .vx-duration-scale button[data-selected=true], .vx-duration p[role=alert] { color: var(--primary); }

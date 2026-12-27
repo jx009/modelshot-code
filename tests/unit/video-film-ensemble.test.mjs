@@ -7,7 +7,7 @@ import {scoreStyleIds} from "../../src/lib/video/score-styles.js";
 import {applySound} from "../../src/lib/video/animation-director.js";
 import {playbackScore,renderScore,scoreBytes} from "../../src/lib/video/animation-score.js";
 import {vectorScore} from "../../src/lib/video/vector-timing.js";
-import {MAX_FILM_SECONDS} from "../../src/lib/video/film-capacity.mjs";
+import {MAX_FILM_SECONDS,scoreRate,filmMediaBytes,renderRequestBytes,renderTimeoutMs,videoRateLimit} from "../../src/lib/video/film-capacity.mjs";
 import {voicedFiles,scenePath} from "../../src/lib/domain/studio/animation-project.js";
 import {mixGraph} from "../../src/workers/animation-audio.mjs";
 
@@ -18,6 +18,29 @@ const settings=arrangement(input,"history",2,{scenes,identity:"private-session"}
 const plan={title:"中国王朝",scenes,arrangement:settings,originalMusic:true};
 
 describe("film-wide sample score",()=>{
+  it("bounds each half-hour music and effects stem without allocating full PCM",()=>{
+    expect(scoreRate(600)).toBe(24000);
+    expect(scoreRate(1398)).toBe(24000);
+    expect(scoreRate(1399)).toBe(16000);
+    for (const ensemble of [true,false]) {
+      expect(scoreBytes(1800,ensemble)).toBe(44+2*1800*16000);
+      expect(scoreBytes(1800,ensemble)).toBeLessThanOrEqual(64*1024*1024);
+    }
+  });
+  it("keeps long narration and MP4 export budgets consistent across the renderer and host",()=>{
+    expect(filmMediaBytes(600)).toBe(16000000);
+    expect(renderRequestBytes(600)).toBe(26000000);
+    expect(videoRateLimit(600,true)).toEqual([]);
+    for (const duration of [601,900,1800]) {
+      expect(filmMediaBytes(duration)).toBeGreaterThan(duration*160000/8);
+      expect(renderRequestBytes(duration)).toBeGreaterThan(filmMediaBytes(duration)*4/3);
+      expect(renderTimeoutMs(duration)).toBeGreaterThan(600000);
+      const [,rate]=videoRateLimit(duration,true);
+      expect((parseInt(rate,10)+192)*1000*duration/8).toBeLessThan(128000000);
+    }
+    expect(filmMediaBytes(3600)).toBe(40000000);
+    expect(renderRequestBytes(3600)).toBe(62000000);
+  });
   it("honors a style chosen during approval without enabling a muted soundtrack",()=>{
     const sound={voice:{mode:"off"},music:"original",scoreStyle:"chamber",effects:false};
     const selected=applySound(plan,sound);

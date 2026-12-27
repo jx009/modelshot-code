@@ -50,8 +50,9 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const chosenStyle=styleName(brief.style,brief.styles,zh);
   const loading = !!account && catalog === null;
   const catalogError = account && !loading && !model;
-  const problem = catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
-    : animationDraftError(brief, zh) || (voiceUnavailable ? t("当前旁白不可用，请换一个音色或选择无人声。", "Choose another voice or select No voice.") : "");
+  const draftError = animationDraftError(brief, zh);
+  const problem = draftError || (catalogError ? (catalog === false ? t("暂时无法加载模型和价格。", "Could not load models and rates.") : animationMessage("ANIMATION_NOT_CONFIGURED", zh))
+    : voiceUnavailable ? t("当前旁白不可用，请换一个音色或选择无人声。", "Choose another voice or select No voice.") : "");
   const {manuscript}=brief;
   const manuscriptMode = manuscript?"source":null;
   const previousMode = useRef(null);
@@ -113,7 +114,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   }
   return <div className="vx-launch">
     <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); onMode(next); }} />
-    <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading}} disabled={busy}>
+    <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading,draftError}} disabled={busy}>
       <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={svg?4000:MIXED_INPUT_LIMIT} value={prompt} disabled={busy}
       placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("描述想做的视频，也可以把创作要求和文章一起粘贴进来…", "Describe your video or paste your instructions and article together…")}
       onChange={event=>edit({prompt:event.target.value})} onKeyDown={event => sendOnEnter(event,create)} />
@@ -159,7 +160,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
       <button type="button" disabled={busy || reading} onClick={settings}>{t("高级设置","More settings")}</button>
       {quote && background && !catalog.backgroundReady && <span role="status">{t("后台正在重连，关页后将等待服务恢复。","Background worker reconnecting. Queued work resumes when online.")}</span>}
     </div>
-    {((problem && (!manuscript || manuscript.text)) || error) && <p role="alert" className="lh-error">{problem || error}
+    {(!(draftError && manuscript) && problem || error) && <p role="alert" className="lh-error">{error || problem}
       {(catalogError || voiceUnavailable) && <button type="button" disabled={busy} onClick={() => {
         setError(""); setCatalog(null); setRevision(n => n + 1);
       }}>{t("重新加载","Reload")}</button>}

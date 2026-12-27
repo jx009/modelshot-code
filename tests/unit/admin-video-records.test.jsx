@@ -129,6 +129,7 @@ it("queries cost only in details and keeps copy, event IDs and independent audit
   click(/查看明细/);
   const dialog = within(await screen.findByRole("dialog"));
   await dialog.findByText("¥1.50");
+  expect(dialog.getByText(/原始输入.*未留存/)).toBeTruthy();
   expect(mock.api.mock.calls.filter(([url]) => url.endsWith("/costs"))).toHaveLength(1);
   expect(mock.api.mock.calls.at(-1)[1].body).toEqual({id:record.id});
   expect(dialog.queryByText("退回本笔")).toBeNull();
@@ -145,6 +146,24 @@ it("queries cost only in details and keeps copy, event IDs and independent audit
   await screen.findByText("暂无记录");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(mock.api.mock.calls.map(([url]) => params(url))).toContainEqual({q:"sample-id",page:"1",samples:"1"});
+});
+
+it("shows the first submission only inside the record and copies exact line breaks as plain text",async()=>{
+  render(<VideoRecords/>);
+  const list=await loaded();
+  const prompt="标题可选，正文逐字保留。";
+  const manuscript="  开篇\n\n第二行 <b>原文</b>  ";
+  expect(list.textContent).not.toContain(prompt);
+  mock.api.mockResolvedValueOnce({...detail,originalInput:{prompt,manuscript,origin:"project",name:"稿件.txt",flexible:true,seconds:600}});
+  click(/查看明细/);
+  const dialog=within(await screen.findByRole("dialog"));
+  fireEvent.click(await dialog.findByText(/原始输入.*项目首版.*自动时长/));
+  expect(dialog.getByLabelText("创作要求").textContent).toBe(prompt);
+  expect(dialog.getByLabelText("视频原稿").textContent).toBe(manuscript);
+  expect(dialog.getByLabelText("视频原稿").querySelector("b")).toBeNull();
+  click("复制视频原稿");
+  await dialog.findByText("已复制");
+  expect(mock.copy).toHaveBeenCalledWith(manuscript);
 });
 
 it("keeps root-only refunds behind the reason and confirmation controls", async () => {

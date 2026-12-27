@@ -7,6 +7,7 @@ import {videoReadiness} from "@/lib/domain/studio/video-readiness";
 import {auditVideoAction} from "@/lib/domain/studio/video-admin";
 import { AppError, errorResponse,readJson } from "@/lib/http";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
+import {originalVideoInput} from "./original-input";
 
 const text=z.string().trim().max(160).optional();
 const filters=z.object({failureChannel:text,since:z.string().datetime().optional(),until:z.string().datetime().optional(),samples:z.literal("1").optional(),metrics:z.literal("1").optional(),shortage:text,q:text,project:text,account:text,model:text,voice:text,status:text,stage:text,
@@ -158,6 +159,7 @@ async function records(db,f) {
   if (!f.detail) return {items,more:list.length>take};
   const item=items[0];
   if (!item) throw new AppError("ANIMATION_RUN_NOT_FOUND",404);
+  const originalInput=await originalVideoInput(db,item);
   const jobs=await db.$queryRaw`SELECT j.id,j.status,j.snapshot->>'tool' AS tool,COALESCE(j.snapshot->>'videoProvider',j.snapshot->>'provider',j.provider) AS provider,
     CASE j.snapshot->>'tool' WHEN 'video' THEN j.snapshot->>'videoModel' WHEN 'motion-plan' THEN j.snapshot->>'chatModel' WHEN 'motion-render' THEN NULL ELSE j.snapshot->>'imageModel' END AS model,
     CASE WHEN j.snapshot->>'tool'='tts' THEN char_length(trim(j.snapshot#>>'{params,prompt}')) END AS characters,
@@ -171,7 +173,7 @@ async function records(db,f) {
   const keys=charges.flatMap(c=>[`animation:${c.idempotencyKey}`,`refund:animation:${c.idempotencyKey}`]);
   for (const event of events) if (event.stage==="export" && event.credits) keys.push(`animation:mp4:${event.id}`);
   const transactions=await db.creditTransaction.findMany({where:{userId:item.owner,OR:[{tryOnId:{in:ids}},{businessKey:{in:keys}}]},orderBy:{createdAt:"asc"},take:500,select:{id:true,sourceTransactionId:true,tryOnId:true,type:true,amount:true,channel:true,createdAt:true}});
-  return {item,events:events.map(e=>({...e,requestId:cleanId(e.requestId),errorCode:cleanId(e.errorCode)})),charges:charges.map(({allocations,...row})=>({...row,reversible:Array.isArray(allocations) && !!row.creditsCharged && !row.refundedAt})),transactions,
+  return {item,originalInput,events:events.map(e=>({...e,requestId:cleanId(e.requestId),errorCode:cleanId(e.errorCode)})),charges:charges.map(({allocations,...row})=>({...row,reversible:Array.isArray(allocations) && !!row.creditsCharged && !row.refundedAt})),transactions,
     jobs:jobs.map(j=>({...j,requestId:cleanId(j.requestId),errorCode:cleanId(j.errorCode)})),attempts:attempts.map(a=>({...a,requestId:cleanId(a.requestId),errorCode:cleanId(a.errorCode)})),
     truncated:jobs.length>=200 || attempts.length>=400 || events.length>=400 || transactions.length>=500};
 }

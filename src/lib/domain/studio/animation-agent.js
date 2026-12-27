@@ -2,7 +2,7 @@ import {selectionPrompt,styleInstruction,styleRequest,styleSnapshot,restylePlan}
 import {narrationTurn} from "./narration-direction.js";
 import {writingStart,approveWriting,replanWriting,pendingScript,bindNarrationReply,narrationResult,scriptCard} from "./narration-workflow.js";
 import {manuscriptContext,manuscriptDirection,adaptationInstruction,reopenManuscript} from "./manuscript-plan.js";
-import {approvedManuscript,prepareManuscript,reviseManuscript,sameRanges,spokenSeconds,usesEditorialPlan} from "../../video/manuscript.js";
+import {MANUSCRIPT_LIMIT,narrationLength,approvedManuscript,prepareManuscript,reviseManuscript,sameRanges,spokenSeconds,usesEditorialPlan} from "../../video/manuscript.js";
 import {attachReview,prepareSuggestions,reviewSuggestions,suggestionMessages,copyTool} from "./script-suggestions.js";
 import {remixArrangement} from "../../video/film-score.js";
 import {editorialScope,scopeDirection,scriptOutline} from "../../video/film-scope.js";
@@ -54,7 +54,7 @@ import { issueFilmShare, ownerFilmShare, validFilmShare } from "./film-share.js"
 import { prisma } from "../../prisma.js";
 import { AppError } from "../../http.js";
 import { collectAnimationStream } from "./animation-stream.js";
-import { clearRetries, DIRECTOR_IDLE_MS, directorWatch, recoveryDelay, retryUsage, temporaryConnectionIssue, transientGenerationFailure } from "./animation-recovery.js";
+import { clearRetries, DIRECTOR_IDLE_MS, directorWatch, stepAttempts, retryLocal, retryUsage, temporaryConnectionIssue, transientGenerationFailure } from "./animation-recovery.js";
 import { searchPhotos } from "./animation-stock.js";
 import { animationTools, photoSearch, repairSceneTool, sceneProgramTools } from "./animation-tools.js";
 import {drawingProgram,drawingInstructions,drawingHandoff} from "./style-renderer.js";
@@ -72,7 +72,8 @@ import { checkSvg } from "./animation-checks.js";
 import {vectorScore} from "../../video/vector-timing.js";
 import { MAX_SCORE_CUES } from "../../video/animation-score.js";
 import { productionProgress, STALL_THRESHOLD, voicedFiles, timedTemplateFiles, rescoreArrangement, projectScore, applyToolCalls, checkProject, reuseSceneImage, publicUsage, publicAnimationMessage, settledAnimationStep, nextUsage, researchContext, researchFacts, researchSources, reviewSamples, MANIFEST, parseArgs, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
-import { ANIMATION_MEDIA_BYTES, GSAP_URL, canvasSize, previewDocument, sceneDocument, standaloneDocument, starterFile } from "./animation-templates.js";
+import { GSAP_URL, canvasSize, previewDocument, sceneDocument, standaloneDocument, starterFile } from "./animation-templates.js";
+import {filmMediaBytes} from "../../video/film-capacity.mjs";
 import { imageClient, studioConfig } from "./providers.js";
 import { ANIMATION_PRICING_DEFAULTS, CREDITS_PER_CNY, animationChannelReady, animationCharge } from "../../studio/animation-channels.js";
 import { animationExtras, statementTotals } from "./animation-credits.js";
@@ -103,12 +104,15 @@ function reviewBudget(channel) {
 }
 
 function termsFor(userId, channel) {
+  // Keep the original quote fingerprint. Lowering the retry ceiling must
+  // not invalidate consent for every in-flight project with unchanged rates.
+  const legacyQuotedThreshold = 4;
   const { inputTokensPer1M, cachedInputTokensPer1M, outputTokensPer1M, cnyPerUsd, multiplier } =
     { ...ANIMATION_PRICING_DEFAULTS, ...channel.animationPricing };
   return createHash("sha256").update(JSON.stringify([userId, channel.name, channel.model, channel.baseURL,
     "usd-per-million-v1", cnyPerUsd, CREDITS_PER_CNY, multiplier,
     inputTokensPer1M, cachedInputTokensPer1M, outputTokensPer1M, channel.animationMaxOutputTokens,
-    "progress-v1", STALL_THRESHOLD, reviewBudget(channel), channel.animationSupportsVision !== false, channel.animationMinBalance, Boolean(channel.animationSupportsWebSearch), Boolean(channel.animationPexels ?? channel.pexelsKeyEnc), ...(channel.animationAudioVoice ? [channel.animationAudioVoice] : []), ...(channel.animationVoices?.length ? [channel.animationVoices] : [])])).digest("hex");
+    "progress-v1", legacyQuotedThreshold, reviewBudget(channel), channel.animationSupportsVision !== false, channel.animationMinBalance, Boolean(channel.animationSupportsWebSearch), Boolean(channel.animationPexels ?? channel.pexelsKeyEnc), ...(channel.animationAudioVoice ? [channel.animationAudioVoice] : []), ...(channel.animationVoices?.length ? [channel.animationVoices] : [])])).digest("hex");
 }
 
 export async function animationCatalog(userId) {
@@ -577,7 +581,8 @@ export async function createAnimationSession(userId, { kind, name, ratio, durati
     const offer=chooseSpeech({mode:"auto"},library,source?.text || prompt);
     if (offer.mode!=="library" || sound?.voice?.mode!=="library" || sound.voice.id!==offer.id || sound.voice.provider!==offer.provider || sound.voice.quote!==offer.quote) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   }
-  const creation={autoApprove,defaultVoice:recommended,reference:!!reference,material:!!material,imported:!!svg,
+  // Smart writing already persists the raw submission in its initial spec.
+  const creation={...(!writing?{prompt,flexible,seconds:duration}:{}),autoApprove,defaultVoice:recommended,reference:!!reference,material:!!material,imported:!!svg,
     artDirection:!!(style || direction || design?.subject || design?.color),scriptEdited:false};
   if (nativeVoice && (!advertised.nativeVoice || !autoSound || kind !== "html")) throw new AppError("INVALID_INPUT", 422);
   if (research && (kind !== "html" || !channel.animationSupportsWebSearch)) throw new AppError("INVALID_INPUT", 422);
@@ -769,6 +774,10 @@ async function fillShots(userId,session,run,data) {
 // next receipt so a refresh (or another pause) never restarts the clock.
 function resumedUsage(run, background) {
   const usage=clearRetries(run.tokenUsage);
+  usage.stepAttempts=0;
+  usage.stalled=0;
+  if (usage.visualRecovery) usage.visualRecovery={...usage.visualRecovery,turns:0};
+  usage.rejections=0;
   if (background!==undefined) usage.background=background;
   if (!run.pausedAt) return usage;
   const idle = Math.max(0, Date.now() - run.pausedAt.getTime());
@@ -1039,11 +1048,7 @@ export async function controlAnimation(userId, data, action) {
     if (voice) await validateSound(userId,{voice,music:"off"},session.promptDuration,missing);
     else throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   }
-  const usage = { ...resumedUsage(run,data.background), channel: channel.name, terms, stalled:0 };
-  if (usage.visualRecovery && ["ANIMATION_NO_PROGRESS","ANIMATION_ART_REVIEW"].includes(run.errorCode)) {
-    usage.visualRecovery={...usage.visualRecovery,turns:0};
-    usage.rejections=0;
-  }
+  const usage = { ...resumedUsage(run,data.background), channel: channel.name, terms };
   if (data.skipVoice) {
     // A failed opening clip must never turn a storyboard into a finished project.
     usage.waived=true;
@@ -1569,6 +1574,7 @@ export async function postAnimationMessage(userId, data) {
       if (!bound) throw new AppError("ANIMATION_MANUSCRIPT_CHANGED",422);
       plan={...plan,scenes:bound};
     }
+    if (approve && narrationLength(plan.scenes)>MANUSCRIPT_LIMIT) throw new AppError("ANIMATION_COPY_LONG",422);
     if (approve && !data.sound && ["upload","library","auto"].includes(question.sound?.voice?.mode)) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
     const reused=approve && data.reuse?.length?await applyAuditions(prisma,objectStorage(),userId,data.sound.voice,plan.scenes,data.reuse):[];
     if (approve && plan.autoDuration && !flexible) plan={...plan,autoDuration:false};
@@ -1592,8 +1598,9 @@ export async function postAnimationMessage(userId, data) {
       if (plan.scenes.some(scene => scene.narration && !scene.voiceId && !narrationFits(scene.narration,scene.duration))) throw new AppError("ANIMATION_COPY_LONG",422);
     }
     const staging=approve && plan.writing?.stage==="approval";
-    const rewriting=!approve && (plan?.writing?.stage==="approval" ||
-      (question?.kind==="question" && ["write","review"].includes(run.tokenUsage?.writingStage)));
+    const resolution=question?.kind==="question" ? question.resolutions?.[question.options?.indexOf(data.text)] : null;
+    const rewriting=!approve && resolution!=="resume" && (plan?.writing?.stage==="approval" ||
+      (question?.kind==="question" && (question.resolutions || ["write","review"].includes(run.tokenUsage?.writingStage))));
     if (approve) {
       if (staging) plan=approveWriting(plan);
       // Keep the approved copy, rather than the obsolete proposal, in the visible history.
@@ -1613,7 +1620,7 @@ export async function postAnimationMessage(userId, data) {
     }
     await prisma.$transaction(async tx => {
       await lockAuditionAssets(tx,userId,reused);
-      const changed = await tx.animationRun.updateMany({ where: { ...revision(run), updatedAt:run.updatedAt, status: "waiting_input" }, data: { status: "running", pausedAt: null, transcript: [...transcript, ...answers], ...(approve ? { tokenUsage: { ...run.tokenUsage,...origin,style:plan?.styleId || null,templateRequest:null,material:null,manuscriptChannel:staging?run.tokenUsage.manuscriptChannel:null,...(staging?{writingStage:"board"}:{}),duration,flexible, ...(data.sound ? soundFlags(data.sound) : {}), ...(reused.length && !voiceLead?{nativeVoice:false}:{}),fullNarration:!!speech,waived:false,reusedShots,listenRequired:speechWarnings(plan,run.tokenUsage).length>0,speechProgress:speechProgress(plan,{...run.tokenUsage,reusedShots,nativeVoice:speech,sound:data.sound || run.tokenUsage.sound}),voiceLead, voicePending:voiceLead && !staging, voiceBudget:null, written: false } } : creation || rewriting?{tokenUsage:{...run.tokenUsage,...origin,...(rewriting?{writingStage:"plan",writingProblem:null}:{})}}:{}) } });
+      const changed = await tx.animationRun.updateMany({ where: { ...revision(run), updatedAt:run.updatedAt, status: "waiting_input" }, data: { status: "running", pausedAt: null, transcript: [...transcript, ...answers], ...(approve ? { tokenUsage: { ...run.tokenUsage,...origin,style:plan?.styleId || null,templateRequest:null,material:null,manuscriptChannel:staging?run.tokenUsage.manuscriptChannel:null,...(staging?{writingStage:"board"}:{}),duration,flexible, ...(data.sound ? soundFlags(data.sound) : {}), ...(reused.length && !voiceLead?{nativeVoice:false}:{}),fullNarration:!!speech,waived:false,reusedShots,listenRequired:speechWarnings(plan,run.tokenUsage).length>0,speechProgress:speechProgress(plan,{...run.tokenUsage,reusedShots,nativeVoice:speech,sound:data.sound || run.tokenUsage.sound}),voiceLead, voicePending:voiceLead && !staging, voiceBudget:null, written: false } } : creation || rewriting?{tokenUsage:{...run.tokenUsage,...origin,...(rewriting?{writingStage:"plan",writingProblem:null,planDraft:null,capacityRepairs:0,...(["automatic","verbatimAuto"].includes(resolution)?{flexible:true}:{})}:{})}}:{}) } });
       if (!changed.count) throw busy();
       if (approve) {
         // 新脚本取代原时间轴，旧镜头的快照仍留在上一版。
@@ -1626,7 +1633,7 @@ export async function postAnimationMessage(userId, data) {
         // Never clear an approved timeline during a revision.
         const draft=readPlan(await projectFiles(run.id,tx),true);
         if (draft?.draft && rewriting) {
-          await saveFiles(tx,run.id,new Map([[MANIFEST,JSON.stringify(replanWriting(draft))]]),session.promptRatio);
+          await saveFiles(tx,run.id,new Map([[MANIFEST,JSON.stringify(replanWriting(draft,resolution))]]),session.promptRatio);
         } else if (draft?.draft && (draft.story || draft.manuscript?.editorial)) {
           await saveFiles(tx,run.id,new Map([[MANIFEST,JSON.stringify({draft:true,scenes:[],manuscript:reopenManuscript(draft.manuscript),orientation:draft.orientation})]]),session.promptRatio);
         }
@@ -1697,9 +1704,6 @@ async function settleStep(userId, session, run, fence, receipt) {
     // Surface new steps immediately while the studio holds a prior summary.
     message.stepCredits = credits;
     const usage=clearRetries(settled);
-    // A completed HTTP call clears transport retries. A rejected draft has
-    // its own delay, persisted alongside the exact cursor that needs repair.
-    if (status==="running" && receipt.repairDelay) usage.retryAt=Date.now()+receipt.repairDelay;
     // Voice-only revisions can start without a user message between versions.
     if (!run.eventSequence && run.createdAt) message.startedAt = run.createdAt.getTime();
     if (usage.stepPausedMs) {
@@ -1762,7 +1766,7 @@ async function commitReceipt(userId, session, run, fence, previous, receipt) {
     // Preserve a returned result across a transient commit failure. The same
     // lease + cursor must still own this step: an already committed debit or a
     // new worker makes the update below a no-op. Never reissue a model call.
-    const retry=temporaryConnectionIssue(error) && run.tokenUsage?.background && retryUsage(previous);
+    const retry=temporaryConnectionIssue(error) && run.tokenUsage?.background && retryLocal(previous);
     if (!retry && error.code !== "INSUFFICIENT_CREDITS") throw error;
     await prisma.$transaction(async tx=>{
       const held=await tx.animationRun.updateMany({where:fence,data:retry
@@ -1782,6 +1786,7 @@ async function commitReceipt(userId, session, run, fence, previous, receipt) {
 // Compute the available space once before recording the first clip. Later
 // steps debit the remaining byte budget in the same receipt as the new asset.
 async function remainingVoiceBytes(userId, files, duration, pendingClips=0) {
+  const limit=filmMediaBytes(duration);
   const plan = readPlan(files);
   const ids=referencedIds(plan);
   const assets = ids.length ? await prisma.asset.findMany({ where: { userId, id: { in: ids }, status: "active", deletedAt: null },
@@ -1843,10 +1848,10 @@ async function remainingVoiceBytes(userId, files, duration, pendingClips=0) {
   if (stems.length+pendingClips>MAX_MIX_TRACKS) throw new AppError("ANIMATION_AUDIO_TRACKS",422);
   for (const asset of assets) if (asset.contentType.startsWith("image/")) {
     total+=(await imagePreview(asset,1280,objectStorage())).length;
-    if (total>ANIMATION_MEDIA_BYTES) throw new AppError("ANIMATION_MEDIA_LIMIT",413);
+    if (total>limit) throw new AppError("ANIMATION_MEDIA_LIMIT",413);
   }
-  if (total > ANIMATION_MEDIA_BYTES) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
-  return ANIMATION_MEDIA_BYTES - total;
+  if (total>limit) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
+  return limit-total;
 }
 
 // Backfill only missing tracks in a separate version. Never infer consent to a
@@ -2047,7 +2052,8 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
   const minute=billedMs?minuteCharge(voice,billedMs,previous.minuteMeter,run.id):null;
   const fixedCost=minute?.credits ?? clipCost;
   const respondedAt=Date.now();
-  if (bytes.length > (previous.voiceBudget ?? ANIMATION_MEDIA_BYTES)) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
+  const available=previous.voiceBudget ?? filmMediaBytes(session.promptDuration);
+  if (bytes.length>available) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
   const id = randomUUID(), objectKey = `${userId}/animation/${id}.mp3`;
   await objectStorage().put(objectKey, bytes, "audio/mpeg");
   const voiceAsset = { id, objectKey, userId, contentType: "audio/mpeg", kind: "tts", bytes: bytes.length, width: 0, height: 0,
@@ -2060,7 +2066,6 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
   const untouched=lead && !previous.onlyScene && !plan.scenes.some((_,i)=>files.get(scenePath(i+1)));
   const automatic=(previous.templatePacing || untouched && previous.flexible) && plan.autoDuration && !plan.locks?.length &&
     !plan.scenes.some(s=>s.locked || s.captionsLocked || s.subtitles || s.layers?.length || s.fx?.length);
-  const budget=(previous.voiceBudget ?? ANIMATION_MEDIA_BYTES)-bytes.length;
   const replacing=previous.operation==="revoice" && !previous.templatePacing ||
     previous.operation==="productionEdit" && previous.voiceTargets?.includes(scene.shotId);
   const natural=replacing ? revoiceFit(plan,scene,voiceDuration,session.promptDuration)
@@ -2072,7 +2077,8 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
   plan.voiceName=voice.id;
   const extra=fit.conflict?0:fit.extend;
   const duration=millis(session.promptDuration+(natural?natural.delta:extra));
-  const usage={...previous,stalled:0,duration,voiceLead:lead && missing.length>1,voicePending:missing.length>1,
+  const budget=available-bytes.length+filmMediaBytes(duration)-filmMediaBytes(session.promptDuration);
+  const usage={...previous,stalled:0,stepAttempts:0,duration,voiceLead:lead && missing.length>1,voicePending:missing.length>1,
     voiceBudget:budget};
   if (minute) usage.minuteMeter=minute.meter;
   if (transfer) usage.borrowed=Number(((previous.borrowed || 0)+transfer.borrowed).toFixed(3));
@@ -2141,14 +2147,19 @@ export async function stepAnimationSession(userId, data) {
   // A stale page must not race the worker. If its heartbeat expires, an open
   // studio can still advance under the same revision and lease checks.
   if (!worker && run.tokenUsage?.background && await backgroundReady()) return;
+  const attempts=stepAttempts(run.tokenUsage);
+  const stoppedUsage=count=>({...clearRetries(run.tokenUsage),stepAttempts:count,background:false});
   if (run.lockedUntil && run.lockedUntil <= new Date()) {
     // The same step cursor fences a delayed response from the previous
     // process. Never revive a paused version or a saved settlement.
-    const retry=run.tokenUsage?.background && retryUsage(run.tokenUsage);
+    // A lost worker may have already sent the request. Count it once even
+    // if it never got to record the response. A held receipt only needs saving.
+    const retry=run.tokenUsage?.background && (settlement?retryLocal(run.tokenUsage):retryUsage(run.tokenUsage));
     await prisma.$transaction(async tx=>{
       const retired=await tx.animationRun.updateMany({where:{...revision(run),updatedAt:run.updatedAt,status:"running",lockedUntil:run.lockedUntil},
         data:retry?{tokenUsage:retry,lockedUntil:null,errorCode:null}:
-          {status:"paused",pausedAt:new Date(),lockedUntil:null,errorCode:"ANIMATION_INTERRUPTED"}});
+          {status:"paused",pausedAt:new Date(),lockedUntil:null,tokenUsage:stoppedUsage(attempts+1),
+            errorCode:attempts+1>=STALL_THRESHOLD?"ANIMATION_RETRIES_EXHAUSTED":"ANIMATION_INTERRUPTED"}});
       if (retired.count) await tx.videoOperation.updateMany({where:{runId:run.id,step:run.eventSequence,status:"running",createdAt:{lte:run.lockedUntil}},data:{status:"interrupted",endedAt:new Date(),errorCode:"ANIMATION_INTERRUPTED"}});
     });
     return;
@@ -2165,9 +2176,9 @@ export async function stepAnimationSession(userId, data) {
   const captureGatewayId=value=>{
     if (typeof value==="string" && /^[a-zA-Z0-9_.:-]{1,160}$/.test(value)) gatewayRequestId=value;
   };
-  const pause = async errorCode => {
+  const pause = async (errorCode,tokenUsage) => {
     const changed=await prisma.animationRun.updateMany({where:{...fence,status:"running"},
-      data:{status:"paused",pausedAt:new Date(),errorCode,lockedUntil:null}});
+      data:{status:"paused",pausedAt:new Date(),errorCode,lockedUntil:null,...(tokenUsage?{tokenUsage}:{})}});
     // A manual pause during dispatch owns its timestamp and reason.
     if (!changed.count) await prisma.animationRun.updateMany({where:{...fence,status:"paused"},data:{lockedUntil:null}});
   };
@@ -2177,6 +2188,8 @@ export async function stepAnimationSession(userId, data) {
       delete previous.pendingSettlement;
       return await commitReceipt(userId,session,run,fence,previous,settlement);
     }
+    // Also fence old runs already in backoff before this limit was deployed.
+    if (attempts>=STALL_THRESHOLD) return await pause("ANIMATION_NO_PROGRESS",stoppedUsage(attempts));
     if (run.tokenUsage?.timing) return await pause("ANIMATION_VOICE_LONG");
     if (run.tokenUsage?.operation==="revoice" && run.tokenUsage?.voicePending) {
       const previous={...run.tokenUsage}, voice=previous.sound.voice;
@@ -2214,7 +2227,7 @@ export async function stepAnimationSession(userId, data) {
       const args=!reply.truncated && calls?.length===1 && calls[0].function.name==="suggest_copy"
         ? parseArgs(calls[0].function.arguments) : null;
       const changes=reviewSuggestions(request,args,plan);
-      const usage={...previous};
+      const usage={...previous,stepAttempts:0};
       delete usage.copyRequest;
       for (const key of ["inputTokens","cachedInputTokens","outputTokens"]) usage[key]+=reply.usage[key];
       const cost=animationCharge(channel.animationPricing,reply.usage);
@@ -2272,8 +2285,8 @@ export async function stepAnimationSession(userId, data) {
     const writingContext=preparing && !previous.voicePending && !previous.researchPending && !previous.reviewPending && {
       ...direction,flexible:!!previous.flexible,seconds:session.promptDuration,sessionId:session.id,ratio:session.promptRatio,
       sound:previous.sound,voiceLead:previous.voiceLead,autoApprove:previous.autoApprove,hasMaterial:!!previous.material,hasReference:!!previous.reference,
-      problem:previous.writingProblem,planDraft:writing.outline || previous.planDraft ? parseArgs(writing.outline || previous.planDraft) : null,
-      retry:!!previous.truncated,stalled:previous.stalled || 0,
+      problem:previous.writingProblem,capacityRepairs:previous.capacityRepairs || 0,planDraft:writing.outline || previous.planDraft ? parseArgs(writing.outline || previous.planDraft) : null,
+      retry:!!previous.truncated,stalled:attempts,
       followups:history.slice(1).filter(m=>m.role==="user").map(m=>m.text),
       clarifications:history.flatMap((m,i)=>m.kind==="question" && history[i+1]?.role==="user"
         ? [{question:m.text,options:m.options,answer:history[i+1].text}] : []),
@@ -2582,33 +2595,49 @@ export async function stepAnimationSession(userId, data) {
         }
       }
     }
+    // Explicit manuscript modes can still use the original storyboard tool.
+    // Bound its rejected continuations too, without touching rendering or
+    // transport recovery. The saved draft remains intact on user feedback.
+    if (!turn && film && mode==="plan" && stage==="script" && attempts+1>=STALL_THRESHOLD &&
+        outcome.status==="running" && !outcome.changes.size && !outcome.planned && !outcome.question) {
+      const zh=/\p{Script=Han}/u.test(history[0]?.text || manuscript?.text || "");
+      outcome.status="waiting_input";
+      outcome.noCharge=true;
+      outcome.constraint="invalid";
+      outcome.question={kind:"question",
+        text:zh?`分镜规划已尝试 ${STALL_THRESHOLD} 次，未能推进，已停止自动重试。原稿和进度已保存，请补充要求或手动重试。`:
+          `Storyboarding stopped after ${STALL_THRESHOLD} attempts. Your input and progress are saved. Clarify your request or retry this step.`,
+        options:[zh?"从已保存的位置重试":"Retry the saved step"]};
+    }
     if (turn && outcome.question?.plan) outcome.question.plan=scriptCard(outcome.question.plan);
-    const text = research ? "" : [turn?"":clip(reply.message.content, 4000), outcome.question?.text || outcome.note].filter(Boolean).join("\n\n");
+    const text = research ? "" : [turn || outcome.constraint?"":clip(reply.message.content, 4000), outcome.question?.text || outcome.note].filter(Boolean).join("\n\n");
     const message = uiMessage("assistant", text, { ...(research ? { kind:"research", sources,facts:researchFacts(reply.message.content,sources) } : {}), tools: outcome.names, shots: [...outcome.changes.keys()].filter(path => path.startsWith("scenes/")).map(path => parseInt(path.slice(7), 10)), ...outcome.question, ...(outcome.problem ? { problem: outcome.problem } : {}) });
     const checkpoint=visualCheckpoint(project.visualTurn,outcome,message.shots,reply.usage.outputTokens);
     outcome.contextOnly=checkpoint.visualRecovery?.context===true;
     const progress=productionProgress(previous,outcome,stage);
-    const attempts=Math.max(progress.stalled,checkpoint.visualRecovery?.turns || 0);
-    const stalled=attempts>=STALL_THRESHOLD && outcome.status==="running";
-    if (stalled && !film) {
+    // A validated batch starts a new budget. If part of a visual batch was
+    // rejected, its first attempt belongs to the next unfinished shot.
+    const used=progress.stalled || outcome.contextOnly ? attempts+1 : checkpoint.visualRecovery?.turns || 0;
+    const stalled=used>=STALL_THRESHOLD && outcome.status==="running";
+    if (stalled) {
       outcome.status="paused";
       outcome.errorCode="ANIMATION_NO_PROGRESS";
     }
     // A discarded result has no customer value. Keep actual tokens and the
     // gateway ID for reconciliation, but never debit another failed check.
     // A useful context read is still a normal step, repeated reads are not.
-    const repairOnly=film && outcome.status==="running" && !outcome.question && !outcome.changes.size &&
+    const repairOnly=film && (outcome.status==="running" || stalled) && !outcome.question && !outcome.changes.size &&
       !!(outcome.problem || progress.stalled>1 || checkpoint.visualRecovery?.turns>1);
     if (repairOnly) {
       message.repairing=true;
       message.text="";
     }
-    const usage = { ...previous,...progress,...checkpoint,awaitingShots:!!outcome.awaitingShots,rejections:repair.rejections,voicePending, autoApprove: Boolean(previous.autoApprove && !outcome.question?.autoApproved), reviewed, reviewPending:reviewPending || !!retryReview,
+    const usage = { ...previous,...progress,...checkpoint,stepAttempts:used,awaitingShots:!!outcome.awaitingShots,rejections:repair.rejections,voicePending, autoApprove: Boolean(previous.autoApprove && !outcome.question?.autoApproved), reviewed, reviewPending:reviewPending || !!retryReview,
       repairedShots,rechecked,...(twoPass && samples.length && !previous.reviewed?{reviewSamples:samples}:{}),
       written: !outcome.question?.autoApproved && (previous.written || (outcome.question?.kind!=="script" && outcome.changes.size > 0)), duration: outcome.duration || session.promptDuration,
       researchPending: false, truncated, stockEnabled: Boolean(channel.pexelsKeyEnc),...outcome.usagePatch,
       repairProblem:repairOnly && !turn ? outcome.problem || "Use the supplied context. Write the next missing result without more reads." : null,
-      ...(repair.pause || outcome.awaitingShots || stalled && !film?{background:false}:{}) };
+      ...(repair.pause || outcome.awaitingShots || stalled?{background:false}:{}) };
     if (previous.reference && !research && !previous.reviewPending && !truncated &&
         (turn ? turn.stage==="board" && outcome.changes.size : !outcome.planned && (outcome.question?.kind==="script" || outcome.changes.size))) delete usage.reference;
     if ((outcome.question?.kind==="script" && (!previous.storyPass || outcome.question.autoApproved)) ||
@@ -2627,7 +2656,7 @@ export async function stepAnimationSession(userId, data) {
     if (research) usage.sources = sources;
     if (photos?.items?.length) usage.photos = [...(previous.photos || []), ...photos.items].slice(0, 18);
     for (const key of ["inputTokens", "cachedInputTokens", "outputTokens"]) usage[key] += reply.usage[key];
-    const appended = repairOnly || outcome.localRecovery ? [] : research ? [{ role: "user", content: researchContext(reply.message.content, sources, session.promptDuration, session.promptRatio, direction.flexible,outlining) }]
+    const appended = repairOnly || outcome.localRecovery || outcome.constraint ? [] : research ? [{ role: "user", content: researchContext(reply.message.content, sources, session.promptDuration, session.promptRatio, direction.flexible,outlining) }]
       : truncated ? [{ role: "user", content: mode==="plan"?(outlining?"The response was cut off. Write a shorter outline.":"Nothing in the last turn was saved. Retry with a smaller batch of new scenes and more=true if needed."):"The provider truncated your output. No tools ran. Retry using one shorter call. For visuals use write_scene for the next chapter, retaining shared cast definitions." }]
         : [storedAssistant(turn?{...reply.message,content:null}:reply.message,turn || outcome.planned || outcome.question?.kind==="script" && mode==="plan" && readPlan(files,true)?.partial), ...outcome.results];
     if (outcome.brief) appended.unshift({role:"user",content:outcome.brief});
@@ -2635,13 +2664,12 @@ export async function stepAnimationSession(userId, data) {
     const receipt = { operationId,respondedAt,gatewayRequestId:gatewayRequestId || null,requestId:reply.requestId || null,channel: { name: channel.name, animationPricing: { ...ANIMATION_PRICING_DEFAULTS, ...channel.animationPricing } }, tokens: reply.usage,
       agentTrace:resultTrace(dispatch,reply,outcome,usage),...(outcome.brief?{brief:outcome.brief,title:outcome.title}:{}),
       cost: animationCharge(channel.animationPricing, reply.usage), usage, appended, message, changes: [...outcome.changes], status: outcome.status, errorCode: outcome.errorCode };
-    if (repairOnly || outcome.localRecovery || film && (stalled || truncated)) {
+    if (repairOnly || outcome.localRecovery || outcome.noCharge || film && (stalled || truncated)) {
       receipt.cost=0;
       receipt.channel.fixedCost=0;
       receipt.agentTrace.noCharge=true;
     }
     if (outcome.localRecovery) receipt.agentTrace.next="direct";
-    if (film && stalled) receipt.repairDelay=recoveryDelay(attempts-STALL_THRESHOLD);
     return await commitReceipt(userId, session, run, fence, previous, receipt);
   } catch (error) {
     if (operationId) {
@@ -2657,7 +2685,7 @@ export async function stepAnimationSession(userId, data) {
     const missingVoice=operationId && run.tokenUsage?.background && run.tokenUsage.voicePending &&
       ["ANIMATION_VOICE_MISSING","VOICE_RESULT_INVALID"].includes(error.code);
     if (operationId ? transientGenerationFailure(error,run.tokenUsage?.voicePending) || missingVoice : temporaryConnectionIssue(error) || rendererBusy) {
-      const retry=retryUsage(run.tokenUsage);
+      const retry=operationId?retryUsage(run.tokenUsage):retryLocal(run.tokenUsage);
       if (retry) {
         const updated=await prisma.animationRun.updateMany({where:{...fence,status:"running"},
           data:{lockedUntil:null,errorCode:null,tokenUsage:retry}});
@@ -2666,7 +2694,8 @@ export async function stepAnimationSession(userId, data) {
         else await prisma.animationRun.updateMany({where:{...fence,status:"paused"},data:{lockedUntil:null}});
         return;
       }
-      return await pause("ANIMATION_RETRIES_EXHAUSTED");
+      if (!operationId) return await pause(rendererBusy?"ANIMATION_RENDER_UNAVAILABLE":"ANIMATION_INTERRUPTED");
+      return await pause("ANIMATION_RETRIES_EXHAUSTED",stoppedUsage(attempts+1));
     }
     if (["INSUFFICIENT_CREDITS", "ANIMATION_USAGE_MISSING"].includes(error.code)) {
       console.error("[ANIMATION_CHARGE_UNCOLLECTED]", { runId: run.id, step: run.eventSequence, code: error.code });

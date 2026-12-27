@@ -108,6 +108,42 @@ it("does not enable background billing when disabled on the server", async () =>
   expect(api.mock.calls[1][1].body.background).toBe(false);
 });
 
+it("flags excess characters, speech duration and notes immediately without clipping or creating a task",async()=>{
+  const {editor,start}=await open();
+  for (const [length,reason] of [[7001,/7001.*7000/],[7000,/30-minute/]]) {
+    const value="文".repeat(length);
+    fireEvent.change(editor,{target:{value}});
+    expect(screen.getByRole("alert").textContent).toMatch(reason);
+    expect(editor.value).toBe(value);
+    expect(editor.getAttribute("aria-invalid")).toBe("true");
+    expect(start.disabled).toBe(true);
+    fireEvent.click(start);
+  }
+  fireEvent.change(editor,{target:{value:"短稿。"}});
+  expect(screen.queryByRole("alert")).toBeNull();
+  const notes=screen.getByLabelText("Production notes");
+  fireEvent.change(notes,{target:{value:"文".repeat(4001)}});
+  expect(screen.getByRole("alert").textContent).toContain("4000");
+  expect(notes.value).toHaveLength(4001);
+  expect(start.disabled).toBe(true);
+  fireEvent.change(notes,{target:{value:"改成短片"}});
+  expect(start.disabled).toBe(false);
+  expect(api).toHaveBeenCalledOnce();
+});
+
+it("explains the two limits for a long mixed input and blocks an oversized paste before submission",async()=>{
+  await open();
+  fireEvent.click(screen.getByRole("button",{name:"Remove script"}));
+  const field=screen.getByLabelText("Video prompt");
+  const value="请按原稿制作。"+"字".repeat(7000);
+  fireEvent.change(field,{target:{value}});
+  expect(screen.getByText(/7000 characters of source/)).toBeTruthy();
+  expect(fireEvent.paste(field,{clipboardData:{getData:()=>"字".repeat(4100)}})).toBe(false);
+  expect(screen.getByRole("alert").textContent).toContain("11000");
+  expect(field.value).toBe(value);
+  expect(api).toHaveBeenCalledOnce();
+});
+
 it("keeps visible labels attached to the right fields and matches the hints to the writing mode", async () => {
   const { editor } = await open();
   const notes = screen.getByRole("textbox", { name: "Production notes", description: /Optional.*Excluded from narration/ });
@@ -159,7 +195,7 @@ it("leaves mixed paste, separators and trailing instructions intact and waits fo
   fireEvent.click(screen.getByRole("button",{name:"Remove script"}));
   const text="帮我把这篇文章做成视频，总结优化，而不是原封不动按照原文：\n\n"+"大家好，我是小 Love。我的经历只代表个人观察。".repeat(180)+"\n保持第一人称。";
   const field=screen.getByLabelText("Video prompt");
-  expect(field.maxLength).toBe(16000);
+  expect(field.maxLength).toBe(11000);
   expect(fireEvent.paste(field,{clipboardData:{getData:()=>text}})).toBe(true);
   fireEvent.change(field,{target:{value:text}});
   expect(screen.queryByLabelText("Manuscript")).toBeNull();

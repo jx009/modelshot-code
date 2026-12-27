@@ -1,8 +1,9 @@
 import {chapterTimes, narrationWeight, readingTime} from "./film-pacing.js";
 import {MAX_FILM_SECONDS, millis, planSeconds} from "./shot-plan.js";
 
-export const MANUSCRIPT_LIMIT = 12000;
+export const MANUSCRIPT_LIMIT = 7000;
 export const MIXED_INPUT_LIMIT = MANUSCRIPT_LIMIT + 4000;
+export const narrationLength = rows => rows.reduce((total,row)=>total+(row.narration?.length || 0),0);
 export const usesEditorialPlan = source => source?.level==="auto" || source?.level==="summary";
 export const sourceText = (source, part) => source.text.slice(part.start, part.end);
 export const lockedPart = (source, number) => source.mode === "exact" || source.locks.includes(number);
@@ -85,15 +86,20 @@ export function prepareManuscript(input, {duration, capacity, limit = 400} = {})
   if (reading > MAX_FILM_SECONDS) return {error:"capacity",estimated:reading};
   const max = Math.min(400, Math.max(2,limit));
   let parts = divide(text, 10, true, max);
-  if (capacity && parts.length > capacity) {
-    for (const seconds of [13,17,22]) {
+  const targetSeconds=mode==="exact" && duration>=reading ? Math.min(duration,MAX_FILM_SECONDS) : MAX_FILM_SECONDS;
+  const fits=rows=>(!capacity || rows.length<=capacity) && planSeconds(rows)<=targetSeconds;
+  if ((capacity && parts.length>capacity) || (!locks.length && !fits(parts))) {
+    // Line breaks in imported articles need not each consume a mixer input.
+    // Recut the original string so that repeated compaction never loses text.
+    const budget=reading/Math.max(1,capacity || parts.length);
+    for (const seconds of [13,17,22,Math.max(30,budget*1.5),Math.max(45,budget*2),MAX_FILM_SECONDS]) {
       const compact = divide(text, seconds, false, max);
       if (compact.length && compact.length < parts.length) parts = compact;
-      if (parts.length <= capacity) break;
+      if (fits(parts)) break;
     }
   }
   if (!parts.length) return {error:"text"};
-  if (capacity && parts.length > capacity) return {error:"tracks"};
+  if (capacity && parts.length > capacity) return {error:"tracks",estimated:planSeconds(parts)};
   if (new Set(locks).size!==locks.length || locks.some(n => !Number.isInteger(n) || n < 1 || n > parts.length)) return {error:"locks"};
   const source = {mode, text, name, level, locks, parts};
   const estimated = planSeconds(parts);

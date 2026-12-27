@@ -1,12 +1,21 @@
 import {divide,MANUSCRIPT_LIMIT,prepareManuscript} from "../../video/manuscript.js";
 import {requestedSeconds} from "../../video/film-pacing.js";
 import {directBrief} from "../../video/animation-director.js";
-import {TIMELINE_SLOTS,validFilmSeconds} from "../../video/shot-plan.js";
+import {MAX_FILM_SECONDS,TIMELINE_SLOTS,validFilmSeconds} from "../../video/shot-plan.js";
 import {storyPlan} from "../../video/film-story.js";
 import {compactPhrase} from "./manuscript-plan.js";
 import {indexFigures,spokenFigures,unmatchedFigures} from "./narration-figures.js";
 
 export class WritingError extends Error {}
+// These conflicts belong to the author. Retrying the same model arguments
+// cannot make a locked manuscript shorter or change an explicit duration.
+export class WritingConstraint extends WritingError {
+  constructor(reason,estimated,seconds) {
+    super("Author constraint: "+reason+" (maximum "+MANUSCRIPT_LIMIT+" characters, "+MAX_FILM_SECONDS+" seconds).");
+    Object.assign(this,{reason,estimated,seconds});
+  }
+}
+export class DraftCapacityError extends WritingError {}
 export const requireWriting=(ok,reason)=>{if (!ok) throw new WritingError(reason);};
 export const validCopy=(value,max)=>typeof value==="string" && !!value.trim() && value.length<=max && !/[\0\uD800-\uDFFF]/u.test(value);
 export function copyField(value,max,key) {
@@ -72,7 +81,8 @@ export function resolveWritingInput(input,{kind,instructions=[]}) {
     parts.push({start:parts.at(-1)?.end || 0,end:text.length});
     mapping[block.id-1]=parts.length;
   }
-  requireWriting(text.trim() && text.length<=MANUSCRIPT_LIMIT,"Keep 1–12000 source characters. Never truncate. Ask to split longer sources.");
+  requireWriting(text.trim(),"Keep the original text, excluding only the author's instructions.");
+  if (text.length>MANUSCRIPT_LIMIT && !input.condense) throw new WritingConstraint("length");
   parts.at(-1).end=text.length;
   return {brief,mapping,source:{mode:"guided",level:"auto",name:"",locks:[],text,parts,limit:input.limit}};
 }
@@ -82,6 +92,8 @@ export function planWriting(input,args,direction,followups=[]) {
   const method=args.treatment;
   const allowed=source?.level==="summary"?["adapt","digest"]:source?["adapt","expand","digest","polish","verbatim"]:["create"];
   requireWriting(allowed.includes(method),"Choose one of "+allowed.join(", ")+" for this input.");
+  if (input.keepWords) requireWriting(method==="verbatim","Honor the confirmed verbatim request. Only the timing changed.");
+  if (input.condense && source) requireWriting(["digest","adapt"].includes(method),"The author authorized a shorter adaptation. Plan a concise digest or adaptation.");
   const requests=[brief,...followups];
   if (method==="digest" || method==="verbatim") {
     const basis=copyField(args.basis,180,"a positive request for this treatment");
@@ -96,11 +108,18 @@ export function planWriting(input,args,direction,followups=[]) {
     requireWriting(typeof quote==="string" && quote.trim() && requests.some(s=>s.includes(quote)),"Quote the exact "+key+" directive from the instructions.");
     settings[key]=quote;
   }
+  if (input.autoTiming) delete settings.duration;
   if (settings.duration && input.flexible) {
     const stated=requestedSeconds(settings.duration);
+    if (stated>MAX_FILM_SECONDS) throw new WritingConstraint("requested",stated);
     requireWriting(validFilmSeconds(args.seconds) && (stated===null || stated===args.seconds),"Use a supported film duration or ask about the length constraint.");
     settings.seconds=args.seconds;
   }
+  // Once the author and the source have been identified, a missing title or
+  // a bad shot count cannot make an overlong verbatim reading fit.
+  const reading=method==="verbatim" && prepareManuscript({...source,mode:"exact",level:"rewrite"},{limit:input.limit,
+    capacity:direction.voiced?direction.voiceInputs:undefined,duration:input.flexible?settings.seconds:input.seconds});
+  if (reading.error) throw new WritingConstraint(reading.error,reading.estimated,settings.seconds || input.seconds);
   if (settings.shots) {
     const stated=directBrief(settings.shots).requestedShots;
     requireWriting(Number.isInteger(args.count) && args.count>0 && args.count<=TIMELINE_SLOTS && (!stated || stated===args.count),"Give the actual requested shot count.");
@@ -109,12 +128,7 @@ export function planWriting(input,args,direction,followups=[]) {
   const meta={brief,method,settings,title:copyField(args.title,60,"title"),intent:copyField(args.intent,200,"intent"),
     audience:copyField(args.audience,100,"audience"),voice:copyField(args.voice,150,"voice and viewpoint"),
     genre:copyField(args.genre,48,"genre"),language:copyField(args.language,20,"language"),style:input.style || ""};
-  if (method==="verbatim") {
-    const result=prepareManuscript({...source,mode:"exact",level:"rewrite"},{limit:input.limit,
-      capacity:direction.voiced?direction.voiceInputs:undefined,duration:input.flexible?settings.seconds:input.seconds});
-    requireWriting(!result.error,"Ask the author to adjust the voice or duration. Never shorten a verbatim manuscript.");
-    return {meta,source:{...result.source,editorial:{origin:source.level,intent:meta.intent,treatment:method}}};
-  }
+  if (reading) return {meta,source:{...reading.source,editorial:{origin:source.level,intent:meta.intent,treatment:method}}};
   const story=storyPlan(args);
   if (settings.count) requireWriting(story.beats.length<=settings.count,"Fit the ideas to the requested shot count.");
   for (const beat of story.beats) delete beat.line;

@@ -17,7 +17,8 @@ import { imagePreview } from "../assets/preview.js";
 import { ownedAsset } from "../assets/service.js";
 import { activeTrack } from "./music-library.js";
 import {frameScene,frameWindow,sourcePosition} from "../../video/frame-reference.js";
-import { ANIMATION_MEDIA_BYTES, canvasSize, previewDocument, sceneDocument, standaloneDocument } from "./animation-templates.js";
+import { canvasSize, previewDocument, sceneDocument, standaloneDocument } from "./animation-templates.js";
+import {filmMediaBytes,renderRequestBytes,renderTimeoutMs} from "../../video/film-capacity.mjs";
 import { playbackScore,renderScore } from "../../video/animation-score.js";
 import { streamFilm } from "../../video/film-stream.js";
 import { projectScore, checkProject, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
@@ -48,7 +49,7 @@ async function renderInputs(userId, session, files, times,signal,compact=true, d
     const {transition}=sourcePosition(shot,part,times[0]);
     scenes=frameWindow(scenes,shot.index,transition);
   }
-  let remaining = ANIMATION_MEDIA_BYTES;
+  let remaining = filmMediaBytes(duration);
   function count(bytes) {
     remaining -= bytes.length;
     if (remaining < 0) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
@@ -89,7 +90,7 @@ async function renderInputs(userId, session, files, times,signal,compact=true, d
     let type="audio/wav";
     if (spec.cues) {
       // Keep generated music off the transport/media budget. The player
-      // and isolated worker synthesize the exact same 24 kHz master.
+      // and isolated worker synthesize the same duration-aware master.
       audio.push(compact ? playbackScore(spec.cues,spec.duration) :
         Buffer.from(renderScore(spec.cues,spec.duration).buffer).toString("base64"));
     } else {
@@ -172,9 +173,9 @@ export async function renderProgress(id) {
 export async function renderProject(userId, session, files, times, signal, jobId) {
   if (!rendererEnabled()) throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503);
   const inputs = await renderInputs(userId, session, files, times,signal);
-  const timeout = AbortSignal.timeout(times ? 22000 : 600000);
+  const timeout = AbortSignal.timeout(times ? 22000 : renderTimeoutMs(inputs.duration));
   const body = JSON.stringify(inputs);
-  if (Buffer.byteLength(body) > 26000000) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
+  if (Buffer.byteLength(body)>renderRequestBytes(inputs.duration)) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
   const url = new URL(times ? "/frames" : "/mp4", process.env.ANIMATION_RENDER_URL);
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${process.env.ANIMATION_RENDER_KEY}` };
   if (jobId) headers["X-Export-Id"]=jobId;

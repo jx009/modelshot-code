@@ -1,4 +1,4 @@
-import { ANIMATION_MEDIA_BYTES } from "./film-capacity.mjs";
+import {filmMediaBytes} from "./film-capacity.mjs";
 
 // One authenticated request. A length-prefixed JSON manifest comes first,
 // followed by one length-prefixed binary record per null input, in first-use
@@ -94,7 +94,7 @@ export async function readFilmStream(response, signal) {
   // Resolve outstanding clips to null on interruption. A later seek or
   // replay can report the failure without an unhandled promise rejection.
   async function receive() {
-    let remaining = ANIMATION_MEDIA_BYTES;
+    let remaining = filmMediaBytes(film.duration);
     try {
       for (const resolve of pending) {
         const bytes = await record(remaining);

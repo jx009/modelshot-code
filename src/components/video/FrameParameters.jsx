@@ -40,6 +40,11 @@ export function SoundParameter({zh,autoSound,edit,disabled}) {
   </FilmParameter>;
 }
 
+function durationLabel(seconds,svg,zh) {
+  if (!svg && seconds>=60 && seconds%60===0) return (seconds/60)+(zh?" 分钟":" min");
+  return seconds+"s";
+}
+
 function Seconds({seconds,automatic,svg,edit,close,zh}) {
   const [value,setValue]=useState(String(seconds));
   const [typed,setTyped]=useState(false);
@@ -79,8 +84,9 @@ function Seconds({seconds,automatic,svg,edit,close,zh}) {
         else apply(event.target.valueAsNumber);
       }}
       onPointerCancel={()=>{dragging.current=false;setTyped(false);setValue(String(seconds));}} onPointerUp={release} onLostPointerCapture={release}/>
-    <div className="vx-duration-scale">
-      {(svg?[1,30,60,90,max]:[...new Set([1,30,60,120,180,300,max].filter(n=>n<=max))]).map(mark=><button type="button" key={mark} data-selected={!auto && valid && n===mark} onClick={()=>apply(mark)}>{mark}s</button>)}
+    <div className="vx-duration-scale" data-long={!svg}>
+      {(svg?[1,30,60,90,max]:[...new Set([1,30,60,120,180,300,600,900,1200,max].filter(n=>n<=max))]).map(mark=><button type="button" key={mark}
+        data-selected={!auto && valid && n===mark} aria-pressed={!auto && valid && n===mark} onClick={()=>apply(mark)}>{durationLabel(mark,svg,zh)}</button>)}
     </div>
     {!valid && <p role="alert">{svg ? (zh?"请输入 1 到 120 之间的整数。":"Enter a whole number from 1 to 120.") : (zh?`当前渲染容量为 1 到 ${max} 秒，最多三位小数。`:`Use 1–${max} seconds with up to three decimals.`)}</p>}
     <footer>
@@ -99,7 +105,7 @@ export default function FrameParameters({ratio,seconds,automatic,svg,zh,edit,dis
     <RatioGrid ratios={ANIMATION_RATIOS} value={ratio} onChange={value=>edit({ratio:value})} zh={zh}/>
     <footer><span>{canvasSize(ratio).join(' × ')} px</span><button type="button" onClick={close}>{zh?'完成':'Done'}</button></footer>
   </>}</FilmParameter>
-  <FilmParameter disabled={disabled} title={zh?'视频时长':'Duration'} icon={Clock3} variant="duration" width={338} label={automatic?(zh?'自动时长':'Auto'):`${seconds}s`}>
+  <FilmParameter disabled={disabled} title={zh?'视频时长':'Duration'} icon={Clock3} variant="duration" width={338} label={automatic?(zh?'自动时长':'Auto'):durationLabel(seconds,svg,zh)}>
     {close=><Seconds {...{seconds,automatic,svg,edit,close,zh}}/>}
   </FilmParameter></>;
 }

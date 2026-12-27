@@ -76,7 +76,7 @@ const MESSAGES = {
   INSUFFICIENT_CREDITS: ["积分不足，充值后可以继续。", "Not enough credits to continue."],
   ANIMATION_RUN_BUSY: ["上一步还在处理中，请稍候。", "The previous step is still running."],
   ANIMATION_MODEL_TIMEOUT: ["上一步未收到完整结果。已保存进度，可以继续制作。", "The last response was incomplete. Resume from saved progress."],
-  ANIMATION_RETRIES_EXHAUSTED: ["自动重试 3 次仍未完成这一步。进度已保存，请稍后继续制作。", "This step is still incomplete after 3 retries. Your progress is saved. Resume later."],
+  ANIMATION_RETRIES_EXHAUSTED: ["这一步已尝试 3 次，已停止自动重试。进度已保存，请稍后手动继续。", "Automatic retries stopped after 3 attempts. Your progress is saved. Resume when ready."],
   SPEECH_NETWORK_ERROR: ["配音服务暂时无法连接，请稍后重试。", "The voice service is unavailable. Try again later."],
   ANIMATION_MODEL_LIMITED: ["模型通道限流或额度不足，已暂停。请稍后继续或联系管理员。", "Provider rate or quota limit reached. Resume later or contact the administrator."],
   ANIMATION_MODEL_REJECTED: ["模型通道拒绝了请求，已暂停。请联系管理员检查模型与工具调用配置。", "The provider rejected this request. Ask the administrator to check the model and tool settings."],
@@ -87,7 +87,7 @@ const MESSAGES = {
   ANIMATION_SCENE_REFERENCE: ["请确认分镜已加载、编号与选择一致，引用的配图已保存。示例 @分镜2 @素材1 放大标题。", "Check the selected scene and saved image, then add a request, e.g. @scene2 @image1 Enlarge the title."],
   ANIMATION_OUTPUT_LIMIT: ["模型连续两次超出输出上限，已暂停。继续将尝试简化并按实际用量计费。", "Two consecutive responses were truncated. Resume to retry with simpler artwork and token billing."],
   ANIMATION_STEP_LIMIT: ["制作已中断，已完成的内容已保存。", "Production stopped. Finished work is saved."],
-  ANIMATION_NO_PROGRESS: ["模型连续多次没有新进展，已暂停扣费。可重试或单独补生成画面。", "The director stalled. Billing paused. Retry or generate missing shots separately."],
+  ANIMATION_NO_PROGRESS: ["这一步连续 3 次没有新进展，已停止自动重试。进度已保存，可以手动继续。", "No progress after 3 attempts. Automatic retries stopped. Resume from the saved step when ready."],
   ANIMATION_AGENT_REPORTED: ["Agent 报告无法完成这次请求。", "The agent reported it could not finish this request."],
   ANIMATION_SESSION_NOT_FOUND: ["没有找到这个动画工程。", "This animation project was not found."],
   REQUEST_TIMEOUT: ["请求超时，请重试。", "The request timed out."],
@@ -112,13 +112,14 @@ const writingReasons={
 export function animationMessage(code, zh, usage) {
   // Older projects reported all four writing steps as artwork failures.
   const stage=usage?.writingStage;
-  if ((code==="ANIMATION_PLAN_REVIEW" || code==="ANIMATION_ART_REVIEW") && Object.hasOwn(writingPauses,stage)) {
+  if (["ANIMATION_PLAN_REVIEW","ANIMATION_ART_REVIEW","ANIMATION_NO_PROGRESS"].includes(code) && Object.hasOwn(writingPauses,stage)) {
     const i=zh?0:1;
     const reason=writingReasons[usage.writingIssue]?.[i] || (zh?"多次自动修正仍未取得进展":"Automatic repairs made no further progress");
     const resume=stage==="review" ? ["初稿已保存，继续制作会从审校开始。","The draft is saved. Resume to retry the review."]
       : stage==="board" ? ["定稿已保留，可继续规划分镜。","The approved script is saved. Resume to continue storyboarding."]
         : ["可从上次保存的位置继续。","Resume from the last saved step."];
-    return writingPauses[stage][i]+(zh?"，":". ")+reason+(zh?"。":". ")+resume[i];
+    const limit=code==="ANIMATION_NO_PROGRESS"?(zh?"已达到 3 次上限，已停止自动重试。":"Automatic retries stopped at 3 attempts. "):"";
+    return writingPauses[stage][i]+(zh?"，":". ")+reason+(zh?"。":". ")+limit+resume[i];
   }
   const row = MESSAGES[code];
   if (row) return row[zh ? 0 : 1];

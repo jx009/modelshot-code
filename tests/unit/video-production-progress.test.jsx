@@ -114,6 +114,25 @@ it("does not infer a shot from the draft, missing targets, or a pending redraw",
   expect(phase({ phase:"voice", targets:[5] })).toBe("正在为第 5 镜配音");
 });
 
+it("explains narration capacity repairs during a scheduled retry",()=>{
+  const run={status:"running",usage:{writingStage:"write",writingIssue:"script_duration"},progress:{phase:"retry"}};
+  expect(productionPhase(run,initial.session,true)).toContain("按时长调整稿件和配音分段");
+});
+
+it("keeps the overlength reason and the author's decision visible on reopening without dispatching",async()=>{
+  const question={id:"q",role:"assistant",kind:"question",tools:["plan_narration"],problem:true,
+    text:"完整朗读预计需要 1900 秒，单片最多 30 分钟（1800 秒）。逐字保留请分篇提交。",options:["允许精简，保留主要内容"]};
+  const saved={...initial,fileId:null,session:{...initial.session,messages:[initial.session.messages[0],question]},
+    run:{...initial.run,busy:false,status:"waiting_input",usage:{background:true,writingStage:"plan"},progress:{phase:"waiting_input",shots:[]}}};
+  api.mockImplementation(async url=>url.includes("open=1")?saved:{models:[],voices:[]});
+  render(<AnimationStudio sessionId="s"/>);
+  await advance(1);
+  expect(screen.getByText(/完整朗读预计需要 1900 秒/)).toBeTruthy();
+  expect(screen.getByRole("button",{name:"允许精简，保留主要内容"})).toBeTruthy();
+  await advance(60000);
+  expect(api.mock.calls.some(([url])=>url.includes("action=step"))).toBe(false);
+});
+
 it("keeps the board available after a preview failure and drops it when opening a different project", async () => {
   api.mockImplementation(async url => {
     if (url.includes("sessionId=other")) return new Promise(() => {});

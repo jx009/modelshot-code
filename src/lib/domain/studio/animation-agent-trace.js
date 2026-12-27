@@ -1,3 +1,5 @@
+import {stepAttempts} from "./animation-recovery.js";
+
 // Tool arguments, generated source, provider errors and user text must never
 // flow into the admin trace. Persist only known names and fixed categories.
 const tools=new Set(["read_scene","write_scene","repair_scene","write_film","confirm_script","write_story",
@@ -14,7 +16,7 @@ const writingIssues=[
   [/unsupported numbers|figures against cited|figures and qualifications/i,"script_numbers"],
   [/missing facts|fact IDs|fact and paragraph|revised narration|source blocks|missing blocks|original passage|verified by this excerpt/i,"script_evidence"],
   [/spoken paragraph|new paragraph|consecutive beat|saved paragraph|finish all ideas|requested shot count/i,"script_paragraphs"],
-  [/natural speed|natural pace|voice tracks|available voice clips|render capacity|length constraint/i,"script_duration"],
+  [/adjust the voice or duration|natural speed|natural pace|voice tracks|available voice clips|render capacity|length constraint/i,"script_duration"],
 ];
 export function writingIssue(problem) {
   return typeof problem==="string" ? writingIssues.find(([pattern])=>pattern.test(problem))?.[1] : undefined;
@@ -35,7 +37,7 @@ const issueCode=value=>writingIssue(value) || issues.find(([pattern])=>pattern.t
 
 export function dispatchTrace(run,worker) {
   return {source:worker?"worker":run.tokenUsage?.background?"fallback":"page",
-    retry:run.tokenUsage?.retryAttempts || 0,waitMs:Math.max(0,Date.now()-run.updatedAt.getTime())};
+    retry:stepAttempts(run.tokenUsage),waitMs:Math.max(0,Date.now()-run.updatedAt.getTime())};
 }
 
 export function resultTrace(dispatch,reply,outcome,usage) {
@@ -62,6 +64,10 @@ export function resultTrace(dispatch,reply,outcome,usage) {
   });
   if (outcome.names.includes("web_research")) trace.calls.push({name:"web_research"});
   if (outcome.problem) trace.issue=issueCode(outcome.problem);
+  if (["length","duration","capacity","tracks","requested","draft","invalid"].includes(outcome.constraint)) {
+    trace.constraint=outcome.constraint;
+    trace.next="clarify";
+  } else if (usage.capacityRepairs && trace.issue) trace.next="rebalance";
   if (outcome.contextOnly) trace.context=true;
   if (usage.stalled) trace.stalled=usage.stalled;
   if (outcome.status==="running" && usage.visualRecovery) trace.next=usage.visualRecovery.draft?"repair":"focus";

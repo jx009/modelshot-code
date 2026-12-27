@@ -122,7 +122,7 @@ export function importError(error,zh) {
   const messages={
     size:["文档最多 10 MB，文本与字幕最多 512 KB。","Documents up to 10 MB, text and subtitles up to 512 KB."],
     expanded:["文档解压后的正文过大，请拆分或另存为 TXT。","The expanded document is too large. Split it or save as TXT."],
-    length:["正文超过 12,000 字符，请分段导入。","Split the text into parts of up to 12,000 characters."],
+    length:[`正文超过 ${MANUSCRIPT_LIMIT} 字符，请分段导入。`,`Split the text into parts of up to ${MANUSCRIPT_LIMIT} characters.`],
     scan:["PDF 含无文字页，请先做文字识别或移除空白页。","Run OCR or remove blank PDF pages first."],
     pages:["PDF 最多 100 页，请拆分文件。","Split the PDF into files of up to 100 pages."],
     password:["请先解除 PDF 密码保护。","Please unlock the PDF first."],

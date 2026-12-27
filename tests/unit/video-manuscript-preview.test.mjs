@@ -44,7 +44,7 @@ describe("local script import",()=>{
     await expect(readPdfText({numPages:101})).rejects.toThrow("pages");
   });
   it("never truncates or reads over-limit documents",async()=>{
-    await expect(importManuscript(upload("a.txt","a".repeat(12001)))).rejects.toThrow("length");
+    await expect(importManuscript(upload("a.txt","a".repeat(7001)))).rejects.toThrow("length");
     await expect(importManuscript({name:"a.pdf",size:11*1024*1024})).rejects.toThrow("size");
     await expect(importManuscript(upload("a.doc","raw"))).rejects.toThrow("format");
     await expect(importManuscript(upload("a.md","\0"))).rejects.toThrow();

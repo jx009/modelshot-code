@@ -1,7 +1,8 @@
-import {auditEvidence,checkedParagraph,copyField,planWriting,requireWriting as check,validCopy,WritingError} from "./writing-brief.js";
+import {auditEvidence,checkedParagraph,copyField,DraftCapacityError,planWriting,requireWriting as check,validCopy,WritingConstraint,WritingError} from "./writing-brief.js";
 import {chooseStyle} from "./style-direction.js";
+import {STALL_THRESHOLD} from "./animation-recovery.js";
 import {figureChecks} from "./narration-figures.js";
-import {divide,MIXED_INPUT_LIMIT,sourceText,spokenSeconds} from "../../video/manuscript.js";
+import {divide,MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,sourceText,spokenSeconds} from "../../video/manuscript.js";
 import {chapterTimes} from "../../video/film-pacing.js";
 import {narrationFits,soundFlags} from "../../video/animation-director.js";
 import {directSpec,artDirection,sceneBrief,SPEC_FILE} from "../../video/film-spec.js";
@@ -9,7 +10,7 @@ import {arrangement} from "../../video/film-score.js";
 import {chapterGuide,bindGuide} from "../../video/film-guide.js";
 import {sourceNumbers} from "../../video/storyboard-review.js";
 import {compositionFor} from "../../video/shot-composition.js";
-import {planSeconds,validFilmSeconds,TIMELINE_SLOTS} from "../../video/shot-plan.js";
+import {MAX_FILM_SECONDS,planSeconds,validFilmSeconds,TIMELINE_SLOTS} from "../../video/shot-plan.js";
 import {checkCoverage,editorialScope} from "../../video/film-scope.js";
 
 export const pendingScript=call=>["confirm_script","plan_narration","review_narration"].includes(call?.function?.name);
@@ -17,8 +18,14 @@ export const pendingScript=call=>["confirm_script","plan_narration","review_narr
 export function writingStart(raw,source,options) {
   return {stage:"plan",input:{raw,...(source?{source}:{}),...options}};
 }
-export function replanWriting(plan) {
-  const {input}=plan.writing;
+export function replanWriting(plan,resolution) {
+  const input={...plan.writing.input};
+  delete input.condense;
+  delete input.autoTiming;
+  delete input.keepWords;
+  if (resolution==="automatic") Object.assign(input,{flexible:true,autoTiming:true});
+  if (resolution==="verbatimAuto") Object.assign(input,{flexible:true,autoTiming:true,keepWords:true});
+  if (resolution==="condense") input.condense=true;
   return {draft:true,scenes:[],orientation:plan.orientation,...(plan.styleTemplate?{styleTemplate:plan.styleTemplate}:{}),writing:{stage:"plan",input}};
 }
 // Keep only what the editor needs in the conversation. Submission and
@@ -54,6 +61,10 @@ function resolveSound(sound,settings,manual) {
   return soundFlags(next);
 }
 
+function capacity(ok,reason) {
+  if (!ok) throw new DraftCapacityError(reason);
+}
+
 function validateCopy(plan,rows,ctx,partial=false) {
   const {story,writing}=plan;
   check(Array.isArray(rows) && rows.length && rows.length<=TIMELINE_SLOTS,"Supply spoken paragraphs within the film capacity.");
@@ -68,22 +79,35 @@ function validateCopy(plan,rows,ctx,partial=false) {
   });
   if (!partial) check(beat===story.beats.length,"Finish all ideas or continue with more=true.");
   const remaining=partial?Math.max(1,story.beats.length-beat):0;
-  if (ctx.voiced) check(paragraphs.length+remaining<=ctx.voiceInputs,"Combine paragraphs to fit available voice tracks.");
-  if (writing.meta.settings.count) check(partial?paragraphs.length+remaining<=writing.meta.settings.count:
+  if (ctx.voiced) capacity(paragraphs.length+remaining<=ctx.voiceInputs,"Combine paragraphs to fit "+ctx.voiceInputs+" available voice tracks. Keep room for "+remaining+" more ideas.");
+  if (writing.meta.settings.count) capacity(partial?paragraphs.length+remaining<=writing.meta.settings.count:
     paragraphs.length===writing.meta.settings.count,"Meet the requested shot count, or ask to adjust the constraint.");
+  // A half second per missing idea is only a visual minimum. Reserve a
+  // meaningful share while the text can still be rewritten. A full draft
+  // always gets the whole budget, including intentionally uneven sections.
+  const reserve=partial ? .75*(story.beats.length-beat)/story.beats.length : 0;
+  const length=paragraphs.reduce((n,p)=>n+p.text.length,0);
+  capacity(length<=Math.floor(MANUSCRIPT_LIMIT*(1-reserve)),"Shorten the draft to fit the "+MANUSCRIPT_LIMIT+" character render capacity. Leave space for "+remaining+" ideas.");
   const duration=paragraphs.reduce((sum,row)=>sum+spokenSeconds(row.text),0);
-  if (ctx.flexible) check(validFilmSeconds(Math.round((duration+remaining)*1000)/1000),"Condense the copy to fit the render capacity.");
+  if (ctx.flexible) capacity(Math.round((duration+Math.max(remaining,reserve*MAX_FILM_SECONDS))*1000)<=MAX_FILM_SECONDS*1000,
+    "Condense the copy to fit the render capacity of "+MAX_FILM_SECONDS+" seconds. The draft needs "+Math.ceil(duration)+" seconds so far.");
   if (!ctx.flexible) {
     const reserved=partial?Math.max(1,remaining,(writing.meta.settings.count || 0)-paragraphs.length):0;
-    const times=chapterTimes(paragraphs.map(p=>({narration:p.text})),ctx.seconds-reserved*.5);
-    check(times.every((s,i)=>s.duration>=.5 && (!ctx.voiced || narrationFits(paragraphs[i].text,s.duration))),
-      "Shorten the draft at natural speed to fit the author's fixed duration.");
+    const available=ctx.seconds-Math.max(reserved*.5,ctx.voiced?reserve*ctx.seconds:0);
+    const times=chapterTimes(paragraphs.map(p=>({narration:p.text})),available);
+    capacity(times.every((s,i)=>s.duration>=.5 && (!ctx.voiced || narrationFits(paragraphs[i].text,s.duration))),
+      "Shorten the draft at natural speed. Allow "+Math.floor(available)+" of "+ctx.seconds+" seconds here. Current estimate "+Math.ceil(duration)+" seconds.");
   }
   return paragraphs;
 }
 
 function appendDraft(plan,args,ctx) {
-  const {paragraphs:prior,input,meta}=plan.writing;
+  const {paragraphs:stored,input,meta}=plan.writing;
+  // A previous deployment may have filled almost the entire time budget
+  // before the last idea. Accept a replacement atomically, never delete the
+  // checkpoint on a failed attempt or re-charge for replaying its prefix.
+  const replacing=ctx.rebalance && stored.length && args.paragraphs?.[0]?.beat===1;
+  const prior=replacing?[]:stored;
   const lastBeat=plan.story.beats.length;
   const rows=prior.slice();
   const key=p=>p.beat+"\n"+p.text.trim();
@@ -112,12 +136,20 @@ function appendDraft(plan,args,ctx) {
     beat=row.beat;
   }
   const count=meta.settings.count;
+  if (!count && ctx.voiced && rows.length+lastBeat-beat>ctx.voiceInputs) {
+    for (let i=rows.length-1;i>0 && rows.length+lastBeat-beat>ctx.voiceInputs;i--) {
+      const a=rows[i-1],b=rows[i];
+      if (a.beat!==b.beat || a.text.length+b.text.length+1>input.limit) continue;
+      rows.splice(i-1,2,{beat:a.beat,text:a.text+" "+b.text,sources:[...new Set([a.sources,b.sources].filter(Array.isArray).flat())]});
+    }
+  }
   const complete=beat===lastBeat && (!count || rows.length===count);
   // A replay after the last idea can only be resolved by the editor. A
   // mistaken continuation flag must not keep a complete draft in writing.
   const ended=complete && !interrupted && (args.more!==true || rows.length===prior.length ||
     rows.length===count || ctx.voiced && rows.length===ctx.voiceInputs);
-  check(rows.length>prior.length || ended,"Continue with new paragraph "+(prior.length+1)+" after beat "+beat+" of "+lastBeat+
+  if (replacing && !ended) capacity(beat>stored.at(-1).beat,"A replacement must cover more ideas within the render capacity.");
+  check(rows.length>prior.length || ended || beat>(prior.at(-1)?.beat || 0),"Continue with new paragraph "+(prior.length+1)+" after beat "+beat+" of "+lastBeat+
     ". Use consecutive beat numbers and do not replay saved paragraphs.");
   try {
     const paragraphs=validateCopy(plan,rows,ctx,!ended);
@@ -138,7 +170,7 @@ function appendDraft(plan,args,ctx) {
         hi=mid-1;
       }
     }
-    if (!valid) throw error;
+    if (!valid || replacing && valid.at(-1).beat<=stored.at(-1).beat) throw error;
     return {...plan,writing:{...plan.writing,paragraphs:valid,stage:"write"}};
   }
 }
@@ -256,7 +288,7 @@ function proposal(plan,paragraphs,review,ctx) {
     const times=chapterTimes(scenes,ctx.seconds);
     scenes.forEach((s,i)=>{s.duration=times[i].duration;});
   }
-  check(validFilmSeconds(planSeconds(scenes)) && scenes.every(s=>s.duration>=.5 && (!ctx.voiced || narrationFits(s.narration,s.duration))),
+  capacity(validFilmSeconds(planSeconds(scenes)) && scenes.every(s=>s.duration>=.5 && (!ctx.voiced || narrationFits(s.narration,s.duration))),
     "The copy must fit the available duration at a natural pace.");
   const base={title:meta.title,style:meta.style,scenes,audience:meta.audience,delivery:meta.voice,
     autoDuration:ctx.flexible,writing:{stage:"approval",meta,review,input},...(plan.story?{story:plan.story}:{}),
@@ -448,6 +480,36 @@ export function bindNarrationReply(turn,reply,parseArgs,id) {
   reply.message={role:"assistant",content:null,tool_calls:[{id:id(),type:"function",function:{name,arguments:text}}]};
 }
 
+function writingQuestion(plan,ctx,error) {
+  const {input}=plan.writing;
+  const zh=/\p{Script=Han}/u.test(input.raw+(input.source?.text || ""));
+  const t=(a,b)=>zh?a:b;
+  const reason=error.reason;
+  const seconds=error.seconds || ctx.seconds;
+  const estimate=Math.ceil(error.estimated || 0);
+  const max=MAX_FILM_SECONDS;
+  const explanations={
+    duration:t(`完整朗读预计需要 ${estimate} 秒，超过设定的 ${seconds} 秒。`,`Reading the full script takes about ${estimate}s. The selected duration is ${seconds}s.`),
+    capacity:t(`完整朗读预计需要 ${estimate} 秒，单片最多 ${max/60} 分钟（${max} 秒）。逐字保留请分篇提交。`,`Reading the full script takes about ${estimate}s. Split it into films of up to ${max}s to keep every word.`),
+    requested:t(`要求的时长超过单片上限 ${max} 秒。`,`The requested duration exceeds the ${max}s limit.`),
+    tracks:t("逐字朗读需要的配音段数超过当前音色容量，请分篇制作或改用整轨录音。","Split the script or use one recording to stay within the available voice clips."),
+    length:t(`原稿超过单片 ${MANUSCRIPT_LIMIT} 字符的上限。逐字保留请分篇提交。`,`Split the manuscript into parts of up to ${MANUSCRIPT_LIMIT} characters to retain every word.`),
+    draft:t(`稿件仍超出 ${ctx.flexible?max:seconds} 秒、${MANUSCRIPT_LIMIT} 字符或当前配音容量限制。`,`The draft still exceeds the ${ctx.flexible?max:seconds}s, ${MANUSCRIPT_LIMIT} character or voice limit.`)
+  };
+  const cause=explanations[reason] || t("稿件未通过校验，请补充要求或从已保存的位置重试。","The script could not be verified. Clarify the request or retry the saved step.");
+  const stop=["draft","invalid"].includes(reason)
+    ? t(`这一步已尝试 ${STALL_THRESHOLD} 次，已停止自动重试。`,`Automatic retries stopped after ${STALL_THRESHOLD} attempts. `) : "";
+  const choices=[];
+  if (ctx.sound?.voice?.mode!=="upload" && (["duration","requested"].includes(reason) || reason==="draft" && !ctx.flexible && seconds<max)) {
+    if (reason==="duration") choices.push(["verbatimAuto",t("保留全文，改用自动时长","Keep every word and use automatic timing")]);
+    else choices.push(["automatic",t("改用自动时长，保留原要求","Use automatic timing and keep my other requirements")]);
+  }
+  if (reason!=="requested" && explanations[reason]) choices.push(["condense",t("允许精简，保留主要内容","Allow a shorter adaptation with the main points")]);
+  else if (!choices.length) choices.push(["resume",t("从已保存的位置重试","Retry the saved step")]);
+  return {kind:"question",text:stop+cause+t(" 原始输入已保留，本次校验不扣积分。"," Your input is saved. This check costs no credits."),
+    options:choices.map(([,label])=>label),resolutions:choices.map(([action])=>action)};
+}
+
 // Only this turn's tool may advance the checkpoint. Never interpret truncated
 // or filtered tool arguments as prose, edits, author consent or direction.
 export function narrationResult(plan,turn,reply,ctx,parseArgs) {
@@ -494,15 +556,26 @@ export function narrationResult(plan,turn,reply,ctx,parseArgs) {
     } else if (turn.focus?.number && !args.scenes) {
       args={style:args.style,scenes:[{number:turn.focus.number,visualSummary:args.visualSummary,animation:args.animation,handoff:args.handoff}]};
     }
-    const result=applyNarration(plan,name,args,ctx);
+    const result=applyNarration(plan,name,args,{...ctx,rebalance:turn.rebalance});
+    result.usagePatch.capacityRepairs=0;
     if (!result.question) result.results.push(answer(calls[0],result.problem?{ok:true,partial:true}:{ok:true}));
     return result;
   } catch (error) {
     const problem=error instanceof TypeError?"Check all required fields and arrays for "+expected+".":error.message.slice(0,300);
-    if (turn.stage==="board" && ctx.stalled>=2 && (!reply.truncated || reply.outputLimit)) {
+    const exhausted=(ctx.stalled || 0)+1>=STALL_THRESHOLD;
+    if (turn.stage==="board" && exhausted && (!reply.truncated || reply.outputLimit)) {
       const staged=directBoard(plan,ctx);
       if (staged) return {...staged,problem};
     }
-    return {...out,problem,usagePatch:{writingProblem:problem,...(candidate?{planDraft:candidate}:{})},results:calls.map(call=>answer(call,{ok:false,error:problem}))};
+    const capacityRepairs=(ctx.capacityRepairs || 0)+Number(error instanceof DraftCapacityError);
+    // Never rewrite approved narration to recover a storyboard. If local
+    // staging cannot proceed, the common dispatch guard pauses that step.
+    if (turn.stage!=="board" && (error instanceof WritingConstraint || exhausted)) {
+      const conflict=error instanceof WritingConstraint?error:{reason:capacityRepairs?"draft":"invalid"};
+      return {...out,status:"waiting_input",noCharge:true,constraint:conflict.reason,question:writingQuestion(plan,ctx,conflict),
+        problem:conflict.reason==="invalid"?"Script validation could not finish.":"Script exceeds duration or render capacity.",
+        usagePatch:{writingProblem:null,planDraft:null,capacityRepairs:0,autoApprove:false}};
+    }
+    return {...out,problem,usagePatch:{writingProblem:problem,capacityRepairs,...(candidate?{planDraft:candidate}:{})},results:calls.map(call=>answer(call,{ok:false,error:problem}))};
   }
 }

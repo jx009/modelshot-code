@@ -25,7 +25,7 @@ import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
 import { fitDrawingTracks,patchDrawing, rejectedDrawing } from "./animation-visual-turn.js";
-import {intactManuscript} from "../../video/manuscript.js";
+import {intactManuscript,MANUSCRIPT_LIMIT,narrationLength} from "../../video/manuscript.js";
 import {bindManuscript,attachManuscript,planAdaptation} from "./manuscript-plan.js";
 import {writingIssue} from "./animation-agent-trace.js";
 
@@ -221,9 +221,7 @@ function checkVisualDelivery(session,files) {
   }
 }
 
-// On a film this is the point to space out automatic repairs. Keep the value
-// stable because it is also included in existing production quotes.
-export const STALL_THRESHOLD = 4;
+export { STALL_THRESHOLD } from "./animation-recovery.js";
 export function productionProgress(previous,outcome,stage) {
   const paths=new Set(previous.producedPaths || []);
   const count=paths.size;
@@ -543,6 +541,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           }
           // Reject uneditable bad copy before saving an intermediate
           // batch. Editorial suggestions are handled at human review.
+          requireValue(narrationLength(plan.scenes)<=MANUSCRIPT_LIMIT,
+            "Shorten the unlocked copy to fit the render capacity of "+MANUSCRIPT_LIMIT+" characters.");
           const issue=source
             ? proposalProblem(plan.scenes.filter(s=>!s.verbatim),{})
             : proposalProblem(plan.scenes,story || partial || prior.length ? {} : session.direction || {});

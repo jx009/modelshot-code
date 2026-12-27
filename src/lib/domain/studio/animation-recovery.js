@@ -1,5 +1,13 @@
-// Persist the next eligible time on the run. A worker restart, a page refresh
-// or a switch between dispatchers must not reset a step's retry budget.
+// Total submissions at the same checkpoint, including the original request.
+// Old runs only recorded rejected responses and transport retries separately.
+export const STALL_THRESHOLD = 3;
+export function stepAttempts(usage={}) {
+  return usage.stepAttempts ?? (Math.max(usage.stalled || 0,usage.visualRecovery?.turns || 0,usage.capacityRepairs || 0)
+    + (usage.retryAttempts ?? usage.busyAttempts ?? 0));
+}
+
+// Backoff also covers local preflight and saving an existing receipt. Neither
+// should consume a model attempt or lose an already returned result.
 const delays = [5000, 15000, 30000];
 // Delay on the durable queue, never by sleeping in a worker. A gateway that
 // stays unavailable must not monopolize a worker or cause a hot request loop.
@@ -7,10 +15,16 @@ export function recoveryDelay(attempt) {
   return delays[attempt] ?? Math.min(6*60*60*1000,60000*2**Math.min(9,attempt-delays.length));
 }
 
-export function retryUsage(usage, now = Date.now()) {
+export function retryLocal(usage, now=Date.now()) {
   const failures = usage.retryAttempts ?? usage.busyAttempts ?? 0;
   if (!Number.isSafeInteger(failures) || failures < 0 || (!usage.background && failures>=delays.length)) return null;
-  return { ...usage, retryAttempts: failures + 1, retryAt: now + recoveryDelay(failures) };
+  return { ...usage, stepAttempts:stepAttempts(usage), retryAttempts: failures + 1, retryAt: now + recoveryDelay(failures) };
+}
+
+export function retryUsage(usage, now=Date.now()) {
+  const attempts=stepAttempts(usage)+1;
+  if (attempts>=STALL_THRESHOLD) return null;
+  return retryLocal({...usage,stepAttempts:attempts},now);
 }
 
 export function clearRetries(usage) {

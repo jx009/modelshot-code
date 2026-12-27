@@ -511,7 +511,7 @@ it("saves a valid shared-stage prefix and resumes at the exact next pose without
   expect(provider).toHaveBeenCalledTimes(2);
 });
 
-it("does not hand validation back to the author while the approved drawings are missing",async()=>{
+it("stops at three unproductive responses without letting the model replace the approved task",async()=>{
   const files=await visualWorker();
   provider.mockResolvedValueOnce(response);
   await advanceAnimationQueue();
@@ -520,7 +520,10 @@ it("does not hand validation back to the author while the approved drawings are 
   await advanceAnimationQueue();
   answerWith(["ask_user_question",{question:"Please fix timing"}]);
   await advanceAnimationQueue();
-  expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{credits:0,background:true}});
+  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_NO_PROGRESS",tokenUsage:{credits:0,background:false}});
+  await advanceAnimationQueue();
+  expect(provider).toHaveBeenCalledTimes(3);
+  await controlAnimation("owner",{...cursor,steps:3,revision:run.updatedAt.getTime(),background:true},"resume");
   answerWith(["write_scene",{html:drawing(2).html,tracks:[{...drawing(2).tracks[0],duration:2}]}]);
   await advanceAnimationQueue();
   expect(JSON.parse(files.get("scenes/2.json")).tracks[0].duration).toBe(1);
@@ -603,22 +606,23 @@ it("recovers rejected artwork in place without pausing or charging for failed ch
   expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
 });
 
-it("spaces out repeated reads after useful context and continues at the same shot on the worker",async()=>{
+it("stops repeated reads at three calls and waits for a manual resume on the same shot",async()=>{
   vi.useFakeTimers();
   await visualWorker();
-  for (let i=0;i<4;i++) {
+  for (let i=0;i<3;i++) {
     answerWith(["read_scene",{index:1}]);
     await advanceAnimationQueue();
   }
-  expect(run).toMatchObject({status:"running",errorCode:null,eventSequence:4,
-    tokenUsage:{background:true,stalled:3,retryAt:Date.now()+5000,visualRecovery:{index:2,turns:4}}});
+  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_NO_PROGRESS",eventSequence:3,
+    tokenUsage:{background:false,stepAttempts:3,visualRecovery:{index:2,turns:3}}});
+  await vi.advanceTimersByTimeAsync(86400000);
   await advanceAnimationQueue();
-  expect(provider).toHaveBeenCalledTimes(4);
+  expect(provider).toHaveBeenCalledTimes(3);
   expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(5000);
+  await controlAnimation("owner",{...cursor,steps:3,revision:run.updatedAt.getTime(),background:true},"resume");
   answerWith(["write_scene",drawing(2)]);
   await advanceAnimationQueue();
-  expect(run).toMatchObject({status:"running",eventSequence:5,tokenUsage:{background:true,revised:[2],visualRecovery:null}});
+  expect(run).toMatchObject({status:"running",eventSequence:4,tokenUsage:{background:true,revised:[2],visualRecovery:null,stepAttempts:0}});
   expect(db.videoOperation.update.mock.calls.at(-1)[0].data.agentTrace).toMatchObject({source:"worker",strategy:"focus",targets:[2]});
 });
 
@@ -680,25 +684,48 @@ it("retries a dropped call on the worker with no browser and bills the recovered
   expect(saved.tokenUsage).not.toHaveProperty("retryAttempts");
 });
 
-it("keeps a throttled background run queued after the three fast retries until the provider recovers",async()=>{
+it("caps a throttled provider at three total requests across polls until explicit resume",async()=>{
   vi.useFakeTimers();
   backgroundRun();
   provider.mockRejectedValue(Object.assign(new Error(),{status:429}));
-  for (const [index,delay] of [5000,15000,30000,60000,120000].entries()) {
+  for (const [index,delay] of [5000,15000].entries()) {
     await advanceAnimationQueue();
     expect(run.tokenUsage).toMatchObject({retryAttempts:index+1,retryAt:Date.now()+delay});
     expect(run.status).toBe("running");
     await vi.advanceTimersByTimeAsync(delay);
   }
-  expect(run).toMatchObject({status:"running",lockedUntil:null,errorCode:null});
-  expect(provider).toHaveBeenCalledTimes(5);
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"paused",lockedUntil:null,errorCode:"ANIMATION_RETRIES_EXHAUSTED",tokenUsage:{background:false,stepAttempts:3}});
+  expect(run.tokenUsage).not.toHaveProperty("retryAt");
+  await vi.advanceTimersByTimeAsync(86400000);
+  await advanceAnimationQueue();
+  await stepAnimationSession("owner",cursor);
+  expect(provider).toHaveBeenCalledTimes(3);
   expect(db.animationCharge.create).not.toHaveBeenCalled();
+  await controlAnimation("owner",{...cursor,revision:run.updatedAt.getTime(),background:true},"resume");
   provider.mockResolvedValueOnce(response);
   await advanceAnimationQueue();
   const saved=db.animationRun.update.mock.calls[0][0].data;
   expect(saved.tokenUsage).not.toHaveProperty("retryAttempts");
   expect(saved.tokenUsage).not.toHaveProperty("retryAt");
   expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+});
+
+it("shares one call budget across dropped connections, validation and truncation",async()=>{
+  vi.useFakeTimers();
+  await visualWorker();
+  provider.mockRejectedValueOnce(new Error("disconnect"));
+  await advanceAnimationQueue();
+  await vi.advanceTimersByTimeAsync(5000);
+  answerWith(["write_scene",{...drawing(2),tracks:[]}]);
+  await advanceAnimationQueue();
+  expect(run.tokenUsage).toMatchObject({stepAttempts:2,stalled:1});
+  provider.mockResolvedValueOnce({...response,choices:[{finish_reason:"length",message:{content:"partial"}}]});
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_NO_PROGRESS",tokenUsage:{stepAttempts:3}});
+  await advanceAnimationQueue();
+  expect(provider).toHaveBeenCalledTimes(3);
+  expect(db.creditTransaction.create).not.toHaveBeenCalled();
 });
 
 it("recovers an expired worker lease without redispatching until the next due poll",async()=>{
@@ -715,6 +742,17 @@ it("recovers an expired worker lease without redispatching until the next due po
   expect(await advanceAnimationQueue()).toBe(true);
   expect(provider).toHaveBeenCalledTimes(1);
   expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+});
+
+it("counts a lost worker's possible third submission conservatively and never resends it",async()=>{
+  backgroundRun();
+  run.tokenUsage.stepAttempts=2;
+  run.lockedUntil=new Date(1);
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_RETRIES_EXHAUSTED",tokenUsage:{stepAttempts:3}});
+  await advanceAnimationQueue();
+  expect(provider).not.toHaveBeenCalled();
+  expect(db.videoOperation.create).not.toHaveBeenCalled();
 });
 
 it("never schedules retries over a manual pause during a disconnect",async()=>{
@@ -793,10 +831,18 @@ it("retries a transient preflight and then saves the same returned receipt witho
   reserve.mockRejectedValueOnce(unavailable);
   await advanceAnimationQueue();
   expect(run).toMatchObject({status:"running",errorCode:null,lockedUntil:null,eventSequence:0,
-    tokenUsage:{retryAt:Date.now()+15000,pendingSettlement:{cost:2}}});
+    tokenUsage:{stepAttempts:0,retryAt:Date.now()+15000,pendingSettlement:{cost:2}}});
+  expect(db.videoOperation.create.mock.calls[0][0].data.agentTrace.retry).toBe(0);
   expect(provider).toHaveBeenCalledTimes(1);
   expect(db.animationCharge.create).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(15000);
+  for (const delay of [15000,30000]) {
+    await vi.advanceTimersByTimeAsync(delay);
+    reserve.mockRejectedValueOnce(unavailable);
+    await advanceAnimationQueue();
+    expect(run.tokenUsage).toMatchObject({stepAttempts:0,pendingSettlement:{cost:2}});
+    expect(provider).toHaveBeenCalledOnce();
+  }
+  await vi.advanceTimersByTimeAsync(60000);
   await advanceAnimationQueue();
   expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
   expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);

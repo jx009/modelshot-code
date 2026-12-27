@@ -13,5 +13,5 @@ export function pasteBrief(event,report,zh) {
   const pasted=event.clipboardData.getData("text/plain");
   if (value.length-(selectionEnd-selectionStart)+pasted.length<=MIXED_INPUT_LIMIT) return;
   event.preventDefault();
-  report(zh?"要求和原稿合计超过 16,000 字，请分篇提交。本次粘贴未写入。":"Over 16,000 characters. Split the text before pasting. Nothing was inserted.");
+  report(zh?`要求和原稿合计超过 ${MIXED_INPUT_LIMIT} 字符，请分篇提交。本次粘贴未写入。`:`Over ${MIXED_INPUT_LIMIT} characters. Split the text before pasting. Nothing was inserted.`);
 }

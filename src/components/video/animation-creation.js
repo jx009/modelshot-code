@@ -1,4 +1,4 @@
-import {MIXED_INPUT_LIMIT,prepareManuscript,sourceText,sameRanges,lockedRanges,usesEditorialPlan} from "@/lib/video/manuscript";
+import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,prepareManuscript,sourceText,sameRanges,lockedRanges,usesEditorialPlan} from "@/lib/video/manuscript";
 import { api, requestKey } from "@/lib/client-api";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { directBrief, generatedSpeech, narrationCapacity, plannedShots, soundDefaults } from "@/lib/video/animation-director";
@@ -72,8 +72,9 @@ function vectorDirection(item) {
 export function animationQuote({ kind, draft, seconds, model, sound, storyPass, prepared, writing }) {
   const html = kind === "html";
   const source=prepared?.source;
-  const count = usesEditorialPlan(source) ? plannedShots("",seconds) : source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
+  const planned = usesEditorialPlan(source) ? plannedShots("",seconds) : source ? Math.max(source.parts.length, source.mode==="guided" && source.level==="expand" ? plannedShots("",seconds) : 0)
     : html ? plannedShots(writing?"":draft.prompt, seconds) : 1;
+  const count=html && generatedSpeech(sound)?Math.min(planned,narrationCapacity(sound)):planned;
   const clips = html && generatedSpeech(sound) ? count : 0;
   const libraryVoice = sound.voice.mode === "library";
   const recheck = html && model.reviewFrames >= 6;
@@ -88,13 +89,15 @@ export function animationQuote({ kind, draft, seconds, model, sound, storyPass, 
 }
 
 export function animationDraftError({ tooLong, draft, model, prepared, manuscript, prompt, writing }, zh) {
-  if (prompt?.length>(writing && !manuscript?MIXED_INPUT_LIMIT:4000)) return zh?"创作要求过长，请精简后重试。":"Please shorten the creative instructions.";
+  if (writing && !manuscript && prompt?.length>MIXED_INPUT_LIMIT) return zh?`要求和原稿合计最多 ${MIXED_INPUT_LIMIT} 字符，请分篇提交。`:`Split your input into parts of up to ${MIXED_INPUT_LIMIT} characters.`;
+  if ((manuscript || !writing) && prompt?.length>4000) return zh?"创作要求最多 4000 字符，请精简要求或把正文放入视频原稿。":"Keep production notes within 4000 characters. Move the article into Manuscript.";
   if (prepared?.error) {
     const estimate=Math.ceil(prepared.estimated);
     if (prepared.error==="duration") return zh ? `原稿预计需要 ${estimate} 秒。请切换为自动时长或延长视频，原稿会完整保留。` : `Allow about ${estimate}s to keep the full script. Choose automatic or a longer duration.`;
-    if (prepared.error==="capacity") return zh ? `预计 ${estimate} 秒，超过当前渲染容量（${MAX_FILM_SECONDS} 秒）。请分篇制作，原稿未截断。` : `About ${estimate}s exceeds the ${MAX_FILM_SECONDS}s render capacity. Split the manuscript into films. Nothing was truncated.`;
+    if (prepared.error==="capacity") return zh ? `完整朗读预计需要 ${estimate} 秒，超过单片 ${MAX_FILM_SECONDS/60} 分钟（${MAX_FILM_SECONDS} 秒）上限。请分篇制作，原稿未截断。` : `Reading the full script takes about ${estimate}s, over the ${MAX_FILM_SECONDS/60}-minute limit (${MAX_FILM_SECONDS}s). Split the manuscript into films. Nothing was truncated.`;
     if (prepared.error==="tracks") return zh ? "分段超过当前混音容量，请分篇制作或使用整轨录音。" : "Too many voice clips. Split the film or use one full recording.";
     if (prepared.error==="locks") return zh ? "分段有变化，请重新选择保留的原文。" : "Segmentation changed. Select locked parts again.";
+    if (manuscript.text.length>MANUSCRIPT_LIMIT) return zh ? `原稿共 ${manuscript.text.length} 字符，单片最多 ${MANUSCRIPT_LIMIT} 字符，请分篇制作。原文未截断。` : `Your manuscript has ${manuscript.text.length} characters. Split it into parts of up to ${MANUSCRIPT_LIMIT} characters. Nothing was truncated.`;
     if (!manuscript.text.trim()) return zh ? "请粘贴或导入稿件。" : "Paste or import a manuscript.";
     return zh ? "稿件过长或含异常空白，请检查原文。未截断内容。" : "Check the manuscript length and whitespace. Nothing was truncated.";
   }

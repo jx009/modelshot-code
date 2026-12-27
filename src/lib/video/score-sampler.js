@@ -1,5 +1,5 @@
 import {bank} from "./score-bank.js";
-import {SCORE_RATE as rate} from "./film-capacity.mjs";
+import {SCORE_RATE} from "./film-capacity.mjs";
 
 // Each pitch is an attack from a CC0 recording. Decode only the voices in the
 // arrangement, in the same way in a browser and in the offline renderer.
@@ -11,7 +11,7 @@ const values=Float32Array.from({length:256},(_,byte)=>{
 });
 const position={cello:-.15,strings:.30,flute:-.25,harp:.32,piano:-.12,pizz:-.38,zither:.12,kalimba:.36,electric:-.20};
 
-function player(cue) {
+function player(cue,rate) {
   const {sound,note,gain}=cue;
   const source=bank[sound].reduce((a,b)=>Math.abs(note-a[0])<=Math.abs(note-b[0])?a:b);
   if (!decoded.has(source)) {
@@ -59,8 +59,8 @@ function play(p,from,to,left,right) {
 
 // Work in one-second blocks. The complete WAV is the only film-length
 // allocation for automatic scores. Delay state spans blocks and scene cuts.
-export function writeEnsemble(view,frames,channels,cues,mono) {
-  const players=cues.filter(c=>sampledSound(c.sound)).map(player).sort((a,b)=>a.start-b.start);
+export function writeEnsemble(view,frames,channels,cues,mono,rate=SCORE_RATE) {
+  const players=cues.filter(c=>sampledSound(c.sound)).map(cue=>player(cue,rate)).sort((a,b)=>a.start-b.start);
   const left=new Float32Array(rate),right=new Float32Array(rate);
   const roomL=new Float32Array(997),roomR=new Float32Array(1301);
   const write=(offset,x)=>view.setInt16(offset,Math.round(32767*x/(1+Math.abs(x))),true);

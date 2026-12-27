@@ -29,6 +29,9 @@ export function productionPhase(run, session, zh) {
   const { phase, targets = [], shots } = run.progress || {};
   const numbers = targets.join(zh ? "、" : ", ");
   if (run.status==="running" && run.usage?.pendingSave) return t("结果已暂存，正在恢复保存","Saving the returned result");
+  if (run.status==="running" && run.usage?.writingIssue==="script_duration") {
+    return t("正在按时长调整稿件和配音分段","Fitting the script and voice clips to the available time");
+  }
   if (phase==="retry") return t("进度已保存，稍后自动重试","Progress saved. Retrying shortly.");
   if (run.usage?.suggesting) return t("正在生成改稿建议","Preparing script suggestions");
   if (phase==="research") return t("查找资料与出处", "Researching sources");

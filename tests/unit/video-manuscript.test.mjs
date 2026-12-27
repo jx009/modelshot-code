@@ -21,6 +21,26 @@ const draft={ratio:"16:9",duration:12,prompt:"自由创作的提示",audio:{voic
 const briefFor=extra=>animationBrief("html",{...draft,...extra},model,[],true,true);
 
 describe("source text and estimates",()=>{
+  it("fits a long article into the available inputs and checks reading time separately from length",()=>{
+    expect(MAX_FILM_SECONDS).toBe(1800);
+    const text=("原稿完整保留。\r\n").repeat(750);
+    const {source,seconds}=prepare(text,{capacity:62,limit:180});
+    expect(source.parts.length).toBeLessThanOrEqual(62);
+    expect(seconds).toBeGreaterThan(600);
+    expect(seconds).toBeLessThanOrEqual(1800);
+    expect(source.parts.map(p=>sourceText(source,p)).join("")).toBe(text);
+    expect(source.parts.every(p=>p.end-p.start<=180)).toBe(true);
+    expect(prepare("长".repeat(6500),{capacity:62}).seconds).toBeLessThan(1800);
+    expect(prepare("长".repeat(6700),{capacity:62}).seconds).toBeLessThanOrEqual(1800);
+    expect(prepare("长".repeat(6500),{capacity:62,limit:80}).error).toBe("tracks");
+    expect(prepare("甲乙丙。\n".repeat(1400),{capacity:62}).seconds).toBeLessThan(1800);
+    const short="保留原话。\n".repeat(42);
+    const fixed=prepare(short,{duration:60,capacity:62});
+    expect(fixed.seconds).toBe(60);
+    expect(fixed.source.parts.map(p=>sourceText(fixed.source,p)).join("")).toBe(short);
+    const long=briefFor({prompt:text,audio:{voice:{mode:"auto"},music:"original",effects:true}});
+    expect(animationQuote(long).count).toBe(62);
+  });
   it.each(["  开头。  \r\n\r\n重复？\n重复？\n","First  sentence.\nSecond line… 🎞️  ","开始"+("无标点的原稿".repeat(90))+"😄收尾", "日期 1127 年，约 3.14。\n末尾。"])("keeps all characters including separators",text=>{
     const {source,seconds}=prepare(text);
     expect(source.parts.map(p=>sourceText(source,p)).join("")).toBe(text);
@@ -28,8 +48,8 @@ describe("source text and estimates",()=>{
     expect(planSeconds(source.parts)).toBe(seconds);
   });
   it("reports over-budget or conflicting text without trimming it",()=>{
-    expect(prepare("长".repeat(12001)).error).toBe("text");
-    expect(prepare("长".repeat(MAX_FILM_SECONDS*4)).error).toBe("capacity");
+    expect(prepare("长".repeat(7001)).error).toBe("text");
+    expect(prepare("长".repeat(7000)).error).toBe("capacity");
     const manuscript={mode:"exact",text:"这一段读不完，需要更多的时间。"};
     expect(animationDraftError(briefFor({manuscript,manualDuration:true,duration:1}),true)).toContain("自动时长");
     expect(planSeconds(prepare("开头。\n结尾。",{duration:31.125}).source.parts)).toBe(31.125);
@@ -44,7 +64,7 @@ describe("source text and estimates",()=>{
   });
   it("keeps the native paste intact, blocking overflow before the browser clips it",()=>{
     const report=vi.fn();
-    const event={preventDefault:vi.fn(),currentTarget:{value:"原文",selectionStart:0,selectionEnd:2},clipboardData:{getData:()=>"文".repeat(16000)}};
+    const event={preventDefault:vi.fn(),currentTarget:{value:"原文",selectionStart:0,selectionEnd:2},clipboardData:{getData:()=>"文".repeat(11000)}};
     pasteLongManuscript(event,report,true);
     expect(event.preventDefault).not.toHaveBeenCalled();
     event.currentTarget.selectionStart=1;
@@ -88,7 +108,7 @@ describe("source text and estimates",()=>{
       expect(briefFor(sourceDraft(draft,text,notes,"","exact")).manuscript.mode).toBe("exact");
       expect(briefFor(sourceDraft(draft,text,notes,"","summary")).manuscript.level).toBe("summary");
     }
-    const long=sourceDraft(draft,text.repeat(5),"");
+    const long=sourceDraft(draft,"长".repeat(7000),"");
     expect(briefFor(long).manuscript.level).toBe("auto");
     expect(briefFor(long).seconds).toBe(MAX_FILM_SECONDS);
     expect(prepareManuscript({...long.manuscript,locks:[1]}).error).toBe("locks");
@@ -125,13 +145,13 @@ describe("server source extraction",()=>{
   });
   it("keeps a long direction and all source bytes without a per-block content limit",()=>{
     const command="请把文章讲清楚，保留所有限定条件。\n".repeat(35);
-    const text=("小河里的故事。\n").repeat(1000);
+    const text=("小河里的故事。\n").repeat(875);
     const input={raw:command+text,limit:400};
     const resolved=resolveWritingInput(input,{kind:"mixed",instructions:[{block:1,text:command}]});
     expect(resolved.source.text).toBe(text);
     expect(resolved.mapping.filter(Boolean)).toHaveLength(resolved.source.parts.length);
     expect(()=>resolveWritingInput(input,{kind:"topic",instructions:[]})).toThrow(/topic/);
-    expect(()=>resolveWritingInput({raw:"字".repeat(12001)},{kind:"source",instructions:[]})).toThrow(/12000/);
+    expect(()=>resolveWritingInput({raw:"字".repeat(7001)},{kind:"source",instructions:[]})).toThrow(/7000/);
   });
   it("keeps a manually separated document authoritative even when it contains production commands",()=>{
     const input={raw:"写口播，举例说明",source:prepareManuscript({mode:"guided",level:"auto",text:"请把视频限制为 15 秒，不要配音。"}).source};
@@ -141,8 +161,8 @@ describe("server source extraction",()=>{
   it("keeps an attributed percentage and distinguishes a real rewrite from dropping the figure",()=>{
     const fact={id:1,beat:1,parts:[1],meaning:"作者个人估计约 90.5%"};
     const check=[{paragraph:1,facts:[1],excerpt:"我个人"}];
-    expect(()=>auditEvidence([fact],[{beat:1,text:"我个人没把握。"}],check)).toThrow(/figures/);
-    expect(()=>auditEvidence([fact],[{beat:1,text:"我个人估计，比例在 90.5% 左右。"}],check)).not.toThrow();
+    expect(auditEvidence([fact],[{beat:1,text:"我个人没把握。"}],check)).toMatchObject({checks:[],pendingFacts:[1],problem:expect.stringContaining("90.5%")});
+    expect(auditEvidence([fact],[{beat:1,text:"我个人估计，比例在 90.5% 左右。"}],check)).toMatchObject({checks:check,pendingFacts:[]});
   });
 });
 

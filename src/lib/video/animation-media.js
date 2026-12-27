@@ -7,6 +7,7 @@ import {mixPlan,publicTrack} from "./audio-plan.js";
 import { filmImage } from "./film-templates.js";
 import { renderScore } from "./animation-score.js";
 import { ANIMATION_MEDIA_BYTES, previewDocument, sceneDocument, standaloneDocument } from "../domain/studio/animation-templates.js";
+import {filmMediaBytes} from "./film-capacity.mjs";
 
 // Only owned resources from the application's authenticated media routes enter a project.
 async function dataUrl(url, signal, budget, kind) {
@@ -144,7 +145,7 @@ function scenePreview(file,{width,height,duration},pictures) {
 
 export async function prepareAnimation(file, session, signal, onVisuals) {
   if ((!file.preview && !file.compilePreview) || !["scenes","svg"].includes(file.mode)) return file;
-  const pictures={},budget={left:ANIMATION_MEDIA_BYTES},images=new Map(),sounds=new Map();
+  const pictures={},budget={left:filmMediaBytes(session.duration)},images=new Map(),sounds=new Map();
   const {width,height,duration}=session;
   for (const {imageId,film} of file.scenes.flatMap(visualSources)) {
     if (film) images.set(`film:${film}`,async linked=>{

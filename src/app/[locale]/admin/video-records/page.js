@@ -167,7 +167,10 @@ function Usage({entry:e,costs}) {
   return <>{e.units!=null && `${e.units} ${e.model?.startsWith("cosyvoice-")?"计费字符":e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
     {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="minutes"?"分钟":e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
 }
-const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",direct:"按已确认的脚本直接制作"};
+const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",direct:"按已确认的脚本直接制作",
+  clarify:"等待用户选择",rebalance:"重新分配各段时长"};
+const writingConstraints={length:"原稿超过字数上限",duration:"指定时长不足以逐字朗读",capacity:"完整朗读超过单片时长",
+  tracks:"配音分段超过可用音轨数",requested:"指定时长超过单片上限",draft:"多次调整后仍超出稿件容量",invalid:"稿件多次未通过校验"};
 const traceIssues={
   no_drawing:"模型未提交画面",
   arguments:"工具参数无效",truncated:"输出被截断",patch:"草稿片段未匹配",timing:"动作超出镜头时长",overlap:"动效重叠",
@@ -184,7 +187,7 @@ function ProductionStats({events,truncated}) {
   return <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-secondary-text tabular-nums">
     <span>{truncated?"已加载":"本版已记录"} {stats.requests} 次请求</span>
     {!!stats.visual && <span>画面请求 {stats.visual} 次，{stats.saved} 次有保存</span>}
-    {!!stats.recorded && <span>有调度记录 {stats.recorded} 次，自动重试 {stats.retries} 次，检查异常 {stats.checks} 次</span>}
+    {!!stats.recorded && <span>有调度记录 {stats.recorded} 次，请求重试 {stats.retries} 次，检查异常 {stats.checks} 次</span>}
     {stats.gap?.ms>=1000 && <span title={`${date(stats.gap.from)} – ${date(stats.gap.to)}，含审核、暂停和排队`}>
       最长请求间隔 {elapsedText(stats.gap.ms,true)}
     </span>}
@@ -198,7 +201,7 @@ function AgentTrace({trace}) {
   return <details className="whitespace-normal leading-5">
     <summary className="cursor-pointer">
       {headline}
-      {trace.issue && <span className="block text-danger">{traceIssues[trace.issue]}</span>}
+      {trace.issue && <span className="block text-danger">{writingConstraints[trace.constraint] || traceIssues[trace.issue]}</span>}
       {trace.next && <span className="block text-secondary-text">下一步 · {strategies[trace.next]}</span>}
     </summary>
     <div className="text-secondary-text">
@@ -212,6 +215,34 @@ function AgentTrace({trace}) {
       <code>{call.name}</code>{call.shot?` · 镜 ${call.shot}`:""}
       {call.skipped?" · 跳过":call.issue?` · ${traceIssues[call.issue]}`:""}
     </li>)}</ol>
+  </details>;
+}
+
+function InputText({label,text,name}) {
+  const [result,setResult]=useState("");
+  if (!text) return null;
+  async function copy() {
+    try {await navigator.clipboard.writeText(text);setResult("已复制");}
+    catch {setResult("请选中原文复制");}
+  }
+  return <section className="vr-source">
+    <div><strong>{label}</strong>{name && <span>{name}</span>}<span>{text.length.toLocaleString("zh-CN")} 字符</span>
+      <button className="vr-link" type="button" aria-label={"复制"+label} onClick={copy}>复制</button>
+      <span role="status">{result}</span></div>
+    <pre tabIndex={0} aria-label={label}>{text}</pre>
+  </section>;
+}
+
+function OriginalInput({input,version}) {
+  const timing=input?.flexible ? "自动时长" : input?.seconds ? `指定 ${input.seconds} 秒` : "";
+  const history=input?.origin==="history";
+  return <details className="vr-fold vr-original">
+    <summary>原始输入{version>1 && " · 项目首版"}{timing && " · "+timing}{!input && " · 未留存"}</summary>
+    {!input ? <p>没有可核实的原始输入。</p> : <>
+      {history && <p>仅找到历史会话首条消息，可能与最初提交的内容不同。</p>}
+      <InputText label={history?"历史首条消息":input.manuscript?"创作要求":"提交原文"} text={input.prompt}/>
+      <InputText label="视频原稿" text={input.manuscript} name={input.name}/>
+    </>}
   </details>;
 }
 
@@ -244,6 +275,7 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
     {!r?loading:<>
       <RecordOverview record={r} project={project}/>
       <RecordFilmSection record={r}/>
+      <OriginalInput input={data.originalInput} version={r.version}/>
       <CostSummary costs={costs} refresh={refresh}/>
       {r.kind!=="video" && <p className="text-xs">本版有提交时间记录的模型请求 {dispatchLabel(r)??missing} · 结算步骤 {r.calls} · 导出记录 {r.exports} · MP4 已扣 {r.exportCredits || 0} 积分{r.origin && !r.credits?" · 此版净扣费为零，不代表没有继承素材或执行过操作。":""}</p>}
       <Trace key={r.id} data={data}/>

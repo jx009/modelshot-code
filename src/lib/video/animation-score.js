@@ -1,13 +1,13 @@
 import {sampledSound,writeEnsemble} from "./score-sampler.js";
-import {TIMELINE_SLOTS,MAX_FILM_SECONDS,SCORE_RATE as rate} from "./film-capacity.mjs";
+import {TIMELINE_SLOTS,MAX_FILM_SECONDS,SCORE_RATE,scoreRate} from "./film-capacity.mjs";
 // The model composes a score, not executable code or URLs. Persist only the
 // cues. Both the browser and the offline renderer use the same PCM master.
 export const instruments = ["keys", "bell", "pad", "bass", "kick", "tick", "air", "sweep"];
 export const MAX_SCORE_CUES=TIMELINE_SLOTS*64;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi));
 const bounded = (value, fallback, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : fallback;
-const channelsFor = (duration,ensemble) => ensemble && 44+4*Math.round(duration*rate)<=64*1024*1024 ? 2 : 1;
-export const scoreBytes = (duration,ensemble=false) => 44 + 2 * channelsFor(duration,ensemble) * Math.round(duration * rate);
+const channelsFor = (duration,ensemble) => ensemble && 44+4*Math.round(duration*scoreRate(duration))<=64*1024*1024 ? 2 : 1;
+export const scoreBytes = (duration,ensemble=false) => 44 + 2 * channelsFor(duration,ensemble) * Math.round(duration * scoreRate(duration));
 const knownSound=name=>instruments.includes(name) || sampledSound(name);
 
 export function cleanScore(cues, duration) {
@@ -28,7 +28,7 @@ export function cleanScore(cues, duration) {
 
 // Pitched voices use MIDI pitch, percussion/noise have their own envelopes.
 // A fixed seed makes a re-export repeatable, including the noise transients.
-function voice(samples, cue, seed) {
+function voice(samples, cue, seed, rate) {
   const { sound, start, duration, gain, note, endNote } = cue;
   const first=Math.round(start*rate),skip=Math.round((cue.skip || 0)*rate);
   const length=Math.round((cue.original || duration)*rate);
@@ -76,7 +76,7 @@ function voice(samples, cue, seed) {
 // Adjacent pieces of the same generated note share an oscillator. Rejoin
 // only exact sample neighbours. Cuts, gain edits and reordered windows stay
 // independent, and a long pad is decoded once even with many short shots.
-export function scoreWindows(cues) {
+export function scoreWindows(cues,rate=SCORE_RATE) {
   const rows=[],last=new Map();
   const sample=seconds=>Math.round(seconds*rate);
   for (const [i,cue] of cues.entries()) {
@@ -117,8 +117,9 @@ export function renderScore(cues, duration) {
       throw new Error("Invalid score event");
     }
   }
+  const rate=scoreRate(duration);
   const frames=Math.round(duration*rate);
-  const windows=scoreWindows(cues);
+  const windows=scoreWindows(cues,rate);
   const ensemble=windows.some(c=>sampledSound(c.sound));
   const channels=channelsFor(duration,ensemble);
   const samples=windows.some(c=>!sampledSound(c.sound)) ? new Float32Array(frames) : null;
@@ -128,7 +129,7 @@ export function renderScore(cues, duration) {
     if (!Number.isFinite(decode) || decode>Math.max(960,8*duration)) throw new Error("Invalid score windows");
     work += cue.duration;
     if (!Number.isFinite(work) || work > 4 * duration + .02) throw new Error("Invalid sound layers");
-    if (!sampledSound(cue.sound)) voice(samples, cue, i + 1);
+    if (!sampledSound(cue.sound)) voice(samples, cue, i + 1, rate);
   }
   const bytes = new Uint8Array(scoreBytes(duration,ensemble)), view = new DataView(bytes.buffer);
   const tag = (at, text) => { for (let i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i); };
@@ -137,7 +138,7 @@ export function renderScore(cues, duration) {
   u16(20, 1); u16(22, channels); u32(24, rate); u32(28, rate * channels * 2); u16(32, channels * 2); u16(34, 16);
   tag(36, "data"); u32(40, bytes.length - 44);
   if (ensemble) {
-    writeEnsemble(view,frames,channels,windows,samples);
+    writeEnsemble(view,frames,channels,windows,samples,rate);
     return bytes;
   }
   for (let i = 0; i < samples.length; i++) {

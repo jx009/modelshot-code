@@ -1,11 +1,11 @@
 import { playbackTracks } from "./audio-plan.js";
-import { SCORE_RATE } from "./film-capacity.mjs";
+import { scoreRate } from "./film-capacity.mjs";
 import { sharePlayback } from "./share-playback.js";
 import { audioLane } from "./track-volume.js";
 
 // prepareAnimation has already rendered the score for offline export. Read
 // just the requested slice of that PCM instead of allocating a second,
-// device-rate copy of a potentially ten-minute stereo track on a phone.
+// device-rate copy of a long track on a phone.
 function scoreReader(track) {
   const prefix = "data:audio/wav;base64,";
   if (!["score", "effects"].includes(track.kind) || !track.src?.startsWith(prefix) ||
@@ -14,20 +14,20 @@ function scoreReader(track) {
   const head = atob(track.src.slice(data, data + 60));
   if (head.length < 44 || !head.startsWith("RIFF") || head.slice(8, 16) !== "WAVEfmt " || head.slice(36, 40) !== "data") return;
   const header = new DataView(Uint8Array.from(head, c => c.charCodeAt(0)).buffer);
-  const channels = header.getUint16(22, true);
+  const channels = header.getUint16(22, true), rate = scoreRate(track.duration);
   if (![1, 2].includes(channels) || header.getUint16(20, true) !== 1 ||
-      header.getUint32(24, true) !== SCORE_RATE || header.getUint16(34, true) !== 16 ||
-      header.getUint32(40, true) !== Math.round(track.duration * SCORE_RATE) * channels * 2) return;
+      header.getUint32(24, true) !== rate || header.getUint16(34, true) !== 16 ||
+      header.getUint32(40, true) !== Math.round(track.duration * rate) * channels * 2) return;
   return (context, offset, seconds) => {
-    const first = 44 + offset * SCORE_RATE * channels * 2;
-    const frames = Math.round(seconds * SCORE_RATE);
+    const first = 44 + offset * rate * channels * 2;
+    const frames = Math.round(seconds * rate);
     // A base64 quartet encodes three bytes. Skip the prefix of the first
     // quartet to keep the PCM samples aligned, including at a stereo cut.
     const start = data + Math.floor(first / 3) * 4;
     const end = data + Math.ceil((first + frames * channels * 2) / 3) * 4;
     const samples = atob(track.src.slice(start, end));
     if (samples.length < first % 3 + frames * channels * 2) throw new Error("Incomplete score");
-    const buffer = context.createBuffer(channels, frames, SCORE_RATE);
+    const buffer = context.createBuffer(channels, frames, rate);
     for (let ch = 0; ch < channels; ch++) {
       const values = buffer.getChannelData(ch);
       let index = first % 3 + ch * 2;

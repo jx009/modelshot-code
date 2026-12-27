@@ -1,7 +1,7 @@
 "use client";
 import {TemplateDialog} from "@/components/video/VideoTemplates";
 import {scoreLabel} from "@/lib/video/score-styles";
-import {usesEditorialPlan} from "@/lib/video/manuscript";
+import {usesEditorialPlan,MANUSCRIPT_LIMIT,narrationLength} from "@/lib/video/manuscript";
 import {createPortal} from "react-dom";
 import {Inspector,ToolRail} from "./Inspector";
 import {usePageVisible} from "@/components/ui/LocalNavigation";
@@ -147,6 +147,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
   const scoreTitle=scoreLabel(sound.scoreStyle || (!question.plan.writing && question.plan.arrangement?.style),zh);
   const soundtrack=({off:zh?"无配乐":"No music",original:scoreTitle || (zh?"原创配乐":"Original score"),library:zh?"曲库配乐":"Library music",upload:zh?"上传配乐":"Uploaded music"})[sound.music];
   const tooLong = generatedSpeech(sound) ? narration.findIndex((line,i) => remaining.includes(rows[i]) && (Array.from(line.trim()).length>providerLimit || !narrationFits(line,rows[i].duration))) : -1;
+  const scriptLength=narrationLength(rows);
   const tracksFull=!speechTracksFit(sound,clips);
   const drafting=question.plan.writing?.stage==="approval";
   const incomplete = ((drafting || question.plan.manuscript) && narration.some(line=>!line.trim())) ||
@@ -207,6 +208,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     </details>}
     {question.voiceIssue && <p className="text-xs text-primary">{zh?"自动制作已停在审稿，未开始录音。":"Auto-production stopped for review. No speech was submitted."} {animationMessage(question.voiceIssue,zh)}</p>}
     {catalog && (!model || question.voiceIssue || !speechReady(sound.voice,model,catalog.voices)) && <button type="button" className="text-xs text-primary" onClick={()=>refreshCatalog(value=>value+1)}>{zh?"刷新模型、音色与价格":"Refresh models, voices and pricing"}</button>}
+    {scriptLength>MANUSCRIPT_LIMIT && <p role="alert" className="text-xs text-primary">{zh ? `逐字稿共 ${scriptLength} 字符，单片最多 ${MANUSCRIPT_LIMIT} 字符，请精简或分篇。` : `Script length ${scriptLength} exceeds the ${MANUSCRIPT_LIMIT} character limit. Shorten or split the script.`}</p>}
     {tracksFull && <p role="alert" className="text-xs text-primary">{animationMessage("ANIMATION_AUDIO_TRACKS",zh)}</p>}
     {incomplete && <p role="alert" className="text-xs text-primary">{drafting ? (zh?"请填好空白段落，或将它删除。":"Fill or remove blank paragraphs.") : zh ? "请在分镜板补齐解说词，或选择无人声。" : "Complete narration on the board or select No speech."}</p>}
     {tooLong >= 0 && <p role="alert" className="text-xs text-primary">{zh ? `第 ${tooLong+1} 镜超出音色字数或时长限制，请调整音色或镜头时长。` : `Check the voice limit or lengthen shot ${tooLong+1}.`}</p>}
@@ -216,7 +218,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
       {!!clips && <small>{reused.length?(zh?`复用 ${reused.length} 段，另录 ${clips-reused.length} 段。`:`Reuse ${reused.length} clips and record ${clips-reused.length} more.`):
         (zh?"先录第一段，成功后直接用于成片。":"The first take is reused in the film.")}</small>}
     </div>}
-    <button type="button" disabled={!model || lookup.checking || !!planProblem(question.plan.scenes) || sending || processing || tracksFull || incomplete || tooLong >= 0 || (!speechReady(sound.voice,model,catalog?.voices))} className="an-primary-action" onClick={async()=>{
+    <button type="button" disabled={!model || lookup.checking || !!planProblem(question.plan.scenes) || sending || processing || scriptLength>MANUSCRIPT_LIMIT || tracksFull || incomplete || tooLong >= 0 || (!speechReady(sound.voice,model,catalog?.voices))} className="an-primary-action" onClick={async()=>{
       if (library && (reused.length || lookup.matching?.error || lookup.choices.length)) {
         const scope=lookup.choices.filter(c=>reused.some(r=>r.shotId===c.shotId)).map(c=>`${c.index} (${c.tempo}×)`).join(", ");
         const prior=scope?(zh?`复用第 ${scope} 镜的整段试听，不重复收费。`:`Reuse full samples for shots ${scope} for free.`):

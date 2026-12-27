@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import { spawn,execFile } from "node:child_process";
 import { promisify } from "node:util";
-import {FILM_FPS,MAX_FILM_SECONDS} from "../lib/video/film-capacity.mjs";
+import {FILM_FPS,MAX_FILM_SECONDS,renderRequestBytes,renderTimeoutMs,videoRateLimit} from "../lib/video/film-capacity.mjs";
 import {renderScore} from "../lib/video/animation-score.js";
 import {mixGraph,verifyNarration,verifyOutput} from "./animation-audio.mjs";
 import { createReadStream } from "node:fs";
@@ -76,7 +76,8 @@ async function encode(page, seek, project, directory, signal) {
     args.push("-metadata",`comment=${project.notices}`);
   }
   const output = join(directory, "output.mp4");
-  args.push("-t", String(project.duration), "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", "129000000", output);
+  args.push("-t", String(project.duration), "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "19",
+    ...videoRateLimit(project.duration,!!audio), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", "129000000", output);
   signal.throwIfAborted();
   const ffmpeg = spawn("ffmpeg", args, { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } });
   const terminate = () => { if (ffmpeg.exitCode === null) ffmpeg.kill("SIGKILL"); };
@@ -166,22 +167,31 @@ createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) 
     return res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify({progress:activeJob.progress}));
   }
   if (req.method!=="POST" || !["/frames","/mp4"].includes(req.url)) return res.writeHead(403).end();
-  if (Number(req.headers["content-length"]) > 26000000) return res.writeHead(413).end();
+  const maxBytes=renderRequestBytes(MAX_FILM_SECONDS);
+  if (Number(req.headers["content-length"])>maxBytes) return res.writeHead(413).end();
   if (busy) return res.writeHead(503).end();
   busy = true;
   activeJob=job && req.url==="/mp4" ? {id:job,progress:0}:null;
   const controller = new AbortController();
   res.on("close", () => { if (!res.writableEnded) controller.abort(); });
-  const timer = setTimeout(() => { controller.abort(); if (!req.complete) req.destroy(); }, req.url === "/frames" ? 21000 : 590000);
+  const expire=()=>{controller.abort(); if (!req.complete) req.destroy();};
+  let timer=setTimeout(expire,21000);
   try {
     const chunks = []; let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 26000000) return res.writeHead(413).end();
+      if (size>maxBytes) return res.writeHead(413).end();
       chunks.push(chunk);
     }
     controller.signal.throwIfAborted();
-    await render(JSON.parse(Buffer.concat(chunks).toString("utf8")), req.url === "/frames", res, controller.signal);
+    const project=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    chunks.length=0;
+    if (size>renderRequestBytes(project.duration)) return res.writeHead(413).end();
+    if (req.url==="/mp4") {
+      clearTimeout(timer);
+      timer=setTimeout(expire,renderTimeoutMs(project.duration)-10000);
+    }
+    await render(project,req.url==="/frames",res,controller.signal);
   } catch (error) {
     if (res.headersSent) res.destroy();
     else if (error.code==="ANIMATION_MIX_MISMATCH") {

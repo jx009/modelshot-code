@@ -15,7 +15,7 @@ vi.mock("../../src/lib/domain/studio/providers.js",()=>({
   studioConfig:fake.config,imageClient:()=>({chat:{completions:{create:fake.provider}}})
 }));
 vi.mock("../../src/lib/domain/studio/animation-sound.js",()=>({
-  validateSound:vi.fn(),preflightSpeech:vi.fn(),speak:fake.sound,animationVoiceLibrary:vi.fn()
+  validateSound:vi.fn(),preflightSpeech:vi.fn(),speak:fake.sound,animationVoiceLibrary:vi.fn(async()=>[{provider:"test",textLimit:180}])
 }));
 vi.mock("../../src/lib/domain/studio/animation-debit.js",()=>({debitAnimation:fake.debit}));
 vi.mock("../../src/lib/domain/billing/ledger.js",()=>({lockUser:async()=>({id:"author"}),usageSummary:async()=>({credits:200})}));
@@ -412,6 +412,137 @@ describe("server-directed narration before visual production",()=>{
     expect(db.animationCharge.create).toHaveBeenCalledTimes(7);
     expect(fake.sound).not.toHaveBeenCalled();
   });
+  const voiced={voice:{mode:"library",provider:"test",id:"speaker",cost:2,quote:"offer"},effects:true,captions:"outline",music:"original",tone:"auto"};
+  const instruction="标题可选，正文不要有任何更改：";
+  const verbatim={...planning,instructions:[{block:1,text:instruction}],basis:"正文不要有任何更改",treatment:"verbatim",beats:[]};
+  it("requires a manual resume for an exhausted old run and then recovers its full long manuscript",async()=>{
+    const original=("这是一行完整的文章，结尾保留原来的问号？\n").repeat(142);
+    const {step,run,project,answer,files,sessionId}=await start(instruction+original,{duration:600,sound:voiced});
+    Object.assign(run.tokenUsage,{stalled:10,planDraft:JSON.stringify(verbatim),writingProblem:"Ask the author to adjust the voice or duration. Never shorten a verbatim manuscript."});
+    const cursor={runId:run.id,sessionId,steps:run.eventSequence};
+    await stepAnimationSession("author",{...cursor,workerRevision:run.updatedAt.getTime()});
+    expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_NO_PROGRESS"});
+    expect(fake.provider).not.toHaveBeenCalled();
+    await controlAnimation("author",{...cursor,revision:run.updatedAt.getTime(),background:true},"resume");
+    await step("plan_narration",{});
+    expect(run.status,run.tokenUsage.writingProblem).toBe("waiting_input");
+    const question=project.messages.at(-1);
+    expect(question.kind).toBe("script");
+    expect(question.plan.scenes.map(s=>s.narration).join("")).toBe(original);
+    expect(question.plan.scenes.length).toBeLessThanOrEqual(62);
+    expect(project.promptDuration).toBeGreaterThan(600);
+    expect(run.tokenUsage.stalled).toBe(0);
+    expect(question.plan.scenes.every(s=>s.narration.length<=180)).toBe(true);
+    await answer({text:"确认全文",approve:true,sound:voiced,script:editableShots(question.plan.scenes)});
+    expect(readPlan(files).scenes.map(s=>s.narration).join("")).toBe(original);
+    expect(run.tokenUsage.writingStage).toBe("board");
+  });
+  it("asks once for a real fixed-time conflict at no cost, then honors an explicit switch to automatic",async()=>{
+    const original="这是全文，不可删减。".repeat(60);
+    const {step,run,project,answer,files,db}=await start(instruction+original,{flexible:false,duration:60,sound:voiced});
+    await step("plan_narration",verbatim);
+    const question=project.messages.at(-1);
+    expect(question).toMatchObject({kind:"question",resolutions:["verbatimAuto","condense"]});
+    expect(question.text).toContain("60 秒");
+    expect(run.status).toBe("waiting_input");
+    expect(run.tokenUsage.credits).toBe(0);
+    expect(db.videoOperation.update.mock.calls.at(-1)[0].data.agentTrace).toMatchObject({constraint:"duration",next:"clarify",noCharge:true});
+    expect(db.animationCharge.create.mock.calls.at(-1)[0].data.creditsCharged).toBe(0);
+    await answer({text:question.options[0]});
+    expect(readPlan(files,true).writing.input).toMatchObject({autoTiming:true,keepWords:true,flexible:true,raw:instruction+original});
+    await step("plan_narration",verbatim);
+    expect(project.messages.at(-1).plan.scenes.map(s=>s.narration).join("")).toBe(original);
+    expect(project.promptDuration).toBeGreaterThan(60);
+  });
+  it("keeps an over-time verbatim script private until adaptation is expressly chosen",async()=>{
+    const original="甲".repeat(7000);
+    const {step,run,project,answer,files}=await start(instruction+original,{duration:1800,sound:voiced});
+    await step("plan_narration",{...verbatim,title:""});
+    const question=project.messages.at(-1);
+    expect(question).toMatchObject({kind:"question",resolutions:["condense"]});
+    expect(question.text).toContain("1800 秒");
+    expect(fake.provider).toHaveBeenCalledOnce();
+    expect(JSON.stringify(question)).not.toContain(original);
+    expect(run.tokenUsage).toMatchObject({credits:0,stalled:0});
+    await answer({text:question.options[0]});
+    expect(readPlan(files,true).writing.input).toMatchObject({raw:instruction+original,condense:true});
+  });
+  it("asks about an oversized mixed source at first identification and never retries without an answer",async()=>{
+    const raw=instruction+"文".repeat(7001);
+    const {step,run,sessionId,files,db,project}=await start(raw,{duration:1800});
+    await step("plan_narration",verbatim);
+    expect(run.status).toBe("waiting_input");
+    expect(project.messages.at(-1).text).toContain("7000 字符");
+    expect(readPlan(files,true).writing.input.raw).toBe(raw);
+    expect(db.videoOperation.update.mock.calls[0][0].data.agentTrace).toMatchObject({constraint:"length",next:"clarify",noCharge:true});
+    await stepAnimationSession("author",{runId:run.id,sessionId,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
+    expect(fake.provider).toHaveBeenCalledOnce();
+  });
+  it("does not buy one more repair for a legacy draft with 22 failed checks",async()=>{
+    const {step,run,sessionId}=await start(raw,{flexible:false,duration:60,sound:voiced});
+    await step("plan_narration",planning);
+    delete run.tokenUsage.capacityRepairs;
+    delete run.tokenUsage.stepAttempts;
+    Object.assign(run.tokenUsage,{stalled:22,writingProblem:"Shorten the draft at natural speed to fit the author's fixed duration."});
+    const cursor={runId:run.id,sessionId,steps:run.eventSequence};
+    await stepAnimationSession("author",{...cursor,workerRevision:run.updatedAt.getTime()});
+    expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_NO_PROGRESS"});
+    expect(fake.provider).toHaveBeenCalledOnce();
+    await controlAnimation("author",{...cursor,revision:run.updatedAt.getTime(),background:true},"resume");
+    const request=await step("write_narration",{paragraphs:[{beat:1,text:"字".repeat(310)}]});
+    expect(JSON.parse(request.messages[1].content)).toMatchObject({firstNew:1,nextBeat:1});
+    expect(run.tokenUsage).toMatchObject({stalled:1,capacityRepairs:1});
+    expect(run.tokenUsage.retryAt).toBeFalsy();
+    await step("write_narration",{paragraphs});
+    expect(run.tokenUsage).toMatchObject({writingStage:"review",capacityRepairs:0,stalled:0});
+  });
+  it("finishes repeated invalid planning attempts without debits or background retries, including legacy scripts",async()=>{
+    for (const legacy of [true,false]) {
+      const {step,run,project,answer}=await start("做一期观察日记",legacy?{writing:undefined,storyPass:false}:{});
+      for (let i=0;i<3;i++) await step(legacy?"confirm_script":"plan_narration",{});
+      expect(fake.provider).toHaveBeenCalledTimes(3);
+      expect(run.status).toBe("waiting_input");
+      expect(run.tokenUsage.credits).toBe(0);
+      const question=project.messages.at(-1);
+      expect(question.kind).toBe("question");
+      expect(question.text).toContain("已停止自动重试");
+      expect(question.options[0]).toContain("重试");
+      await answer({text:question.options[0]});
+      expect(run.status).toBe("running");
+      expect(run.tokenUsage.stalled).toBe(0);
+    }
+  });
+  it("reserves time across a one-minute draft and permits a complete replacement of an overfilled prefix",async()=>{
+    const {step,run,files,project}=await start(raw,{flexible:false,duration:60,sound:voiced});
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs:[{beat:1,text:"雨".repeat(235)}],more:true});
+    expect(readPlan(files,true).writing.paragraphs).toHaveLength(0);
+    expect(run.tokenUsage.capacityRepairs).toBe(1);
+    await step("write_narration",{paragraphs:[{beat:1,text:"雨".repeat(140)}],more:true});
+    expect(readPlan(files,true).writing.paragraphs).toHaveLength(1);
+    await step("write_narration",{paragraphs:[{beat:2,text:"天".repeat(150)}]});
+    const req=await step("write_narration",{paragraphs});
+    expect(JSON.parse(req.messages[1].content)).toMatchObject({firstNew:1,previousDraft:[{beat:1}]});
+    expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
+    expect(run.tokenUsage.writingStage).toBe("review");
+    await step("review_narration",review);
+    expect(project.messages.at(-1).kind).toBe("script");
+    expect(project.promptDuration).toBe(60);
+  });
+  it("bounds repeated capacity failures and offers a no-charge resolution instead of another background loop",async()=>{
+    const {step,run,project,sessionId,db}=await start(raw,{flexible:false,duration:60,sound:voiced});
+    await step("plan_narration",planning);
+    for (let i=0;i<3;i++) await step("write_narration",{paragraphs:[{beat:1,text:"长".repeat(280)}],more:true});
+    expect(run).toMatchObject({status:"waiting_input",tokenUsage:{credits:1,stalled:0,planDraft:null}});
+    expect(project.messages.at(-1)).toMatchObject({kind:"question",resolutions:["automatic","condense"]});
+    expect(project.messages.at(-1).text).toContain("已尝试 3 次");
+    const cursor={sessionId,runId:run.id,steps:run.eventSequence};
+    await stepAnimationSession("author",{...cursor,workerRevision:run.updatedAt.getTime()});
+    await stepAnimationSession("author",cursor);
+    expect(fake.provider).toHaveBeenCalledTimes(4); // One plan, three writing calls.
+    expect(db.videoOperation.create.mock.calls.map(([{data}])=>data.agentTrace.retry)).toEqual([0,0,1,2]);
+    expect(run.tokenUsage.retryAt).toBeFalsy();
+  });
   it("protects a positive exact instruction and restarts from the complete paste on a rewrite",async()=>{
     const prefix="按原稿逐字念：\n";
     const original="  第一行。\n第二行。  ";
@@ -703,7 +834,6 @@ describe("server-directed narration before visual production",()=>{
     expect(fake.sound.mock.calls.map(([scene])=>scene.narration)).toEqual(script.map(row=>row.narration));
     const saved=files.get(MANIFEST);
     await step("write_film",{chapters:[]},"length");
-    await step("write_scene",{},"length");
     await step("write_scene",{index:1,html:"<div>日记</div>",css:"",tracks:[]});
     for (let i=1;i<=3;i++) {
       expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true}});
@@ -737,29 +867,27 @@ describe("server-directed narration before visual production",()=>{
     expect(saved.scenes.map(row=>row.narration)).toEqual(script.map(row=>row.narration));
     expect(fake.sound).not.toHaveBeenCalled();
   });
-  it("continues from the missing idea through six replays, without user input or more debits",async()=>{
+  it("stops after three replays, retaining the saved idea until the author explicitly retries",async()=>{
     vi.useFakeTimers();
-    const {step,run,files,db,sessionId,project}=await start();
+    const {step,run,files,db,sessionId,project,answer}=await start();
     await step("plan_narration",planning);
     await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
     const size=run.transcript.length;
-    for (let i=0;i<6;i++) {
+    for (let i=0;i<3;i++) {
       const req=await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
-      expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,stalled:i+1,credits:2}});
-      if (i>=2) expect(JSON.parse(req.messages[1].content)).toMatchObject({idea:{beat:2},facts:[{id:3}]});
-      if (i>=3) {
-        const delay=[5000,15000,30000][i-3];
-        expect(run.tokenUsage.retryAt).toBe(Date.now()+delay);
-        await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
-        expect(fake.provider).toHaveBeenCalledTimes(3+i);
-        await vi.advanceTimersByTimeAsync(delay);
-      }
+      if (i<2) expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,stalled:i+1,credits:2}});
+      else expect(JSON.parse(req.messages[1].content)).toMatchObject({idea:{beat:2},facts:[{id:3}]});
     }
+    expect(run.status).toBe("waiting_input");
+    await vi.advanceTimersByTimeAsync(24*60*60*1000);
+    await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
+    expect(fake.provider).toHaveBeenCalledTimes(5);
     expect(readPlan(files,true).writing.paragraphs).toEqual([paragraphs[0]]);
     expect(run.transcript.length).toBe(size);
     expect(project.messages.filter(row=>row.repairing)).toHaveLength(1);
     expect(db.animationCharge.create.mock.calls.slice(2).every(([{data}])=>data.creditsCharged===0 && data.outputTokens===100)).toBe(true);
-    await step("write_narration",{text:paragraphs[1].text});
+    await answer({text:project.messages.at(-1).options[0]});
+    await step("write_narration",{paragraphs:[paragraphs[1]]});
     expect(run.tokenUsage).toMatchObject({writingStage:"review",stalled:0,background:true});
     expect(run.tokenUsage.retryAt).toBeUndefined();
     expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
@@ -910,7 +1038,7 @@ describe("server-directed narration before visual production",()=>{
     await step("stage_narration",{style:"剪纸",scenes:[art(1),art(2),art(3)]});
     expect(readPlan(files).writing.stage).toBe("done");
   });
-  it("runs a fully automatic film through six rejected responses, valid JSON in text and delivery without a page or user action",async()=>{
+  it("accepts valid JSON on the third attempt and starts a fresh budget for subsequent steps",async()=>{
     vi.useFakeTimers();
     const {step,run,project,files,sessionId}=await start("以雨天为主题做一个短故事");
     await step("plan_narration",{...planning,kind:"topic",instructions:[],treatment:"create",
@@ -920,7 +1048,7 @@ describe("server-directed narration before visual production",()=>{
       fake.provider.mockResolvedValueOnce({usage:{prompt_tokens:800,completion_tokens:100},choices:[{finish_reason:"stop",message:{content}}]});
       await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
     };
-    for (const value of ["处理中","{}","{","不完整的说明","请用户修复格式",JSON.stringify({paragraphs:[paragraphs[0].text]})]) {
+    for (const value of ["处理中","{}"]) {
       await submit(value);
       expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,credits:2,writingStage:"write"}});
       if (run.tokenUsage.retryAt) await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());

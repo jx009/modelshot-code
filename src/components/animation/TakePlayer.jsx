@@ -1,13 +1,13 @@
 "use client";
 
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useImperativeHandle,useRef,useState} from "react";
 import {Pause,Play} from "lucide-react";
 import {speechSlices} from "@/lib/video/clip-sources";
 import {playbackTracks,mixGain} from "@/lib/video/audio-plan";
 
 // Use one native player so the existing onPlayCapture exclusivity also applies
 // to auditions. Never play an entire source file for a trimmed or merged shot.
-export default function TakePlayer({scene,file,zh,onSync,onListened,active=true,range}) {
+export default function TakePlayer({ref,scene,file,zh,onSync,onListened,onStart,active=true,range,label,sources}) {
   const start=scene.start || 0;
   const whole=file?.speechAsset;
   const origin=file?.speechStart || 0,skip=Math.max(0,start-origin),delay=Math.max(0,origin-start);
@@ -20,10 +20,10 @@ export default function TakePlayer({scene,file,zh,onSync,onListened,active=true,
     return end>local?[{...t,envelope:{...(t.envelope || t),start:(t.envelope || t).start-range.start},start:local-range.start,duration:end-local,offset:t.offset+(local-t.start)*t.tempo}]:[];
   }):source;
   if (!active || !tracks.length || tracks[0].duration<=0) return null;
-  return <Sequence key={JSON.stringify([start,tracks,range])} {...{tracks,onSync,onListened,active,zh}} title={scene.title}/>;
+  return <Sequence key={JSON.stringify([start,tracks,range])} ref={ref} {...{tracks,sources,onSync,onListened,onStart,active,zh,label}} title={scene.title}/>;
 }
 
-function Sequence({tracks,onSync,onListened,active,title,zh}) {
+function Sequence({ref,tracks,sources,onSync,onListened,onStart,active,title,zh,label}) {
   const audio=useRef(null),frame=useRef(null),position=useRef(0),slot=useRef(-1);
   const [time,display]=useState(0),[playing,setPlaying]=useState(false),[failed,fail]=useState(false);
   const uninterrupted=useRef(true);
@@ -32,6 +32,7 @@ function Sequence({tracks,onSync,onListened,active,title,zh}) {
     cancelAnimationFrame(frame.current);frame.current=null;
     audio.current?.pause();setPlaying(false);onSync?.(position.current,false);
   }
+  useImperativeHandle(ref,()=>({pause}));
   useEffect(()=>{
     const node=audio.current;
     if (!active) {node.pause();cancelAnimationFrame(frame.current);frame.current=null;}
@@ -43,10 +44,11 @@ function Sequence({tracks,onSync,onListened,active,title,zh}) {
       setPlaying(false);onSync?.(position.current,false);
     }
     document.addEventListener("visibilitychange",hide);
-    return ()=>{document.removeEventListener("visibilitychange",hide);cancelAnimationFrame(frame.current);node.pause();};
+    return ()=>{document.removeEventListener("visibilitychange",hide);cancelAnimationFrame(frame.current);frame.current=null;node.pause();};
   },[active,onSync]);
   function play(from) {
     const node=audio.current;
+    onStart?.();
     cancelAnimationFrame(frame.current);
     let cursor=from>=end-.001 ? 0:from, last=performance.now();
     if (!cursor) uninterrupted.current=true;
@@ -63,7 +65,7 @@ function Sequence({tracks,onSync,onListened,active,title,zh}) {
         slot.current=-1;
       } else if (slot.current!==index) {
         slot.current=index;
-        node.src=`/api/assets/${encodeURIComponent(t.asset)}`;
+        node.src=sources?.get(t.asset) || `/api/assets/${encodeURIComponent(t.asset)}`;
         node.playbackRate=t.tempo;node.volume=mixGain(t.envelope || t,cursor);
         node.currentTime=t.offset+(cursor-t.start)*t.tempo;
         node.play().catch(e=>{if (e.name!=="AbortError" && node.isConnected) {pause();fail(true);}});
@@ -82,13 +84,14 @@ function Sequence({tracks,onSync,onListened,active,title,zh}) {
     }
     step();
   }
-  return <div className="flex min-w-0 items-center gap-2 text-xs">
+  const action=playing?(zh?"暂停":"Pause"):(label || (zh?"试听":"Listen"));
+  return <div className={label?"vs-take-controls":"flex min-w-0 items-center gap-2 text-xs"}>
     <audio hidden ref={audio} preload="none"/>
-    <button type="button" aria-label={`${playing?(zh?"暂停":"Pause"):(zh?"试听":"Listen")} · ${title}`} onClick={()=>playing && frame.current!=null?pause():play(position.current)}>{playing && active?<Pause size={16}/>:<Play size={16}/>}</button>
+    <button type="button" aria-label={`${action} · ${title}`} onClick={()=>playing && frame.current!=null?pause():play(position.current)}>{playing && active?<Pause size={16}/>:<Play size={16}/>}{label && action}</button>
     <input className="min-w-0 flex-1" type="range" min={0} max={end} step={.01} value={time} aria-label={title} onChange={e=>{
       const value=Number(e.target.value);uninterrupted.current=value===0;pause();display(value);position.current=value;
     }}/>
-    <span>{time.toFixed(1)} / {end.toFixed(1)}s</span>
+    <span aria-live="off">{time.toFixed(1)} / {end.toFixed(1)}s</span>
     {failed && <span role="alert">{zh?"录音加载失败":"Take unavailable"}</span>}
   </div>;
 }

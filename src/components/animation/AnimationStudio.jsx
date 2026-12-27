@@ -7,6 +7,7 @@ import {Inspector,ToolRail} from "./Inspector";
 import {usePageVisible} from "@/components/ui/LocalNavigation";
 import {speechWarnings} from "@/lib/video/clip-sources";
 import ReviewTakes from "./ReviewTakes";
+import ShotAudition, {voiceCandidates} from "./ShotAudition";
 import DesignLock from "./DesignLock";
 import AnimationStatement, { ProductionSpend, useProductionCredits } from "./AnimationStatement";
 import { BillingPermission, BillingReview, confirmProduction, confirmResume, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
@@ -273,8 +274,11 @@ export default function AnimationStudio({ sessionId }) {
   const [scriptEdits,setScriptEdits] = useState(null);
   const [playRequest,playNow]=useState(null);
   const [versionViewer,viewVersion]=useState(null);
-  function showVersion(version,at) {
-    viewVersion(version?{version,time:at ?? player.current?.time() ?? 0}:null);
+  const [auditionShot,setAuditionShot]=useState(null);
+  const auditionPlayer=useRef(null);
+  function showVersion(version,at,shotId) {
+    if (version && candidate) stopTakes();
+    viewVersion(version?{version,time:at ?? player.current?.time() ?? 0,shotId}:null);
   }
   const router=useNavigationRouter();
   const projects = useVideoProjects();
@@ -397,6 +401,21 @@ export default function AnimationStudio({ sessionId }) {
   // A newer file can take seconds to decode. Keep the current player mounted
   // during this gap, but never enable a stale version's export/edit actions.
   const stageFile=file || (loaded?.runId===runId && loaded?.preview?loaded:null);
+  const revoice=run?.usage?.operation==="revoice";
+  const auditionFile=candidate && revoice && loaded?.runId===runId && loaded?.id===fileId ? loaded : null;
+  const auditionShots=useMemo(()=>voiceCandidates(run?.usage,auditionFile),[run,auditionFile]);
+  const auditionScene=(auditionShot && auditionShot.fileId===fileId && auditionShots.find(s=>s.shotId===auditionShot.shotId)) || auditionShots[0];
+  function focusTake(scene) {
+    setAuditionShot({fileId,shotId:scene.shotId});
+    setView({id:runId,fileId,board:false,time:scene.start});
+    player.current?.seek(scene.start);
+  }
+  function stopTakes(except) {
+    if (!except?.closest(".vs-shot-audition")) auditionPlayer.current?.pause();
+    for (const node of messages.current?.querySelectorAll("audio") || []) {
+      if (node!==except && !node.paused) node.pause();
+    }
+  }
   const selectedShots=file?.scenes?.filter(s=>selection.includes(s.shotId)) || [];
   const selectionTime=selectedShots.map(s=>`${s.start.toFixed(1)}–${(s.start+s.duration).toFixed(1)}s`).join(" · ");
   function selectShot(index,mode) {
@@ -452,6 +471,7 @@ export default function AnimationStudio({ sessionId }) {
   }, [sessionId]);
 
   const reviewTime=candidate?run.usage.frameRef?.time:undefined;
+  const previewStart=reviewTime ?? auditionScene?.start;
   const width = session?.width, height = session?.height, duration = session?.duration;
   // 文件有新版本时重新取预览文档。
   useEffect(() => {
@@ -472,7 +492,7 @@ export default function AnimationStudio({ sessionId }) {
     const input=same && initial.project ? Promise.resolve(initial.project) :
       cached ? Promise.resolve(cached) :
       api(`/api/animation/files?compact=1&sessionId=${encodeURIComponent(sessionId)}&fileId=${encodeURIComponent(fileId)}`,{signal});
-    input.then(next=>cached || prepareAnimation(next,{width,height,duration},signal,completed?showVisuals:null).catch(error=>{
+    input.then(next=>cached || prepareAnimation(next,{width,height,duration},signal,completed || revoice?showVisuals:null).catch(error=>{
         signal.throwIfAborted();
         return {...(visual || next),preparing:false,tracks:[],downloadable:false,content:null,mediaLocations:error.locations,
           mediaError:error.code || "ANIMATION_MEDIA_MISSING"};
@@ -486,18 +506,18 @@ export default function AnimationStudio({ sessionId }) {
       })
       .catch(failure => { if (!controller.signal.aborted) setFileError({ id: fileId, code: failure.code }); });
     return () => controller.abort();
-  }, [fileId, sessionId, runId, completed, reload, width, height, duration]);
+  }, [fileId, sessionId, runId, completed, revoice, reload, width, height, duration]);
 
   // A review-only step may finish without writing a new file. Align an
   // already mounted player once, without refetching the project's media.
   const previousPreview=useRef(null);
   useEffect(()=>{
     const before=previousPreview.current;
-    if (savedFile && reviewTime!=null && before?.fileId===fileId && before.runId===runId && before.reviewTime==null) {
-      player.current?.seek(reviewTime);
+    if (savedFile && previewStart!=null && before?.fileId===fileId && before.runId===runId && before.previewStart==null) {
+      player.current?.seek(previewStart);
     }
-    previousPreview.current=savedFile?{fileId,runId,reviewTime}:null;
-  },[reviewTime,runId,fileId,savedFile]);
+    previousPreview.current=savedFile?{fileId,runId,previewStart}:null;
+  },[previewStart,runId,fileId,savedFile]);
 
   // With consent the worker owns dispatch. The page only observes progress.
   const interactive=pageVisible && foreground;
@@ -587,7 +607,7 @@ export default function AnimationStudio({ sessionId }) {
     const observer=new ResizeObserver(bottom);
     observer.observe(node);
     return ()=>observer.disconnect();
-  }, [messageCount,mobilePreview,creditSummary]);
+  }, [messageCount,mobilePreview,creditSummary,candidate,auditionShots.length]);
 
   async function command(action, args = {}) {
     if (sending || inFlight.current || !run || conflict) return;
@@ -686,6 +706,9 @@ export default function AnimationStudio({ sessionId }) {
       if (action==="resolveEdit" && args.apply) {setView({id:next.run.id,board:next.run.status!=="completed"});setSelection([]);setEditIndex(null);setMulti(false);setMobilePreview(false);}
       if (action==="vector" && args.checkOnly) return next.ok;
       if (action==="vector") showVector(false);
+      if (action==="narrate" || (action==="replaceVoice" && next.run?.usage?.operation==="revoice")) {
+        setCollapsed(false);setMobilePreview(false);closePanel();follow.current=true;
+      }
       if (action==="replaceVoice" && next.run?.status!=="paused") setView({id:next.run.id,board:false,fileId:next.fileId,time:0});
       if (action === "feedback" && args.share !== undefined) {
         const { link, expiresAt, ...updated } = next;
@@ -959,6 +982,7 @@ export default function AnimationStudio({ sessionId }) {
     }} : null;
   const missing = file?.speechAsset ? 0 : file?.scenes?.filter(scene => scene.narration && !scene.voiceId).length || 0;
   const previewFailed = !!fileId && fileError?.id === fileId;
+  const loadingTake=candidate && revoice && !auditionFile && !previewFailed && !!fileId;
   const board = pendingScript || previewFailed || !stageFile?.preview || (session.kind === "svg" && running && !run.steps) || (session.kind === "html" && scenes.length > 0 && (view?.id === runId ? view.board : !completed && !candidate));
   const loadingTracks = !previewFailed && stageFile?.id === fileId && !!stageFile?.preparing;
   const loadingCut = !!fileId && !file && !!stageFile && !previewFailed && !loadingTracks;
@@ -1238,7 +1262,7 @@ export default function AnimationStudio({ sessionId }) {
     {chatEdit && canMix && chatEdit.runId===runId && <ChatShotEdit {...{file,run,zh,catalog,director}} intent={chatEdit} busy={sending} error={hold?.code} close={()=>{setChatEdit(null);setHold(null);}} submit={submitChatEdit}/>}
     {workingDraft && <ShotRevision draft={workingDraft} update={stageDraft} busy={sending} error={hold?.code} zh={zh} close={()=>{stageDraft(null);observe(null);setHold(null);}} save={data=>command("stageEdit",data)}/>}
     {cutReview && <TimelineReview edit={cutReview} session={session} zh={zh} busy={sending} error={hold?.code} close={()=>setCutReview(null)} apply={cutReview.legacy?()=>command("legacyCopy"):cutReview.mix?null:()=>command("arrange",{...(cutReview.laneEdit?{laneEdit:cutReview.laneEdit}:cutReview.splice?{splice:cutReview.splice}:{rows:cutReview.rows}),revision:cutReview.cursor.revision})}/>}
-    {versionViewer && <VersionViewer {...{session,zh}} initial={versionViewer.version} initialTime={versionViewer.time} activeVersion={run.version} latest={(candidate || completed) && file ? {...file,width,height,duration,ratio:session.ratio}:null} versions={snapshot.versions} close={()=>showVersion(null)} restore={!candidate && !running && !paused && run.status!=="waiting_input" && !sending ? v=>{showVersion(null); send(t(`恢复第 ${v} 版`,`Restore V${v}`),{restore:v});}:null}/>}
+    {versionViewer && <VersionViewer {...{session,zh}} initial={versionViewer.version} initialTime={versionViewer.time} auditionId={versionViewer.shotId} activeVersion={run.version} latest={(candidate || completed) && file ? {...file,width,height,duration,ratio:session.ratio}:null} versions={snapshot.versions} close={()=>showVersion(null)} restore={!candidate && !running && !paused && run.status!=="waiting_input" && !sending ? v=>{showVersion(null); send(t(`恢复第 ${v} 版`,`Restore V${v}`),{restore:v});}:null}/>}
     {vector && file && <VectorEditor {...{file,session,run,zh}} busy={sending} initial={editIndex} close={()=>showVector(false)} save={args=>command("vector",args)}/>}
     {reframe && file && <ReframeDialog {...{file,session,run,zh}} busy={sending} initial={editIndex} close={()=>showFrame(false)} save={args=>command("reframe",args)}/>}
     {voiceCenter && file && <VoiceCenter key={runId} {...{file,run,sessionId,zh,catalog}} initialVoice={voiceCenter.initialVoice} correction={voiceCenter.correction} current={voiceCenter.index || editIndex} at={voiceCenter.at} openMedia={canMix?(index,lane)=>{
@@ -1316,7 +1340,10 @@ export default function AnimationStudio({ sessionId }) {
     </Inspector>
     <section className="an-chat" aria-label={t("创作对话","Creative chat")}>
       <h1 className="an-heading">{t("创作对话", "Creative chat")}<small>{session.ratio} · {run?.progress?.duration ?? duration}s</small></h1>
-      <div className="an-messages" ref={messages} onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<64;}} aria-live="polite">
+      <div className="an-messages" ref={messages} onPlayCapture={candidate?e=>{
+        stopTakes(e.target);
+        if (!e.target.closest(".vs-shot-audition")) player.current?.pause();
+      }:undefined} onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<64;}} aria-live="polite">
         {historyLog.groups.map(message => message.events ? <ProductionLog key={message.id} log={message} zh={zh} labels={TOOL_LABELS}/> : <article key={message.id} data-user={message.role === "user"}>
           {message.frameTime!=null && <time className="vs-frame-history"><ScanLine size={13}/>{frameClock(message.frameTime)}{message.scene && t(` · 第 ${message.scene} 镜`,` · Shot ${message.scene}`)}</time>}
           {message.frameTime==null && message.scene && <p className="mb-1 text-xs text-secondary-text">{t(`第 ${[message.scene].flat().join("、")} 镜`, `Scene ${[message.scene].flat().join(", ")}`)}{message.imageFrom && ` · ${imageMention(message.imageFrom,message.imageSlot,zh)}`}</p>}
@@ -1352,10 +1379,13 @@ export default function AnimationStudio({ sessionId }) {
           confirm={shotId=>command("heard",{revision:run.revision,shotId,confirmed:true})}/>}
         {candidate && <div className="an-script-note vs-candidate">
           {!!run.usage.reusedShots?.length && <p>{t(`第 ${run.usage.reusedShots.join("、")} 镜已复用试听，未重复扣费。`,`Shots ${run.usage.reusedShots.join(", ")} use saved samples at no extra charge.`)}</p>}
-          <strong>{run.usage.frameRef?.unchanged?t("模型返回了相同的画面，未重复自查","Artwork unchanged. No extra review was run."):t("预览候选版，再决定是否应用","Review the candidate before applying")}</strong>
+          {loadingTake ? <strong role="status"><LoaderCircle className="animate-spin" size={15}/>{t("正在载入换声片段…","Loading voice clips…")}</strong> :
+            auditionScene ? <ShotAudition key={fileId} ref={auditionPlayer} scene={auditionScene} shots={auditionShots}
+            choose={focusTake} onStart={()=>focusTake(auditionScene)} file={auditionFile} zh={zh}/> :
+            <strong>{run.usage.frameRef?.unchanged?t("模型返回了相同的画面，未重复自查","Artwork unchanged. No extra review was run."):t("预览候选版，再决定是否应用","Review the candidate before applying")}</strong>}
           <p>{t(`原版已保留。已消耗 ${run.usage.credits} 积分，放弃不退款。`,`Original preserved. ${run.usage.credits} credits used; discarding does not refund them.`)}</p>
           <div className="an-shot-tools">
-            <button type="button" onClick={()=>showVersion(run.usage.fromVersion,reviewTime)}>{reviewTime!=null?t("同秒对比","Compare at frame"):t("对比原版","Compare original")}</button>
+            <button type="button" disabled={loadingTake} onClick={()=>showVersion(run.usage.fromVersion,previewStart,auditionScene?.shotId)}>{reviewTime!=null?t("同秒对比","Compare at frame"):t("对比原版","Compare original")}</button>
             <button type="button" disabled={sending} onClick={()=>command("candidate",{revision:run.revision,apply:false})}>{t("保留原版","Keep original")}</button>
             <button type="button" disabled={sending || !!reviews.length || !file?.preview || !!file.mediaError} onClick={()=>command("candidate",{revision:run.revision,apply:true})}>{t("应用新版","Apply candidate")}</button>
           </div>
@@ -1535,7 +1565,8 @@ export default function AnimationStudio({ sessionId }) {
       {previewFailed && <p role="alert" className="vs-output-alert text-xs text-secondary-text">{t("预览加载失败","Preview unavailable")} · {animationMessage(fileError.code, zh)} <button className="text-primary" type="button" onClick={() => setReload(value => value + 1)}>{t("重试", "Retry")}</button></p>}
       <div className="an-desk">
         <div className="an-desk-content" aria-busy={loadingPreview && !board}>
-          {!board ? <AnimationPreview loadingAudio={!!stageFile.preparing} onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} initialTime={reviewTime ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null}
+          {!board ? <AnimationPreview loadingAudio={!!stageFile.preparing} onFrame={frameEnabled?referenceFrame:null} autoPlay={!candidate && run?.usage.operation!=="shot"} playRequest={playRequest?.id===stageFile.id ? playRequest : null} onPlayed={playNow} ref={player} key={stageFile.id} onStart={candidate?()=>stopTakes():undefined}
+                initialTime={previewStart ?? (view?.fileId === stageFile.id ? view.time : stageFile.initialTime)} onRecording={setRecording} obscured={projects.open || !!shareTarget || !!versionViewer || !!voiceCenter || reframe || vector || !!cutReview || designOpen || !!shelf} onMix={canMix ? openMixer : null} selectedScene={editIndex} selectedIds={selection} locks={stageFile.locks} onLane={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewLane:null} onSplice={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? spliceShot : null} editTimeline={canMix && !dirty && !unsavedShots && !sending && !mediaBusy ? reviewTimeline : null} onSelectScene={canSelect && !sending ? selectShot : null}
                 workbench savedMix={stageFile} draftMix={dirty ? mixState.draft : null} onLevel={canMix ? changeTrackLevel : null} levelBusy={sending || mediaBusy}
                 tracks={stageFile.tracks} sources={stageFile.sources} pictures={stageFile.pictures} captions={stageFile.captions} preview={stageFile.preview} width={session.width} height={session.height} duration={session.duration} zh={zh} scenes={previewScenes} svg={session.kind === "svg"} exportName={deliverable && tab==="preview" ? session.name : null} onEdit={completed && !!file && !sending ? editScene : null} />
             : <DirectorBoard chatShot={canMix?pickReference:null} multi={multi} fill={fill} startFill={startFill} selectedIds={frame?.shotId && !frameIssue?[frame.shotId]:selection} selectShot={canSelect && !sending?selectShot:null} selectReady={canMix || canRetake} revise={file && (running || paused || completed && file.manuscriptMode && !dirty && !unsavedShots && !sending) && !pendingCost && !run.pendingEdit && !run.usage.timing && (!run.usage.scoped || run.usage.operation==="productionEdit") && !["revoice","nativeBackfill"].includes(run.usage.operation) ? scene=>{

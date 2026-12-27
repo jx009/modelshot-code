@@ -129,6 +129,29 @@
 .an-chat .an-state-card .an-shot-tools button {min-height:32px;}
 .an-chat .vs-candidate .an-shot-tools {margin-top:12px;}
 .an-chat .vs-candidate .an-shot-tools button:last-child {background:var(--primary);color:var(--primary-btn-text);padding:8px 11px;margin-left:auto;}
+.vs-shot-audition {display:grid;min-width:0;gap:7px;font-size:12px;line-height:1.55;}
+.vs-take-heading {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;}
+.vs-take-heading :is(strong,.ad-choice>button:first-child) {font-size:14px;font-weight:600;color:var(--primary-text);margin:0;}
+.vs-take-heading .ad-choice>button:first-child {background:var(--bg-card-hover);}
+.vs-take-heading small {font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--secondary-text);}
+.vs-shot-audition>p {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin:0;color:var(--secondary-text);}
+.vs-take-controls {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;}
+.vs-take-controls>button {display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;min-width:7em;margin:0;padding:6px 9px;border-radius:9px;background:var(--primary-muted);color:var(--primary);font-weight:550;}
+.vs-take-controls>button:hover {box-shadow:inset 0 0 0 1px currentColor;}
+.vs-take-controls>button svg {fill:currentColor;width:13px;height:13px;}
+.vs-take-controls>input {width:100%;min-width:0;accent-color:var(--primary);height:24px;cursor:pointer;}
+.vs-take-controls>span {font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--secondary-text);}
+.vs-take-controls>[role=alert] {grid-column:1/-1;white-space:normal;}
+.an-chat .vs-shot-audition+p {font-size:11px;color:var(--secondary-text);}
+.an-version-dialog .vs-shot-audition {padding:9px 16px;flex:none;border-bottom:1px solid var(--divider);}
+@media (min-width:760px) {
+  .an-version-dialog .vs-shot-audition {grid-template-columns:minmax(0,1fr) minmax(280px,42%);gap:2px 22px;}
+  .an-version-dialog .vs-shot-audition>p {-webkit-line-clamp:1;}
+  .an-version-dialog .vs-take-controls {grid-column:2;grid-row:1/3;}
+}
+@media (pointer:coarse) {
+  .vs-take-controls>button,.vs-take-heading .ad-choice>button:first-child {min-height:42px;}
+}
 .vs-delivery {display:grid;grid-template-columns:clamp(74px,6vw,96px) minmax(0,1fr);width:100%;align-items:center;gap:12px;text-align:left;margin:12px 0 16px;padding:10px;border-radius:15px;border:1px solid var(--vs-line);background:var(--bg-card);}
 .vs-delivery:hover:not(:disabled) {border-color:var(--vs-outline);box-shadow:0 4px 12px rgb(0 0 0 / .05);}
 .vs-delivery>span:last-child {display:grid;gap:2px;}

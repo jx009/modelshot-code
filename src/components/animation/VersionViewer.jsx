@@ -8,23 +8,25 @@ import Modal from "@/components/ui/Modal";
 import {api} from "@/lib/client-api";
 import {prepareAnimation} from "@/lib/video/animation-media";
 import AnimationPreview from "./AnimationPreview";
+import ShotAudition from "./ShotAudition";
 import {Choice} from "./DirectorControls";
 
-export default function VersionViewer({session,versions,initial,zh,close,restore,latest,activeVersion,initialTime=0}) {
+export default function VersionViewer({session,versions,initial,zh,close,restore,latest,activeVersion,initialTime=0,auditionId}) {
   const t=(cn,en)=>zh?cn:en;
   const [version,setVersion]=useState(initial),[result,setResult]=useState(null),[attempt,retry]=useState(0);
   useEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
+    const show=file=>{if (!signal.aborted) setResult({version,file,attempt});};
     api(`/api/animation/files?compact=1&sessionId=${encodeURIComponent(session.id)}&version=${version}`,{signal})
-      .then(data=>prepareAnimation(data,data,signal).catch(error=>{
+      .then(data=>prepareAnimation(data,data,signal,auditionId && version===initial?show:null).catch(error=>{
         signal.throwIfAborted();
         return {...data,content:null,mediaError:error.code || 'ANIMATION_MEDIA_MISSING',mediaLocations:error.locations};
       }))
-      .then(file=>{if (!signal.aborted) setResult({version,file,attempt});})
+      .then(show)
       .catch(()=>{if(!signal.aborted)setResult({version,attempt,error:true});});
     return ()=>controller.abort();
-  },[session.id,version,attempt]);
+  },[session.id,version,attempt,auditionId,initial]);
   const [older,append]=useState([]),[more,setMore]=useState(versions.length===50),[loading,load]=useState(false),[failure,fail]=useState(false);
   const list=[...new Set([...versions,...older])];
   async function earlier() {
@@ -36,11 +38,12 @@ export default function VersionViewer({session,versions,initial,zh,close,restore
   }
   const current=result?.version===version && result.attempt===attempt ? result : null;
   const file=current?.file;
-  const player=useRef(null);
+  const player=useRef(null),take=useRef(null);
   const [view,compare]=useState(null);
   const canCompare=file?.preview && !file.mediaError && latest?.preview && !latest.mediaError && activeVersion!==version;
   const active=canCompare && view?.version===version && view.latest;
   const visible=active?latest:file;
+  const shot=auditionId && version===initial ? visible?.scenes?.find(s=>s.shotId===auditionId) : null;
   const changes=canCompare?versionChanges(file,latest):[];
   const labels={frame:t("画幅","Frame"),visual:t("画面","Visual"),timing:t("编排","Timing"),voice:t("旁白","Speech"),copy:t("文稿","Script"),mix:t("混音","Mix"),captions:t("字幕","Captions"),added:t("新增","Added"),removed:t("删除","Removed")};
   function flip() {
@@ -64,9 +67,13 @@ export default function VersionViewer({session,versions,initial,zh,close,restore
         return <button key={i} type="button" disabled={!index} onClick={()=>player.current?.seek(visible.scenes[index-1].start)}>{change.at || change.old || t("全片","Film")} · {labels[change.kind]}</button>;
       })}
     </div>}
+    {shot && (shot.voiceId || visible.speechAsset ?
+      <ShotAudition key={`voice-${visible.id}`} ref={take} scene={shot} file={visible} zh={zh} original={!active}
+        onStart={()=>player.current?.seek(shot.start)}/> :
+      <p className="px-4 py-2 text-xs text-secondary-text">{t(`原版第 ${shot.index} 镜没有旁白`,`No narration in original shot ${shot.index}`)}</p>)}
     {file?.mediaError && <MediaFailure {...{file,zh}} retry={()=>retry(n=>n+1)}/>}
-    {visible?.preview ? <AnimationPreview ref={player} key={visible.id} {...visible} savedMix={visible} autoPlay={false}
-      initialTime={view?.version===version?view.time:canCompare?matchingTime(latest,file,initialTime):0} zh={zh} svg={session.kind==="svg"}/> : <p className="m-auto" role="status">{current?.error ? <button onClick={()=>retry(n=>n+1)}>{t("加载失败，点击重试","Load failed. Retry")}</button> : t("加载版本…","Loading version…")}</p>}
+    {visible?.preview ? <AnimationPreview ref={player} key={visible.id} {...visible} loadingAudio={!!visible.preparing} savedMix={visible} autoPlay={false} onStart={()=>take.current?.pause()}
+      initialTime={view?.version===version?view.time:shot?.start ?? (canCompare?matchingTime(latest,file,initialTime):0)} zh={zh} svg={session.kind==="svg"}/> : <p className="m-auto" role="status">{current?.error ? <button onClick={()=>retry(n=>n+1)}>{t("加载失败，点击重试","Load failed. Retry")}</button> : t("加载版本…","Loading version…")}</p>}
     <footer><button type="button" onClick={close}>{t("返回当前版本","Back to current version")}</button>
       {restore && file && !active && version!==activeVersion && <button type="button" className="an-primary-action" onClick={()=>restore(version)}>{file.mediaError?t(`创建 V${version} 修复副本（素材仍需替换）`,`Copy V${version} to repair missing media`):t(`用 V${version} 创建新版`,`Restore V${version} as a new version`)}</button>}
     </footer>

@@ -4,7 +4,7 @@ import {playable} from "./RecordFilm";
 import {
   Activity, ArrowDownWideNarrow, ArrowUpNarrowWide, Check, ChevronLeft, ChevronRight,
   CircleAlert, CircleCheck, CircleDashed, CirclePause, Clapperboard, Clock3, Copy, Film,
-  Headphones, PenTool, Play, RefreshCw, Search, SearchX, Settings2, ShieldCheck, UserRound, X,
+  Headphones, PenTool, Play, RefreshCw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, UserRound, X,
 } from "lucide-react";
 
 export const statuses = {
@@ -24,6 +24,7 @@ const operations = {
 };
 const types = {"":"全部记录", html:"HTML 动画", svg:"SVG 动画", video:"普通视频"};
 const tools = [
+  ["limits", "并发设置", SlidersHorizontal, "查看运行中的视频步骤，调整全站与每个账号的并发上限"],
   ["readiness", "配置检查", ShieldCheck, "上线配置检查"],
   ["samples", "独立试听", Headphones, "核对独立试听"],
   ["diagnostics", "通道诊断", Activity, "查看通道诊断（默认近 7 天，最长 32 天）"],

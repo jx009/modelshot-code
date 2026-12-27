@@ -4,6 +4,7 @@ import {useState} from "react";
 import {useLocale} from "next-intl";
 import {DOUBAO_TTS,doubaoPreset,isDoubaoChannel} from "@/lib/studio/doubao-speech";
 import {DEFAULT_VOICE_SAMPLE} from "@/lib/video/speech-selection";
+import {DEFAULT_VIDEO_CONCURRENCY} from "@/lib/video/concurrency";
 import {Choice} from "@/components/animation/DirectorControls";
 
 export function SpeechFields({value,onChange,applyPreset}) {
@@ -27,7 +28,7 @@ export function SpeechFields({value,onChange,applyPreset}) {
     {managed && <label>英文默认音色<Choice aria-label="英文默认音色" value={value.englishVoice||""} onChange={e=>patch({englishVoice:e.target.value})}><option value="">沿用默认音色</option>{value.voices?.filter(v=>!v.hidden).map(v=><option value={v.id} key={v.id}>{v.label}</option>)}</Choice></label>}
     <label>每段最多字符<input type="number" min={1} max={400} value={value.textLimit??400} onChange={e=>patch({textLimit:Number(e.target.value)})}/></label>
     <label>灰度比例（账号 %）<input type="number" min={0} max={100} step={1} value={value.rollout??100} onChange={e=>patch({rollout:Number(e.target.value)})}/></label>
-    <label>通道并发上限<input type="number" min={1} max={32} value={value.concurrency??2} onChange={e=>patch({concurrency:Number(e.target.value)})}/></label>
+    <label>通道并发上限<input type="number" min={1} max={32} value={value.concurrency??DEFAULT_VIDEO_CONCURRENCY} onChange={e=>patch({concurrency:Number(e.target.value)})}/></label>
     <label>每日请求上限（0 不限）<input type="number" min={0} max={1000000} value={value.dailyRequests??0} onChange={e=>patch({dailyRequests:Number(e.target.value)})}/></label>
     <label>每日字符上限（0 不限）<input type="number" min={0} max={100000000} value={value.dailyCharacters??0} onChange={e=>patch({dailyCharacters:Number(e.target.value)})}/></label>
     <label>音色组标识<input maxLength={96} value={value.identity||""} onChange={e=>patch({identity:e.target.value})}/></label>

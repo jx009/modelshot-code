@@ -17,8 +17,8 @@ const families={
   orbit:[techScene,"orbit"],
   data:[graphScene,"news slope stream dial matrix contour"],
   editorial:[evidence,"editorial chronicle"],
-  board:[lessonScene,"chalk ruler formula cards syllable ink ocean lab gears compare-fold cut-zoom"],
-  motion:[motionScene,"ribbon prism stamp soundwave kinetic print tunnel signal glass tactile peach"]
+  board:[lessonScene,"chalk ruler formula cards syllable ink ocean gears"],
+  motion:[motionScene,"ribbon prism soundwave kinetic tunnel signal"]
 };
 const programs=new Map(Object.entries(families).flatMap(([family,[draw,ids]])=>
   ids.split(" ").map(id=>[id,{family,draw}])));

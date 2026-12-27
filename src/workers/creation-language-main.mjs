@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { installShutdown, waitForIdle } from "./shutdown.mjs";
 import {animationWorkerId} from "../lib/domain/studio/animation-heartbeat.js";
+import {videoLimits} from "../lib/domain/studio/animation-capacity.js";
+import {effectiveVideoLimit} from "../lib/video/concurrency.js";
 import { AGENT_PIPELINE_VERSION, AGENT_LANGUAGE_HEARTBEAT } from "../lib/creation/contracts/agent.js";
 import { HTML_PIPELINE_VERSION, HTML_LANGUAGE_HEARTBEAT } from "../lib/creation/contracts/html-runtime.js";
 import { Worker } from "bullmq";
@@ -36,8 +38,12 @@ async function heartbeat() {
       await prisma.serviceHeartbeat.upsert({ where: { id: POSTER_IMAGE_LANGUAGE_HEARTBEAT },
       create: { id: POSTER_IMAGE_LANGUAGE_HEARTBEAT, details: { version: POSTER_IMAGE_PIPELINE_VERSION } },
       update: { updatedAt: new Date(), details: { version: POSTER_IMAGE_PIPELINE_VERSION } } });
-    if (stopAnimationQueue) await prisma.serviceHeartbeat.upsert({where:{id:animationWorkerId},
-      create:{id:animationWorkerId,details:{concurrency:1}},update:{updatedAt:new Date()}});
+    if (stopAnimationQueue) {
+      const {config} = await videoLimits(prisma);
+      const details = {concurrency:effectiveVideoLimit(config), ...config};
+      await prisma.serviceHeartbeat.upsert({where:{id:animationWorkerId},
+        create:{id:animationWorkerId,details},update:{updatedAt:new Date(),details}});
+    }
     await prisma.serviceHeartbeat.upsert({ where: { id: "creation-language-worker" },
       create: { id: "creation-language-worker", details: { queue: CREATION_LANGUAGE_QUEUE_NAME, concurrency } },
       update: { updatedAt: new Date(), details: { queue: CREATION_LANGUAGE_QUEUE_NAME, concurrency } } });

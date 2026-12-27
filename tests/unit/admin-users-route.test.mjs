@@ -2,7 +2,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), users: vi.fn(), count: vi.fn(), usage: vi.fn() }));
 vi.mock("@/lib/admin-auth", () => ({ requireAdmin: mocks.auth }));
-vi.mock("@/lib/prisma", () => ({ prisma: { user: { findMany: mocks.users, count: mocks.count }, creditTransaction: { groupBy: mocks.usage } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { user: { findMany: mocks.users, count: mocks.count }, creditTransaction: { groupBy: mocks.usage },
+  systemConfig:{findMany:async()=>[{key:"animation_concurrency:user:user",value:"5"}]} } }));
 import { GET } from "../../src/app/api/admin/users/route.js";
 
 beforeEach(() => {
@@ -23,6 +24,8 @@ test("starts total count alongside the page and limits usage to visible users", 
   const response = await request;
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   const data = await response.json();
+  expect(data.videoConcurrencyDefault).toBe(3);
+  expect(data.users[0].videoConcurrency).toBe(5);
   expect(data.users[0]).toMatchObject({ hasPassword: true, tryonCount: 7, monthUsage: 12 });
   expect(data.users[0]).not.toHaveProperty("passwordHash");
   expect(mocks.users).toHaveBeenCalledWith(expect.objectContaining({ take: 20, skip: 20 }));

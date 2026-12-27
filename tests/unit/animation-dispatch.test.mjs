@@ -11,8 +11,12 @@ import { productionStats } from "../../src/lib/video/operation-trace.js";
 import { serverProduction, startAnimation } from "../../src/components/video/animation-creation.js";
 import { directorWatch } from "../../src/lib/domain/studio/animation-recovery.js";
 
-const { findFirst, step, api } = vi.hoisted(() => ({ findFirst:vi.fn(), step:vi.fn(), api:vi.fn() }));
-vi.mock("../../src/lib/prisma.js", () => ({ prisma:{ animationRun:{ findFirst } } }));
+const { candidates, settings, leases, step, api } = vi.hoisted(() => ({
+  candidates:vi.fn(), settings:vi.fn(async()=>[]), leases:vi.fn(async()=>[]), step:vi.fn(), api:vi.fn()
+}));
+vi.mock("../../src/lib/prisma.js", () => ({ prisma:{
+  animationRun:{ findMany:candidates }, systemConfig:{findMany:settings}, $queryRaw:leases,
+} }));
 vi.mock("../../src/lib/domain/studio/animation-agent.js", () => ({ stepAnimationSession:step }));
 vi.mock("../../src/lib/creation/access.js", () => ({ getCreationEnv:vi.fn(), assertCreationAccess:vi.fn() }));
 vi.mock("../../src/lib/client-api.js", () => ({ api, requestKey:()=>"create-key" }));
@@ -171,38 +175,111 @@ it("does not infer billing consent from closing the dialog, local mode or worker
   expect(ask.mock.calls[3][2]).toBe("开始制作");
 });
 
-it("dispatches the next eligible run immediately after commit, never in parallel", async () => {
+it("continues speech while a slow visual request is in flight, then drains both on shutdown", async () => {
   vi.useFakeTimers();
-  let settle;
-  const pending = new Promise(resolve => { settle = resolve; });
-  findFirst.mockResolvedValueOnce(run).mockResolvedValueOnce({ ...run, id:"other" }).mockResolvedValue(null);
-  step.mockReturnValueOnce(pending).mockResolvedValueOnce(true);
+  let endVisual, endVoice;
+  const visual = new Promise(resolve => { endVisual = resolve; });
+  const voice = new Promise(resolve => { endVoice = resolve; });
+  const scene = {...run,tokenUsage:{written:true}};
+  const line = {...run,id:"voice",sessionId:"second",tokenUsage:{voicePending:true}};
+  candidates.mockResolvedValueOnce([scene]).mockResolvedValueOnce([scene,line]).mockResolvedValue([scene,{...line,eventSequence:3}]);
+  step.mockReturnValueOnce(visual).mockResolvedValueOnce(true).mockReturnValueOnce(voice);
   const stop = startAnimationQueue();
-  try {
-    await vi.advanceTimersByTimeAsync(12000);
-    expect(findFirst).toHaveBeenCalledTimes(1);
-    const { where, orderBy } = findFirst.mock.calls[0][0];
-    expect(where).toMatchObject({status:"running", tokenUsage:{path:["background"],equals:true}});
-    expect(where).not.toHaveProperty("updatedAt");
-    expect(orderBy).toEqual({updatedAt:"asc"});
-    expect(step).toHaveBeenCalledWith("u", { runId:"r",sessionId:"s",steps:2,workerRevision:run.updatedAt.getTime() });
-    settle(true);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(step).toHaveBeenCalledTimes(2);
-    expect(step.mock.calls[1][1].runId).toBe("other");
-    expect(findFirst).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(4000);
-    expect(findFirst).toHaveBeenCalledTimes(3);
-  } finally { settle(true); await stop(); }
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(step.mock.calls.map(([,req])=>[req.runId,req.steps])).toEqual([["r",2],["voice",2],["voice",3]]);
+  expect(step).toHaveBeenCalledWith("u", {runId:"r",sessionId:"s",steps:2,workerRevision:run.updatedAt.getTime()});
+  const {where,orderBy} = candidates.mock.calls[0][0];
+  expect(where).toMatchObject({status:"running",tokenUsage:{path:["background"],equals:true}});
+  expect(orderBy).toEqual([{updatedAt:"asc"},{id:"asc"}]);
+  const drained=vi.fn();
+  const stopped=stop().then(drained);
+  endVisual(true);
   await vi.advanceTimersByTimeAsync(10000);
-  expect(findFirst).toHaveBeenCalledTimes(3);
+  expect(drained).not.toHaveBeenCalled();
+  endVoice(true);
+  await stopped;
+  expect(drained).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("skips a page of saturated accounts and respects live limits in other workers", async()=>{
+  vi.useFakeTimers();
+  settings.mockResolvedValue([{key:"animation_concurrency:user:u",value:"1"},
+    {key:"animation_concurrency",value:JSON.stringify({total:6,script:3,visual:3,voice:3,perUser:3})}]);
+  leases.mockResolvedValue([{id:"other",userId:"u",lane:"script"},...[1,2,3].map(i=>({id:"s"+i,userId:"x"+i,lane:"visual"}))]);
+  const page=Array.from({length:16},(_,i)=>({...run,id:"r"+i}));
+  candidates.mockResolvedValueOnce(page).mockResolvedValueOnce([
+    {...run,id:"draw",userId:"free",tokenUsage:{boardApproved:true}},
+    {...run,id:"speak",userId:"free",tokenUsage:{voicePending:true}},
+  ]);
+  const stop=startAnimationQueue();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(step.mock.calls.map(([,req])=>req.runId)).toEqual(["speak"]);
+    expect(candidates.mock.calls[1][0].where.AND[1].OR[1].id.gt).toBe("r15");
+  } finally { await stop(); }
+});
+
+it("limits three video steps per user across phases and picks up changes without a restart", async()=>{
+  vi.useFakeTimers();
+  let end;
+  const running=new Promise(resolve=>{end=resolve;});
+  step.mockReturnValue(running);
+  const rows=[{}, {voicePending:true}, {written:true}, {voicePending:true}].map((tokenUsage,i)=>({...run,id:"r"+i,tokenUsage}));
+  const higher={key:"animation_concurrency",value:JSON.stringify({total:5,perUser:3,script:3,voice:3,visual:3})};
+  settings.mockResolvedValue([higher]);
+  candidates.mockResolvedValue(rows);
+  const stop=startAnimationQueue();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(step).toHaveBeenCalledTimes(3);
+    settings.mockResolvedValue([{key:"animation_concurrency",value:JSON.stringify({total:1,perUser:1,script:1,voice:1,visual:1})}]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(step).toHaveBeenCalledTimes(3);
+    settings.mockResolvedValue([higher,{key:"animation_concurrency:user:u", value:"4"}]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(step.mock.calls.map(([,req])=>req.runId)).toEqual(["r0","r1","r2","r3"]);
+  } finally {end(true); await stop();}
+});
+
+it("shares three global slots across accounts and refills a freed slot without waiting on the other two",async()=>{
+  vi.useFakeTimers();
+  const rows=[{}, {voicePending:true}, {written:true}, {voicePending:true}].map((tokenUsage,i)=>({
+    ...run,id:"r"+i,userId:"u"+i,tokenUsage,
+  }));
+  candidates.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(1));
+  let releaseFirst, releaseOthers;
+  const first=new Promise(resolve=>{releaseFirst=resolve;});
+  const others=new Promise(resolve=>{releaseOthers=resolve;});
+  step.mockReturnValueOnce(first).mockReturnValue(others);
+  const stop=startAnimationQueue();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(step.mock.calls.map(([id])=>id)).toEqual(["u0","u1","u2"]);
+    releaseFirst(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(step.mock.calls.map(([id])=>id)).toEqual(["u0","u1","u2","u3"]);
+  } finally {releaseFirst(true); releaseOthers(true); await stop();}
+});
+
+it("reserves each lane independently and never submits a duplicate run from one batch",async()=>{
+  vi.useFakeTimers();
+  settings.mockResolvedValue([{key:"animation_concurrency",value:JSON.stringify({total:10,perUser:3,script:3,voice:3,visual:3})}]);
+  const rows=[{}, {voicePending:true}, {reviewPending:true}].flatMap((tokenUsage,k)=>
+    Array.from({length:4},(_,i)=>({...run,id:k+"-"+i,userId:"user"+i,tokenUsage})));
+  candidates.mockResolvedValueOnce([rows[0],...rows]);
+  const stop=startAnimationQueue();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(step.mock.calls.map(([,req])=>req.runId)).toEqual(["0-0","0-1","0-2","1-0","1-1","1-2","2-0","2-1","2-2"]);
+  } finally { await stop(); }
 });
 
 it("backs off on no progress and does not redispatch after shutdown during a step", async () => {
   vi.useFakeTimers();
   let finish;
   const pending = new Promise(resolve => { finish = resolve; });
-  findFirst.mockResolvedValue(run);
+  candidates.mockResolvedValue([run]);
   step.mockResolvedValueOnce(undefined).mockReturnValueOnce(pending);
   const stop = startAnimationQueue();
   await vi.advanceTimersByTimeAsync(4999);
@@ -218,23 +295,23 @@ it("backs off on no progress and does not redispatch after shutdown during a ste
 
 it("queries for missing, null or due retry times before choosing the oldest project",async()=>{
   vi.useFakeTimers();
-  findFirst.mockResolvedValueOnce({...run,id:"ready"});
+  candidates.mockResolvedValueOnce([{...run,id:"ready"}]);
   const stop=startAnimationQueue();
   try {
     await vi.advanceTimersByTimeAsync(0);
-    const {where,orderBy}=findFirst.mock.calls[0][0];
+    const {where,orderBy}=candidates.mock.calls[0][0];
     expect(where.AND).toEqual([{OR:[
       {tokenUsage:{path:["retryAt"],equals:Prisma.AnyNull}},
       {tokenUsage:{path:["retryAt"],lte:Date.now()}},
     ]}]);
-    expect(orderBy).toEqual({updatedAt:"asc"});
+    expect(orderBy).toEqual([{updatedAt:"asc"},{id:"asc"}]);
     expect(step.mock.calls[0][1].runId).toBe("ready");
   } finally { await stop(); }
 });
 
 it("rechecks access after a temporary database outage before dispatching",async()=>{
   vi.useFakeTimers();
-  findFirst.mockResolvedValue(run);
+  candidates.mockResolvedValue([run]);
   getCreationEnv.mockRejectedValueOnce(Object.assign(new Error(),{code:"P1001"}));
   const stop=startAnimationQueue();
   try {

@@ -5,6 +5,12 @@ import {speechCredits,speechTotal,chooseSpeech} from '../../src/lib/video/speech
 const options={identity:'producer-speaker-pool-02',version:'3',language:'zh-CN',protocol:'volc3',region:'local',dataScope:'private studio',voices:[{id:'voice-a'}]};
 const primary={name:'primary',model:'doubao-seed-tts-3.0',creditCost:5,voiceOptions:options};
 const backup={...primary,name:'standby'};
+it("allows three simultaneous calls by default without overwriting channel limits",()=>{
+  expect(quotaDecision({},null,2,1)).toBeNull();
+  expect(quotaDecision({},null,3,1)).toBe("SPEECH_BUSY");
+  expect(quotaDecision({concurrency:2},null,2,1)).toBe("SPEECH_BUSY");
+  expect(quotaDecision({concurrency:4},null,3,1)).toBeNull();
+});
 
 it('routes a consistent audience and never silently widens a restricted voice',()=>{
   expect(eligibleSpeech('v',{rollout:0},'a')).toBe(false);

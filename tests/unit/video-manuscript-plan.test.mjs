@@ -228,6 +228,7 @@ async function reviewSession() {
   const save=({data})=>{Object.assign(run,data,{updatedAt:new Date(run.updatedAt.getTime()+1)});return {count:1};};
   Object.assign(db,{
     $transaction:fn=>fn(db),
+    $queryRaw:async()=>[],systemConfig:{findMany:async()=>[]},
     modelProvider:{findMany:async()=>[{name:channel.name,config:JSON.stringify(channel)}]},
     animationSession:{findFirst:async()=>project,update:vi.fn(({data})=>Object.assign(project,data))},
     animationRun:{findFirst:async()=>({...run}),findUnique:async()=>({status:run.status}),update:vi.fn(save),updateMany:vi.fn(save)},

@@ -18,7 +18,10 @@ export function recoveryDelay(attempt) {
 export function retryLocal(usage, now=Date.now()) {
   const failures = usage.retryAttempts ?? usage.busyAttempts ?? 0;
   if (!Number.isSafeInteger(failures) || failures < 0 || (!usage.background && failures>=delays.length)) return null;
-  return { ...usage, stepAttempts:stepAttempts(usage), retryAttempts: failures + 1, retryAt: now + recoveryDelay(failures) };
+  const retry = { ...usage, stepAttempts:stepAttempts(usage), retryAttempts: failures + 1, retryAt: now + recoveryDelay(failures) };
+  delete retry.capacityWait;
+  delete retry.leaseLane;
+  return retry;
 }
 
 export function retryUsage(usage, now=Date.now()) {
@@ -31,6 +34,9 @@ export function clearRetries(usage) {
   const next = {...usage};
   delete next.retryAttempts;
   delete next.retryAt;
+  delete next.capacityWait;
+  delete next.leaseLane;
+  delete next.nextLane;
   delete next.busyAttempts;
   return next;
 }

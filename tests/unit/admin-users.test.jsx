@@ -27,7 +27,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = vi.fn(function showModal() { this.open = true; });
   HTMLDialogElement.prototype.close = vi.fn(function close() { this.open = false; });
   useRemoteResource.mockReturnValue({
-    data: { actor: { id: "root-actor", role: "root" }, users: [user], total: 1, page: 1, limit: 20 },
+    data: { actor: { id: "root-actor", role: "root" }, users: [user], total: 1, page: 1, limit: 20, videoConcurrencyDefault:3 },
     loading: false,
     error: null,
     reload: vi.fn(),
@@ -49,6 +49,27 @@ it("shows a placeholder when the signup time is unavailable", () => {
   useRemoteResource.mockReturnValue({ data: { users: [{ ...user, createdAt: null }], total: 1, limit: 20 } });
   render(<AdminUsers />);
   expect(screen.getByText(user.email).closest("td").nextElementSibling.textContent).toBe("—");
+});
+
+it.each([[null,5],[5,null]])("edits video limits independently of account credits from %s to %s",async(from,to)=>{
+  const resource=useRemoteResource();
+  resource.data.users=[{...user,videoConcurrency:from}];
+  const send=vi.fn().mockResolvedValue({ok:true,json:async()=>({ok:true})});
+  vi.stubGlobal("fetch",send);
+  render(<AdminUsers/>);
+  const button=screen.getByRole("button",{name:"调整 测试用户 的视频并发"});
+  expect(button.textContent).toContain(from===null?"3 · 默认":"5 · 单独设置");
+  fireEvent.click(button);
+  const select=screen.getByLabelText("同时制作的视频数");
+  expect(select.value).toBe(String(from ?? ""));
+  expect(screen.getByRole("button",{name:"确认"}).disabled).toBe(true);
+  fireEvent.change(select,{target:{value:String(to ?? "")}});
+  fireEvent.change(screen.getByLabelText("操作原因"),{target:{value:"调整额度"}});
+  fireEvent.click(screen.getByRole("button",{name:"确认"}));
+  await waitFor(()=>expect(resource.reload).toHaveBeenCalledOnce());
+  expect(send).toHaveBeenCalledWith("/api/admin/video-concurrency",expect.objectContaining({
+    method:"PATCH",body:JSON.stringify({id:user.id,videoConcurrency:to,reason:"调整额度"}),
+  }));
 });
 
 describe("admin role selection", () => {

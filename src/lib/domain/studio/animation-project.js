@@ -4,7 +4,7 @@ import {SPEC_FILE,OLD_TIMELINE,editorPlan,directSpec,orientationFor,filmPaper} f
 import {sourceNumbers,proposalProblem} from "../../video/storyboard-review.js";
 import {mentionedImage} from "../../video/image-references.js";
 import {pendingVisuals} from "../../video/production-revision.js";
-import {compositionFor,sceneMotionIssue} from "../../video/shot-composition.js";
+import {compositionFor} from "../../video/shot-composition.js";
 import {fullNarration} from "../../video/clip-sources.js";
 import { millis,planSeconds,validFilmSeconds,retimePart, MAX_SVG_SECONDS, MAX_FILM_SECONDS, MIN_SHOT_SECONDS, TIMELINE_SLOTS } from "../../video/shot-plan.js";
 import { narrationFits,shotCaptions } from "../../video/animation-director.js";
@@ -14,7 +14,9 @@ import {vectorScore} from "../../video/vector-timing.js";
 import {sampledSound} from "../../video/score-sampler.js";
 import {defaultBed,isEffect} from "../../video/audio-plan.js";
 import {compileStage} from "./animation-stage.js";
-import {compileStyleBatch,composeStyle,distinctDrawings,drawingProgram} from "./style-renderer.js";
+import {compileStyleBatch,shotIllustration} from "./style-renderer.js";
+import {DrawingIssue,distinctDrawings,inspectDrawing,emergencyCaption} from "./drawing-review.js";
+import {STALL_THRESHOLD} from "./animation-recovery.js";
 import {chooseStyle} from "./style-direction.js";
 import {reuseDrawings} from "./animation-cast.js";
 import {chapterGuide,bindGuide,timedGuide} from "../../video/film-guide.js";
@@ -24,7 +26,7 @@ import { cleanScore } from "../../video/animation-score.js";
 import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
-import { fitDrawingTracks,patchDrawing, rejectedDrawing } from "./animation-visual-turn.js";
+import { fitDrawingTracks,patchDrawing,preferredDrawing,rejectedDrawing } from "./animation-visual-turn.js";
 import {intactManuscript,MANUSCRIPT_LIMIT,narrationLength} from "../../video/manuscript.js";
 import {bindManuscript,attachManuscript,planAdaptation} from "./manuscript-plan.js";
 import {writingIssue} from "./animation-agent-trace.js";
@@ -221,7 +223,7 @@ function checkVisualDelivery(session,files) {
   }
 }
 
-export { STALL_THRESHOLD } from "./animation-recovery.js";
+export { STALL_THRESHOLD };
 export function productionProgress(previous,outcome,stage) {
   const paths=new Set(previous.producedPaths || []);
   const count=paths.size;
@@ -234,6 +236,35 @@ export function productionProgress(previous,outcome,stage) {
 
 // 纯函数。每次仅持久化改动的路径，工具结果和待确认脚本同一步提交。
 export function applyToolCalls(session, message, files, truncated, alreadyWritten = false, onlyScene = null, photos = null) {
+  const outcome=applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlyScene,photos);
+  const turn=session.visualTurn;
+  const prior=turn?.recovery;
+  const issue=preferredDrawing(prior?.quality,outcome.visualIssue);
+  if (!issue || !turn || !session.approvedProduction || outcome.changes.size ||
+      issue.index!==turn.indices[0] || Math.max(prior?.turns || 0,session.visualAttempts || 0)+1<STALL_THRESHOLD) return outcome;
+  const shot=timeline(files)[issue.index-1];
+  if (!shot || shot.ready || shot.locked) return outcome;
+
+  // The final attempt may itself be truncated or unsafe. Replay only the
+  // current shot through the ordinary permissions, sanitizer, score and clock
+  // checks. A local recovery cannot make another provider call.
+  const template=Object.hasOwn(shot,"styleTemplate")?shot.styleTemplate:readPlan(files).styleTemplate;
+  const caption=emergencyCaption(shot,session,template);
+  // When nothing but the same picture came back, favor actual approved
+  // speech. A generic shot title alone is not a reason to discard artwork.
+  const preferCopy=issue.repeated && (shot.focusPhrase?.trim() || shot.narration?.trim());
+  const alternatives=[preferCopy && caption,issue.candidate,outcome.visualIssue?.candidate,prior?.quality?.candidate,caption];
+  for (const candidate of new Set(alternatives)) {
+    if (!candidate || candidate.index!==issue.index) continue;
+    const retry={tool_calls:[{id:"recovery",function:{name:"write_scene",arguments:JSON.stringify(candidate)}}]};
+    const saved=applyCheckedCalls({...session,qualityRescue:true},retry,files,false,alreadyWritten,onlyScene,null);
+    if (!saved.changes.has(scenePath(issue.index)) || saved.problem) continue;
+    return {...saved,localRecovery:true,noCharge:true,visualFallback:issue.index};
+  }
+  return outcome;
+}
+
+function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlyScene,photos) {
   const calls = message.tool_calls || [];
   const mode = projectMode(session, files), path = ANIMATION_MAIN_FILE[session.kind];
   const stageAllowed=mode==="scenes" && !onlyScene && !session.frameRef && !session.visualOnly && !!readPlan(files)?.arrangement;
@@ -249,8 +280,17 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
   const current = new Map(files);
   const turn=session.visualTurn;
   const write = (key, value) => { current.set(key, value); out.changes.set(key, value); };
-  const drawingHistory=(shots,except)=>distinctDrawings(shots.filter(s=>s.ready && s.index!==except)
-    .map(s=>[JSON.parse(current.get(scenePath(s.index))),s.index]));
+  function* previousDrawings(shots,except) {
+    for (const shot of shots) {
+      if (shot.ready && shot.index!==except) yield [JSON.parse(current.get(scenePath(shot.index))),shot.index];
+    }
+  }
+  let turnHistory;
+  const drawingHistory=(shots,except)=>{
+    // The checker registers each consecutive missing shot as it is written.
+    if (!turn) return distinctDrawings(previousDrawings(shots,except));
+    return turnHistory ??= distinctDrawings(previousDrawings(shots,except));
+  };
   const remaining=()=>Array.isArray(onlyScene) ? onlyScene.filter(i=>!session.revised?.includes(i) && !out.changes.has(scenePath(i))) : [];
   let error = false;
   for (const call of calls) {
@@ -320,20 +360,27 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const prior=first?JSON.parse(current.get(scenePath(first))):null;
         const pending=shots.slice(first);
         requireValue(!session.productionEdit && !session.fillOnly && !session.partialFill,"Use write_scene for a targeted revision");
-        const program=plan.styleTemplate && args.html?.includes?.("#cast-kit-")
-          ? {...args,html:reuseDrawings(current,args.html,false,{template:plan.styleTemplate})}:args;
+        if (args.html?.includes?.("#cast-kit-")) throw new DrawingIssue(pending[0],"Preview symbols are unavailable.");
         const options={
           width:canvasSize(session.promptRatio || "16:9")[0],requireLabel:session.direction?.lesson && !session.direction.noText,
           inspect:!!session.requireIllustration,
           onPartial:session.approvedProduction && (failure=>{
             out.partialStage=true;
+            if (failure instanceof DrawingIssue) out.visualIssue=failure.issue;
             out.problem=line(failure.message,300);
           })
         };
         const structured=Array.isArray(args.chapters) && args.chapters.some(c=>c?.design || c?.html);
-        if (structured) requireValue(!prior?.sharedStage && drawingProgram(plan.styleTemplate,session),"Continue the existing stage");
-        if (structured && options.inspect) options.distinct=drawingHistory(shots);
-        const parts=structured?compileStyleBatch(args,pending,prior,session,plan,options):compileStage(program,pending,prior,options);
+        if (structured) {
+          requireValue(!prior?.sharedStage && plan.styleTemplate,"Continue the existing stage");
+          if (options.inspect) options.distinct=drawingHistory(shots);
+          const drawings=new Map(current);
+          options.resolve=(chapter,shot)=>reuseDrawings(drawings,chapter.html,true,{index:shot.index,css:chapter.css,scenes:shots});
+          options.remember=(part,shot)=>drawings.set(scenePath(shot.index),JSON.stringify(part));
+        } else if (session.directedArtwork && !prior?.sharedStage) {
+          throw new DrawingIssue(pending[0],"Draw individual settings instead of a fixed stage.");
+        }
+        const parts=structured?compileStyleBatch(args,pending,prior,session,plan,options):compileStage(args,pending,prior,options);
         requireValue(hasBrandColor(parts[0].html+" "+parts[0].css,session.design?.color),"Keep the required brand accent on the shared stage");
         const music=session.autoSound && plan.originalMusic?filmMusic(plan.scenes,plan.arrangement):[];
         // Finish validating the prefix, including audio, before publishing.
@@ -373,11 +420,11 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const local=Object.hasOwn(layer,"styleTemplate");
         const plan=readPlan(current);
         const template=local?layer.styleTemplate:plan.styleTemplate;
-        const rendered=name==="write_scene" && args.design && composeStyle(template,args.design,scene,
+        const rendered=name==="write_scene" && shotIllustration(template,args,scene,
           JSON.parse(current.get(scenePath(scene.index-1)) || "null"),session,plan.captions);
         const carryStage=!session.restyling && !local && !layer.film && layer.imageLayout?.layer!=="background" && !(piece || existing)?.vector;
         const value = name === "write_score" ? existing : rendered || {
-          html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css,template,scenes:shots,restyling:session.restyling}),css:args.css,tracks:args.tracks
+          html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css,scenes:shots,restyling:session.restyling}),css:args.css,tracks:args.tracks
         };
         if (name==="write_scene" && turn?.focused && !existing) {
           value.css ??= "";
@@ -387,10 +434,10 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
         const inspect=name==="write_scene" && session.requireIllustration;
         if (session.frameRef) requireValue(existing && (pieceIndex==null ? !existing.pieces : piece), "Invalid frame source");
         const targets=!value.pieces && checkScene(value,piece?.original ?? scene.duration,name==="write_scene" && session.direction?.lesson && !session.direction.noText,inspect);
-        if (inspect) {
-          const issue=sceneMotionIssue(value,scene.duration,targets);
-          requireValue(!issue,issue);
-          drawingHistory(shots,scene.index)(value,scene.index);
+        if (inspect && !session.qualityRescue) inspectDrawing(value,scene,targets,drawingHistory(shots,scene.index),args.score,session.directedArtwork);
+        if (session.qualityRescue) {
+          value.needsVisualReview=true;
+          value.visualFallback=true;
         }
         if (onlyScene && session.visualOnly && (!session.productionEdit || existing)) {
           requireValue(name !== "write_score", "This revision is visual only");
@@ -425,6 +472,9 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
           if (target.vector) requireValue(/\bclass\s*=\s*["'][^"']*\bvector\b[^"']*["']/i.test(html),"Keep the original .vector container");
           Object.assign(target,{html,css,tracks});
           delete target.sceneAnchor;
+          delete target.drawingKey;
+          delete target.needsVisualReview;
+          delete target.visualFallback;
           write(key,JSON.stringify(existing));
         } else if (existing?.pieces && name==="write_scene") {
           const manifest=readPlan(current);
@@ -584,7 +634,8 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
       if (out.status !== "running") break;
     } catch (failure) {
       error = true;
-      if (expected && name==="write_scene" && args?.index===expected) out.rejected=rejectedDrawing(args);
+      if (failure instanceof DrawingIssue) out.visualIssue=failure.issue;
+      else if (expected && name==="write_scene" && args?.index===expected) out.rejected=rejectedDrawing(args);
       const problem = line(failure.message, 300);
       out.problem = problem;
       reply({ ok: false, error: problem });
@@ -644,7 +695,7 @@ export function publicUsage(usage = {}) {
     ...(issue?{writingIssue:issue}:{}),
     ...(usage?.pendingSettlement?{pendingSave:true}:{}),
     ...(usage?.copyRequest?{suggesting:true}:{}),
-    ...(usage?.visualRecovery?.draft?{repairingShot:usage.visualRecovery.index}:{}),
+    ...(usage?.visualRecovery?.draft || usage?.visualRecovery?.quality?{repairingShot:usage.visualRecovery.index}:{}),
     ...(typeof usage?.style==="string"?{style:usage.style}:{}),design:usage?.design,heard:usage?.heard || [],fullNarration:fullNarration(usage),speech:Boolean(usage?.nativeVoice || fullNarration(usage)), reviewed:usage?.reviewed || 0, inputTokens, cachedInputTokens, outputTokens, credits, pauseAt, voiceLead, voicePending, favorite, rating, background, stockEnabled, photos, reviewPending, sources: cleanSources(sources), researchPending, pendingCost: usage?.pendingSettlement?.cost || 0 };
 }
 
@@ -701,9 +752,17 @@ export function reviewSamples(session, files, limit, onlyScene, repairs=[]) {
     if (prior?.index===row.index-1) pair.splice(0,2,lastPose(prior),demonstration);
     else pair[1]=demonstration;
   }
-  const points=[sample(scenes[0]),sample(scenes.at(-1),.98),...pair,demonstration,longest && {index:longest.index,time:longest.time},
+  // Rescue frames come first. If labels are missing throughout the film,
+  // keep budget for the final shot and both sides of the sampled cut.
+  const rescued=[],unmarked=[];
+  for (const scene of scenes) {
+    const source=files.get(scenePath(scene.index));
+    if (source?.includes('"visualFallback":true')) rescued.push(sample(scene));
+    else if (source?.includes('"needsVisualReview":true')) unmarked.push(sample(scene));
+  }
+  const points=[...rescued,unmarked[Math.floor(unmarked.length/2)],sample(scenes[0]),sample(scenes.at(-1),.98),...pair,demonstration,longest && {index:longest.index,time:longest.time},
     transition && {index:transition.index,time:transition.start+Math.min(.4,transition.duration/3)/2},sample(scenes[0],0)];
-  points.push(...proofs);
+  points.push(...proofs,...unmarked);
   for (const s of scenes) if (!points.some(p=>p?.index===s.index)) points.push(sample(s));
   points.push(...scenes.map(s=>sample(s)));
   const unique=[];

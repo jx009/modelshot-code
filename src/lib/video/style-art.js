@@ -1,6 +1,4 @@
-// Original, self-contained SVG fragments. The selector and the film compiler
-// use the same aligned drawings. Only literal geometry and validated hex
-// colors flow into these strings, never prompt text, URLs or user artwork.
+// Preview and catalogue artwork only. Never provide these shapes to a film.
 const repeat=(count,draw)=>Array.from({length:count},(_,i)=>draw(i)).join("");
 const group=(transform,content)=>'<g transform="'+transform+'">'+content+'</g>';
 const rotate=(n,x,y,content)=>group("rotate("+n+" "+x+" "+y+")",content);

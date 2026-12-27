@@ -6,6 +6,8 @@ import {videoCostCalls,videoCostReport} from "@/lib/domain/studio/video-costs";
 import {Fragment, useEffect, useMemo, useRef, useState} from "react";
 import {ChevronDown, LoaderCircle, X} from "lucide-react";
 import {api,requestKey} from "@/lib/client-api";
+import {effectiveVideoLimit, MAX_VIDEO_CONCURRENCY} from "@/lib/video/concurrency";
+import toast from "react-hot-toast";
 import Modal from "@/components/ui/Modal";
 import {useDecision} from "@/components/animation/DirectorControls";
 import {
@@ -45,6 +47,64 @@ function useRecords(url) {
     <div className="vr-feedback" role="status"><LoaderCircle className="vr-spinner" size={17} aria-hidden="true"/>正在查询…</div>;
   return [current?.data,loading,reload];
 }
+const limitsUrl = "/api/admin/video-concurrency";
+const limitNames = {total:"全站总并发", perUser:"每个账号默认上限", script:"文案与分镜规划", visual:"画面生成", voice:"人声合成"};
+function ConcurrencySettings() {
+  const [data, loading, reload] = useRecords(limitsUrl);
+  const [draft, setDraft] = useState({});
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const request = useRef(null);
+  if (!data) return loading;
+  const values = {...data.config, ...draft};
+  const config = Object.fromEntries(Object.keys(limitNames).map(key => [key, Number(values[key])]));
+  const valid = Object.values(config).every(n => Number.isInteger(n) && n >= 1 && n <= MAX_VIDEO_CONCURRENCY);
+  const dirty = Object.keys(config).some(key => config[key] !== data.config[key]);
+  async function save(event) {
+    event.preventDefault();
+    if (!data.canManage || saving || !dirty || !valid || reason.trim().length < 3) return;
+    setSaving(true);
+    try {
+      const body = {config, reason:reason.trim()};
+      const signature = JSON.stringify(body);
+      if (request.current?.signature !== signature) request.current = {signature,key:requestKey()};
+      await api(limitsUrl, {method:"PATCH", body, key:request.current.key});
+      request.current = null;
+      setDraft({});
+      setReason("");
+      toast.success("并发设置已保存，下次领取任务时生效");
+      reload();
+    } catch (error) {
+      toast.error(error.status === 403 ? "只有超级管理员可以修改并发设置" : "保存失败，请检查设置后重试");
+    } finally { setSaving(false); }
+  }
+  return <form className="vr-limits" onSubmit={save}>
+    <div className="vr-limit-grid">
+      {Object.entries(limitNames).map(([key,label]) => <div key={key}>
+        <label htmlFor={"vr-limit-"+key}>{label}</label>
+        <input id={"vr-limit-"+key} className="vr-input" type="number" step={1} required min={1} max={MAX_VIDEO_CONCURRENCY}
+          value={values[key]} disabled={!data.canManage || saving}
+          onChange={event => setDraft({...draft,[key]:event.target.value})}/>
+        <span>{key === "perUser" ? "三类任务合计" : "全站执行中 " + data.active[key] + " / " + data.config[key]}</span>
+      </div>)}
+    </div>
+    <p>{valid && <>按此设置，全站最多同时制作 <b>{effectiveVideoLimit(config)}</b> 个视频。</>}
+      三类任务共用全站总并发，每个视频一次执行一个步骤。调低上限后，已开始的步骤会正常完成。</p>
+    <p>可在「用户管理」中单独设置账号上限。所有账号仍受全站总并发和各阶段上限约束，人声合成还受语音通道上限约束。</p>
+    <div className="vr-limit-actions">
+      {data.canManage ? <>
+        <input className="vr-input" aria-label="调整原因" placeholder="填写调整原因，至少 3 个字" required
+          minLength={3} maxLength={500} disabled={saving} value={reason} onChange={event => setReason(event.target.value)}/>
+        <button className="vr-btn vr-query" disabled={saving || !valid || !dirty || reason.trim().length < 3}>
+          {saving ? "保存中…" : "保存设置"}
+        </button>
+      </> : <p>只有超级管理员可以修改设置。</p>}
+      <button className="vr-btn" type="button" disabled={saving} onClick={reload}>刷新占用</button>
+    </div>
+    {!valid && <div role="alert">各项并发上限须为 1 至 {MAX_VIDEO_CONCURRENCY} 的整数。</div>}
+  </form>;
+}
+
 function Table({columns, rows, main = columns.length}) {
   const [expanded, setExpanded] = useState(null);
   if (!rows.length) return <p className="vr-none">暂无记录</p>;
@@ -397,6 +457,7 @@ export default function VideoRecords() {
     <RecordsHeader panel={panel} setPanel={setPanel}/>
     <RecordFilters draft={draft} filters={filters} set={set} apply={apply} patch={patch} reload={reload} data={data}/>
     {panel && <ToolPanel panel={panel} close={() => setPanel("")}>
+      {panel === "limits" && <ConcurrencySettings/>}
       {panel === "readiness" && <Readiness/>}
       {panel === "samples" && <SampleRecords key={JSON.stringify(filters)} filters={filters} lookupSample={lookupSample}/>}
       {panel === "diagnostics" && <Diagnostics filters={filters} apply={values => {setPanel("");apply(values);}}/>}

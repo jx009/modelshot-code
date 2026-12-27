@@ -1,6 +1,36 @@
 // Demonstration copy lives only in the picker. The production compiler never
 // imports a topic, example date, route or number from these studies.
-import {renderStyleScene} from "../../lib/video/style-scenes/index.js";
+import {renderStyleScene,sceneProgram} from "../../lib/video/style-scenes/index.js";
+import {styleArtwork} from "../../lib/video/style-art.js";
+import {at,box,createStage,paperGrain,serif,text} from "../../lib/video/style-scenes/stage.js";
+
+// Gallery illustrations are deliberately unavailable to the film compiler.
+function previewPlate(s) {
+  const {id,w,h,k,a,p,items,tall,focus,caption,enter,move,finish}=s;
+  const art=styleArtwork(id,{paper:p,ink:k,accent:a});
+  if (!art) return null;
+  const offset=tall?w*.5:w*.67,y=tall?h*.404:h*.505,scale=tall?3.42:3.92;
+  const ink=id==="print" || id==="tactile",pulse=id==="stamp";
+  const base=`<g fill="none">${art.base}</g>`;
+  const active=move("detail",`<g fill="none">${art.actor}</g>`,.05,.74,
+    pulse?{scale:2,opacity:0}:ink?{x:-19,rotate:-7}:{scale:.79,y:12},{scale:1,x:0,y:0,rotate:0,opacity:1},80,45);
+  let body=box(0,0,w,h,"url(#wash)")+(ink?paperGrain(w,h):"")+
+    at(offset,y,at(-80,-45,base+active),scale)+caption(39,tall?114:131,tall?w*.86:w*.35,k,tall?49:54,ink?serif:undefined);
+  const shown=items.length<=3?items:[items[focus]];
+  shown.forEach((row,i)=>{
+    const x=tall?w*.5:43,ty=tall?h*.637:h*.374,anchor=tall?"middle":"start",step=(h*.815-ty)/shown.length;
+    const span=w*(tall?.88:.31),color=row===items[focus]?a:k;
+    body+=enter("info"+i,text(x,ty+step*i,row.label,Math.min(34,step*.57),color,span,anchor,800)+
+      text(x,ty+step*i+step*.43,row.note,Math.min(24,step*.35),k,span,anchor,450),s.cue(i,shown.length));
+  });
+  return finish(body);
+}
+
+function renderStudy(item,design,options) {
+  if (sceneProgram(item.id)) return renderStyleScene(item,design,options);
+  const stage=createStage(item,design,options);
+  return stage && previewPlate(stage);
+}
 function sample(heading,kicker,rows,focus=1,action="reveal",unit="") {
   return {heading,kicker,items:rows.map(item=>typeof item==="string"?{label:item}:
     typeof item[1]==="number"?{label:item[0],value:item[1]}:{label:item[0],note:item[1],motif:item[2]}),focus,action,unit};
@@ -89,9 +119,9 @@ export function studyFrames(item,expanded=false,ratio="16:9") {
   if (!design) return [];
   const duration=expanded?5:3.8;
   const [width,height]=ratio.split(":").map(Number);
-  const first=renderStyleScene(item,design,{duration,width,height});
+  const first=renderStudy(item,design,{duration,width,height});
   if (!first) return [];
   const scenes=[first];
-  if (expanded && Object.hasOwn(sequel,item.id)) scenes.push(renderStyleScene(item,sequel[item.id],{duration,width,height,previous:first.sceneAnchor,index:2}));
+  if (expanded && Object.hasOwn(sequel,item.id)) scenes.push(renderStudy(item,sequel[item.id],{duration,width,height,previous:first.sceneAnchor,index:2}));
   return scenes.map(scene=>({...scene,duration}));
 }

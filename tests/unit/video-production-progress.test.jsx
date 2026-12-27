@@ -37,7 +37,7 @@ const done = { ...initial, fileId:"final", run:{ ...initial.run, busy:false, sta
   progress:{ ...initial.run.progress, operation:"", phase:"completed", targets:[], ready:8, shots:shots.map(s => ({ ...s, ready:true })) } } };
 const advance = ms => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const watches = () => api.mock.calls.filter(([url]) => url.includes("watch="));
-let watch;
+let watch, opening;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -47,8 +47,9 @@ beforeEach(() => {
     disconnect() {}
   });
   watch = vi.fn().mockResolvedValue({ unchanged:true });
+  opening = initial;
   api.mockImplementation(async url => {
-    if (url.includes("open=1")) return initial;
+    if (url.includes("open=1")) return opening;
     if (url.includes("watch=")) return watch();
     if (url.includes("/files?")) return new Promise(() => {});
     if (url.includes("catalog=1")) return { models:[], voices:[] };
@@ -70,6 +71,19 @@ it("renders the current shot on first open while files are still pending, with n
   expect(screen.getAllByText("画面已保存")).toHaveLength(6);
   expect(container.querySelector(".an-frames [data-active=true] h3").textContent).toBe("朝代 7");
   expect(screen.queryByText(/绘制第 1 镜|可预览范围|定位预览|修订本镜/)).toBeNull();
+});
+
+it("shows a queue notice and resumes on the next server update without a manual retry",async()=>{
+  opening={...initial,run:{...initial.run,busy:false,progress:{...initial.run.progress,phase:"queued",operation:"",targets:[]}}};
+  render(<AnimationStudio sessionId="s"/>);
+  await advance(1);
+  expect(screen.getAllByText(/排队中，空出名额后自动继续/).length).toBeGreaterThan(0);
+  expect(screen.getByText("画面 · 6/8")).toBeTruthy();
+  watch.mockResolvedValueOnce(initial);
+  await advance(3001);
+  expect(screen.queryByText(/排队中，空出名额后自动继续/)).toBeNull();
+  expect(screen.getAllByText("绘制第 7 镜 · 朝代 7")).toHaveLength(2);
+  expect(api.mock.calls.filter(([,options])=>options?.method==="POST")).toHaveLength(0);
 });
 
 it("observes a same-revision batch, keeps watching and separates completion from preview loading", async () => {

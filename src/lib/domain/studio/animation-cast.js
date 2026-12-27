@@ -1,5 +1,4 @@
 import {parseFragment,serializeOuter} from "parse5";
-import {styleArtwork} from "../../video/style-art.js";
 import {checkScene} from "./animation-checks.js";
 
 // A shot owns its materialized SVG. Reuse an earlier drawing by name, never
@@ -46,7 +45,7 @@ export function castLibrary(files) {
       visit(html,node=>{
         if (node.tagName!=="symbol" || cast.size>=12) return;
         const id=attr(node,"id");
-        if (!castId.test(id) || cast.has(id) || id==="cast-stage") return;
+        if (!castId.test(id) || cast.has(id) || id==="cast-stage" || id.startsWith("cast-kit-")) return;
         const item=drawing(node);
         if (item) cast.set(id,item);
       });
@@ -127,20 +126,17 @@ function withBackdrop(html,canvas,stage,css) {
   return html.slice(0,insert)+background+html.slice(insert);
 }
 
-export function reuseDrawings(files,html,carryStage=false,{index,pieceIndex,css,template,scenes,restyling}={}) {
+export function reuseDrawings(files,html,carryStage=false,{index,pieceIndex,css,scenes,restyling}={}) {
   if (typeof html!=="string" || html.length>40000) return html;
+  // Saved clips already contain their figures. Never inject picker symbols into new work.
+  if (html.includes("#cast-kit-")) throw new Error("Preview symbols are unavailable. Draw the approved subject in local SVG.");
   const stage=!restyling && (carryStage || html.includes("#cast-stage")) && stageAt(files,index,pieceIndex,scenes);
   if (!stage && !html.includes("#cast-")) return html;
   const canvas=canvasInfo(html);
   const {insert,used,local}=canvas;
   const missing=[...used].filter(id=>!local.has(id));
   if (!missing.length) return carryStage?withBackdrop(html,canvas,stage,css):html;
-  const kit=template && missing.some(id=>id.startsWith("cast-kit-")) && styleArtwork(template.id,template.palette);
-  const cast=missing.some(id=>id!=="cast-stage" && !(kit && id.startsWith("cast-kit-")))?castLibrary(files):new Map();
-  if (kit) for (const part of ["base","actor"]) {
-    const id="cast-kit-"+part;
-    cast.set(id,{markup:'<symbol id="'+id+'" viewBox="0 0 160 90">'+kit[part]+'</symbol>'});
-  }
+  const cast=missing.some(id=>id!=="cast-stage")?castLibrary(files):new Map();
   if (stage) cast.set("cast-stage",stage);
   // A revision may reference the previous stage by name. A transparent
   // placeholder keeps the new paper visible without importing old scenery.
@@ -200,7 +196,7 @@ export function playbackFiles(files,scenes) {
 }
 
 export function handoffContext(files,frame,index,scenes) {
-  const cast=[...castLibrary(files)].filter(([id])=>id!=="cast-kit-base" && id!=="cast-kit-actor").map(([id,{box}])=>({id,viewBox:box}));
+  const cast=[...castLibrary(files)].map(([id,{box}])=>({id,viewBox:box}));
   const stage=stageAt(files,index,0,scenes);
   if (stage) cast.unshift({id:"cast-stage",viewBox:stage.box});
   const finalPose=(frame?.tracks || []).slice(-12).map(({target,to})=>[target,to]);
@@ -213,7 +209,7 @@ export function handoffContext(files,frame,index,scenes) {
     if (node.tagName==="g" && layout.length<12 && (attr(node,"id") || attr(node,"transform"))) {
       layout.push([attr(node,"id")?.slice(0,40),attr(node,"transform")?.slice(0,80),attr(node,"fill")?.slice(0,24)]);
     }
-    if (node.tagName!=="use" || uses.length>=10 || !attr(node,"href")?.startsWith("#cast-")) return;
+    if (node.tagName!=="use" || attr(node,"href")?.startsWith("#cast-kit-") || uses.length>=10 || !attr(node,"href")?.startsWith("#cast-")) return;
     uses.push(Object.fromEntries(["href","x","y","width","height","transform"].map(k=>[k,attr(node,k)?.slice(0,80)])));
   });
   return JSON.stringify({cast,previousUses:uses,previousEndTracks:finalPose,previousGroups:layout,previousLabels:labels});

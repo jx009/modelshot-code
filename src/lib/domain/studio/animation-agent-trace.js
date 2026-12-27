@@ -64,6 +64,7 @@ export function resultTrace(dispatch,reply,outcome,usage) {
   });
   if (outcome.names.includes("web_research")) trace.calls.push({name:"web_research"});
   if (outcome.problem) trace.issue=issueCode(outcome.problem);
+  if (outcome.visualFallback) trace.visualFallback=outcome.visualFallback;
   if (["length","duration","capacity","tracks","requested","draft","invalid"].includes(outcome.constraint)) {
     trace.constraint=outcome.constraint;
     trace.next="clarify";

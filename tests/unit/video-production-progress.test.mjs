@@ -72,6 +72,16 @@ it("uses only valid, dispatched targets, including batches, retakes and shared-s
   expect(studioProgress({ ...run, status:"paused" }, "html", board, null).targets).toEqual([]);
 });
 
+it("distinguishes queued jobs, local channel waits and real retries while retaining saved progress",()=>{
+  const board=savedBoard(row,{});
+  const progress=tokenUsage=>studioProgress({...run,lockedUntil:null,tokenUsage},"html",board,null);
+  const retryAt=Date.now()+60000;
+  expect(progress({background:true,voicePending:true})).toMatchObject({phase:"queued",ready:6,spoken:8,targets:[]});
+  expect(progress({retryAt,capacityWait:true}).phase).toBe("queued");
+  expect(progress({retryAt,background:true}).phase).toBe("retry");
+  expect(progress({voicePending:true}).phase).toBe("voice");
+});
+
 it("excludes stale redraws, accepts legacy timelines and never treats a draft as a zero-progress film", () => {
   const legacy = { ...row, manifest:JSON.stringify({ scenes, speechAsset:"recording" }) };
   const current = savedBoard(legacy, { onlyScene:[2,4], revised:[2], deferredVisuals:[5] });

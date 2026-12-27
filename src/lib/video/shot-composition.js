@@ -25,14 +25,17 @@ export function compositionFor(scene) {
 // Keep authors' explicit static or typographic directions. Otherwise a long
 // illustrated explainer should not be accepted as a series of opacity-only
 // titles. Inspect only newly generated footage, never legacy user projects.
-export function illustrationRequired(prompt,intent) {
-  return intent.lesson && !/纯文字|字排|文字动效|字幕片|静态|幻灯片|极简文字|typograph|text.only|static|slide.?show/i.test(prompt || '');
+export function illustrationRequired(prompt,intent,styled=false) {
+  return (styled || intent.lesson) && !/纯文字|字排|文字动效|字幕片|静态|幻灯片|极简文字|typograph|text.only|static|slide.?show/i.test(prompt || '');
 }
-export function sceneMotionIssue(shot,seconds,targets) {
-  const movement=shot.tracks.filter(track=>['x','y','rotate','scale','strokeDashoffset'].some(k=>{
+export function movesGeometry(track) {
+  return ['x','y','rotate','scale','strokeDashoffset'].some(k=>{
     const initial=k==='scale'?1:0;
     return Math.abs((track.to[k]??initial)-(track.from[k]??initial))>(['x','y','rotate'].includes(k)?1:.01);
-  }));
+  });
+}
+export function sceneMotionIssue(shot,seconds,targets) {
+  const movement=shot.tracks.filter(movesGeometry);
   if (!movement.length) return 'Animate the illustration itself: trace, rotate, translate or scale a meaningful element, not only opacity.';
   const geometry=/<(?:path|polygon|polyline|line|ellipse|circle|rect|use)\b/i.test(shot.html) || /(?:border-radius|clip-path|conic-gradient|skew|polygon\()/i.test(shot.css);
   if (!geometry && !/<(?:div|figure|section|article)\b/i.test(shot.html)) return 'Add an original illustration or a diagram demonstrating the subject, not a moving title alone.';

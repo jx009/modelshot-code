@@ -11,8 +11,10 @@ import {filmSpec,editorPlan} from "../../src/lib/video/film-spec.js";
 import {sceneMotionIssue} from "../../src/lib/video/shot-composition.js";
 import {studyFrames,studyDesign} from "../../src/components/animation/style-studies.js";
 import {canvasSize,sceneDocument} from "../../src/lib/domain/studio/animation-templates.js";
+import {emergencyCaption} from "../../src/lib/domain/studio/drawing-review.js";
 
 const chosen=id=>styleRequest(id).template;
+const galleryOnly=["compare-fold","cut-zoom","lab","stamp","print","glass","tactile","peach"];
 const session={kind:"html",approvedProduction:true,version:1,requireIllustration:true,direction:{lesson:true},promptRatio:"16:9",promptDuration:10};
 const plan={title:"行程",styleTemplate:chosen("night-map"),arrangement:{mood:"warm",bpm:80,climax:1},
   scenes:[1,2].map(i=>({title:"地点"+i,narration:"一段新的旅程。",description:"沿线旅行",duration:5,transition:"cut"}))};
@@ -33,13 +35,16 @@ describe("portable template programs",()=>{
     const failures=[];
     for (const item of animationStyles) {
       const template=chosen(item.id);
-      expect(hasSceneProgram(template),item.id).toBe(true);
+      expect(hasSceneProgram(template),item.id).toBe(!galleryOnly.includes(item.id));
       expect(studyDesign(item.id),item.id).toBeTruthy();
       for (const ratio of ["16:9","9:16","4:3","1:1"]) {
         const [width,height]=canvasSize(ratio);
         try {
           const part=renderStyleScene(template,studyDesign(item.id),{width,height,duration:7.73});
-          validate(part,7.73);
+          if (galleryOnly.includes(item.id)) {
+            expect(part).toBeNull();
+            validate(studyFrames(item,true,ratio)[0],5);
+          } else validate(part,7.73);
         } catch (error) {failures.push([item.id,ratio,error.message.slice(0,135)]);}
       }
       for (const part of studyFrames(item,true)) {
@@ -52,6 +57,10 @@ describe("portable template programs",()=>{
     const bad='<image onload="x"/>';
     for (const item of animationStyles) {
       const part=renderStyleScene(item,{heading:bad,kicker:bad,items:[{label:bad,note:bad}]},{duration:.5});
+      if (galleryOnly.includes(item.id)) {
+        expect(part).toBeNull();
+        continue;
+      }
       expect(part.html).not.toContain("<image");
       checkScene(part,.5);
       expect(renderStyleScene({...item,paper:"red"},{heading:"a"})).toBeNull();
@@ -116,7 +125,7 @@ describe("portable template programs",()=>{
     expect(graph.tracks.find(t=>t.target==="#bar1").start).toBe(2);
     delete design.items[0].value;
     const qualitative=composeStyle(chosen("news"),design,chapter,null,session);
-    expect(qualitative.html).not.toContain('id="bar');
+    expect(qualitative).toBeNull();
   });
   it("articulates limbs, and keeps an independent drawing clock for each clip",()=>{
     const part=renderStyleScene(chosen("stick"),{heading:"前行",action:"walk",items:[{label:"行人"}]},{duration:4.329});
@@ -154,21 +163,84 @@ describe("portable template programs",()=>{
       expect(alternate.html).not.toMatch(/发起请求|客户端/);
     }
   });
-  it("accepts intentional reuse with new evidence and rejects a renamed duplicate in either tool",()=>{
-    const input=withStyle("kinetic");
-    const design={heading:"开场甲",items:[{label:"供给",note:"观察过程"}]};
-    const one={index:1,design},two={index:2,design:{...design,heading:"只把这一镜的标题换成长文字主体和动画其实一模一样"}};
+  it("rejects identical geometry even after changing labels, group IDs and text tracks in either tool",()=>{
+    const input=withStyle("compare-fold");
+    const art=(index,radius=17)=>({index,
+      html:`<svg viewBox="0 0 100 100"><g id="hero${index}"><circle cx="20" cy="22" r="${radius}"/></g><text id="line${index}" font-size="${index*10}">标题${index}</text></svg>`,
+      css:"",tracks:[{target:"#hero"+index,start:0,duration:3,from:{x:0},to:{x:15}}]});
+    const one=art(1),two=art(2);
+    two.tracks.push({target:"#line2",start:.2,duration:2,from:{x:2},to:{x:20}});
     const rejected=call(input,"write_film",{chapters:[one,two]});
     expect(rejected.problem).toMatch(/duplicates scene 1/);
     expect(rejected.partialStage).toBe(true);
+    expect(rejected.visualIssue.index).toBe(2);
     const inputWithFirst=new Map([...input,...rejected.changes]);
     expect(call(inputWithFirst,"write_scene",two).problem).toMatch(/duplicates scene 1/);
-    const newEvidence={...two,design:{...two.design,items:[{label:"需求",note:"观察过程"}]}};
-    const whole=call(input,"write_film",{chapters:[one,newEvidence]});
-    const next=call(inputWithFirst,"write_scene",newEvidence);
-    expect(whole.problem).toBeUndefined();
+    const next=call(inputWithFirst,"write_scene",art(2,32));
     expect(next.problem).toBeUndefined();
-    expect(next.changes.get(scenePath(2))).toBe(whole.changes.get(scenePath(2)));
+    const continued=art(2);
+    continued.tracks[0].from.x=15;
+    continued.tracks[0].to.x=32;
+    expect(call(inputWithFirst,"write_scene",continued).problem).toBeUndefined();
+  });
+
+  it("uses safe approved copy in the right frame only when text is allowed",()=>{
+    const shot={index:1,duration:3,narration:"相册 <旅途> & 回忆",description:"private direction"};
+    expect(emergencyCaption(shot,{direction:{noText:true}})).toBeNull();
+    expect(emergencyCaption({...shot,narration:""},{})).toBeNull();
+    const card=emergencyCaption(shot,{});
+    expect(card.html).toContain('viewBox="0 0 960 540"');
+    expect(card.html).not.toMatch(/<旅途>|private direction/);
+    checkScene(card,3,true,true);
+    const portrait=emergencyCaption(shot,{promptRatio:"9:16"});
+    expect(portrait.html).toContain('viewBox="0 0 960 1706');
+    checkScene(portrait,3,true,true);
+  });
+
+  it("finds distant repeats after a restart without rejecting a new gesture or a changed prop",()=>{
+    const input=withStyle("compare-fold");
+    const fig=(index,x,angle=12)=>({index,css:"",
+      html:`<svg viewBox="0 0 160 90"><defs><symbol id="prop${index}"><path fill="#123456" d="M1 1L${x} 59"/></symbol></defs><g id="motion${index}" transform="translate(5 8)"><use href="#prop${index}" width="80" height="70"/></g><text>${index}</text></svg>`,
+      tracks:[{target:"#motion"+index,start:0,duration:3,from:{rotate:0},to:{rotate:angle}}]});
+    const first=call(input,"write_scene",fig(1,32));
+    expect(first.problem).toBeUndefined();
+    const saved=first.changes.get(scenePath(1));
+    expect(JSON.parse(saved).drawingKey).toBeTruthy();
+    const longer=filmSpec({...plan,styleTemplate:chosen("compare-fold"),scenes:Array.from({length:6},()=>plan.scenes[0])});
+    const resumed=new Map([[MANIFEST,JSON.stringify(longer)],[scenePath(1),saved]]);
+    expect(call(resumed,"write_scene",fig(6,32)).problem).toMatch(/duplicates scene 1/);
+    expect(call(resumed,"write_scene",fig(6,40)).problem).toBeUndefined();
+    expect(call(resumed,"write_scene",fig(6,32,28)).problem).toBeUndefined();
+  });
+
+  it("keeps supplied SVG ahead of obsolete designs, and never injects a picker symbol",()=>{
+    const input=withStyle("compare-fold");
+    const part={index:1,css:"",design:route,
+      html:'<svg viewBox="0 0 100 100"><path id="prop" d="M1 1L65 86"/><text>灯光</text></svg>',
+      tracks:[{target:"#prop",start:0,duration:3,from:{rotate:0},to:{rotate:15}}]};
+    const saved=call(input,"write_scene",part);
+    expect(JSON.parse(saved.changes.get(scenePath(1))).html).toBe(part.html);
+    const obsolete={...part,html:'<svg><use id="prop" href="#cast-kit-actor"/></svg>'};
+    expect(call(input,"write_scene",obsolete).visualIssue).toEqual({index:1});
+  });
+
+  it("treats a style as direction, including old renderer snapshots and mixed compositions",()=>{
+    for (const id of galleryOnly) {
+      const old={...chosen(id),renderer:{version:1,family:"board"}};
+      expect(drawingProgram(old,session,{composition:"compare"})).toBeNull();
+      expect(renderStyleScene(old,route)).toBeNull();
+      const proposal=call(withStyle(id),"write_scene",{index:1,design:route});
+      expect(proposal.visualIssue).toEqual({index:1});
+      expect(proposal.changes.size).toBe(0);
+    }
+    const shots=[{composition:"route"},{composition:"character"}];
+    const input=new Map([[MANIFEST,JSON.stringify(filmSpec({...plan,scenes:plan.scenes.map((s,i)=>({...s,...shots[i]}))}))]]);
+    expect(drawingProgram(chosen("atlas"),session,shots[1])).toBeNull();
+    expect(drawingProgram(chosen("atlas"),session,shots[0])?.family).toBe("map");
+    const result=call(input,"write_film",{chapters:[{index:1,design:route},{index:2,design:{...route,focus:3}}]});
+    expect(result.partialStage).toBe(true);
+    expect(result.changes.size).toBe(1);
+    expect(result.visualIssue.index).toBe(2);
   });
   it("continues the road's camera position and keeps a recurring actor's appearance and pose",()=>{
     const road=chosen("tunnel"),city={heading:"驶过路口",action:"city",items:[{label:"路口"}]};

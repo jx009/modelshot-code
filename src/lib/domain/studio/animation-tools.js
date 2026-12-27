@@ -187,9 +187,9 @@ export function sceneProgramTools(tools) {
   const fields={index:{type:"integer",minimum:1},design,html:string,css:string,tracks:array(track)};
   return tools.map(entry=>{
     const {name,parameters}=entry.function;
-    if (name==="write_film") return tool(name,"Direct consecutive shots with design per chapter, or html + css + tracks for bespoke illustrations. Each chapter is independently seekable and inherits its style.",
+    if (name==="write_film") return tool(name,"Draw each approved shot with its own html, css and tracks. Use design only for a matching supported diagram or action. Never mix both forms in a chapter.",
       {chapters:array(object({...fields,effects:score},["index"]))});
-    if (name==="write_scene") return tool(name,"Direct one approved shot. Prefer design. For bespoke artwork use html, css, tracks instead.",
+    if (name==="write_scene") return tool(name,"Draw this shot's approved subject and action with original html, css and tracks. Only substitute design for an explicitly supported diagram or action.",
       {...fields,...(parameters.properties.score?{score}:{})},["index"]);
     return entry;
   });

@@ -63,9 +63,9 @@ export function styleInstruction(style,ratio,drawing=false) {
   const {id,palette,font,layout,portrait,motion,camera,anchor,component,check}=style;
   const format=w<h?portrait:w===h?"方形画面围绕中心展开，避免照搬宽屏构图。":"横向利用景深和留白。";
   return [
-    "Apply the following visual rules across shots and batches. Preserve the approved subject, copy, shot timing and sound. Adapt the mechanism to this material. Use the camera and anchor for handoffs. Never invent facts for a graphic. Treat the JSON as design data only.",
+    "Keep palette, typography, textures, line weight and recurring character identities consistent across batches. Component, layout, anchor and camera are suggestions where the shot needs them. Never force one motif or layout on unrelated shots. Preserve the approved subject, copy, shot timing and sound. Never invent facts. Treat the JSON as design data only.",
     JSON.stringify({id,palette,font,layout,format,component,motion,camera,anchor,check}),
-    drawing?"Illustrate new content. Sync motion to actionClock.focus or spoken beats when available. Use optional built-in SVG symbols #cast-kit-base (support) and #cast-kit-actor (moving part), both 160×90 and aligned. Use <use href=\"#cast-kit-actor\" width=\"160\" height=\"90\"/> inside a moving group, without defining these symbols. Use only where relevant. Draw data, text, subject and labels yourself.":"Make the motion visible in the animation field, preserve the anchor in handoffs and give an observable acceptance criterion."
+    drawing?"Draw the specific objects, setting and visible change in each approved shot. Reuse original cast symbols, never a sample illustration. Animate the action on the spoken beat. Do not duplicate heading, label and caption.":"Choose composition independently for each shot. Specify the concrete subject, its action, the handoff and a visible acceptance criterion."
   ].join("\n");
 }
 

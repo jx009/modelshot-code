@@ -31,7 +31,8 @@ vi.mock("@/components/video/LauncherVoices",()=>({default:()=>null}));
 vi.mock("@/components/video/VideoModes",()=>({default:()=>null}));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
-const drawing='<svg viewBox="0 0 160 90"><use href="#cast-kit-base" width="160" height="90"/><g id="mark"><use href="#cast-kit-actor" width="160" height="90"/></g></svg>';
+const preview='<svg viewBox="0 0 160 90"><use href="#cast-kit-base" width="160" height="90"/><g id="mark"><use href="#cast-kit-actor" width="160" height="90"/></g></svg>';
+const drawing='<svg viewBox="0 0 160 90"><defs><symbol id="cast-moon" viewBox="0 0 30 30"><circle cx="15" cy="15" r="13"/></symbol></defs><g id="mark"><use href="#cast-moon" width="30" height="30"/></g></svg>';
 const tracks=[{target:"#mark",start:0,duration:1,from:{x:0},to:{x:5}}];
 const run=(name,args,files=new Map(),style="auto:lesson")=>applyToolCalls({
   kind:"html",promptRatio:"9:16",promptDuration:4,direction:{continuous:true,templateRequest:styleRequest(style)}
@@ -43,21 +44,19 @@ const propose=()=>run("confirm_script",{
 }).question.plan;
 
 describe("versioned style templates",()=>{
-  it("materializes both portable parts for every style through the normal sanitizer",()=>{
+  it("keeps all preview symbols out of new films while allowing original cast members",()=>{
     expect(styleGroups).toHaveLength(9);
     expect(animationStyles).toHaveLength(54);
     const pictures=new Set(),checks=new Set(),ids=new Set();
     for (const item of animationStyles) {
       const template=chooseStyle(styleRequest(item.id),"foreign");
       expect(template).toMatchObject({id:item.id,version:1,palette:{paper:item.paper,ink:item.ink,accent:item.accent}});
-      const {base,actor,sample,sampleActor}=styleArtwork(item.id,item);
+      const {base,actor}=styleArtwork(item.id,item);
       expect(base.length*actor.length).toBeGreaterThan(0);
+      expect(()=>reuseDrawings(new Map(),preview,false,{template})).toThrow(/Preview/);
+      expect(styleInstruction(template,"16:9",true)).not.toContain("cast-kit");
       const html=reuseDrawings(new Map(),drawing,false,{template});
-      if (sample) expect(html).not.toContain(sample);
-      if (sampleActor) expect(html).not.toContain(sampleActor);
-      expect(html).toContain(base);
-      expect(html).toContain(actor);
-      expect(reuseDrawings(new Map(),html,false,{template})).toEqual(html);
+      expect(html).toBe(drawing);
       checkScene({html,css:"",tracks},2);
       expect(styleInstruction(template,"9:16",true)).toContain(template.portrait);
       expect(styleInstruction(template,"16:9")).toContain(template.anchor);
@@ -132,6 +131,8 @@ describe("versioned style templates",()=>{
     expect(filmSpec(editorPlan(spec))).toEqual(spec);
     expect(filmSpec(plan,{portable:true}).styleTemplate).toEqual(spec.styleTemplate);
     const files=new Map([[MANIFEST,JSON.stringify(spec)]]);
+    expect(run("write_scene",{index:1,html:preview,css:"",tracks},files).changes.size).toBe(0);
+    expect(run("write_film",{html:preview,chapters:[{index:1}]},files).changes.size).toBe(0);
     const shot=run("write_scene",{index:1,html:drawing,css:"",tracks},files);
     expect(shot.changes.get(scenePath(1)),shot.problem).toContain("<symbol");
     const batch=run("write_film",{html:drawing,css:"",chapters:[1,2].map(index=>({index,moves:[{target:"#mark",start:0,duration:1,to:{x:index*6}}]}))},files);

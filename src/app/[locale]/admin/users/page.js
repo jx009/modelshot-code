@@ -6,6 +6,7 @@ import { ArrowRight, Ban, Check, LoaderCircle, RotateCcw, ShieldCheck, User } fr
 import toast from "react-hot-toast";
 import Modal from "@/components/ui/Modal";
 import { requestKey } from "@/lib/client-api";
+import { MAX_VIDEO_CONCURRENCY } from "@/lib/video/concurrency";
 
 import { PageHead, SearchForm, Pagination } from "@/components/admin/AdminUI";
 
@@ -46,6 +47,7 @@ const operationErrors = {
   IDEMPOTENCY_CONFLICT: "操作请求冲突，请关闭弹窗后重试",
   IDEMPOTENCY_KEY_REQUIRED: "无法创建操作标识，请刷新页面后重试",
   INSUFFICIENT_CREDITS: "用户可用积分不足，无法完成扣减",
+  USER_NOT_FOUND: "该账号已不存在，请刷新用户列表",
   INVALID_INPUT: "提交内容不合法，请检查积分和操作原因",
 };
 
@@ -83,7 +85,8 @@ export default function AdminUsers() {
     const { id, body, note, key } = currentOperation;
     setActing(id);
     try {
-      const res = await fetch("/api/admin/users", {
+      const videoLimit = body.videoConcurrency !== undefined;
+      const res = await fetch(videoLimit ? "/api/admin/video-concurrency" : "/api/admin/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", "Idempotency-Key": key },
         body: JSON.stringify({ id, ...body, reason }),
@@ -95,7 +98,7 @@ export default function AdminUsers() {
         toast.error(`${operationErrors[code] || "操作失败，请稍后重试"}${trace}`);
         return;
       }
-      toast.success(body.status ? (body.status === "banned" ? "已封禁" : "已解封") : note);
+      toast.success(videoLimit ? "视频并发设置已更新" : body.status ? (body.status === "banned" ? "已封禁" : "已解封") : note);
       if (currentOperation.clearCreditInput) {
         setCreditDeltas(values => {
           const next = { ...values };
@@ -123,7 +126,7 @@ export default function AdminUsers() {
 
   return (
     <div className="ac-page">
-      <PageHead title="用户管理" description="积分、角色和封禁变更均记录在审计日志中。" refresh={load} busy={refreshing} />
+      <PageHead title="用户管理" description="积分、视频并发、角色和封禁变更均记录在审计日志中。" refresh={load} busy={refreshing} />
       <div className="ac-toolbar">
         <SearchForm value={q} onChange={setQ} onSubmit={search} placeholder="搜索邮箱或昵称" />
         <select aria-label="筛选角色" value={role} onChange={e => { setRole(e.target.value); setPage(1); }}>
@@ -174,6 +177,13 @@ export default function AdminUsers() {
                         <div>
                           <div className="text-primary-text">{u.name || "—"}</div>
                           <bdi>{u.email || u.id}</bdi>
+                          {data.videoConcurrencyDefault != null && <button type="button" className="ac-video-limit"
+                            disabled={acting === u.id || data.actor?.role !== "root"}
+                            aria-label={`调整 ${u.name || u.email} 的视频并发`}
+                            onClick={() => patch(u.id, { videoConcurrency: u.videoConcurrency ?? null }, "设置视频并发上限",
+                              { originalLimit: u.videoConcurrency ?? null })}>
+                            视频并发 {u.videoConcurrency ?? data.videoConcurrencyDefault} · {u.videoConcurrency == null ? "默认" : "单独设置"}
+                          </button>}
                         </div>
                       </div>
                     </td>
@@ -245,8 +255,20 @@ export default function AdminUsers() {
       )}
       {operation && <Modal label="确认用户变更" onClose={() => { if (!acting) setOperation(null); }}><form className="ac-confirm" onSubmit={confirm}><h2>确认用户变更</h2>
         <p><bdi>{data?.users.find(u => u.id === operation.id)?.email || operation.id}</bdi></p><p>{operation.note}</p>
+        {operation.body.videoConcurrency !== undefined && <>
+          <label htmlFor="admin-video-limit">同时制作的视频数</label>
+          <select id="admin-video-limit" disabled={!!acting} value={operation.body.videoConcurrency ?? ""}
+            onChange={event => {
+              const videoConcurrency = event.target.value ? Number(event.target.value) : null;
+              setOperation(current => ({ ...current, body: { videoConcurrency } }));
+            }}>
+            <option value="">跟随全站默认（{data.videoConcurrencyDefault}）</option>
+            {Array.from({length:MAX_VIDEO_CONCURRENCY}, (_,i) => <option key={i} value={i+1}>{i+1}</option>)}
+          </select>
+          <p>文案、画面和配音合计计算，仍受全站各项并发上限约束。降低上限不会中断正在执行的步骤。</p>
+        </>}
         {operation.body.role !== undefined && <><label htmlFor="admin-user-role">用户角色</label><select id="admin-user-role" disabled={!!acting} value={operation.body.role} onChange={event => setOperation(current => ({ ...current, body: { ...current.body, role: event.target.value } }))}>{ROLES.filter(Boolean).map(value => <option key={value} value={value}>{value}</option>)}</select><p>当前：{operation.originalRole} → {operation.body.role}。{operation.body.role === "root" ? "root 拥有全部管理权限，包括配置密钥和授权其他管理员。" : "角色变更后，该用户需要重新登录。"}</p></>}
-        <label htmlFor="admin-reason">操作原因</label><input id="admin-reason" required minLength={3} maxLength={500} autoFocus value={reason} onChange={e => setReason(e.target.value)} /><div className="dialog-actions"><button type="button" className="button" disabled={!!acting} onClick={() => setOperation(null)}>取消</button><button type="submit" className="button primary" disabled={!!acting || (operation.body.role !== undefined && operation.body.role === operation.originalRole)}>{acting && <LoaderCircle size={14} className="animate-spin" />}确认</button></div></form></Modal>}
+        <label htmlFor="admin-reason">操作原因</label><input id="admin-reason" required minLength={3} maxLength={500} autoFocus value={reason} onChange={e => setReason(e.target.value)} /><div className="dialog-actions"><button type="button" className="button" disabled={!!acting} onClick={() => setOperation(null)}>取消</button><button type="submit" className="button primary" disabled={!!acting || (operation.body.videoConcurrency !== undefined && operation.body.videoConcurrency === operation.originalLimit) || (operation.body.role !== undefined && operation.body.role === operation.originalRole)}>{acting && <LoaderCircle size={14} className="animate-spin" />}确认</button></div></form></Modal>}
     </div>
   );
 }

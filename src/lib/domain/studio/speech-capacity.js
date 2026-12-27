@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {AppError} from '../../http.js';
 import {prisma} from '../../prisma.js';
+import {DEFAULT_VIDEO_CONCURRENCY} from '../../video/concurrency.js';
 
 // Stable account buckets, not random per request. Anonymous or system callers
 // cannot resolve a restricted channel through a second, non-animation route.
@@ -21,7 +22,7 @@ export function compatibleBackup(primary,backup,voiceId) {
 }
 
 export function quotaDecision(options,usage,active,count) {
-  if (active>=(options.concurrency ?? 2)) return 'SPEECH_BUSY';
+  if (active>=(options.concurrency ?? DEFAULT_VIDEO_CONCURRENCY)) return 'SPEECH_BUSY';
   if (options.dailyCharacters && (usage?.characters || 0)+count>options.dailyCharacters) return 'SPEECH_QUOTA';
   if (options.dailyRequests && (usage?.requests || 0)+1>options.dailyRequests) return 'SPEECH_QUOTA';
   return null;

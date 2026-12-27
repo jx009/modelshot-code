@@ -33,6 +33,9 @@ beforeEach(() => {
   Object.defineProperty(navigator, "clipboard", {value:{writeText:mock.copy}, configurable:true});
   mock.api.mockImplementation(async url => {
     const q = params(url);
+    if (url.endsWith("/video-concurrency")) return {
+      config:{total:3,script:3,visual:3,voice:3,perUser:3},active:{total:3,script:2,visual:1,voice:0},canManage,
+    };
     if (q.detail) return {...detail, canManage};
     if (url.endsWith("/costs")) return {rows:{},groups:[],micros:1500000,known:1,total:1,pending:0,status:"ready"};
     if (q.metrics) return {
@@ -44,6 +47,38 @@ beforeEach(() => {
   });
 });
 afterEach(() => {cleanup();vi.unstubAllGlobals();vi.clearAllMocks();});
+
+it("shows live occupancy to administrators without allowing changes",async()=>{
+  render(<VideoRecords/>);
+  await loaded();
+  click("并发设置");
+  expect((await screen.findByLabelText("人声合成")).disabled).toBe(true);
+  expect(screen.getByLabelText("全站总并发").value).toBe("3");
+  expect(screen.getByText("全站执行中 3 / 3")).toBeTruthy();
+  expect(screen.getByText("全站执行中 2 / 3")).toBeTruthy();
+  expect(screen.queryByRole("button",{name:"保存设置"})).toBeNull();
+});
+
+it("lets root change each lane and the default account limit with an audit reason",async()=>{
+  canManage=true;
+  render(<VideoRecords/>);
+  await loaded();
+  click("并发设置");
+  await screen.findByLabelText("文案与分镜规划");
+  change("全站总并发","6");
+  change("人声合成","5");
+  change("每个账号默认上限","2");
+  expect(button("保存设置").disabled).toBe(true);
+  change("调整原因","错峰调整");
+  change("画面生成","0");
+  expect(button("保存设置").disabled).toBe(true);
+  change("画面生成","4");
+  click("保存设置");
+  await waitFor(()=>expect(mock.api).toHaveBeenCalledWith("/api/admin/video-concurrency",{
+    method:"PATCH",key:"test-key",body:{config:{total:6,script:3,visual:4,voice:5,perUser:2},reason:"错峰调整"},
+  }));
+  await screen.findByLabelText("每个账号默认上限");
+});
 
 it("keeps unfinished input separate from fast filters, submits dates inclusively and resets pagination", async () => {
   render(<VideoRecords/>);

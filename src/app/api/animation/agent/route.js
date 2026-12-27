@@ -254,8 +254,22 @@ export async function POST(request) {
       await rateLimit("animation-control", user.id, 120, 3600);
       await controlAnimation(user.id, data, action);
     } else {
-      await rateLimit("animation-step", user.id, 600, 3600);
-      await stepAnimationSession(user.id, data);
+      // Queue checks from open tabs must not spend the account's submission
+      // budget. Keep a separate short-window guard on the polling endpoint.
+      await rateLimit("animation-step-poll", user.id, 120, 60);
+      const step = await stepAnimationSession(user.id, data,
+        () => rateLimit("animation-step", user.id, 600, 3600));
+      if (step?.waitMs) {
+        // Apply backpressure only to this browser. The worker can claim the
+        // step as soon as a slot opens, without waiting on the browser timer.
+        const snapshot = await animationSnapshot(user.id, data.sessionId);
+        const run = snapshot.run;
+        if (run?.id === data.runId && run.steps === data.steps && run.status === "running" && !run.busy) {
+          run.usage.retryAt = Math.max(run.usage.retryAt || 0, (run.serverAt || Date.now()) + step.waitMs);
+          run.progress.phase = "queued";
+        }
+        return Response.json(snapshot);
+      }
     }
     return Response.json(await animationSnapshot(user.id, data.sessionId));
   } catch (error) { return errorResponse(error); }

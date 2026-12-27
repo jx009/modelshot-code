@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma";
 import { requireAdmin } from "../../../../lib/admin-auth";
+import { videoLimits } from "../../../../lib/domain/studio/animation-capacity.js";
 
 
 
@@ -65,11 +66,14 @@ export async function GET(req) {
       prisma.user.count({ where }),
     ]);
     const usageMap = Object.fromEntries(usageRows.map(r => [r.userId, Math.abs(r._sum.amount || 0)]));
+    const {config, overrides} = await videoLimits(prisma, users.map(user => user.id));
 
     return NextResponse.json({
       actor: { id: auth.user.id, role: auth.user.role },
+      videoConcurrencyDefault: config.perUser,
       users: users.map(u => ({
         ...u,
+        videoConcurrency: overrides.get(u.id) ?? null,
         passwordHash: undefined, // 永不回传 hash；只回是否设置过
         hasPassword: Boolean(u.passwordHash),
         tryonCount: u._count.tryons,

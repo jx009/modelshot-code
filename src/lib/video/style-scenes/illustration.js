@@ -1,6 +1,5 @@
-import {styleArtwork} from "../style-art.js";
 import {spatialScene} from "./spatial.js";
-import {at,box,brush,circle,fade,glow,gradient,headline,line,mono,paperGrain,path,ring,round,seq,serif,stars,stroke,text} from "./stage.js";
+import {at,box,brush,circle,fade,glow,gradient,headline,line,mono,path,ring,round,seq,serif,stars,stroke,text} from "./stage.js";
 
 // For an ordinary derivation keep every prior step visible. A diagram is a
 // deliberate direction from the author, never inferred from words in a script.
@@ -82,27 +81,7 @@ export function lessonScene(s) {
   if (["chalk","ruler","formula","ink","ocean"].includes(s.id)) return proof(s);
   if (["cards","syllable"].includes(s.id)) return cards(s);
   if (s.id==="gears") return gearScene(s);
-  return plate(s);
-}
-
-function plate(s) {
-  const {id,w,h,k,a,p,items,tall,focus,caption,enter,move,finish}=s;
-  const art=styleArtwork(id,{paper:p,ink:k,accent:a});
-  const offset=tall?w*.5:w*.67,y=tall?h*.404:h*.505,scale=tall?3.42:3.92;
-  const ink=id==="print" || id==="tactile",pulse=id==="stamp";
-  const base=`<g fill="none">${art.base}</g>`;
-  const active=move("detail",`<g fill="none">${art.actor}</g>`,.05,.74,
-    pulse?{scale:2,opacity:0}:ink?{x:-19,rotate:-7}:{scale:.79,y:12},{scale:1,x:0,y:0,rotate:0,opacity:1},80,45);
-  let body=box(0,0,w,h,"url(#wash)")+(ink?paperGrain(w,h):"")+
-    at(offset,y,at(-80,-45,base+active),scale)+caption(39,tall?114:131,tall?w*.86:w*.35,k,tall?49:54,ink?serif:undefined);
-  const shown=items.length<=3?items:[items[focus]];
-  shown.forEach((row,i)=>{
-    const x=tall?w*.5:43,ty=tall?h*.637:h*.374,anchor=tall?"middle":"start",step=(h*.815-ty)/shown.length;
-    const span=w*(tall?.88:.31),color=row===items[focus]?a:k;
-    body+=enter("info"+i,text(x,ty+step*i,row.label,Math.min(34,step*.57),color,span,anchor,800)+
-      text(x,ty+step*i+step*.43,row.note,Math.min(24,step*.35),k,span,anchor,450),s.cue(i,shown.length));
-  });
-  return finish(body);
+  return null;
 }
 
 function prism(s) {
@@ -174,5 +153,5 @@ export function motionScene(s) {
       enter("sub",text(w*.89,h*.787,row.note,33,k,w*.73,"end",800),.55);
     return finish(body);
   }
-  return plate(s);
+  return null;
 }

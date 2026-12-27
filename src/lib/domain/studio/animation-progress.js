@@ -62,7 +62,8 @@ export function studioProgress(run, kind, board, op) {
   const usage = run.tokenUsage || {};
   let phase = run.status;
   if (phase === "running") {
-    phase = usage.retryAt > Date.now() ? "retry" : op?.stage ||
+    phase = usage.retryAt > Date.now() ? (usage.capacityWait ? "queued" : "retry") :
+      !op && usage.background && !run.lockedUntil ? "queued" : op?.stage ||
       (usage.researchPending ? "research" :
         ["plan","write","review","board"].includes(usage.writingStage) ? "script" : usage.voicePending || usage.voiceLead ? "voice" :
         usage.reviewPending ? "review" : kind === "svg" ? "visual" :

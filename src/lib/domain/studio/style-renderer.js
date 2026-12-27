@@ -1,48 +1,70 @@
 import {hasSceneProgram,renderStyleScene} from "../../video/style-scenes/index.js";
 import {actionClock} from "../../video/storyboard-review.js";
 import {shotCaptions} from "../../video/animation-director.js";
-import {graphicSignature,sceneMotionIssue} from "../../video/shot-composition.js";
 import {checkScene} from "./animation-checks.js";
 import {canvasSize} from "./animation-templates.js";
+import {DrawingIssue,inspectDrawing} from "./drawing-review.js";
 
-export function drawingProgram(template,session) {
+// Only expose a specialist for compositions actually supported by its geometry.
+// Use the director's explicit composition, never infer a renderer from title words.
+const compositions={
+  map:["route"],network:["process","route","cutaway"],data:["data","compare"],
+  layers:["cutaway","process"],interface:["process","macro"],cast:["character"],
+  heritage:["timeline"],board:["process","cutaway"],motion:["route","process","cutaway"]
+};
+const actions={
+  cast:["talk","point","react","walk","gap"],layers:["assemble","separate"],
+  board:["triangle","compass"],motion:["city","field"]
+};
+export function drawingProgram(template,session,scene) {
   if (!hasSceneProgram(template) || session.direction?.noText || session.frameRef ||
-      session.design?.subject || session.design?.color) return null;
-  return {...template.renderer,id:template.id};
+      session.design?.subject || session.design?.color || session.visualTurn?.recovery?.quality) return null;
+  const {id,renderer}=template;
+  const types=compositions[renderer.family];
+  if (!types || (scene?.composition && !types.includes(scene.composition))) return null;
+  if (renderer.family==="heritage" && id!=="dynasty" ||
+      renderer.family==="motion" && !["signal","tunnel"].includes(id) ||
+      renderer.family==="board" && !["chalk","ruler","formula","ink","ocean"].includes(id)) return null;
+  return {...renderer,id};
 }
+
+function supportsDesign({family,id},design) {
+  const rows=design?.items;
+  if (!Array.isArray(rows) || !rows.length || rows.length>6 || !rows.every(r=>typeof r?.label==="string" && r.label.trim())) return false;
+  const action=design.action;
+  if (actions[family] && !actions[family].includes(action)) return false;
+  switch (family) {
+    case "data": return rows.every(r=>Number.isFinite(r.value)) &&
+      (id==="dial" || rows.length>=2 && rows.some(r=>r.value!==0));
+    case "map": return rows.length>=2;
+    case "heritage": return rows.length>=2;
+    case "cast": return rows.length<=2 && (action!=="walk" || rows.length===1) && (action!=="gap" || id==="stick");
+    case "network": return action==="exchange" || rows.length>=2;
+    case "layers": return rows.length>=2 && rows.length<=4;
+    case "board": return action==="triangle" || ["ruler","ocean"].includes(id);
+    case "motion": return action===(id==="signal"?"field":"city");
+    default: return true;
+  }
+}
+
 export function composeStyle(template,design,scene,previous,session,captions) {
-  if (!drawingProgram(template,session)) return null;
+  const program=drawingProgram(template,session,scene);
+  if (!program || !supportsDesign(program,design)) return null;
   const [width,height]=canvasSize(scene.camera?.source || session.promptRatio);
-  const part=renderStyleScene(template,design,{
+  return renderStyleScene(template,design,{
     width,height,index:scene.index,duration:scene.duration,top:!!scene.guide || captions==="top",
     previous:previous?.sceneAnchor,clock:actionClock(scene,width),
     phrases:scene.phraseCaptions?shotCaptions(scene,width):[]
   });
-  if (!part) throw new Error(design?.action==="exchange"?
-    "Supply two distinct endpoints and a direction for each message, or use original artwork.":
-    "Supply short subject labels from this approved shot or use original artwork.");
-  return part;
 }
 
-// Reusing a stage with new evidence is intentional. Check the same geometry
-// and motion in both authoring paths. Original drawings keep the existing
-// rule, while a template may reuse its geometry for different in-scene facts.
-export function distinctDrawings(previous) {
-  const stages=new Map();
-  function add(part,index,check) {
-    if (!part?.html) return;
-    const details=Array.isArray(part.sceneAnchor?.details)?JSON.stringify(part.sceneAnchor.details):null;
-    const html=details==null?part.html:part.html.replace(/<text\b[^>]* data-style-heading=""[^>]*>[^<]*<\/text>/g,"");
-    const graphic=graphicSignature({...part,html});
-    if (!graphic) return;
-    const variants=stages.get(graphic) || [];
-    const repeat=check && variants.find(row=>!details || !row.details || row.details===details);
-    if (repeat) throw new Error(`Scene ${index} duplicates scene ${repeat.index}. Show a different visual action or new evidence on the stage.`);
-    variants.push({index,details});
-    stages.set(graphic,variants);
-  }
-  for (const [part,index] of previous) add(part,index,false);
-  return (part,index)=>add(part,index,true);
+// Never silently discard an original illustration supplied next to stale design data.
+export function shotIllustration(template,args,scene,prior,session,captions) {
+  if (args.html?.includes?.("#cast-kit-")) throw new DrawingIssue(scene,"Preview symbols are unavailable.");
+  if (!args.design || args.html?.trim?.()) return null;
+  const rendered=composeStyle(template,args.design,scene,prior,session,captions);
+  if (!rendered) throw new DrawingIssue(scene,"This design cannot show the approved subject and action.");
+  return rendered;
 }
 
 // Batch authoring and one-shot recovery use the exact same scene compiler.
@@ -56,15 +78,11 @@ export function compileStyleBatch(args,shots,prior,session,plan,options) {
     try {
       if (chapter?.index!==shot.index || shot.ready || shot.locked) throw new Error("Use consecutive unfinished shots");
       const template=Object.hasOwn(shot,"styleTemplate")?shot.styleTemplate:plan.styleTemplate;
-      const part=chapter.design?composeStyle(template,chapter.design,shot,parts.at(-1) || prior,session,plan.captions):
-        {html:chapter.html,css:chapter.css || "",tracks:chapter.tracks};
-      if (!part) throw new Error("Use write_scene for this artwork");
+      const part=shotIllustration(template,chapter,shot,parts.at(-1) || prior,session,plan.captions) ||
+        {html:options.resolve(chapter,shot),css:chapter.css || "",tracks:chapter.tracks};
       const targets=checkScene(part,shot.duration,options.requireLabel,options.inspect);
-      if (options.inspect) {
-        const problem=sceneMotionIssue(part,shot.duration,targets);
-        if (problem) throw new Error(problem);
-        options.distinct?.(part,shot.index);
-      }
+      if (options.inspect) inspectDrawing(part,shot,targets,options.distinct,chapter.effects,session.directedArtwork);
+      options.remember(part,shot);
       parts.push(part);
     } catch (error) {
       if (!parts.length || !options.onPartial) throw error;
@@ -78,30 +96,27 @@ export function compileStyleBatch(args,shots,prior,session,plan,options) {
 const directions={
   map:"Use real place names as labels in travel order. Use hub only for independent links from the first city. For a journey spanning shots repeat the full stop list, use advance and move focus forward. Use verified numeric latitude/longitude only when available. No invented borders, maritime paths or geocoding.",
   cast:"Keep the same one or two characters in stable left-to-right order. Use label for identity and note for a short spoken reaction. Choose talk, point, react or walk. Walk is a solo shot. Use gap only for a stick figure approaching a gap.",
-  heritage:"For an era axis supply ordered date labels and short event notes. Reuse the same list while shifting focus. Use action parallel only for concurrent periods. For an archive give 2–4 clues and what each proves. Identify a clue's motif as person, place, document or object (clock). For a landscape or object give one named subject and a detail.",
+  heritage:"Only for an actual historical timeline: ordered dates and events. Use parallel only for concurrent periods.",
   network:"For a topology, first item is the central system. Supply 2–4 connected components and short roles in a stable order. For a message exchange use action exchange, endpoints [left name, right name] and one item per actual message. Set item.direction to forward for left to right, return for right to left. Keep the same endpoints and full ordered message list across shots, and advance focus to the last message sent in each shot. The diagram retains earlier messages. Do not imply a reply that was not sent.",
   layers:"Supply 2–4 actual layers in top-down assembly order. Use assemble or separate. Name each part and its role.",
   interface:"List controls or terminal entries in a stable order. Focus selects the active control, note describes its outcome.",
-  data:"Only supply value for known observations stated in the approved material with one common unit. No estimated values for an illustration. Keep order for a trend. With no measurements, give qualitative labels and notes instead.",
-  board:"Give short terms and the corresponding steps or reasoning as notes. Keep the same earlier steps and add the next one. Use triangle for right triangles or compass for perpendicular bisectors in ruler or ocean. Use a custom drawing when a symbolic illustration cannot show a specific construction.",
-  motion:"Give one to three short keywords and the intended takeaway in a note, timed to the spoken beat. For tunnel use city when following a car. For signal use field for a schematic separating two groups. Never represent sample dots as observations.",
-  editorial:"Supply a short headline followed by the actual evidence as label and note pairs.",
-  orbit:"Name the orbiting subject and its observed change. Use a custom drawing for other physical systems."
+  data:"Use only measured values in the approved material, in one common unit. For qualitative comparisons draw the two states yourself.",
+  board:"Only for a right triangle (triangle) or, in ruler/ocean, a perpendicular bisector (compass).",
+  motion:"Only city for a car in tunnel or field for a separating boundary in signal."
 };
 const variants={
   dial:"Only set range.min and range.max if the actual scale is known. Otherwise the renderer displays the reading without a gauge.",
   dynasty:"Use parallel for periods that coexist. Repeat the ordered event labels and move focus to preserve an existing timeline.",
   "night-map":"Use hub for direct connections from one airport and advance for a stop-by-stop route. Moving lights show the path of each connection.",
   comic:"Use talk, point and react for two recurring characters. Give each a short dialogue line and use phrase to cue it.",
-  tunnel:"Choose city only for a car following a model road and its surroundings. Other scenes use an abstract forward flight. For a different concrete subject draw an original scene.",
-  signal:"Choose field to illustrate a separating boundary in a schematic without underlying measurements. For signal propagation, use the default waveform. Draw an original scene if the source provides actual time-series measurements."
+  tunnel:"Use city only for a car following a model road. Draw all other subjects yourself.",
+  signal:"Use field only for a separating boundary in a schematic without underlying measurements. Draw other subjects and measured waveforms yourself."
 };
 export function drawingInstructions(program) {
-  return "Use the built-in "+program.family+" scene renderer. Supply design data for each shot. Keep only approved facts. "+
-    "Use brief on-screen copy in the audience language. Map item.phrase to the matching one-based spokenBeats entry and set one-based focus. "+
-    "Keep stable subjects in the same order. Vary the visible action. "+directions[program.family]+" "+(variants[program.id] || "")+
-    " The server draws and animates the geometry, labels, characters and camera. Do not include SVG, CSS or tracks alongside design. "+
-    "If the shot requires a different subject, custom geometry or an unsupported action, omit design and supply your own complete html, css and tracks for this shot in the selected visual style. Use local SVG with numeric from/to tracks and no scripts or external resources.";
+  return "Default to original SVG, css and tracks for every shot. Optional specialist for "+program.id+
+    " only if it can depict the entire planned action: "+directions[program.family]+" "+(variants[program.id] || "")+
+    " Use design alone in that case, with short factual labels, one-based focus and item.phrase timed to spokenBeats. "+
+    "If the scene needs specific props, a setting, a different action or camera, omit design. Never use a diagram as decoration.";
 }
 
 export function drawingHandoff(part) {

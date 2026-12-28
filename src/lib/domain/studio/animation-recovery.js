@@ -1,6 +1,12 @@
-// Total submissions at the same checkpoint, including the original request.
+// Answers at the same checkpoint that could not be used, including the
+// original request. Each further attempt changes approach, see visualTurn.
 // Old runs only recorded rejected responses and transport retries separately.
-export const STALL_THRESHOLD = 3;
+export const STALL_THRESHOLD = 5;
+// Requests that were sent and then lost (a timeout, a dropped connection, a
+// crashed worker) have their own smaller budget. A slow gateway must not use
+// up the redraws, and a bad drawing must not use up the reconnections.
+export const LOST_LIMIT = 3;
+export const lostAttempts = usage => usage?.lostAttempts || 0;
 export function stepAttempts(usage={}) {
   return usage.stepAttempts ?? (Math.max(usage.stalled || 0,usage.visualRecovery?.turns || 0,usage.capacityRepairs || 0)
     + (usage.retryAttempts ?? usage.busyAttempts ?? 0));
@@ -25,9 +31,9 @@ export function retryLocal(usage, now=Date.now()) {
 }
 
 export function retryUsage(usage, now=Date.now()) {
-  const attempts=stepAttempts(usage)+1;
-  if (attempts>=STALL_THRESHOLD) return null;
-  return retryLocal({...usage,stepAttempts:attempts},now);
+  const lost=lostAttempts(usage)+1;
+  if (lost>LOST_LIMIT) return null;
+  return retryLocal({...usage,lostAttempts:lost},now);
 }
 
 export function clearRetries(usage) {

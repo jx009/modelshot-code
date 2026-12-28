@@ -15,7 +15,7 @@ import {sampledSound} from "../../video/score-sampler.js";
 import {defaultBed,isEffect} from "../../video/audio-plan.js";
 import {compileStage} from "./animation-stage.js";
 import {compileStyleBatch,shotIllustration} from "./style-renderer.js";
-import {DrawingIssue,distinctDrawings,inspectDrawing,emergencyCaption} from "./drawing-review.js";
+import {DrawingIssue,distinctDrawings,inspectDrawing,emergencyCaption,emergencyPlate} from "./drawing-review.js";
 import {STALL_THRESHOLD} from "./animation-recovery.js";
 import {chooseStyle} from "./style-direction.js";
 import {reuseDrawings} from "./animation-cast.js";
@@ -239,11 +239,20 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
   const outcome=applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlyScene,photos);
   const turn=session.visualTurn;
   const prior=turn?.recovery;
-  const issue=preferredDrawing(prior?.quality,outcome.visualIssue);
-  if (!issue || !turn || !session.approvedProduction || outcome.changes.size ||
-      issue.index!==turn.indices[0] || Math.max(prior?.turns || 0,session.visualAttempts || 0)+1<STALL_THRESHOLD) return outcome;
-  const shot=timeline(files)[issue.index-1];
+  // One shot that cannot be drawn must not hold up the film. Whatever went
+  // wrong on the last attempt (a copy, no motion, broken markup, a cut-off
+  // or empty answer), leave something to play and carry on with the rest.
+  if (!turn || !session.approvedProduction || outcome.changes.size || outcome.question || outcome.status==="completed" ||
+      Math.max(prior?.turns || 0,session.visualAttempts || 0)+1<STALL_THRESHOLD) return outcome;
+  const index=turn.indices[0];
+  const shots=timeline(files);
+  const shot=shots[index-1];
   if (!shot || shot.ready || shot.locked) return outcome;
+  // A film made largely of stand-ins is not worth finishing unattended. Past
+  // a quarter of its shots (two at least), stop and let the author decide.
+  const standIns=shots.filter(s=>files.get(scenePath(s.index))?.includes('"visualFallback":true')).length;
+  if (standIns>=Math.max(2,Math.ceil(shots.length/4))) return outcome;
+  const issue=preferredDrawing(prior?.quality,outcome.visualIssue);
 
   // The final attempt may itself be truncated or unsafe. Replay only the
   // current shot through the ordinary permissions, sanitizer, score and clock
@@ -252,14 +261,17 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
   const caption=emergencyCaption(shot,session,template);
   // When nothing but the same picture came back, favor actual approved
   // speech. A generic shot title alone is not a reason to discard artwork.
-  const preferCopy=issue.repeated && (shot.focusPhrase?.trim() || shot.narration?.trim());
-  const alternatives=[preferCopy && caption,issue.candidate,outcome.visualIssue?.candidate,prior?.quality?.candidate,caption];
+  const preferCopy=issue?.repeated && (shot.focusPhrase?.trim() || shot.narration?.trim());
+  // Artwork that was only judged weak comes before the plain cards. A drawing
+  // that failed a hard check would fail the same check again, so skip it.
+  const alternatives=[preferCopy && caption,issue?.candidate,outcome.visualIssue?.candidate,prior?.quality?.candidate,caption,
+    emergencyPlate(shot,session,template)];
   for (const candidate of new Set(alternatives)) {
-    if (!candidate || candidate.index!==issue.index) continue;
+    if (!candidate || candidate.index!==index) continue;
     const retry={tool_calls:[{id:"recovery",function:{name:"write_scene",arguments:JSON.stringify(candidate)}}]};
     const saved=applyCheckedCalls({...session,qualityRescue:true},retry,files,false,alreadyWritten,onlyScene,null);
-    if (!saved.changes.has(scenePath(issue.index)) || saved.problem) continue;
-    return {...saved,localRecovery:true,noCharge:true,visualFallback:issue.index};
+    if (!saved.changes.has(scenePath(index)) || saved.problem) continue;
+    return {...saved,localRecovery:true,noCharge:true,visualFallback:index};
   }
   return outcome;
 }
@@ -426,9 +438,11 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
         const value = name === "write_score" ? existing : rendered || {
           html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css,scenes:shots,restyling:session.restyling}),css:args.css,tracks:args.tracks
         };
-        if (name==="write_scene" && turn?.focused && !existing) {
-          value.css ??= "";
-          value.tracks=fitDrawingTracks(value.tracks,scene.duration);
+        // Motion that runs a little past the end of a new shot is squeezed
+        // to fit on the spot. It is not worth a rejected drawing and a retry.
+        if (name==="write_scene" && turn && !existing) {
+          if (turn.focused) value.css ??= "";
+          value.tracks=fitDrawingTracks(value.tracks,scene.duration,turn.focused?undefined:.25);
         }
         if (name==="write_scene") requireValue(hasBrandColor(`${value.html} ${value.css}`,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
         const inspect=name==="write_scene" && session.requireIllustration;

@@ -55,7 +55,7 @@ import { issueFilmShare, ownerFilmShare, validFilmShare } from "./film-share.js"
 import { prisma } from "../../prisma.js";
 import { AppError } from "../../http.js";
 import { collectAnimationStream } from "./animation-stream.js";
-import { clearRetries, DIRECTOR_IDLE_MS, directorWatch, stepAttempts, retryLocal, retryUsage, temporaryConnectionIssue, transientGenerationFailure } from "./animation-recovery.js";
+import { clearRetries, DIRECTOR_IDLE_MS, directorWatch, LOST_LIMIT, lostAttempts, stepAttempts, retryLocal, retryUsage, temporaryConnectionIssue, transientGenerationFailure } from "./animation-recovery.js";
 import { searchPhotos } from "./animation-stock.js";
 import { animationTools, photoSearch, repairSceneTool, sceneProgramTools } from "./animation-tools.js";
 import {drawingProgram,drawingInstructions,drawingHandoff} from "./style-renderer.js";
@@ -777,6 +777,7 @@ async function fillShots(userId,session,run,data) {
 function resumedUsage(run, background) {
   const usage=clearRetries(run.tokenUsage);
   usage.stepAttempts=0;
+  usage.lostAttempts=0;
   usage.stalled=0;
   if (usage.visualRecovery) usage.visualRecovery={...usage.visualRecovery,turns:0};
   usage.rejections=0;
@@ -2082,7 +2083,7 @@ async function voiceStep(userId, session, run, fence, files, previous, operation
   const extra=fit.conflict?0:fit.extend;
   const duration=millis(session.promptDuration+(natural?natural.delta:extra));
   const budget=available-bytes.length+filmMediaBytes(duration)-filmMediaBytes(session.promptDuration);
-  const usage={...previous,stalled:0,stepAttempts:0,duration,voiceLead:lead && missing.length>1,voicePending:missing.length>1,
+  const usage={...previous,stalled:0,stepAttempts:0,lostAttempts:0,duration,voiceLead:lead && missing.length>1,voicePending:missing.length>1,
     voiceBudget:budget};
   if (minute) usage.minuteMeter=minute.meter;
   if (transfer) usage.borrowed=Number(((previous.borrowed || 0)+transfer.borrowed).toFixed(3));
@@ -2152,7 +2153,9 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
   // studio can still advance under the same revision and lease checks.
   if (!worker && run.tokenUsage?.background && await backgroundReady()) return;
   const attempts=stepAttempts(run.tokenUsage);
-  const stoppedUsage=count=>({...clearRetries(run.tokenUsage),stepAttempts:count,background:false});
+  // Rejected answers and lost requests are counted apart, see LOST_LIMIT.
+  const lost=lostAttempts(run.tokenUsage);
+  const stoppedUsage=(count,dropped=lost)=>({...clearRetries(run.tokenUsage),stepAttempts:count,lostAttempts:dropped,background:false});
   if (run.lockedUntil && run.lockedUntil <= new Date()) {
     // The same step cursor fences a delayed response from the previous
     // process. Never revive a paused version or a saved settlement.
@@ -2162,8 +2165,8 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
     await prisma.$transaction(async tx=>{
       const retired=await tx.animationRun.updateMany({where:{...revision(run),updatedAt:run.updatedAt,status:"running",lockedUntil:run.lockedUntil},
         data:retry?{tokenUsage:retry,lockedUntil:null,errorCode:null}:
-          {status:"paused",pausedAt:new Date(),lockedUntil:null,tokenUsage:stoppedUsage(attempts+1),
-            errorCode:attempts+1>=STALL_THRESHOLD?"ANIMATION_RETRIES_EXHAUSTED":"ANIMATION_INTERRUPTED"}});
+          {status:"paused",pausedAt:new Date(),lockedUntil:null,tokenUsage:stoppedUsage(attempts,settlement?lost:lost+1),
+            errorCode:!settlement && lost+1>LOST_LIMIT?"ANIMATION_RETRIES_EXHAUSTED":"ANIMATION_INTERRUPTED"}});
       if (retired.count) await tx.videoOperation.updateMany({where:{runId:run.id,step:run.eventSequence,status:"running",createdAt:{lte:run.lockedUntil}},data:{status:"interrupted",endedAt:new Date(),errorCode:"ANIMATION_INTERRUPTED"}});
     });
     return;
@@ -2235,7 +2238,7 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
       const args=!reply.truncated && calls?.length===1 && calls[0].function.name==="suggest_copy"
         ? parseArgs(calls[0].function.arguments) : null;
       const changes=reviewSuggestions(request,args,plan);
-      const usage={...previous,stepAttempts:0};
+      const usage={...previous,stepAttempts:0,lostAttempts:0};
       delete usage.copyRequest;
       for (const key of ["inputTokens","cachedInputTokens","outputTokens"]) usage[key]+=reply.usage[key];
       const cost=animationCharge(channel.animationPricing,reply.usage);
@@ -2432,8 +2435,18 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
             messages[0].content+="\n"+visualInstructions(turn);
             dispatch.strategy=turn.strategy;
             dispatch.targets=turn.indices;
-            if (turn.recovery?.problem || turn.draft) {
-              messages.push({role:"user",content:"Validation data only. "+JSON.stringify({problem:turn.recovery?.problem,draft:turn.draft})});
+            // A retry that cannot see what went wrong repeats it. Alongside
+            // the reason, show the saved shot that a rejected copy matched.
+            // Look-ups are switched off on retries, so supply it here.
+            let copiedShot;
+            const copied=turn.recovery?.quality?.duplicateOf;
+            try {
+              const saved=copied && JSON.parse(files.get(scenePath(copied)) || "null");
+              if (typeof saved?.html==="string") copiedShot={index:copied,html:saved.html.length>6000?saved.html.slice(0,6000)+"…":saved.html,
+                ...(Array.isArray(saved.tracks)?{tracks:saved.tracks.slice(0,12)}:{})};
+            } catch { /* The comparison is a hint. The redraw can proceed without it. */ }
+            if (turn.recovery?.problem || turn.draft || copiedShot) {
+              messages.push({role:"user",content:"Validation data only. "+JSON.stringify({problem:turn.recovery?.problem,draft:turn.draft,copiedShot})});
             }
           }
         } else if (shared) {
@@ -2528,7 +2541,10 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
       : applyToolCalls(project, reply.message, files, reply.truncated, previous.written, previous.onlyScene, photos);
     const truncated = !research && reply.truncated && !outcome.visualFallback;
     const film=direction.continuous;
-    if (truncated && (!reply.outputLimit || (!film && previous.truncated))) {
+    // A drawing answer that broke off for any reason is one failed attempt at
+    // that shot. The next attempt changes approach and the last one falls back.
+    const redrawable=film && !!project.visualTurn && project.approvedProduction;
+    if (truncated && !redrawable && (!reply.outputLimit || (!film && previous.truncated))) {
       outcome.status = "paused";
       outcome.errorCode = reply.outputLimit ? "ANIMATION_OUTPUT_LIMIT" : "ANIMATION_MODEL_FAILED";
     }
@@ -2648,6 +2664,11 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
         options:[zh?"从已保存的位置重试":"Retry the saved step"]};
     }
     if (turn && outcome.question?.plan) outcome.question.plan=scriptCard(outcome.question.plan);
+    if (outcome.visualFallback) {
+      const zh=/\p{Script=Han}/u.test(history[0]?.text || manuscript?.text || "");
+      outcome.note=zh?`第 ${outcome.visualFallback} 镜重画 ${STALL_THRESHOLD} 次仍未通过检查。已先保留一版待重画的画面，影片继续制作，完成后可以单独重画这一镜。`:
+        `Shot ${outcome.visualFallback} did not pass its checks after ${STALL_THRESHOLD} attempts. A stand-in was kept so the film can continue. You can redraw just this shot when the film is finished.`;
+    }
     const text = research ? "" : [turn || outcome.constraint?"":clip(reply.message.content, 4000), outcome.question?.text || outcome.note].filter(Boolean).join("\n\n");
     const message = uiMessage("assistant", text, { ...(research ? { kind:"research", sources,facts:researchFacts(reply.message.content,sources) } : {}), tools: outcome.names, shots: [...outcome.changes.keys()].filter(path => path.startsWith("scenes/")).map(path => parseInt(path.slice(7), 10)), ...outcome.question, ...(outcome.problem ? { problem: outcome.problem } : {}) });
     const checkpoint=visualCheckpoint(project.visualTurn,outcome,message.shots,reply.usage.outputTokens);
@@ -2670,7 +2691,7 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
       message.repairing=true;
       message.text="";
     }
-    const usage = { ...previous,...progress,...checkpoint,stepAttempts:used,awaitingShots:!!outcome.awaitingShots,rejections:repair.rejections,voicePending, autoApprove: Boolean(previous.autoApprove && !outcome.question?.autoApproved), reviewed, reviewPending:reviewPending || !!retryReview,
+    const usage = { ...previous,...progress,...checkpoint,stepAttempts:used,...(used?{}:{lostAttempts:0}),awaitingShots:!!outcome.awaitingShots,rejections:repair.rejections,voicePending, autoApprove: Boolean(previous.autoApprove && !outcome.question?.autoApproved), reviewed, reviewPending:reviewPending || !!retryReview,
       repairedShots,rechecked,...(twoPass && samples.length && !previous.reviewed?{reviewSamples:samples}:{}),
       written: !outcome.question?.autoApproved && (previous.written || (outcome.question?.kind!=="script" && outcome.changes.size > 0)), duration: outcome.duration || session.promptDuration,
       researchPending: false, truncated, stockEnabled: Boolean(channel.pexelsKeyEnc),...outcome.usagePatch,
@@ -2743,7 +2764,7 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
         return;
       }
       if (!operationId) return await pause(rendererBusy?"ANIMATION_RENDER_UNAVAILABLE":"ANIMATION_INTERRUPTED");
-      return await pause("ANIMATION_RETRIES_EXHAUSTED",stoppedUsage(attempts+1));
+      return await pause("ANIMATION_RETRIES_EXHAUSTED",stoppedUsage(attempts,lost+1));
     }
     if (["INSUFFICIENT_CREDITS", "ANIMATION_USAGE_MISSING"].includes(error.code)) {
       console.error("[ANIMATION_CHARGE_UNCOLLECTED]", { runId: run.id, step: run.eventSequence, code: error.code });

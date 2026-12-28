@@ -2,7 +2,7 @@ import {afterEach,describe,expect,it,vi} from "vitest";
 import {filmSpec,editorPlan} from "../../src/lib/video/film-spec.js";
 import {shotCaptions} from "../../src/lib/video/animation-director.js";
 import {prepareManuscript,intactManuscript,spokenSeconds} from "../../src/lib/video/manuscript.js";
-import {applyToolCalls,MANIFEST,projectMode,publicUsage,readPlan} from "../../src/lib/domain/studio/animation-project.js";
+import {applyToolCalls,MANIFEST,projectMode,publicUsage,readPlan,STALL_THRESHOLD} from "../../src/lib/domain/studio/animation-project.js";
 import {animationTools} from "../../src/lib/domain/studio/animation-tools.js";
 import {bindManuscript,manuscriptContext,manuscriptDirection,planAdaptation,reopenManuscript} from "../../src/lib/domain/studio/manuscript-plan.js";
 import {animationCatalog,createAnimationSession,controlAnimation,narrateAnimation,postAnimationMessage,stepAnimationSession} from "../../src/lib/domain/studio/animation-agent.js";
@@ -500,8 +500,8 @@ describe("server-directed narration before visual production",()=>{
   it("finishes repeated invalid planning attempts without debits or background retries, including legacy scripts",async()=>{
     for (const legacy of [true,false]) {
       const {step,run,project,answer}=await start("做一期观察日记",legacy?{writing:undefined,storyPass:false}:{});
-      for (let i=0;i<3;i++) await step(legacy?"confirm_script":"plan_narration",{});
-      expect(fake.provider).toHaveBeenCalledTimes(3);
+      for (let i=0;i<STALL_THRESHOLD;i++) await step(legacy?"confirm_script":"plan_narration",{});
+      expect(fake.provider).toHaveBeenCalledTimes(STALL_THRESHOLD);
       expect(run.status).toBe("waiting_input");
       expect(run.tokenUsage.credits).toBe(0);
       const question=project.messages.at(-1);
@@ -533,15 +533,15 @@ describe("server-directed narration before visual production",()=>{
   it("bounds repeated capacity failures and offers a no-charge resolution instead of another background loop",async()=>{
     const {step,run,project,sessionId,db}=await start(raw,{flexible:false,duration:60,sound:voiced});
     await step("plan_narration",planning);
-    for (let i=0;i<3;i++) await step("write_narration",{paragraphs:[{beat:1,text:"长".repeat(280)}],more:true});
+    for (let i=0;i<STALL_THRESHOLD;i++) await step("write_narration",{paragraphs:[{beat:1,text:"长".repeat(280)}],more:true});
     expect(run).toMatchObject({status:"waiting_input",tokenUsage:{credits:1,stalled:0,planDraft:null}});
     expect(project.messages.at(-1)).toMatchObject({kind:"question",resolutions:["automatic","condense"]});
-    expect(project.messages.at(-1).text).toContain("已尝试 3 次");
+    expect(project.messages.at(-1).text).toContain("已尝试 "+STALL_THRESHOLD+" 次");
     const cursor={sessionId,runId:run.id,steps:run.eventSequence};
     await stepAnimationSession("author",{...cursor,workerRevision:run.updatedAt.getTime()});
     await stepAnimationSession("author",cursor);
-    expect(fake.provider).toHaveBeenCalledTimes(4); // One plan, three writing calls.
-    expect(db.videoOperation.create.mock.calls.map(([{data}])=>data.agentTrace.retry)).toEqual([0,0,1,2]);
+    expect(fake.provider).toHaveBeenCalledTimes(STALL_THRESHOLD+1); // One plan, then the writing calls.
+    expect(db.videoOperation.create.mock.calls.map(([{data}])=>data.agentTrace.retry)).toEqual([0,...Array.from({length:STALL_THRESHOLD},(_,i)=>i)]);
     expect(run.tokenUsage.retryAt).toBeFalsy();
   });
   it("protects a positive exact instruction and restarts from the complete paste on a rewrite",async()=>{
@@ -821,7 +821,7 @@ describe("server-directed narration before visual production",()=>{
     const voice={mode:"library",provider:"test",id:"speaker",cost:2,quote:"offer"};
     await answer({approve:true,text:"确认口播",script,sound:{...sound,voice},voiceAmount:6});
     const before=run.tokenUsage.credits;
-    for (let i=0;i<3;i++) await step("stage_narration",{scenes:[art(2)]});
+    for (let i=0;i<STALL_THRESHOLD;i++) await step("stage_narration",{scenes:[art(2)]});
     expect(run).toMatchObject({status:"running",tokenUsage:{writingStage:"done",background:true,voicePending:true,credits:before}});
     expect(readPlan(files).writing.directFrom).toBe(1);
     expect(files.has("scenes/1.json")).toBe(false);
@@ -868,21 +868,21 @@ describe("server-directed narration before visual production",()=>{
     expect(saved.scenes.map(row=>row.narration)).toEqual(script.map(row=>row.narration));
     expect(fake.sound).not.toHaveBeenCalled();
   });
-  it("stops after three replays, retaining the saved idea until the author explicitly retries",async()=>{
+  it("stops after five replays, retaining the saved idea until the author explicitly retries",async()=>{
     vi.useFakeTimers();
     const {step,run,files,db,sessionId,project,answer}=await start();
     await step("plan_narration",planning);
     await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
     const size=run.transcript.length;
-    for (let i=0;i<3;i++) {
+    for (let i=0;i<STALL_THRESHOLD;i++) {
       const req=await step("write_narration",{paragraphs:[paragraphs[0]],more:true});
-      if (i<2) expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,stalled:i+1,credits:2}});
-      else expect(JSON.parse(req.messages[1].content)).toMatchObject({idea:{beat:2},facts:[{id:3}]});
+      if (i<STALL_THRESHOLD-1) expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,stalled:i+1,credits:2}});
+      if (i>=2) expect(JSON.parse(req.messages[1].content)).toMatchObject({idea:{beat:2},facts:[{id:3}]});
     }
     expect(run.status).toBe("waiting_input");
     await vi.advanceTimersByTimeAsync(24*60*60*1000);
     await stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:run.updatedAt.getTime()});
-    expect(fake.provider).toHaveBeenCalledTimes(5);
+    expect(fake.provider).toHaveBeenCalledTimes(STALL_THRESHOLD+2);
     expect(readPlan(files,true).writing.paragraphs).toEqual([paragraphs[0]]);
     expect(run.transcript.length).toBe(size);
     expect(project.messages.filter(row=>row.repairing)).toHaveLength(1);

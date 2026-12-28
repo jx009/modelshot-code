@@ -227,7 +227,7 @@ function Usage({entry:e,costs}) {
   return <>{e.units!=null && `${e.units} ${e.model?.startsWith("cosyvoice-")?"计费字符":e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
     {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="minutes"?"分钟":e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
 }
-const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",direct:"按已确认的脚本直接制作",
+const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",fresh:"清空重画",restage:"换构图重画",minimal:"最简画面重画",direct:"按已确认的脚本直接制作",
   clarify:"等待用户选择",rebalance:"重新分配各段时长"};
 const writingConstraints={length:"原稿超过字数上限",duration:"指定时长不足以逐字朗读",capacity:"完整朗读超过单片时长",
   tracks:"配音分段超过可用音轨数",requested:"指定时长超过单片上限",draft:"多次调整后仍超出稿件容量",invalid:"稿件多次未通过校验"};

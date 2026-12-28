@@ -71,10 +71,12 @@ async function open(mode = "Verbatim", enabled = true) {
   return { editor, share, background, start: screen.getByRole("button", { name: "Start creating" }) };
 }
 
-it.each(["Verbatim", "Adapt"])("defaults both choices on for %s and only submits on explicit start", async mode => {
+it.each(["Verbatim", "Adapt"])("shares by default for %s, always runs on the server and only submits on explicit start", async mode => {
   const { share, background, start } = await open(mode);
   expect(share.checked).toBe(true);
-  expect(background.checked).toBe(true);
+  // Server production is not a choice.
+  expect(background).toBeNull();
+  expect(screen.getByText("Runs in the background and bills after you leave")).toBeTruthy();
   expect(start.disabled).toBe(false);
   expect(api).toHaveBeenCalledOnce();
   fireEvent.click(start);
@@ -84,25 +86,23 @@ it.each(["Verbatim", "Adapt"])("defaults both choices on for %s and only submits
   });
 });
 
-it("keeps explicit choices after editing and never sends a manuscript with sharing off", async () => {
-  const { editor, share, background, start } = await open();
+it("keeps the sharing choice after editing and never sends a manuscript with sharing off", async () => {
+  const { editor, share, start } = await open();
   fireEvent.click(share);
-  fireEvent.click(background);
   fireEvent.change(editor, { target: { value: "修改后的稿件。" } });
   expect(share.checked).toBe(false);
-  expect(background.checked).toBe(false);
   expect(start.disabled).toBe(true);
   fireEvent.click(start);
   expect(api).toHaveBeenCalledOnce();
   fireEvent.click(share);
   fireEvent.click(start);
   await waitFor(() => expect(push).toHaveBeenCalledOnce());
-  expect(api.mock.calls[1][1].body).toMatchObject({ background: false, manuscript: { text: "修改后的稿件。" } });
+  expect(api.mock.calls[1][1].body).toMatchObject({ background: true, manuscript: { text: "修改后的稿件。" } });
 });
 
 it("does not enable background billing when disabled on the server", async () => {
-  const { background, start } = await open("Verbatim", false);
-  expect(background).toBeNull();
+  const { start } = await open("Verbatim", false);
+  expect(screen.queryByText("Runs in the background and bills after you leave")).toBeNull();
   fireEvent.click(start);
   await waitFor(() => expect(push).toHaveBeenCalledOnce());
   expect(api.mock.calls[1][1].body.background).toBe(false);

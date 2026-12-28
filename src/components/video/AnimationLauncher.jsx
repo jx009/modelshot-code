@@ -25,8 +25,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   const auth = useAuth(), { handoff } = useVideoMode();
   const request = useRef(null), submitting = useRef(false);
   const [catalog, setCatalog] = useState(null);
-  const [preferServer,setPreferServer]=useState(true);
-  const background=serverProduction(catalog,preferServer);
+  const background=serverProduction(catalog);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [shareSources, setShareSources] = useState(true);
@@ -145,10 +144,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
         {t(`同意将「${sources}」发送给 ${model.label} 用于本次创作，按用量计费。参考图仅发送缩略图。`,
           `Share ${sources} with ${model.label} for this project. Usage charges apply. Only thumbnails of reference images are sent.`)}
       </label>}
-      {quote && serverProduction(catalog) && <label className="vx-server-choice">
-        <input type="checkbox" checked={background} disabled={busy} onChange={event=>setPreferServer(event.target.checked)}/>
-        {t("关页后继续制作并计费","Continue production and billing after leaving")}
-      </label>}
+      {quote && background && <span>{t("后台制作，关页后继续并计费","Runs in the background and bills after you leave")}</span>}
       {loading ? <span role="status">{t("正在加载模型和价格…","Loading models and rates…")}</span>
         : quote && <details>
           <summary>{t(`预计 ${quote.costs.join("–")} 积分 · 按实际用量结算`, `Est. ${quote.costs.join("–")} credits · Billed by usage`)}

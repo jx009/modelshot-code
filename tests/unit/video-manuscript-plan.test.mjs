@@ -1200,8 +1200,11 @@ describe("script suggestions on the production queue",()=>{
     expect(fake.sound).not.toHaveBeenCalled();
     await expect(stepAnimationSession("author",data)).rejects.toMatchObject({code:"ANIMATION_RUN_BUSY"});
     expect(fake.provider).toHaveBeenCalledOnce();
+    // Until now only the open page advanced this run. Approval hands it to the server.
+    expect(run.tokenUsage.background).not.toBe(true);
     await postAnimationMessage("author",{runId:"r",sessionId:"p",steps:5,revision:run.updatedAt.getTime(),text:"确认",approve:true,script:data.rows});
     expect(run.status).toBe("running");
+    expect(run.tokenUsage.background).toBe(true);
     expect(project.messages.at(-2).copyReview).toBeUndefined();
     expect(project.messages.at(-2).plan.scenes[0].narration).toBe(data.rows[0].narration);
     expect(run.transcript.at(-1).tool_call_id).toBe("pending");

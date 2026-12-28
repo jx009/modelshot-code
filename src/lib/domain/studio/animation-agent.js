@@ -774,6 +774,10 @@ async function fillShots(userId,session,run,data) {
 
 // Manual resumes do not add a chat message. Carry their idle time until the
 // next receipt so a refresh (or another pause) never restarts the clock.
+// Production has one mode. An answer or approval returns an older in-page
+// project to the server unless the operator switched the worker off. A copy
+// suggestion stays with the open page, where its author is waiting for it.
+const serverUsage=usage=>usage?.background===true || process.env.ANIMATION_BACKGROUND_DISABLED==="true"?usage:{...usage,background:true};
 function resumedUsage(run, background) {
   const usage=clearRetries(run.tokenUsage);
   usage.stepAttempts=0;
@@ -1623,7 +1627,8 @@ export async function postAnimationMessage(userId, data) {
     }
     await prisma.$transaction(async tx => {
       await lockAuditionAssets(tx,userId,reused);
-      const changed = await tx.animationRun.updateMany({ where: { ...revision(run), updatedAt:run.updatedAt, status: "waiting_input" }, data: { status: "running", pausedAt: null, transcript: [...transcript, ...answers], ...(approve ? { tokenUsage: { ...run.tokenUsage,...origin,boardApproved:!staging,style:plan?.styleId || null,templateRequest:null,material:null,manuscriptChannel:staging?run.tokenUsage.manuscriptChannel:null,...(staging?{writingStage:"board"}:{}),duration,flexible, ...(data.sound ? soundFlags(data.sound) : {}), ...(reused.length && !voiceLead?{nativeVoice:false}:{}),fullNarration:!!speech,waived:false,reusedShots,listenRequired:speechWarnings(plan,run.tokenUsage).length>0,speechProgress:speechProgress(plan,{...run.tokenUsage,reusedShots,nativeVoice:speech,sound:data.sound || run.tokenUsage.sound}),voiceLead, voicePending:voiceLead && !staging, voiceBudget:null, written: false } } : creation || rewriting?{tokenUsage:{...run.tokenUsage,...origin,...(rewriting?{writingStage:"plan",writingProblem:null,planDraft:null,capacityRepairs:0,...(["automatic","verbatimAuto"].includes(resolution)?{flexible:true}:{})}:{})}}:{}) } });
+      const changed = await tx.animationRun.updateMany({ where: { ...revision(run), updatedAt:run.updatedAt, status: "waiting_input" }, data: { status: "running", pausedAt: null, transcript: [...transcript, ...answers], ...(approve ? { tokenUsage: { ...serverUsage(run.tokenUsage),...origin,boardApproved:!staging,style:plan?.styleId || null,templateRequest:null,material:null,manuscriptChannel:staging?run.tokenUsage.manuscriptChannel:null,...(staging?{writingStage:"board"}:{}),duration,flexible, ...(data.sound ? soundFlags(data.sound) : {}), ...(reused.length && !voiceLead?{nativeVoice:false}:{}),fullNarration:!!speech,waived:false,reusedShots,listenRequired:speechWarnings(plan,run.tokenUsage).length>0,speechProgress:speechProgress(plan,{...run.tokenUsage,reusedShots,nativeVoice:speech,sound:data.sound || run.tokenUsage.sound}),voiceLead, voicePending:voiceLead && !staging, voiceBudget:null, written: false } } : creation || rewriting?{tokenUsage:{...serverUsage(run.tokenUsage),...origin,...(rewriting?{writingStage:"plan",writingProblem:null,planDraft:null,capacityRepairs:0,...(["automatic","verbatimAuto"].includes(resolution)?{flexible:true}:{})}:{})}}:
+        serverUsage(run.tokenUsage)===run.tokenUsage?{}:{tokenUsage:serverUsage(run.tokenUsage)}) } });
       if (!changed.count) throw busy();
       if (approve) {
         // 新脚本取代原时间轴，旧镜头的快照仍留在上一版。

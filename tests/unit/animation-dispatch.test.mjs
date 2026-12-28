@@ -37,12 +37,11 @@ it("keeps project wall time across interrupted versions and freezes on delivery"
   expect(productionHistory(messages,{...latest,completedAt:null,status:"running",serverAt:end+1000}).timing.projectElapsed).toBe(5662000);
 });
 
-it.each([true,false])("offers explicit resume consent with or without a refreshed quote (%s)",async withModel=>{
+it.each([true,false])("resumes on the server with a single action, with or without a refreshed quote (%s)",async withModel=>{
   const options={zh:true,ready:true,model:withModel?{label:"fixture"}:null};
-  const ask=vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce("alternative").mockResolvedValue(true);
+  const ask=vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   expect(await confirmResume(ask,options)).toBeNull();
-  expect(ask.mock.calls[0][4]).toBe("仅本页制作");
-  expect(await confirmResume(ask,options)).toEqual({background:false});
+  expect(ask.mock.calls[0].slice(2)).toEqual(["继续制作"]);
   expect(await confirmResume(ask,options)).toEqual({background:true});
   expect(await confirmResume(ask,{...options,ready:false})).toEqual({background:false});
 });
@@ -163,16 +162,17 @@ it("keeps the clock on the current version across reloads, revoices and pauses",
   expect(productionHistory([{role:"assistant",tools:["write_scene"]}],{...active,steps:1}).timing).toBeNull();
 });
 
-it("does not infer billing consent from closing the dialog, local mode or worker availability", async () => {
-  const options = { zh:true, model:{}, notes:[], ready:true, background:false, title:"本次制作授权", accept:"开始制作" };
-  const ask = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce("alternative")
-    .mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+it("starts on the server from one action and starts nothing when the dialog is closed", async () => {
+  const options = { zh:true, model:{}, notes:[], ready:true, background:false, title:"本次制作授权" };
+  const ask = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   expect(await confirmProduction(ask, options)).toBeNull();
-  expect(ask.mock.calls[0].slice(2)).toEqual(["授权后台制作并计费", undefined, "仅本页制作"]);
-  expect(await confirmProduction(ask, options)).toEqual({background:false});
+  // One button, no in-page alternative.
+  expect(ask.mock.calls[0].slice(2)).toEqual(["立即生成"]);
   expect(await confirmProduction(ask, options)).toEqual({background:true});
+  expect(await confirmProduction(ask, {...options, accept:"继续制作"})).toEqual({background:true});
+  expect(ask.mock.calls[2][2]).toBe("继续制作");
+  // Without a worker the film can only advance in the open page.
   expect(await confirmProduction(ask, {...options, ready:false})).toEqual({background:false});
-  expect(ask.mock.calls[3][2]).toBe("开始制作");
 });
 
 it("continues speech while a slow visual request is in flight, then drains both on shutdown", async () => {

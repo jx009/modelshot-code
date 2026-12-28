@@ -10,7 +10,7 @@ import ReviewTakes from "./ReviewTakes";
 import ShotAudition, {voiceCandidates} from "./ShotAudition";
 import DesignLock from "./DesignLock";
 import AnimationStatement, { ProductionSpend, useProductionCredits } from "./AnimationStatement";
-import { BillingPermission, BillingReview, confirmProduction, confirmResume, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
+import { BillingReview, confirmProduction, confirmResume, DesignEntry, DirectorRates, ProductionLimits, SettingsPages } from "./StudioSettings";
 import ProjectDraft,{DraftMenu} from "./ProjectDraft";
 import Modal from "@/components/ui/Modal";
 import VideoShareDialog from "@/components/video/VideoShare";
@@ -1331,10 +1331,6 @@ export default function AnimationStudio({ sessionId }) {
             <textarea rows={3} maxLength={400} aria-label={t("讲解文案", "Voice script")} placeholder={t("写下解说词，保留原 SVG", "Enter narration, keep the SVG")} value={voiceCopy} onChange={e=>setVoiceCopy(e.target.value)}/>
             <button type="button" className="vs-setting-action" disabled={sending || recording || !voiceCopy.trim()} onClick={()=>command("vectorCopy")}>{t("创建 HTML 副本后选音色 · 免费复制", "Copy to HTML, then choose voice · free copy")}</button>
           </details>
-        </section>}
-        {!running && !paused && run?.status !== "waiting_input" && <section className="vs-setting-group">
-          <h3>{t("制作授权", "Production permissions")}</h3>
-          <BillingPermission zh={zh} ready={serverProduction(catalog)} checked={background} change={setBackground} next disabled={sending || recording}/>
         </section>}
         {(paused || run?.status==="waiting_input") && !run.busy && !pendingCost && !run.pendingEdit && !run.usage.timing && <ProductionLimits key={`${run.id}:${run.revision}`} run={run} zh={zh} busy={sending} ready={serverProduction(catalog)} save={args=>command("limits",args)}/>}
       </div>

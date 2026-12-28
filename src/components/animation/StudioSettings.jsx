@@ -66,21 +66,20 @@ export function BillingReview({ zh, model, previous, price, notes = [], capabili
   </div>;
 }
 
-// Keep the choice in the same dialog as the price. Closing, navigating away
-// or choosing the foreground action never grants permission to keep billing.
+// Production always runs on the server when it is available, so the dialog has
+// one action. The price and the fact that billing continues after leaving stay
+// in the same dialog. Closing it starts nothing.
 export async function confirmProduction(ask, { zh, model, price, notes, title, accept, ready, background, capabilities }) {
   const t = (cn, en) => zh ? cn : en;
-  const offer = Boolean(ready || background);
-  const foreground = t("仅本页制作", "Run in this tab");
-  const notice = offer
-    ? t("后台制作会在切换标签或关页后继续计费，直到需要确认、暂停或完成。仅本页制作时，页面隐藏后不再发起新步骤。",
-        "Background production and billing continue after leaving until review, pause or completion. In this tab, new steps start only while visible.")
-    : t("请保持本页可见。页面隐藏后不再发起新步骤。", "Keep this tab visible to start each new step.");
+  const server = Boolean(ready || background);
+  const notice = server
+    ? t("制作在后台进行，切换标签或关页后会继续并计费，直到需要确认、暂停或完成。",
+        "Production runs in the background. It continues and bills after you leave, until review, pause or completion.")
+    : t("后台制作暂不可用，请保持本页可见。页面隐藏后不再发起新步骤。", "Background production is unavailable. Keep this tab visible to start each new step.");
   const choice = await ask(<BillingReview zh={zh} model={model} price={price} notes={[...notes, notice]} capabilities={capabilities}/>,
-    title, offer ? t("授权后台制作并计费", "Allow background billing and start") : accept,
-    undefined, offer && !background ? foreground : undefined);
+    title, accept || t("立即生成", "Generate now"));
   if (!choice) return null;
-  return { background: offer && choice === true };
+  return { background: server };
 }
 
 export async function confirmResume(ask, {zh,ready,model,capabilities=false,writingStage}) {
@@ -90,19 +89,10 @@ export async function confirmResume(ask, {zh,ready,model,capabilities=false,writ
     : writingStage ? t("从已保存的进度继续，后续请求按实际用量计费。","Resume from the last saved step. Further requests are billed by usage.")
       : t("保留已完成的画面和配音，后续请求按实际用量计费。","Saved artwork and narration are kept. Further requests are billed by usage.");
   if (model) return confirmProduction(ask,{zh,model,price,notes:[],title,accept:t("继续制作","Resume"),ready,capabilities});
-  const choice=await ask(price,title,ready?t("关页后继续制作并计费","Continue and bill in background"):t("继续制作","Resume"),
-    undefined,ready?t("仅本页制作","Run in this tab"):undefined);
-  return choice?{background:!!ready && choice===true}:null;
-}
-
-export function BillingPermission({ zh, ready, checked, change, next, disabled }) {
-  return <label className="vs-setting-check">
-    <input type="checkbox" disabled={disabled || (!ready && !checked)} checked={checked} onChange={e => change(e.target.checked)}/>
-    <span>{next ? (zh ? "下一版允许后台生成并计费" : "Allow background billing next version") : (zh ? "允许后台生成并计费" : "Allow background generation and billing")}
-      <small>{ready ? (zh ? "关页后继续制作，直到需要确认、暂停或完成。" : "Continues after closing until review, pause or completion.") :
-        (zh ? "后台制作暂不可用，请保持页面打开。" : "Background work is unavailable. Keep this page open.")}</small>
-    </span>
-  </label>;
+  const notice=ready?t("制作在后台进行，关页后会继续并计费。","Production continues and bills in the background after you leave."):
+    t("后台制作暂不可用，请保持本页可见。","Background production is unavailable. Keep this tab visible.");
+  const choice=await ask(price+"\n"+notice,title,t("继续制作","Resume"));
+  return choice?{background:!!ready}:null;
 }
 
 export function PauseLimit({ zh, value, change, spent, disabled }) {
@@ -126,23 +116,21 @@ export function ProductionLimits({run,zh,busy,ready,save}) {
   const t=(cn,en)=>zh?cn:en;
   const [ask,dialog]=useDecision(zh);
   const [pauseAt,limit]=useState(run.usage.pauseAt || "");
-  const [background,allow]=useState(run.usage.background);
+  // Saving the limit also returns an older in-page project to server production.
+  const background=ready || run.usage.background;
   const amount=Number(pauseAt);
-  const changed=amount!==run.usage.pauseAt || background!==run.usage.background;
+  const changed=amount!==run.usage.pauseAt;
   const invalid=!Number.isInteger(amount) || amount<0 || amount>1000000 || amount>0 && amount<=run.usage.credits;
   async function confirm() {
     if (busy || !changed || invalid) return;
-    const impact=background?t("确认后，本版恢复或审稿通过后，即使关页也可继续制作并计费。","After you resume or approve, production and billing can continue after leaving."):
-      t("恢复或审稿通过后，仅在页面可见时发起后续步骤。","After approval or resume, only a visible tab can start the next step.");
     const price=amount?t(`本版累计达到 ${amount} 积分后暂停。最后一次请求可能超过该金额。`,`Pause after ${amount} credits this version. The last step may exceed this amount.`):t("不设积分暂停线。","No spending pause threshold.");
-    if (!await ask(`${impact}\n${price}`,t("确认本轮制作设置","Confirm settings"),t("保存，不立即恢复","Save without resuming"))) return;
+    if (!await ask(price,t("确认本轮制作设置","Confirm settings"),t("保存，不立即恢复","Save without resuming"))) return;
     save({background,pauseAt:amount,revision:run.revision});
   }
   return <section className="vs-setting-group">
     <h3>{t("本轮制作设置", "Production settings")}</h3>
     {dialog}
     <PauseLimit zh={zh} value={pauseAt} change={limit} spent={run.usage.credits} disabled={busy}/>
-    <BillingPermission zh={zh} ready={ready} checked={background} change={allow} disabled={busy}/>
     <button type="button" className="vs-setting-action" disabled={busy || invalid || !changed} onClick={confirm}>{t("保存设置", "Save settings")}</button>
   </section>;
 }

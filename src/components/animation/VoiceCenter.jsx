@@ -181,12 +181,11 @@ export default function VoiceCenter({file,run,sessionId,zh,correction,current,pr
     const offer=!recovery && remaining.length>0 && serverProduction(catalog);
     const minuteNote=remaining.length && voice.meter?.unit==="minutes"?t(`${rateLabel(voice,true)}。按变速前新生成的人声时长累计，向上取整到 1 积分。回听和复用不收费。`,
       `${rateLabel(voice,false)}. Original generated audio duration is totaled before rounding up to whole credits. Replays and reuse are free.`):"";
-    const choice=await ask([summary,minuteNote,impact,reuseNote,notice,timing].filter(Boolean).join("\n"),title,
-      offer?t("关页后继续制作并计费","Continue and bill in background"):undefined,
-      undefined,offer?t("仅本页制作","Run in this tab"):undefined);
+    const leaving=offer?t("录音在后台进行，关页后会继续并计费。","Recording continues and bills in the background after you leave."):"";
+    const choice=await ask([summary,minuteNote,impact,reuseNote,notice,timing,leaving].filter(Boolean).join("\n"),title);
     if (!choice) return;
     remember(chosen);
-    const ok=await submit(recovery?"replaceVoice":"narrate",{voice,amount,...(reused.length?{reuse:reused}:{}),...(correction?{correction:{...correction,confirmed:true}}:{}),revision:run.revision,...(!recovery?{targets:targets.map(s=>s.shotId),background:offer && choice===true}:{})});
+    const ok=await submit(recovery?"replaceVoice":"narrate",{voice,amount,...(reused.length?{reuse:reused}:{}),...(correction?{correction:{...correction,confirmed:true}}:{}),revision:run.revision,...(!recovery?{targets:targets.map(s=>s.shotId),background:offer}:{})});
     if (ok) close(); else setError(t("尚未应用，请检查音色、余额或版本。","Not applied. Check voice availability, credits or version."));
   }
   return <Modal label={title} className="an-voice-dialog" onClose={()=>{if(!disabled) close();}}>

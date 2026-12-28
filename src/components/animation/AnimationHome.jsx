@@ -1,7 +1,7 @@
 "use client";
 import {styleName} from "@/lib/video/style-catalog";
 import {DesignFields} from "./DesignLock";
-import { BillingPermission, confirmProduction, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
+import { confirmProduction, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
 import { Choice,useDecision } from "./DirectorControls";
 import { rateLabel } from "@/lib/video/speech-selection";
 import {uploadImage} from "@/lib/upload-image";
@@ -149,7 +149,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           research && t("仅对单独的创意联网调研，识别到原稿会跳过搜索。","Research topics only. Skip search for source material."),
           pauseAt && t(`本版达到 ${pauseAt} 积分后暂停。`,`Pause this version at ${pauseAt} credits.`)];
         permission = await confirmProduction(ask, { zh, model:selected, price, notes:details,
-          title:t("本次制作授权","Production permissions"), accept:t("开始制作","Start"),
+          title:t("本次制作授权","Production permissions"), accept:t("立即生成","Generate now"),
           ready:background, background });
         if (!permission) {submitting.current=false;setBusy(false);return;}
       }
@@ -264,7 +264,6 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         <section className="vs-setting-group">
           <h3>{t("制作与计费", "Production & billing")}</h3>
           <PauseLimit zh={zh} value={pauseAt} change={setPauseAt} disabled={busy}/>
-          <BillingPermission zh={zh} ready={serverProduction(worker)} checked={background} change={setBackground} disabled={busy}/>
         </section>
       </div>
     </Inspector>

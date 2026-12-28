@@ -183,6 +183,25 @@ it("queries cost only in details and keeps copy, event IDs and independent audit
   expect(mock.api.mock.calls.map(([url]) => params(url))).toContainEqual({q:"sample-id",page:"1",samples:"1"});
 });
 
+it("identifies the two isolated drawing attempts in the operation details",async()=>{
+  render(<VideoRecords/>);
+  await loaded();
+  mock.api.mockResolvedValueOnce({...detail,events:["rebuild","compact"].map((strategy,i)=>({
+    id:"drawing-"+i,stage:"visual",shot:12,status:i?"succeeded":"failed",createdAt:record.created,submittedAt:record.created,
+    agentTrace:{source:"worker",strategy,targets:[12],retry:3+i,waitMs:30000},
+  }))});
+  click(/查看明细/);
+  const dialog=within(await screen.findByRole("dialog"));
+  await dialog.findByText("¥1.50");
+  const operations=within(dialog.getByRole("columnheader",{name:"用量"}).closest("table"));
+  const rows=operations.getAllByRole("button",{name:"展开"});
+  fireEvent.click(rows[0]);
+  expect(dialog.getByText(/第 3 次重试.*重组上下文，单镜绘制/)).toBeTruthy();
+  fireEvent.click(rows[1]);
+  expect(dialog.getByText(/第 4 次重试.*精简上下文，单镜绘制/)).toBeTruthy();
+  expect(dialog.getByText("目标镜头 12")).toBeTruthy();
+});
+
 it("shows the first submission only inside the record and copies exact line breaks as plain text",async()=>{
   render(<VideoRecords/>);
   const list=await loaded();

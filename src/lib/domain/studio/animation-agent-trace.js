@@ -1,4 +1,4 @@
-import {stepAttempts} from "./animation-recovery.js";
+import {drawingFailures,isolatedDrawingStrategy,lostAttempts,stepAttempts} from "./animation-recovery.js";
 
 // Tool arguments, generated source, provider errors and user text must never
 // flow into the admin trace. Persist only known names and fixed categories.
@@ -36,8 +36,10 @@ const issues=[
 const issueCode=value=>writingIssue(value) || issues.find(([pattern])=>pattern.test(value))?.[1] || "validation";
 
 export function dispatchTrace(run,worker) {
+  const usage=run.tokenUsage;
+  const retry=usage?.visualRecovery ? drawingFailures(usage) : lostAttempts(usage) || stepAttempts(usage);
   return {source:worker?"worker":run.tokenUsage?.background?"fallback":"page",
-    retry:stepAttempts(run.tokenUsage),waitMs:Math.max(0,Date.now()-run.updatedAt.getTime())};
+    retry,waitMs:Math.max(0,Date.now()-run.updatedAt.getTime())};
 }
 
 export function resultTrace(dispatch,reply,outcome,usage) {
@@ -71,6 +73,8 @@ export function resultTrace(dispatch,reply,outcome,usage) {
   } else if (usage.capacityRepairs && trace.issue) trace.next="rebalance";
   if (outcome.contextOnly) trace.context=true;
   if (usage.stalled) trace.stalled=usage.stalled;
-  if (outcome.status==="running" && usage.visualRecovery) trace.next=usage.visualRecovery.draft?"repair":"focus";
+  if (outcome.status==="running" && usage.visualRecovery) {
+    trace.next=isolatedDrawingStrategy(usage) || (usage.visualRecovery.draft?"repair":"focus");
+  }
   return trace;
 }

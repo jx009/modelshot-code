@@ -2,14 +2,31 @@
 // original request. Each further attempt changes approach, see visualTurn.
 // Old runs only recorded rejected responses and transport retries separately.
 export const STALL_THRESHOLD = 5;
-// Requests that were sent and then lost (a timeout, a dropped connection, a
-// crashed worker) have their own smaller budget. A slow gateway must not use
-// up the redraws, and a bad drawing must not use up the reconnections.
+// Count lost submissions separately from responses rejected by the validator.
+// A missing shot can get two isolated requests after three failed attempts
+// involving a disconnect. Never extend the limit for speech or planning.
 export const LOST_LIMIT = 3;
+const VISUAL_LOST_LIMIT = STALL_THRESHOLD - 1;
 export const lostAttempts = usage => usage?.lostAttempts || 0;
 export function stepAttempts(usage={}) {
   return usage.stepAttempts ?? (Math.max(usage.stalled || 0,usage.visualRecovery?.turns || 0,usage.capacityRepairs || 0)
     + (usage.retryAttempts ?? usage.busyAttempts ?? 0));
+}
+
+// Preserve both diagnostics, but never let alternating bad drawings and
+// disconnects stack two retry budgets on the same missing shot. A successful
+// first context lookup is a separate operation, not a failed drawing.
+export function drawingFailures(usage) {
+  const recovery=usage?.visualRecovery;
+  const read=recovery?.context || recovery?.afterRead;
+  return lostAttempts(usage)+Math.max(0,stepAttempts(usage)-(read?1:0));
+}
+
+export function isolatedDrawingStrategy(usage) {
+  if (!lostAttempts(usage)) return null;
+  const failures=drawingFailures(usage);
+  if (failures<LOST_LIMIT) return null;
+  return failures===LOST_LIMIT?"rebuild":"compact";
 }
 
 // Backoff also covers local preflight and saving an existing receipt. Neither
@@ -21,19 +38,21 @@ export function recoveryDelay(attempt) {
   return delays[attempt] ?? Math.min(6*60*60*1000,60000*2**Math.min(9,attempt-delays.length));
 }
 
-export function retryLocal(usage, now=Date.now()) {
+export function retryLocal(usage, now=Date.now(), pageLimit=delays.length) {
   const failures = usage.retryAttempts ?? usage.busyAttempts ?? 0;
-  if (!Number.isSafeInteger(failures) || failures < 0 || (!usage.background && failures>=delays.length)) return null;
+  if (!Number.isSafeInteger(failures) || failures < 0 || (!usage.background && failures>=pageLimit)) return null;
   const retry = { ...usage, stepAttempts:stepAttempts(usage), retryAttempts: failures + 1, retryAt: now + recoveryDelay(failures) };
   delete retry.capacityWait;
   delete retry.leaseLane;
   return retry;
 }
 
-export function retryUsage(usage, now=Date.now()) {
+export function retryUsage(usage, now=Date.now(), strategy) {
+  if ((strategy || usage.visualRecovery) && drawingFailures(usage)+1>=STALL_THRESHOLD) return null;
   const lost=lostAttempts(usage)+1;
-  if (lost>LOST_LIMIT) return null;
-  return retryLocal({...usage,lostAttempts:lost},now);
+  const limit=strategy==="rebuild" ? VISUAL_LOST_LIMIT : LOST_LIMIT;
+  if (lost>limit) return null;
+  return retryLocal({...usage,lostAttempts:lost},now,limit);
 }
 
 export function clearRetries(usage) {

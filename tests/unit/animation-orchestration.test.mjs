@@ -1040,6 +1040,231 @@ it("caps a throttled provider at three reconnections across polls until explicit
   expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
 });
 
+async function loseDrawing(delay) {
+  provider.mockRejectedValueOnce(new TypeError("connection reset"));
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"running",lockedUntil:null,tokenUsage:{retryAt:Date.now()+delay}});
+  await vi.advanceTimersByTimeAsync(delay);
+}
+
+it("rebuilds then narrows a lost last shot after reading a large scene, without another version or recording",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker();
+  delete run.tokenUsage.onlyScene;
+  delete run.tokenUsage.operation;
+  Object.assign(run.tokenUsage,{nativeVoice:true,boardApproved:true,design:{subject:"pilot in green"}});
+  const plan=JSON.parse(files.get("timeline.json"));
+  plan.style="Cut paper night sky";
+  plan.scenes[0].description="distant shot outside the window";
+  Object.assign(plan.scenes[1],{handoff:"face the sunrise",description:"sunrise over the ridge"});
+  Object.assign(plan.scenes[2],{narration:"降落。",voiceDuration:.96,voiceTiming:{marks:[[0,1]]}});
+  files.set("timeline.json",JSON.stringify(plan));
+  files.set("scenes/2.json",JSON.stringify({...drawing(2),css:".raw-previous-html{fill:#123456}".repeat(240)}));
+  const before=new Map(files);
+  answerWith(["read_scene",{index:2}]);
+  await advanceAnimationQueue();
+  expect(run.tokenUsage.visualRecovery).toMatchObject({index:3,context:true});
+  const history=structuredClone(run.transcript);
+  for (const delay of [5000,15000,30000,60000]) await loseDrawing(delay);
+  expect(run.transcript).toEqual(history);
+  expect(run.eventSequence).toBe(1);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  answerWith(["write_scene",drawing(3)]);
+  await advanceAnimationQueue();
+  const requests=provider.mock.calls.slice(1).map(([request])=>request);
+  expect(requests).toHaveLength(5);
+  expect(requests[0]).toEqual(requests[1]);
+  expect(requests[1]).toEqual(requests[2]);
+  expect(JSON.stringify(requests[2])).toContain("raw-previous-html");
+  const [normal,rebuilt,compact]=requests.slice(2).map(r=>JSON.stringify(r.messages));
+  expect(rebuilt.length).toBeLessThan(normal.length);
+  expect(compact.length).toBeLessThan(rebuilt.length);
+  expect(rebuilt).toContain("sunrise over the ridge");
+  expect(compact).not.toContain("sunrise over the ridge");
+  for (const request of requests.slice(3)) {
+    const text=JSON.stringify(request.messages);
+    expect(request.messages.every(m=>["system","user"].includes(m.role))).toBe(true);
+    expect(text).not.toMatch(/raw-previous-html|distant shot outside|saved3/);
+    for (const value of ["降落。","Cut paper night sky","pilot in green","face the sunrise","previousEndTracks","spokenSeconds","0.96","Write only shot 3"]) {
+      expect(text).toContain(value);
+    }
+    expect(request.tools.map(t=>t.function.name).sort()).toEqual(["complete","write_scene"]);
+  }
+  const traces=db.videoOperation.create.mock.calls.slice(1).map(([{data}])=>data.agentTrace);
+  expect(traces.map(t=>t.retry)).toEqual([0,1,2,3,4]);
+  expect(traces.slice(-2)).toMatchObject([{strategy:"rebuild",targets:[3]},{strategy:"compact",targets:[3]}]);
+  expect(run).toMatchObject({id:"run",version:1,status:"completed",eventSequence:2,tokenUsage:{lostAttempts:0,stepAttempts:0}});
+  expect(run.tokenUsage).not.toHaveProperty("retryAt");
+  for (const [path,content] of before) expect(files.get(path)).toBe(content);
+  expect(files.has("scenes/3.json")).toBe(true);
+  expect(speech).not.toHaveBeenCalled();
+  expect(db.animationCharge.create.mock.calls.map(([{data}])=>data.idempotencyKey)).toEqual(["run:0","run:1"]);
+});
+
+it("uses one isolated shot for a lost batch, then restores normal direction and retry budget",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker(16000);
+  for (const delay of [5000,15000,30000]) await loseDrawing(delay);
+  answerWith(["write_scene",drawing(2)],["write_scene",drawing(3)]);
+  await advanceAnimationQueue();
+  const trace=db.videoOperation.update.mock.calls.at(-1)[0].data.agentTrace;
+  expect(trace).toMatchObject({strategy:"rebuild",targets:[2],retry:3});
+  expect(provider.mock.calls[3][0].tools.map(t=>t.function.name)).toEqual(["write_scene"]);
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(files.has("scenes/3.json")).toBe(false);
+  expect(run.tokenUsage).toMatchObject({lostAttempts:0,revised:[2]});
+  answerWith(["write_scene",drawing(3)]);
+  await advanceAnimationQueue();
+  expect(db.videoOperation.create.mock.calls.at(-1)[0].data.agentTrace).toMatchObject({strategy:"draw",targets:[3],retry:0});
+  expect(run.status).toBe("completed");
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(2);
+});
+
+it("keeps new validation feedback after rebuilding without sending a rejected drawing or reading the previous shot again",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker();
+  answerWith(["read_scene",{index:1}]);
+  await advanceAnimationQueue();
+  for (const delay of [5000,15000,30000]) await loseDrawing(delay);
+  answerWith(["write_scene",{...drawing(2),css:".rejected-drawing{fill:#cc2233}",tracks:[]}]);
+  await advanceAnimationQueue();
+  const problem=run.tokenUsage.visualRecovery.problem;
+  expect(problem).toBeTruthy();
+  expect(db.videoOperation.update.mock.calls.at(-1)[0].data.agentTrace.next).toBe("compact");
+  expect(run.tokenUsage.visualRecovery.draft.css).toContain("rejected-drawing");
+  expect(files.has("scenes/2.json")).toBe(false);
+  answerWith(["write_scene",drawing(2)]);
+  await advanceAnimationQueue();
+  const last=provider.mock.calls.at(-1)[0];
+  expect(last.tools.map(t=>t.function.name)).toEqual(["write_scene"]);
+  expect(last.messages.some(m=>m.content.includes(problem))).toBe(true);
+  expect(JSON.stringify(last.messages)).not.toMatch(/rejected-drawing|read_scene|repair_scene|write_film/);
+  expect(db.videoOperation.create.mock.calls.at(-1)[0].data.agentTrace).toMatchObject({strategy:"compact",retry:4});
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(2);
+});
+
+it("counts mixed failures once and drops a stale large read even after manual resume",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker();
+  files.set("scenes/1.json",JSON.stringify({...drawing(1),css:".large-read{fill:#123456}".repeat(250)}));
+  answerWith(["read_scene",{index:1}]);
+  await advanceAnimationQueue();
+  for (const delay of [5000,15000,30000]) await loseDrawing(delay);
+  answerWith(["write_scene",{...drawing(2),tracks:[]}]);
+  await advanceAnimationQueue();
+  provider.mockRejectedValueOnce(new TypeError("connection reset"));
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_RETRIES_EXHAUSTED",tokenUsage:{lostAttempts:4}});
+  await vi.advanceTimersByTimeAsync(3600000);
+  await advanceAnimationQueue();
+  expect(provider).toHaveBeenCalledTimes(6); // one useful read, five attempts to draw
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(run.transcript)).toContain("large-read");
+  await controlAnimation("owner",{...cursor,steps:run.eventSequence,revision:run.updatedAt.getTime(),background:true},"resume");
+  answerWith(["write_scene",drawing(2)]);
+  await advanceAnimationQueue();
+  expect(JSON.stringify(provider.mock.calls.at(-1)[0].messages)).not.toContain("large-read");
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(run.tokenUsage).toMatchObject({lostAttempts:0,stepAttempts:0,visualRecovery:null});
+});
+
+it("switches a stalled shared stage to a single opening shot on the fourth request",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker(16000);
+  const plan=JSON.parse(files.get("timeline.json"));
+  plan.arrangement={mood:"calm",bpm:84,motif:1,climax:2};
+  files.clear();
+  files.set("spec.json",JSON.stringify(filmSpec(plan)));
+  delete run.tokenUsage.onlyScene;
+  delete run.tokenUsage.operation;
+  for (const delay of [5000,15000,30000]) await loseDrawing(delay);
+  answerWith(["write_scene",drawing(1)]);
+  await advanceAnimationQueue();
+  expect(provider.mock.calls[0][0].tools.map(t=>t.function.name)).toContain("write_film");
+  const rebuilt=provider.mock.calls[3][0];
+  expect(rebuilt.tools.map(t=>t.function.name)).toEqual(["write_scene"]);
+  expect(rebuilt.messages.some(m=>m.role==="user" && m.content.includes("shot 1"))).toBe(true);
+  expect(files.has("scenes/1.json")).toBe(true);
+  expect(files.has("scenes/2.json")).toBe(false);
+  expect(run).toMatchObject({status:"running",tokenUsage:{lostAttempts:0}});
+});
+
+it("stops after five lost drawing requests across worker polls without debiting or faking a shot",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker(16000);
+  for (const delay of [5000,15000,30000,60000]) await loseDrawing(delay);
+  provider.mockRejectedValueOnce(new TypeError("connection reset"));
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"paused",eventSequence:0,errorCode:"ANIMATION_RETRIES_EXHAUSTED",
+    tokenUsage:{lostAttempts:5,background:false,stepAttempts:0}});
+  expect(run.tokenUsage).not.toHaveProperty("retryAt");
+  await vi.advanceTimersByTimeAsync(86400000);
+  await advanceAnimationQueue();
+  await stepAnimationSession("owner",cursor);
+  expect(provider).toHaveBeenCalledTimes(5);
+  expect(files.has("scenes/2.json")).toBe(false);
+  expect(db.animationCharge.create).not.toHaveBeenCalled();
+  expect(db.creditTransaction.create).not.toHaveBeenCalled();
+});
+
+it("lets a foreground drawing reach its compact fifth request without racing an early poll",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker();
+  Object.assign(run.tokenUsage,{background:false,lostAttempts:3,retryAttempts:3,stepAttempts:0});
+  provider.mockRejectedValueOnce(new TypeError("connection reset"));
+  await stepAnimationSession("owner",cursor);
+  expect(run.tokenUsage).toMatchObject({background:false,lostAttempts:4,retryAt:Date.now()+60000});
+  await stepAnimationSession("owner",cursor);
+  expect(provider).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(60000);
+  answerWith(["write_scene",drawing(2)]);
+  await stepAnimationSession("owner",cursor);
+  expect(db.videoOperation.create.mock.calls.at(-1)[0].data.agentTrace).toMatchObject({source:"page",strategy:"compact",targets:[2]});
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+});
+
+it("does not give a frame review a fifth submission even though it holds the visual lane",async()=>{
+  vi.useFakeTimers();
+  doubles.vision=true;
+  const files=await visualWorker(16000,2);
+  answerWith(["write_scene",drawing(2)],["write_scene",drawing(3)]);
+  await advanceAnimationQueue();
+  const saved=new Map(files);
+  doubles.render.mockResolvedValue(["/9j/","/9j/"]);
+  for (const delay of [5000,15000,30000]) await loseDrawing(delay);
+  provider.mockRejectedValueOnce(new TypeError("connection reset"));
+  await advanceAnimationQueue();
+  expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_RETRIES_EXHAUSTED",tokenUsage:{reviewPending:true,lostAttempts:4}});
+  expect(db.videoOperation.create.mock.calls.slice(1).map(([{data}])=>data.stage)).toEqual(Array(4).fill("review"));
+  expect(files).toEqual(saved);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+});
+
+it("retiring a crashed fourth drawing allows one compact request and only re-saves a held receipt",async()=>{
+  vi.useFakeTimers();
+  const files=await visualWorker();
+  Object.assign(run.tokenUsage,{lostAttempts:3,retryAttempts:3,stepAttempts:0,leaseLane:"visual"});
+  run.lockedUntil=new Date(1);
+  db.videoOperation.findFirst=vi.fn().mockResolvedValue({agentTrace:{strategy:"rebuild"}});
+  await advanceAnimationQueue();
+  expect(run.tokenUsage).toMatchObject({lostAttempts:4,retryAt:Date.now()+60000});
+  expect(provider).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(60000);
+  answerWith(["write_scene",drawing(2)]);
+  reserve.mockRejectedValueOnce(Object.assign(new Error(),{code:"P1001"}));
+  await advanceAnimationQueue();
+  expect(run.tokenUsage.pendingSettlement.agentTrace).toMatchObject({strategy:"compact",targets:[2]});
+  expect(files.has("scenes/2.json")).toBe(false);
+  await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+  await advanceAnimationQueue();
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  expect(run.tokenUsage.lostAttempts).toBe(0);
+});
+
 it("counts dropped connections apart from rejected and cut-off drawings",async()=>{
   vi.useFakeTimers();
   const files=await visualWorker();

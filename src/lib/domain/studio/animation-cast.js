@@ -34,20 +34,26 @@ function sceneSources(files,through=Infinity) {
   return sources.sort(([a],[b])=>a-b);
 }
 
-export function castLibrary(files) {
+// A long film introduces more recurring figures than any fixed budget, so a
+// reference resolves against every saved shot. The first portable drawing of
+// a name keeps its identity. Only the names offered to the model are bounded.
+const CAST_OFFERED=48;
+export function castLibrary(files,wanted) {
   const cast=new Map();
-  for (const [,content] of sceneSources(files)) {
-    if (cast.size>=12) break;
-    if (!content.includes("cast-")) continue;
+  for (const [shot,content] of sceneSources(files)) {
+    if (wanted && cast.size===wanted.size) break;
+    if (!content.includes("cast-") || (wanted && ![...wanted].some(id=>content.includes(id)))) continue;
     const part=JSON.parse(content);
     for (const {html} of part.pieces || [part]) {
-      if (!html || cast.size>=12) break;
+      if (!html) continue;
       visit(html,node=>{
-        if (node.tagName!=="symbol" || cast.size>=12) return;
+        if (node.tagName!=="symbol") return;
         const id=attr(node,"id");
-        if (!castId.test(id) || cast.has(id) || id==="cast-stage" || id.startsWith("cast-kit-")) return;
+        if (!castId.test(id) || id==="cast-stage" || id.startsWith("cast-kit-") || (wanted && !wanted.has(id))) return;
+        const known=cast.get(id);
+        if (known) {known.last=shot;return;}
         const item=drawing(node);
-        if (item) cast.set(id,item);
+        if (item) cast.set(id,{...item,last:shot});
       });
     }
   }
@@ -136,7 +142,7 @@ export function reuseDrawings(files,html,carryStage=false,{index,pieceIndex,css,
   const {insert,used,local}=canvas;
   const missing=[...used].filter(id=>!local.has(id));
   if (!missing.length) return carryStage?withBackdrop(html,canvas,stage,css):html;
-  const cast=missing.some(id=>id!=="cast-stage")?castLibrary(files):new Map();
+  const cast=missing.some(id=>id!=="cast-stage")?castLibrary(files,new Set(missing.filter(id=>id!=="cast-stage"))):new Map();
   if (stage) cast.set("cast-stage",stage);
   // A revision may reference the previous stage by name. A transparent
   // placeholder keeps the new paper visible without importing old scenery.
@@ -196,7 +202,10 @@ export function playbackFiles(files,scenes) {
 }
 
 export function handoffContext(files,frame,index,scenes) {
-  const cast=[...castLibrary(files)].map(([id,{box}])=>({id,viewBox:box}));
+  // Offer the figures seen most recently. Every name here resolves, and so
+  // does any earlier one the model still remembers.
+  const library=castLibrary(files);
+  const cast=[...library].sort(([,a],[,b])=>b.last-a.last).slice(0,CAST_OFFERED).map(([id,{box}])=>({id,viewBox:box}));
   const stage=stageAt(files,index,0,scenes);
   if (stage) cast.unshift({id:"cast-stage",viewBox:stage.box});
   const finalPose=(frame?.tracks || []).slice(-12).map(({target,to})=>[target,to]);
@@ -210,6 +219,9 @@ export function handoffContext(files,frame,index,scenes) {
       layout.push([attr(node,"id")?.slice(0,40),attr(node,"transform")?.slice(0,80),attr(node,"fill")?.slice(0,24)]);
     }
     if (node.tagName!=="use" || attr(node,"href")?.startsWith("#cast-kit-") || uses.length>=10 || !attr(node,"href")?.startsWith("#cast-")) return;
+    // A figure that only its own shot can display is not a reference to repeat.
+    const name=attr(node,"href").slice(1);
+    if (name==="cast-stage"?!stage:!library.has(name)) return;
     uses.push(Object.fromEntries(["href","x","y","width","height","transform"].map(k=>[k,attr(node,k)?.slice(0,80)])));
   });
   return JSON.stringify({cast,previousUses:uses,previousEndTracks:finalPose,previousGroups:layout,previousLabels:labels});

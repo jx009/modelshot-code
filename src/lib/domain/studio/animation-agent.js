@@ -80,6 +80,10 @@ import { ANIMATION_PRICING_DEFAULTS, CREDITS_PER_CNY, animationChannelReady, ani
 import { animationExtras, statementTotals } from "./animation-credits.js";
 import {debitAnimation} from "./animation-debit.js";
 import { lockUser, usageSummary } from "../billing/ledger.js";
+import {ownedAsset} from "../assets/service.js";
+import {advanceDrawings,approveIllustrations,illustrationChannels,repriceIllustrations} from "./illustration-jobs.js";
+import {applyArtTurn,artBoard,artTurn,composeIllustrations,drawingList,illustrationStyle} from "../../video/illustration-director.js";
+import {illustrationAssets,platePiece} from "../../video/illustrations.js";
 
 /**
  * HTML 视频 / SVG 动画的 Agent。
@@ -550,9 +554,9 @@ export async function copyFilmTemplate(userId, { template, zh, version,remix }, 
   return {sessionId:id};
 }
 
-export async function createAnimationSession(userId, { kind, name, ratio, duration, prompt, svg, pauseAt, style, model, terms, material,manuscript,writing,design,reference,recommended=false,storyPass=false,flexible = false, research = false, autoApprove = false, autoSound = true, nativeVoice = false, sound, direction = "", background = false }, key) {
+export async function createAnimationSession(userId, { kind, name, ratio, duration, prompt, svg, pauseAt, style, model, terms, illustration, material,manuscript,writing,design,reference,recommended=false,storyPass=false,flexible = false, research = false, autoApprove = false, autoSound = true, nativeVoice = false, sound, direction = "", background = false }, key) {
   const id = createHash("sha256").update(`animation:${userId}:${key}`).digest("hex").slice(0, 32);
-  const requestDigest = createHash("sha256").update(JSON.stringify([kind, name, ratio, duration, prompt, svg, pauseAt, style, model, terms, research, autoApprove, background, ...(sound ? [sound] : []), ...(direction ? [direction] : []), ...(!autoSound || nativeVoice ? [autoSound, nativeVoice] : []),...(flexible?["flexible"]:[]),...(storyPass?["storyPass"]:[]),...(reference?[reference]:[]),...(design?[design]:[]),...(material?[material]:[]),...(manuscript?[manuscript]:[]),...(writing?[writing]:[]),...(recommended?["recommended"]:[])])).digest("hex");
+  const requestDigest = createHash("sha256").update(JSON.stringify([kind, name, ratio, duration, prompt, svg, pauseAt, style, model, terms, research, autoApprove, background, ...(sound ? [sound] : []), ...(direction ? [direction] : []), ...(!autoSound || nativeVoice ? [autoSound, nativeVoice] : []),...(flexible?["flexible"]:[]),...(storyPass?["storyPass"]:[]),...(reference?[reference]:[]),...(design?[design]:[]),...(material?[material]:[]),...(manuscript?[manuscript]:[]),...(writing?[writing]:[]),...(recommended?["recommended"]:[]),...(illustration?[illustration]:[])])).digest("hex");
   const replay = async () => {
     const first = await prisma.animationRun.findFirst({ where: { sessionId: id, userId, version: 1 }, select: { tokenUsage: true } });
     if (!first) return null;
@@ -565,6 +569,8 @@ export async function createAnimationSession(userId, { kind, name, ratio, durati
   if (svg) {
     try { checkSvg(svg, false); } catch { throw new AppError("ANIMATION_INVALID_SVG", 422); }
   }
+  if(illustration && (kind!=="html" || style || autoApprove || !sound)) throw new AppError("INVALID_INPUT",422);
+  if(illustration) await illustrationChannels(userId,ratio);
   const advertised = (await animationCatalog(userId)).find(item => item.id === model);
   if (!advertised) throw new AppError("ANIMATION_NOT_CONFIGURED", 503);
   const channel = await animationChannel(model);
@@ -601,21 +607,21 @@ export async function createAnimationSession(userId, { kind, name, ratio, durati
     artDirection:!!(style || direction || design?.subject || design?.color),scriptEdited:false};
   if (nativeVoice && (!advertised.nativeVoice || !autoSound || kind !== "html")) throw new AppError("INVALID_INPUT", 422);
   if (research && (kind !== "html" || !channel.animationSupportsWebSearch)) throw new AppError("INVALID_INPUT", 422);
-  const templateRequest=kind==="html" && (style || !direction && reference?.role!=="style")
+  const templateRequest=kind==="html" && !illustration && (style || !direction && reference?.role!=="style")
     ? styleRequest(style,channel.animationStyles || animationStyles) : null;
   if (style && (!templateRequest || direction)) throw new AppError("INVALID_INPUT", 422);
   const selected=templateRequest?.mode==="fixed"?templateRequest:null;
   const work=writing && writingStart(prompt,source,{
     seconds:duration,flexible,manual:writing.manual,pace:writing.pace,quick:!storyPass,research,
-    style:direction || selected?.brief || "",
+    style:illustration?illustrationStyle(illustration.style):direction || selected?.brief || "",
     limit:Math.min(400,library.find(item=>item.provider===sound.voice.provider)?.textLimit || 400)
   });
   const visiblePrompt=work && !source ? (/\p{Script=Han}/u.test(prompt)?"智能创作":"Automatic video") : prompt;
-  const brief = direction ? `Custom art direction: ${direction}\n` : selected ? `Selected visual direction: ${selected.brief}\n` : "";
+  const brief = illustration ? `Illustrated film with original full-bleed artwork and independent captions. ${illustrationStyle(illustration.style)}\n` : direction ? `Custom art direction: ${direction}\n` : selected ? `Selected visual direction: ${selected.brief}\n` : "";
   if (!await hasBalance(userId, channel)) throw new AppError("INSUFFICIENT_CREDITS", 402);
   return prisma.$transaction(async tx => {
     const session = await tx.animationSession.create({ data: { id, userId, kind, name: name || visiblePrompt.slice(0, 24), promptRatio: ratio, promptDuration: duration, currentVersion: 1, messages: [uiMessage("user", visiblePrompt)] } });
-    const run = await tx.animationRun.create({ data: { sessionId: session.id, userId, version: 1, status: "running", transcript: [{ role: "user", content: brief + (svg ? "Read the supplied SVG before editing.\n" : "") + visiblePrompt }], tokenUsage: { ...usageFor(duration, pauseAt), requestDigest,creation,terms,flexible,...(source || work?{manuscriptChannel:channel.name}:{}),...(work?{writingStage:"plan"}:{}),storyPass:kind==="html" && !!(storyPass || work),...(flexible?{quotedSeconds:duration}:{}),ratio,background,...(material?{material:{text:material.text,channel:model}}:{}),...(design?{design}:{}),...(reference?{reference:{id:reference.id,role:reference.role,channel:model}}:{}), autoSound: autoSound && !intent.silent, nativeVoice: nativeVoice && !intent.noVoice, ...(sound ? soundFlags(sound) : {}), style: selected?.id || null,...(templateRequest?{templateRequest}:{}), researchPending: !work && research, autoApprove: kind === "html" && autoApprove, channel: channel.name } } });
+    const run = await tx.animationRun.create({ data: { sessionId: session.id, userId, version: 1, status: "running", transcript: [{ role: "user", content: brief + (svg ? "Read the supplied SVG before editing.\n" : "") + visiblePrompt }], tokenUsage: { ...usageFor(duration, pauseAt), requestDigest,creation,terms,flexible,...(illustration?{illustration}:{}),...(source || work?{manuscriptChannel:channel.name}:{}),...(work?{writingStage:"plan"}:{}),storyPass:kind==="html" && !!(storyPass || work),...(flexible?{quotedSeconds:duration}:{}),ratio,background,...(material?{material:{text:material.text,channel:model}}:{}),...(design?{design}:{}),...(reference?{reference:{id:reference.id,role:reference.role,channel:model}}:{}), autoSound: autoSound && !intent.silent, nativeVoice: nativeVoice && !intent.noVoice, ...(sound ? soundFlags(sound) : {}), style: selected?.id || null,...(templateRequest?{templateRequest}:{}), researchPending: !work && research, autoApprove: kind === "html" && autoApprove, channel: channel.name } } });
     const originals=[reference?.id,sound?.voice?.mode==="upload" && sound.voice.id,sound?.music==="upload" && sound.trackId].filter(Boolean);
     if (originals.length) await tx.assetReference.createMany({data:originals.map(assetId=>({assetId,entityId:run.id,kind:"animation"})),skipDuplicates:true});
     const entry = kind === "svg" ? ["animation.svg", svg || starterFile(kind, ratio, duration)] : [MANIFEST, JSON.stringify({ scenes: [],orientation:orientationFor(ratio),...(work?{draft:true,writing:work}:source?{draft:true,manuscript:source}:{}) })];
@@ -670,6 +676,7 @@ async function stageEdit(userId,data,retry=true) {
   if (data.redraw && (run.status!=="paused" || run.lockedUntil)) throw busy();
   const files=await projectFiles(run.id),plan=readPlan(files);
   const impact=revisionImpact(timeline(files),data,publicUsage(run.tokenUsage));
+  if(run.tokenUsage?.artOrder || plan?.illustration && (impact?.visual || data.redraw)) throw new AppError("ILLUSTRATION_EDITOR",409);
   if (!impact) throw new AppError("ANIMATION_REVISION_STALE",409);
   if (data.reviseSource && (!data.original || !impact.speech || !reviseManuscript(plan?.manuscript,impact.target,impact.narration))) throw new AppError("ANIMATION_MANUSCRIPT_CHANGED",422);
   // A new, explicitly selected voice applies only to the quoted shot, even
@@ -763,7 +770,7 @@ async function saveProductionVersion(userId,session,run,{where,files,message,not
 
 async function fillShots(userId,session,run,data) {
   const usage=run.tokenUsage || {};
-  if (session.kind!=="html" || run.lockedUntil || usage.pendingSettlement || usage.timing || run.pendingEdit) throw busy();
+  if (session.kind!=="html" || usage.artOrder || run.lockedUntil || usage.pendingSettlement || usage.timing || run.pendingEdit) throw busy();
   const files=await projectFiles(run.id);
   const work=fillWork({...run,usage:publicUsage(usage)}, {mode:projectMode(session,files),scenes:timeline(files)},data.shotIds);
   if (!work) throw new AppError("ANIMATION_REVISION_STALE",409);
@@ -796,6 +803,12 @@ function resumedUsage(run, background) {
   usage.stepAttempts=0;
   usage.lostAttempts=0;
   usage.stalled=0;
+  if (run.errorCode==="ILLUSTRATION_FAILED" && usage.artOrder?.failed) {
+    const {failed,attempts={},...order}=usage.artOrder;
+    const next={...attempts};
+    for(const key of failed) next[key]=(next[key] || 0)+1;
+    usage.artOrder={...order,attempts:next};
+  }
   if (usage.visualRecovery) {
     // Keep the original history, but do not resend a large scene that already
     // exhausted this shot's transport retries when the user presses Resume.
@@ -1008,6 +1021,19 @@ export async function controlAnimation(userId, data, action) {
   if ((!legacyLimit && run.status!=="paused") || run.tokenUsage?.awaitingShots) throw busy();
   if (legacyLimit && (!data.terms || data.skipVoice || data.skipResearch || data.skipReview)) throw busy();
   if (data.skipVoice && (!run.tokenUsage?.voicePending || ["revoice","nativeBackfill"].includes(run.tokenUsage?.operation))) throw busy();
+  if(run.tokenUsage?.artOrder?.directed && !run.tokenUsage.voicePending) {
+    if(data.skipReview || data.skipVoice || data.skipResearch) throw busy();
+    const usage=resumedUsage(run,data.background);
+    if(run.errorCode==="ILLUSTRATION_PRICE") {
+      const {offer}=await illustrationChannels(userId,session.promptRatio);
+      usage.artOrder=repriceIllustrations(usage.artOrder,offer,data.artApproval);
+      usage.artProgress={...usage.artProgress,total:drawingList(usage.artOrder).length};
+    }
+    const updated=await prisma.animationRun.updateMany({where:{...revision(run),updatedAt:run.updatedAt,status:"paused",session:{currentVersion:run.version},...unlocked()},
+      data:{status:"running",pausedAt:null,lockedUntil:null,errorCode:null,tokenUsage:usage}});
+    if(!updated.count) throw busy();
+    return;
+  }
   if (run.tokenUsage?.operation==="revoice") {
     if (data.skipReview || data.skipResearch || data.terms) throw busy();
     await validateSound(userId,run.tokenUsage.sound,session.promptDuration,voiceGaps(readPlan(await projectFiles(run.id)),run.tokenUsage));
@@ -1089,6 +1115,47 @@ export async function controlAnimation(userId, data, action) {
 }
 
 // 用户编辑的音轨和画面引用只通过此入口写入。模型无法选择任意素材 ID。
+export async function editIllustration(userId,data) {
+  const {run,session}=await currentRun(userId,data);
+  if(run.status!=="completed" || run.pendingEdit || run.lockedUntil || run.updatedAt.getTime()!==data.revision || session.kind!=="html") throw busy();
+  const files=await projectFiles(run.id);
+  const plan=readPlan(files);
+  const row=plan?.scenes.findIndex(s=>s.shotId===data.shotId);
+  const scene=plan?.scenes[row],panel=scene?.panels?.[data.part];
+  if(!plan?.illustration || !panel?.illustration || scene.locked || plan.locks?.includes("visual")) throw new AppError("ANIMATION_EDIT_CONFLICT",409);
+  const key=scenePath(row+1);
+  const source=JSON.parse(files.get(key)),piece=source.pieces[data.part];
+  const updated={...panel.illustration,move:data.move,x:data.x,y:data.y,amount:data.amount};
+  if(["move","x","y","amount"].some(k=>updated[k]!==panel.illustration[k])) {
+    const [width,height]=canvasSize(panel.camera?.source || session.promptRatio);
+    const fresh=platePiece(updated,piece.length,width,height,piece.transition);
+    source.pieces[data.part]={...piece,...fresh};
+  }
+  panel.illustration=updated;
+  files.set(key,JSON.stringify(source));
+  files.set(MANIFEST,JSON.stringify(plan));
+  checkProject(session,files);
+  const usage=run.tokenUsage;
+  const tokenUsage={...nextUsage(usage,usage,session.promptDuration),fromVersion:run.version,boardApproved:true,
+    ratio:session.promptRatio,operation:"illustration",illustration:{style:plan.illustration.style,density:plan.illustration.density},
+    written:!data.redraw,...(usage.sound?{sound:usage.sound}:{})};
+  if(data.redraw) {
+    const {offer}=await illustrationChannels(userId,session.promptRatio);
+    const {style,density,bible,anchors,design,supplied}=plan.illustration;
+    const shot={...updated,picture:data.redraw.picture,number:1,reuse:0};
+    const edit=offer.references && (shot.cast && anchors.cast || shot.place && anchors.place || supplied && (supplied.role==="style" || shot.cast || !bible.cast));
+    if(offer.terms!==data.redraw.terms || data.redraw.price!==(edit?offer.edit:offer.generate)) throw new AppError("ILLUSTRATION_PRICE",409);
+    tokenUsage.artOrder={redraw:{row,part:data.part},count:1,style,density,bible,design,supplied,offer,assets:anchors,
+      shots:[shot],directed:true,max:data.redraw.price,spent:0};
+    tokenUsage.artProgress={done:0,total:1,spent:0};
+    tokenUsage.background=process.env.ANIMATION_BACKGROUND_DISABLED!=="true";
+  }
+  const action=data.redraw?(data.zh?"重绘插画":"Redraw illustration"):(data.zh?"调整运镜":"Adjust camera");
+  const message=action+" · "+(row+1)+"."+(data.part+1);
+  return saveProductionVersion(userId,session,run,{where:{...revision(run),userId,updatedAt:run.updatedAt,status:"completed",lockedUntil:null,pendingEdit:{equals:Prisma.DbNull}},
+    files,message,note:message,scene:[row+1],tokenUsage,status:data.redraw?"running":"completed"});
+}
+
 export async function editVector(userId,data) {
   const {session,run}=await currentRun(userId,data);
   if (session.kind!=="svg" || run.status!=="completed" || run.updatedAt.getTime()!==data.revision) throw busy();
@@ -1602,6 +1669,7 @@ export async function postAnimationMessage(userId, data) {
     if (approve && narrationLength(plan.scenes)>MANUSCRIPT_LIMIT) throw new AppError("ANIMATION_COPY_LONG",422);
     if (approve && !data.sound && ["upload","library","auto"].includes(question.sound?.voice?.mode)) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
     const reused=approve && data.reuse?.length?await applyAuditions(prisma,objectStorage(),userId,data.sound.voice,plan.scenes,data.reuse):[];
+    const art=approve?await approveIllustrations(userId,session.promptRatio,plan.scenes,run.tokenUsage.illustration,data.artApproval,run.tokenUsage.design,run.tokenUsage.reference):{};
     if (approve && plan.autoDuration && !flexible) plan={...plan,autoDuration:false};
     if (flexible && reused.length) duration=paceReusedTakes(plan);
     const reusedShots=reused.map(r=>plan.scenes.findIndex(s=>s.shotId===r.shotId)+1);
@@ -1645,7 +1713,7 @@ export async function postAnimationMessage(userId, data) {
     }
     await prisma.$transaction(async tx => {
       await lockAuditionAssets(tx,userId,reused);
-      const changed = await tx.animationRun.updateMany({ where: { ...revision(run), updatedAt:run.updatedAt, status: "waiting_input" }, data: { status: "running", pausedAt: null, transcript: [...transcript, ...answers], ...(approve ? { tokenUsage: { ...serverUsage(run.tokenUsage),...origin,boardApproved:!staging,style:plan?.styleId || null,templateRequest:null,material:null,manuscriptChannel:staging?run.tokenUsage.manuscriptChannel:null,...(staging?{writingStage:"board"}:{}),duration,flexible, ...(data.sound ? soundFlags(data.sound) : {}), ...(reused.length && !voiceLead?{nativeVoice:false}:{}),fullNarration:!!speech,waived:false,reusedShots,listenRequired:speechWarnings(plan,run.tokenUsage).length>0,speechProgress:speechProgress(plan,{...run.tokenUsage,reusedShots,nativeVoice:speech,sound:data.sound || run.tokenUsage.sound}),voiceLead, voicePending:voiceLead && !staging, voiceBudget:null, written: false } } : creation || rewriting?{tokenUsage:{...serverUsage(run.tokenUsage),...origin,...(rewriting?{writingStage:"plan",writingProblem:null,planDraft:null,capacityRepairs:0,...(["automatic","verbatimAuto"].includes(resolution)?{flexible:true}:{})}:{})}}:
+      const changed = await tx.animationRun.updateMany({ where: { ...revision(run), updatedAt:run.updatedAt, status: "waiting_input" }, data: { status: "running", pausedAt: null, transcript: [...transcript, ...answers], ...(approve ? { tokenUsage: { ...serverUsage(run.tokenUsage),...origin,...art,boardApproved:!staging,style:plan?.styleId || null,templateRequest:null,material:null,manuscriptChannel:staging?run.tokenUsage.manuscriptChannel:null,...(staging?{writingStage:"board"}:{}),duration,flexible, ...(data.sound ? soundFlags(data.sound) : {}), ...(reused.length && !voiceLead?{nativeVoice:false}:{}),fullNarration:!!speech,waived:false,reusedShots,listenRequired:speechWarnings(plan,run.tokenUsage).length>0,speechProgress:speechProgress(plan,{...run.tokenUsage,reusedShots,nativeVoice:speech,sound:data.sound || run.tokenUsage.sound}),voiceLead, voicePending:voiceLead && !staging, voiceBudget:null, written: false } } : creation || rewriting?{tokenUsage:{...serverUsage(run.tokenUsage),...origin,...(rewriting?{writingStage:"plan",writingProblem:null,planDraft:null,capacityRepairs:0,...(["automatic","verbatimAuto"].includes(resolution)?{flexible:true}:{})}:{})}}:
         serverUsage(run.tokenUsage)===run.tokenUsage?{}:{tokenUsage:serverUsage(run.tokenUsage)}) } });
       if (!changed.count) throw busy();
       if (approve) {
@@ -1676,6 +1744,7 @@ export async function postAnimationMessage(userId, data) {
   if (!restore && !director && !run.tokenUsage?.channel) throw new AppError("ANIMATION_TERMS_CHANGED",409);
   if (!restore && !await hasBalance(userId, director || await animationChannel(run.tokenUsage?.channel))) throw new AppError("INSUFFICIENT_CREDITS", 402);
   const files = manifest || await projectFiles(source.id);
+  if (!restore && session.kind==="html" && readPlan(files,true)?.illustration) throw new AppError("ILLUSTRATION_EDITOR",409);
   if (data.restyle) {
     const plan=readPlan(files);
     const pick=data.style && styleRequest(data.style,director?.animationStyles || animationStyles);
@@ -1827,7 +1896,7 @@ async function remainingVoiceBytes(userId, files, duration, pendingClips=0) {
     for (const {imageId} of visualSources(scene)) if (imageId && !["image/png","image/webp","image/jpeg"].includes(types.get(imageId))) throw new AppError("INVALID_SOURCE",422);
   }
   if ([plan.musicAsset,plan.speechAsset].some(id => id && types.get(id) !== "audio/mpeg")) throw new AppError("INVALID_SOURCE",422);
-  if (assets.length>100) throw new AppError("ANIMATION_MEDIA_LIMIT",413);
+  if ((plan.illustration ? assets.filter(a=>!a.contentType.startsWith("image/")).length : assets.length)>100) throw new AppError("ANIMATION_MEDIA_LIMIT",413);
   const sizes = new Map(assets.map(asset => [asset.id, asset.bytes]));
   const builtin=bundledMusic(plan.music);
   const library=builtin || (plan.music?await activeTrack(plan.music):null);
@@ -1873,7 +1942,8 @@ async function remainingVoiceBytes(userId, files, duration, pendingClips=0) {
     if (stem.duration>MAX_FILM_SECONDS) throw new AppError("ANIMATION_MEDIA_LIMIT",413);
   }
   if (stems.length+pendingClips>MAX_MIX_TRACKS) throw new AppError("ANIMATION_AUDIO_TRACKS",422);
-  for (const asset of assets) if (asset.contentType.startsWith("image/")) {
+  const streamedArt=illustrationAssets(plan.scenes);
+  for (const asset of assets) if (asset.contentType.startsWith("image/") && !streamedArt.has(asset.id) && asset.id!==plan.illustration?.supplied?.id && !Object.values(plan.illustration?.anchors || {}).includes(asset.id)) {
     total+=(await imagePreview(asset,1280,objectStorage())).length;
     if (total>limit) throw new AppError("ANIMATION_MEDIA_LIMIT",413);
   }
@@ -2165,6 +2235,63 @@ async function addFrameContext(messages, userId, session, files, channel, ref) {
   return image?"image":"source";
 }
 
+async function drawingStep(userId,session,run,fence,checkSubmission) {
+  const prior=run.tokenUsage;
+  const {order,progress,errorCode,complete}=await advanceDrawings({userId,session,run,fence,order:prior.artOrder,checkSubmission});
+  const usage={...clearRetries(prior),artOrder:order,artProgress:progress};
+  const threshold=usage.pauseAt>0 && usage.credits+order.spent>=usage.pauseAt;
+  if(threshold) usage.pauseAt=0;
+  const changes=new Map();
+  const hasPictures=!order.redraw && Object.keys(order.assets).some(key=>key.startsWith("art") && !prior.artOrder.assets[key]);
+  if(complete || hasPictures) {
+    const files=await projectFiles(run.id,prisma,!complete);
+    const plan=readPlan(files);
+    const [width,height]=canvasSize(session.promptRatio);
+    if(order.redraw) {
+      const {row,part}=order.redraw;
+      const scene=plan.scenes[row],panel=scene.panels[part];
+      panel.imageId=order.assets.art1;
+      panel.illustration=order.shots[0];
+      scene.imageId=scene.panels[0].imageId;
+    } else {
+      const {slots}=artBoard(plan,order);
+      const parts=composeIllustrations(plan,order,slots,width,height,!complete);
+      parts.forEach((part,i)=>{
+        const key=scenePath(i+1);
+        if(part && !files.get(key)) changes.set(key,JSON.stringify(part));
+      });
+      if(changes.size) rescoreArrangement(changes,plan);
+    }
+    if(changes.size || complete) changes.set(MANIFEST,JSON.stringify(plan));
+    if(complete) {
+      const project=new Map([...files,...changes]);
+      checkProject(session,project);
+      if(narrationMissing(plan,usage)) throw new AppError("ANIMATION_VOICE_MISSING",422);
+      usage.listenRequired=speechWarnings(plan,usage).length>0;
+      delete usage.artOrder;
+      usage.written=true;
+      usage.reviewPending=false;
+      usage.boardApproved=true;
+    }
+  }
+  const waiting=errorCode || threshold;
+  if(!complete && !waiting) usage.retryAt=Date.now()+3500;
+  const changed=complete || waiting || !isDeepStrictEqual(prior.artProgress,progress);
+  await prisma.$transaction(async tx=>{
+    const saved=await tx.animationRun.updateMany({where:{...fence,status:{in:["running","paused"]}},
+      data:{lockedUntil:null,tokenUsage:usage,...(changed?{eventSequence:{increment:1}}:{}),
+        ...(complete?{status:"completed",completedAt:new Date(),pausedAt:null,errorCode:null}:
+          waiting?{status:"paused",pausedAt:new Date(),errorCode}:{} )}});
+    if(!saved.count) throw busy();
+    if(changes.size) await saveFiles(tx,run.id,changes,session.promptRatio);
+    if(complete) {
+      await tx.animationSession.update({where:{id:session.id},data:{messages:[...session.messages,
+        uiMessage("assistant","",{tools:["finish"],shots:order.redraw?[order.redraw.row+1]:[]})]}});
+    }
+  });
+  return complete || waiting ? true : {waitMs:3500};
+}
+
 export async function stepAnimationSession(userId, data, checkSubmission) {
   const { session, run } = await currentRun(userId, data);
   if (run.status !== "running" || run.pendingEdit || run.tokenUsage?.awaitingShots || run.tokenUsage?.retryAt>Date.now()) return;
@@ -2244,6 +2371,9 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
       if (!active) {await prisma.videoOperation.update({where:{id:op.id},data:{status:"cancelled",endedAt:new Date()}});return await pause(null);}
       return await voiceStep(userId,session,run,fence,files,previous,operationId,checkSubmission);
     }
+    if (run.tokenUsage?.artOrder?.directed && !run.tokenUsage.voicePending) {
+      return await drawingStep(userId,session,run,fence,checkSubmission);
+    }
     const channel = await animationChannel(run.tokenUsage?.channel);
     if (run.tokenUsage?.voicePending && run.tokenUsage?.sound?.voice?.mode!=="library") return await pause("ANIMATION_LIBRARY_CHANGED");
     if (run.tokenUsage?.terms !== termsFor(userId, channel)) return await pause("ANIMATION_TERMS_CHANGED");
@@ -2289,6 +2419,30 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
     const draft=session.kind==="html" && mode!=="legacy" && readPlan(files,true);
     const manuscript=draft?.manuscript;
     const writing=draft?.writing;
+    if (previous.artOrder && !previous.voicePending && mode==="scenes" && !draft.draft && writing?.stage!=="board") {
+      const order=previous.artOrder;
+      const {frames}=artBoard(draft,order);
+      const {batch,messages,tools}=artTurn(draft,order,frames,session.promptRatio);
+      const operation=await prisma.videoOperation.create({data:{runId:run.id,step:run.eventSequence,stage:"visual",status:"running",
+        provider:channel.name,model:channel.model,agentTrace:dispatch}});
+      operationId=operation.id;
+      await authorizeDispatch(fence,operationId,checkSubmission);
+      const reply=await callModel(channel,messages,tools,{fence,onGatewayId:captureGatewayId});
+      const call=reply.message.tool_calls?.find(c=>c.function.name==="plan_illustrations");
+      const value=parseArgs(call?.function.arguments || reply.message.content || "{}");
+      const next=applyArtTurn(order,batch,value);
+      next.directed=next.shots.length===frames.length;
+      const usage={...previous,artOrder:next,stalled:0,stepAttempts:0,lostAttempts:0,reviewPending:false};
+      if(next.directed) usage.artProgress={done:0,total:drawingList(next).length,spent:0};
+      for(const k of ["inputTokens","cachedInputTokens","outputTokens"]) usage[k]+=reply.usage[k];
+      const cost=animationCharge(channel.animationPricing,reply.usage);
+      return await commitReceipt(userId,session,run,fence,previous,{
+        operationId,respondedAt:Date.now(),gatewayRequestId:gatewayRequestId || null,requestId:reply.requestId || null,
+        channel:{name:channel.name,animationPricing:{...ANIMATION_PRICING_DEFAULTS,...channel.animationPricing}},
+        tokens:reply.usage,cost,usage,appended:[],changes:[],status:"running",errorCode:null,
+        message:uiMessage("assistant","",{tools:["plan_illustrations"]})
+      });
+    }
     const preparing=["plan","write","review","board"].includes(writing?.stage);
     if (preparing && previous.manuscriptChannel!==channel.name) return await pause("ANIMATION_REFERENCE_BOUND");
     if (previous.researchPending && !channel.animationSupportsWebSearch) return await pause("ANIMATION_MODEL_INCOMPATIBLE");
@@ -2741,7 +2895,7 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
       researchPending: false, truncated, stockEnabled: Boolean(channel.pexelsKeyEnc),...outcome.usagePatch,
       repairProblem:repairOnly && !turn ? outcome.problem || "Use the supplied context. Write the next missing result without more reads." : null,
       ...(repair.pause || outcome.awaitingShots || stalled?{background:false}:{}) };
-    if (previous.reference && !research && !previous.reviewPending && !truncated &&
+    if (previous.reference && (!previous.illustration || previous.artOrder) && !research && !previous.reviewPending && !truncated &&
         (turn ? turn.stage==="board" && outcome.changes.size : !outcome.planned && (outcome.question?.kind==="script" || outcome.changes.size))) delete usage.reference;
     if ((outcome.question?.kind==="script" && (!previous.storyPass || outcome.question.autoApproved)) ||
         (session.kind==="svg" && outcome.changes.has("animation.svg"))) delete usage.material;
@@ -2816,7 +2970,7 @@ export async function stepAnimationSession(userId, data, checkSubmission) {
     }
     // Validation, billing and configuration failures require intervention.
     if (run.tokenUsage?.voicePending && error.code === "ANIMATION_MODEL_REJECTED") return await pause("ANIMATION_VOICE_REJECTED");
-    const publicCode = ["SPEECH_BUSY","SPEECH_QUOTA","SPEECH_TEXT_LIMIT","SPEECH_NOT_READY","SPEECH_SAMPLE_UNAVAILABLE","ANIMATION_LIBRARY_CHANGED", "VOICE_PROVIDER_REJECTED", "VOICE_RESULT_INVALID", "VOICE_RESULT_TOO_LARGE", "VOICE_NOT_CONFIGURED", "VOICE_UNSUPPORTED", "ANIMATION_VOICE_MISSING", "ANIMATION_VOICE_LONG", "ANIMATION_VOICE_INVALID", "ANIMATION_NOT_CONFIGURED", "ANIMATION_RENDER_UNAVAILABLE", "ANIMATION_MEDIA_LIMIT", "ANIMATION_AUDIO_TRACKS", "EMPTY_PROVIDER_RESULT", "ANIMATION_MODEL_FAILED", "ANIMATION_MODEL_TIMEOUT", "ANIMATION_MODEL_LIMITED", "ANIMATION_MODEL_REJECTED"].includes(error.code) ? error.code : "ANIMATION_INTERRUPTED";
+    const publicCode = ["ILLUSTRATION_PRICE","ILLUSTRATION_PENDING","ILLUSTRATION_FAILED","ILLUSTRATION_OFFLINE","WORKER_UNAVAILABLE","INSUFFICIENT_CREDITS","SPEECH_BUSY","SPEECH_QUOTA","SPEECH_TEXT_LIMIT","SPEECH_NOT_READY","SPEECH_SAMPLE_UNAVAILABLE","ANIMATION_LIBRARY_CHANGED", "VOICE_PROVIDER_REJECTED", "VOICE_RESULT_INVALID", "VOICE_RESULT_TOO_LARGE", "VOICE_NOT_CONFIGURED", "VOICE_UNSUPPORTED", "ANIMATION_VOICE_MISSING", "ANIMATION_VOICE_LONG", "ANIMATION_VOICE_INVALID", "ANIMATION_NOT_CONFIGURED", "ANIMATION_RENDER_UNAVAILABLE", "ANIMATION_MEDIA_LIMIT", "ANIMATION_AUDIO_TRACKS", "EMPTY_PROVIDER_RESULT", "ANIMATION_MODEL_FAILED", "ANIMATION_MODEL_TIMEOUT", "ANIMATION_MODEL_LIMITED", "ANIMATION_MODEL_REJECTED"].includes(error.code) ? error.code : "ANIMATION_INTERRUPTED";
     if (publicCode === "ANIMATION_INTERRUPTED") console.error("[ANIMATION_STEP_INTERRUPTED]", { runId: run.id, code: error.code });
     await pause(publicCode);
   }
@@ -2941,7 +3095,7 @@ export async function animationFeedback(userId, { sessionId, runId, rating, favo
     if (files.has("index.html")) throw new AppError("ANIMATION_INVALID_FILE", 422);
     assertDelivery(usage,files);
     const session = await prisma.animationSession.findUnique({ where: { id: sessionId }, select: { kind: true, promptRatio: true, promptDuration: true } });
-    await sharedDocument(userId, { ...session, promptRatio:usage.ratio || session.promptRatio,promptDuration: usage.duration || session.promptDuration }, files, { playback: true });
+    await sharedDocument(userId, { ...session, promptRatio:usage.ratio || session.promptRatio,promptDuration: usage.duration || session.promptDuration }, files, { playback: true,artSlots:true });
     Object.assign(usage, issueFilmShare());
   } else if (share === false) {
     delete usage.shareHash;
@@ -2953,12 +3107,23 @@ export async function animationFeedback(userId, { sessionId, runId, rating, favo
   return share === undefined ? {} : ownerFilmShare(usage, runId);
 }
 
+// The caller must authorize playback of this exact published or audited run.
+// Only actually displayed pictures have an index. Reference art stays private.
+async function savedPicture(runId,owner,picture) {
+  const row=await prisma.animationFile.findFirst({where:{runId,path:MANIFEST},orderBy:[{createdAt:"desc"},{id:"desc"}],select:{content:true}});
+  const plan=row && readPlan(new Map([[MANIFEST,row.content]]));
+  const id=plan && [...illustrationAssets(plan.scenes)][picture];
+  if(!id) throw new AppError("ANIMATION_MEDIA_MISSING",404);
+  return imagePreview(await ownedAsset(owner,id),1280,objectStorage());
+}
+
 export async function sharedAnimation(runId, token, options) {
   const run = await prisma.animationRun.findFirst({ where: { id: runId, status: "completed" }, select: { userId: true, tokenUsage: true,
     session: { select: { kind: true, promptDuration: true, promptRatio: true } } } });
   if (!validFilmShare(run?.tokenUsage, token)) throw new AppError("ANIMATION_RUN_NOT_FOUND", 404);
   assertCreationAccess(await getCreationEnv(run.userId, { publishedPlayback: true }), { kind: "animation" });
   const session = { ...run.session,promptRatio:run.tokenUsage.ratio || run.session.promptRatio, promptDuration: run.tokenUsage.duration || run.session.promptDuration };
+  if(options?.picture!=null) return savedPicture(runId,run.userId,options.picture);
   const files=await projectFiles(runId);
   assertDelivery(run.tokenUsage,files);
   return sharedDocument(run.userId, session, files, options);
@@ -2972,6 +3137,7 @@ export async function savedAnimation(runId, options) {
     session:{select:{kind:true,promptDuration:true,promptRatio:true}}}});
   if (!run) throw new AppError("ANIMATION_RUN_NOT_FOUND",404);
   const session={...run.session,promptRatio:run.tokenUsage?.ratio || run.session.promptRatio,promptDuration:run.tokenUsage?.duration || run.session.promptDuration};
+  if(options?.picture!=null) return savedPicture(runId,run.userId,options.picture);
   const files=await projectFiles(runId);
   if (projectMode(session,files)!=="legacy") return sharedDocument(run.userId,session,files,options);
   // Early HTML films predate the scene format and its audio mix.
@@ -3034,7 +3200,7 @@ async function projectView(session,run,latest,files,version,compact=false) {
     sources[MANIFEST]=JSON.stringify(filmSpec(previewPlan));
     delete sources[OLD_TIMELINE];
   }
-  const result = { id: latest.id,autoDuration:!!plan?.autoDuration,speechGapMs:plan?.speechGapMs,
+  const result = { id: latest.id,illustration:plan?.illustration,autoDuration:!!plan?.autoDuration,speechGapMs:plan?.speechGapMs,
     manuscriptMode:plan?.manuscript?.mode,notices,hasScore,arrangement:plan?.arrangement,manualScore:!!plan?.manualScore,templatePacing:!!(run.tokenUsage?.template && plan?.autoDuration && plan.arrangement),voiceSuggestion:plan?.voiceSuggestion,directionTone:plan?.directionTone,locks:plan?.locks || [],bed:plan?.bed,fxVolume:plan?.fxVolume ?? 1,voiceVolume:plan?.voiceVolume ?? 1,
     speechReview:!!plan?.speechReview,speechFade:plan?.speechFade,speechStart:plan?.speechStart,speechDuration:plan?.speechDuration,speechSourceOffset:plan?.speechSourceOffset,speechTempo:plan?.speechTempo,musicDuration:plan?.musicDuration, ...(version ? {version,width,height,duration:session.promptDuration,ratio:session.promptRatio,
     createdAt:run.createdAt,operation:run.tokenUsage?.operation,channel:run.tokenUsage?.channel,credits:run.tokenUsage?.credits} : {}), scenes, mode, score: projectScore(files, session.promptDuration), scoreVolume: plan?.scoreVolume ?? 1, title: plan?.title, style: plan?.style,styleId:plan?.styleId, captions: captionMode(plan), music: plan?.music || null, musicAsset:plan?.musicAsset || null, speechAsset:plan?.speechAsset || null, effects:plan?.effects !== false, originalMusic:plan?.originalMusic !== false, volume: plan?.volume ?? 0.18,
@@ -3094,6 +3260,7 @@ export async function listAnimationSessions(userId,cursor,{filter="all",query=""
   return prisma.$queryRaw`SELECT s.id,s.name,s.kind,s."promptRatio",s."promptDuration",s."updatedAt",s."currentVersion",
       r.id AS "runId",r."eventSequence" AS steps,r.status,r."pendingEdit" IS NOT NULL AS "revisionPending",
       CASE WHEN r.status='paused' THEN r."tokenUsage"#>>'{timing,index}' END AS "timingShot",r."tokenUsage"->>'listenRequired'='true' AS "listenRequired",
+      r."tokenUsage"->'artProgress' AS "artProgress",
       r."tokenUsage"#>>'{speechProgress,requested}' AS "voiceRequested",r."tokenUsage"#>>'{speechProgress,ready}' AS "voiceReady",
       COALESCE(r."tokenUsage"->>'favorite'='true',false) AS favorite,
       COALESCE(r."tokenUsage"->'pendingSettlement'->>'cost' IS NOT NULL,false) AS held,

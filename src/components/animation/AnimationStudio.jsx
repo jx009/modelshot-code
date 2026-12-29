@@ -1,4 +1,6 @@
 "use client";
+import {ImageBudget,useArtQuote} from "@/components/video/IllustrationControls";
+import {artEstimate,artName} from "@/lib/video/illustrations";
 import {TemplateDialog} from "@/components/video/VideoTemplates";
 import {scoreLabel} from "@/lib/video/score-styles";
 import {usesEditorialPlan,MANUSCRIPT_LIMIT,narrationLength} from "@/lib/video/manuscript";
@@ -44,6 +46,7 @@ import { api, requestKey } from "@/lib/client-api";
 import { watchAnimationRun, workerOwnsRun } from "./animation-watch";
 import { serverProduction } from "../video/animation-creation";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
+import {embedPlates} from "@/lib/video/plate-player";
 import { standaloneDocument } from "@/lib/domain/studio/animation-templates";
 import {projectPreviews} from "@/lib/video/project-preview-cache";
 import { prepareAnimation, sceneRequest } from "@/lib/video/animation-media";
@@ -120,7 +123,7 @@ function OpeningStyles({question,history,zh,value,choose,disabled}) {
   </fieldset>;
 }
 
-function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoard,host,summaryRef,sessionId,run,question, channel, send, sending, zh, narration, intent, revision }) {
+function ScriptApproval({ ratio,catalog,refreshCatalog,onPicks,panel,openPanel,openBoard,host,summaryRef,sessionId,run,question, channel, send, sending, zh, narration, intent, revision }) {
   const [processing,setProcessing] = useState(false);
   const [preferredSound,setSound] = useState(() => question.sound || { ...soundDefaults(""), voice:{ mode:question.voiceSteps ? "auto" : "off" }, captions:question.plan.captions || "outline" });
   const model = catalog?.models.find(item => item.id === channel);
@@ -141,8 +144,15 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
   const spokenBy=library?(speaker && speaker.label!==speaker.id?speaker.label:null):
     sound.voice.mode==="upload"?(zh?"整轨录音":"Full recording"):sound.voice.mode==="off"?(zh?"无人声":"No narration"):
     null;
+  const [density,changeDensity]=useState(run.usage?.illustration?.density);
+  const art=run.usage?.illustration && {...run.usage.illustration,density:density || run.usage.illustration.density};
+  const artQuote=useArtQuote(ratio,!!art);
+  const [allowImage,allowReference]=useState(false);
+  const referenceRole=artQuote.offer?.references && run.usage?.artReference;
+  const useReference=allowImage && referenceRole;
+  const artApproval=art && artQuote.offer?{terms:artQuote.offer.terms,density:art.density,max:artEstimate(rows,art,artQuote.offer,useReference).max,...(useReference?{useReference:true}:{})}:undefined;
   const planned=question.plan.styleTemplate;
-  const styleName=chosen?(zh?chosen.zh:chosen.en):direction.trim()?(zh?"自定义":"Custom"):planned?(zh?planned.name:planned.nameEn):null;
+  const styleName=art?artName(art.style,zh):chosen?(zh?chosen.zh:chosen.en):direction.trim()?(zh?"自定义":"Custom"):planned?(zh?planned.name:planned.nameEn):null;
   useEffect(()=>{
     onPicks({runId:run.id,voice:spokenBy,style:styleName,swatch:chosen?.paper || planned?.palette.paper});
   },[onPicks,run.id,spokenBy,styleName,chosen?.paper,planned?.palette.paper]);
@@ -163,9 +173,10 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     {reuseDialog}
     {host && createPortal(<>
       <div hidden={panel!=="style"}>
+    {art?<ImageBudget {...{rows,zh,referenceRole,allowImage,allowReference,changeDensity}} value={art} quote={artQuote}/>:<>
     <OpeningStyles question={question} history={intent.history} zh={zh} value={direction.trim()?null:style}
       choose={id=>{setStyle(id);setDirection("");}} disabled={sending}/>
-    <DirectionPicker approval expanded zh={zh} styles={question.styles || []} value={style} onChange={setStyle} direction={direction} setDirection={setDirection} disabled={sending} history={intent.history}/>
+    <DirectionPicker approval expanded zh={zh} styles={question.styles || []} value={style} onChange={setStyle} direction={direction} setDirection={setDirection} disabled={sending} history={intent.history}/></>}
       </div>
       <div hidden={!["voice","effects","music","captions"].includes(panel)} className="vs-fields">
     {panel==="voice" && library && clips>1 && <Choice zh={zh} aria-label={zh?"选择试听文稿":"Sample script"} value={auditionShot?.shotId || ""} onChange={e=>read(e.target.value)}>
@@ -214,13 +225,14 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
     {tracksFull && <p role="alert" className="text-xs text-primary">{animationMessage("ANIMATION_AUDIO_TRACKS",zh)}</p>}
     {incomplete && <p role="alert" className="text-xs text-primary">{drafting ? (zh?"请填好空白段落，或将它删除。":"Fill or remove blank paragraphs.") : zh ? "请在分镜板补齐解说词，或选择无人声。" : "Complete narration on the board or select No speech."}</p>}
     {tooLong >= 0 && <p role="alert" className="text-xs text-primary">{zh ? `第 ${tooLong+1} 镜超出音色字数或时长限制，请调整音色或镜头时长。` : `Check the voice limit or lengthen shot ${tooLong+1}.`}</p>}
+    {art && <ImageBudget {...{rows,zh,referenceRole,allowImage,allowReference,changeDensity}} value={art} quote={artQuote}/>}
     {range && <div className="vs-estimate">
-      <div><span>{zh?"后续制作预估":"Estimated remaining"}</span><b>{range} {zh?"积分":"credits"}</b></div>
+      <div><span>{art?(zh?"导演与配音预估":"Direction & speech estimate"):(zh?"后续制作预估":"Estimated remaining")}</span><b>{range} {zh?"积分":"credits"}</b></div>
       <small>{zh?"按实际用量结算，预估不是上限。":"Billed by usage. The estimate is not a cap."}</small>
       {!!clips && <small>{reused.length?(zh?`复用 ${reused.length} 段，另录 ${clips-reused.length} 段。`:`Reuse ${reused.length} clips and record ${clips-reused.length} more.`):
         (zh?"先录第一段，成功后直接用于成片。":"The first take is reused in the film.")}</small>}
     </div>}
-    <button type="button" disabled={!model || lookup.checking || !!planProblem(question.plan.scenes) || sending || processing || scriptLength>MANUSCRIPT_LIMIT || tracksFull || incomplete || tooLong >= 0 || (!speechReady(sound.voice,model,catalog?.voices))} className="an-primary-action" onClick={async()=>{
+    <button type="button" disabled={!!art && !artApproval || !model || lookup.checking || !!planProblem(question.plan.scenes) || sending || processing || scriptLength>MANUSCRIPT_LIMIT || tracksFull || incomplete || tooLong >= 0 || (!speechReady(sound.voice,model,catalog?.voices))} className="an-primary-action" onClick={async()=>{
       if (library && (reused.length || lookup.matching?.error || lookup.choices.length)) {
         const scope=lookup.choices.filter(c=>reused.some(r=>r.shotId===c.shotId)).map(c=>`${c.index} (${c.tempo}×)`).join(", ");
         const prior=scope?(zh?`复用第 ${scope} 镜的整段试听，不重复收费。`:`Reuse full samples for shots ${scope} for free.`):
@@ -229,7 +241,7 @@ function ScriptApproval({ catalog,refreshCatalog,onPicks,panel,openPanel,openBoa
         const charge=zh?`新录 ${clips-reused.length} 段，配音${cost}。后续导演与配音合计预估 ${range} 积分，按实际用量结算。`:`Record ${clips-reused.length} takes for ${cost}. Estimated total with direction is ${range} credits. Billed by usage.`;
         if (!await askReuse(`${prior}\n${charge}`,label)) return;
       }
-      send(text, { approve:true, sound, script:rows, ...(library?{voiceAmount:amount}:{}),...(reused.length?{reuse:reused}:{}), revision, direction:direction.trim() || undefined, style:chosen?.id });
+      send(text, { approve:true, ...(artApproval?{artApproval}:{}), sound, script:rows, ...(library?{voiceAmount:amount}:{}),...(reused.length?{reuse:reused}:{}), revision, direction:direction.trim() || undefined, style:chosen?.id });
     }}>{label}</button>
     </section>
   </div>;
@@ -679,7 +691,17 @@ export default function AnimationStudio({ sessionId }) {
         args = {...args, ...permission, model:director.id,terms:director.terms};
       }
       if (["resume", "cancel", "settle"].includes(action)) args = { ...args, revision: run.revision };
-      if (action==="resume" && !skipFrameReview && (!args.skipVoice || run.usage.voiceLead) && !args.revisionApproved) {
+      if(action==="resume" && run.errorCode==="ILLUSTRATION_PRICE" && run.usage.artPlanning?.directed) {
+        const offer=await api("/api/animation/agent?artQuote="+encodeURIComponent(session.ratio));
+        const {done,total,spent}=run.usage.artProgress;
+        const remaining=total-done-(offer.references?0:run.usage.artPlanning.pendingStudies || 0);
+        const extra=remaining*Math.max(offer.generate,offer.edit || 0);
+        const max=spent+extra;
+        const note=offer.references?"":t("当前通道只能按文字生成，后续画面不使用参考图。","The current image model accepts text only. Remaining pictures will not use references. ");
+        if(!await ask(note+t(`生图报价已变更。已用 ${spent} 积分，剩余 ${remaining} 张最多再用 ${extra} 积分，生图总上限为 ${max} 积分。确认后继续制作？`,
+          `Image rates changed. ${spent} credits spent. Up to ${extra} more credits for ${remaining} pictures, capped at ${max} total. Continue?`))) return;
+        args={...args,artApproval:{terms:offer.terms,max},background:serverProduction(catalog)};
+      } else if (action==="resume" && !skipFrameReview && (!args.skipVoice || run.usage.voiceLead) && !args.revisionApproved) {
         const refresh=["ANIMATION_TERMS_CHANGED","ANIMATION_STEP_LIMIT","ANIMATION_VOICE_LIMIT"].includes(run.errorCode);
         const review=["ANIMATION_PLAN_REVIEW","ANIMATION_ART_REVIEW","ANIMATION_NO_PROGRESS"].includes(run.errorCode);
         const options=refresh || !catalog ? await api("/api/animation/agent?catalog=1") : catalog;
@@ -700,6 +722,9 @@ export default function AnimationStudio({ sessionId }) {
       }
       const next = await api(`/api/animation/agent?action=${action}`, { method: "POST", body: { sessionId, runId, steps, ...args },
         ...(action === "feedback" && args.share !== undefined ? { timeoutMs: 60000 } : {}) });
+      if (action==="artEdit") {
+        setTab("preview");closePanel();setView(null);follow.current=true;
+      }
       if (action==="fillShots") {
         setView(null);setTab("preview");setSelection([]);setEditIndex(null);setMulti(false);follow.current=true;
       }
@@ -784,6 +809,13 @@ export default function AnimationStudio({ sessionId }) {
       else setHold({ code: failure.code || "REQUEST_FAILED", wait: false });
     } finally { inFlight.current = false; setSending(false); }
   }
+  function choosePicture(index) {
+    const shot=index || editIndex || frame?.index || 1;
+    player.current?.pause();
+    selectShot(shot);
+    openMixer(shot,"references");
+    setHold({code:"ILLUSTRATION_EDITOR"});
+  }
   function send(text, args) {
     if (!args && text.length>2000) return;
     if (!args && player.current?.pendingFrame()) return setHold({code:"ANIMATION_FRAME_PENDING"});
@@ -827,6 +859,7 @@ export default function AnimationStudio({ sessionId }) {
         }
         const ids=intent.scope.map(i=>file.scenes[i-1].shotId);
         if (intent.action==="visual") {
+          if(file.illustration) return choosePicture(intent.scope[0]);
           if (intent.scope.some(i=>file.scenes[i-1].locked)) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
           if (scopedFrame && ids.length===1 && ids[0]===frame.shotId) return sendFrame(text.trim());
           return command("message",{text:text.trim(),shotIds:ids,revision:run.revision,background});
@@ -849,6 +882,7 @@ export default function AnimationStudio({ sessionId }) {
     const request = !args && run?.status !== "waiting_input"
       ? sceneRequest(text, completed && file?.mode === "scenes" ? file.scenes : null, explicitImage && frame?frame.index:editIndex)
       : { text: text.trim() };
+    if(!args && canMix && file.illustration) return choosePicture(request?.scene);
     if (!args && request?.imageFrom && mention && text.includes(mention.tag) && mention.runId!==runId) return setHold({code:"ANIMATION_SCENE_REFERENCE"});
     if (!args && selection.length>1 && run.status!=="waiting_input") {
       if (!request || /^@/.test(text.trim()) || selectedShots.length!==selection.length || selectedShots.some(s=>s.locked)) return setHold({code:"ANIMATION_SCENE_REFERENCE"});
@@ -870,6 +904,7 @@ export default function AnimationStudio({ sessionId }) {
     const {shotId,index}=scene;
     if (choice==="visual") {
       setChatEdit(null);
+      if(file.illustration) return choosePicture(index);
       const still=chatEdit.frame;
       return command("message",{text:description,shotIds:[shotId],revision:run.revision,background,
         ...(still?{frameRef:{time:still.time,withImage:!!director?.frameVision}}:{})});
@@ -924,9 +959,12 @@ export default function AnimationStudio({ sessionId }) {
     return exportQueue.request(run);
   }
 
-  function download() {
+  async function download() {
     if (!session || !completed || deliveryState(run,file)!=="ready") return;
-    const content=file.content || standaloneDocument(file.preview,width,height,file.tracks,file.notices);
+    let preview=file.preview;
+    try { if(file.illustration) preview=await embedPlates(preview,file.pictures); }
+    catch(error) {setHold({code:error.message || "ANIMATION_MEDIA_MISSING"});return;}
+    const content=file.content || standaloneDocument(preview,width,height,file.tracks,file.notices);
     downloadBlob(new Blob([content], { type: `${file.mimeType};charset=utf-8` }), `${session.name || "animation"}.${session.kind}`);
   }
 
@@ -1059,9 +1097,9 @@ export default function AnimationStudio({ sessionId }) {
     closePanel();setMobilePreview(true);setView({id:runId,fileId,board:false,time:frame.time});
     player.current?.seek(frame.time,true);
   }
-  const canRetake=paused && !run.busy && !pendingCost && !run.pendingEdit && !run.usage.timing && file?.mode==="scenes" &&
+  const canRetake=paused && !run.usage.artPlanning && !file?.illustration && !run.busy && !pendingCost && !run.pendingEdit && !run.usage.timing && file?.mode==="scenes" &&
     !["revoice","nativeBackfill"].includes(run.usage.operation) && (!run.usage.scoped || run.usage.operation==="productionEdit");
-  const gaps=fillableShots(run,file);
+  const gaps=run?.usage?.artPlanning || file?.illustration?[]:fillableShots(run,file);
   const fill=gaps.length?{
     shots:gaps,selected:gaps.filter(s=>selection.includes(s.shotId)),
     disabled:sending || recording || rendering || !!workingDraft || !!conflict || !!hold?.wait,
@@ -1122,6 +1160,14 @@ export default function AnimationStudio({ sessionId }) {
     if (lane==="voice" && target?.fromTimeline && !dirty && !unsavedShots && !file.speechAsset && file.scenes[index-1]?.narration?.trim()) {
       showVoices({index,at:target.time});return;
     }
+    if(file?.illustration && index && ["image","references"].includes(lane)) {
+      const source=file.sources?.[`scenes/${index}.json`];
+      const pieces=source && JSON.parse(source).pieces;
+      const local=(target?.time ?? player.current?.time() ?? 0)-file.scenes[index-1].start;
+      let end=0;
+      const part=pieces?.findIndex(p=>(end+=p.length)>local+.00001);
+      target={...target,part:part>=0?part:0};
+    }
     setMixTarget(lane ? { ...target,lane,index } : null);
     setMixOpen(file.id); setTab("mix");
   };
@@ -1157,7 +1203,7 @@ export default function AnimationStudio({ sessionId }) {
     {deliverable && file.mode!=="legacy" && <button type="button" className="an-header-share" aria-label={t("分享","Share")} aria-haspopup="dialog" disabled={sending || recording} onClick={()=>setShareTarget({runId,version:run.version})}><Share2 size={15}/><span>{t("分享","Share")}</span></button>}
   </div>;
   const reviewing=pendingScript && !run.pendingEdit;
-  const panelTabs=["voice","music","effects","captions","style"];
+  const panelTabs=["voice","music","effects","captions",...(canMix && file.illustration?[]:["style"])];
   const tools=reviewing?[...panelTabs,"settings"]:canMix?["assets",...panelTabs,"settings"]:["settings"];
   const lanes={assets:"references",voice:"voice",music:"music",effects:"effects",captions:"text"};
   const mixing=canMix && mixOpen===file.id && tab==="mix";
@@ -1181,7 +1227,7 @@ export default function AnimationStudio({ sessionId }) {
       if (dirty) mixerRef.current?.save();
       else edits?.save();
     }};
-  const styleBlocked=!director || sending || mediaBusy || dirty || unsavedShots || !!frameIssue;
+  const styleBlocked=!!file?.illustration || !director || sending || mediaBusy || dirty || unsavedShots || !!frameIssue;
   const directorProps={zh,models,director,change:changeDirector,disabled:!run || sending || running || !!pendingCost || run?.busy || !!run?.pendingEdit || !!run?.usage.timing || candidate || (paused && run.usage.operation==="revoice") || recording || !models.length};
   const approval=reviewing && approvalPicks?.runId===runId?approvalPicks:null;
   const focusShots=canMix && frame && !frameIssue?[file.scenes[frame.index-1]]:selectedShots;
@@ -1291,14 +1337,14 @@ export default function AnimationStudio({ sessionId }) {
         }}/>
       </div>}
       {canMix && mixOpen===file.id && <div className="vs-mix" hidden={!mixing}>
-        <AnimationMixer ref={attachMixer} library={catalog?.voices} refreshVoices={()=>refreshCatalog(v=>v+1)} onListen={()=>player.current?.pause()}
+        <AnimationMixer ratio={session.ratio} saveArt={args=>command("artEdit",{...args,revision:run.revision})} ref={attachMixer} library={catalog?.voices} refreshVoices={()=>refreshCatalog(v=>v+1)} onListen={()=>player.current?.pause()}
           openVoices={(index,initialVoice)=>showVoices({index,initialVoice,at:frame?.index===index?frame.time:undefined})} combined={unsavedShots} height={height} locate={use=>{
           selectShot(use.index+1);
           const scene=file.scenes[use.index];
           const part=use.panel!=null && JSON.parse(file.sources[`scenes/${scene.index}.json`]);
           const offset=part?part.pieces.slice(0,use.panel).reduce((n,p)=>n+p.length,0):use.start || 0;
           player.current?.seek(scene.start+offset);
-          openMixer(scene.index,use.lane || (use.layerId?"layer":"image"),use.layerId?{layerId:use.layerId}:{});
+          openMixer(scene.index,use.lane || (use.layerId?"layer":"image"),use.layerId?{layerId:use.layerId}:{time:scene.start+offset});
         }} correctVoice={!unsavedShots?(index,correction,initialVoice)=>showVoices({index,scope:"shot",correction,initialVoice}):null} recovered={recovery?.id===file.id?recovery.mix:null} playhead={()=>player.current?.time() ?? file.scenes[mixIndex]?.start ?? 0} review={(mix,index)=>{
           if (unsavedShots && planProblem(history.rows,true)) return setHold({code:"ANIMATION_EDIT_CONFLICT"});
           const rows=unsavedShots?history.rows:null;
@@ -1366,7 +1412,7 @@ export default function AnimationStudio({ sessionId }) {
         {run && <ProductionSpend run={run} summary={creditSummary} zh={zh} active={showingUsage}
           open={()=>setTab(showingUsage?"preview":"usage")}/>}
         {run?.pendingEdit && <PendingRevision {...{run,file,zh}} busy={sending} resolve={apply=>command("resolveEdit",{nonce:run.pendingEdit.nonce,revision:run.revision,apply})}/>}
-        {!run?.pendingEdit && pendingScript && <ScriptApproval {...{catalog,refreshCatalog}} onPicks={setApprovalPicks} openBoard={()=>{switchView(true);setMobilePreview(true);}} panel={activeTool} openPanel={openTool} host={reviewHost} summaryRef={approvalSummary} key={last.id} {...{sessionId,run}} question={{...last,plan:{...last.plan,scenes}}} revision={run.revision} intent={directBrief(session.messages[0]?.text)} channel={run.channel} narration={narration} send={send} sending={sending || suggesting} zh={zh} />}
+        {!run?.pendingEdit && pendingScript && <ScriptApproval ratio={session.ratio} {...{catalog,refreshCatalog}} onPicks={setApprovalPicks} openBoard={()=>{switchView(true);setMobilePreview(true);}} panel={activeTool} openPanel={openTool} host={reviewHost} summaryRef={approvalSummary} key={last.id} {...{sessionId,run}} question={{...last,plan:{...last.plan,scenes}}} revision={run.revision} intent={directBrief(session.messages[0]?.text)} channel={run.channel} narration={narration} send={send} sending={sending || suggesting} zh={zh} />}
         {canMix && !run.usage.speech && missing > 0 && <div className="an-script-note">
           <p>{t(`本版含 ${missing} 段未配音文稿，可按需增加旁白`, `${missing} unvoiced lines. Add speech if desired`)}</p>
           {file.voiceSuggestion && file.voiceSuggestion.label!==file.voiceSuggestion.id && <p>{t(`已保留建议音色「${file.voiceSuggestion.label}」，尚未授权录制。`,`Suggested voice: ${file.voiceSuggestion.label}. No recording authorized.`)}</p>}

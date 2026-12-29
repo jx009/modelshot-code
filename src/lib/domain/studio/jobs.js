@@ -31,6 +31,8 @@ import { selectVideoVariant } from "../../video/variants.js";
 import { defaultResolution, pricedResolutions, videoJobCost } from "../../video/pricing.js";
 import { videoShotSchema } from "../../creation/contracts/video-runs.js";
 
+export const studioRequestId=(userId,key)=>createHash("sha256").update(`studio:${userId}:${key}`).digest("hex");
+
 export async function submitStudioJob(userId, input, key, db = prisma, deps = {}) {
   const data = jobSchema.parse(input);
   if (["motion-plan", "motion-render", "video"].includes(data.tool)) assertCreationAccess(await getCreationEnv(userId, { db }), { kind: data.tool === "video" ? "video" : "motion", runs: true });
@@ -150,7 +152,7 @@ export async function submitCreationPosterImageStep(userId, runId, stepId, seque
 
 async function submitAdmittedJob(userId, data, key, db, deps, posterContext = null) {
   if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key || "")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED");
-  const requestId = createHash("sha256").update(`studio:${userId}:${key}`).digest("hex");
+  const requestId = studioRequestId(userId,key);
   const digest = digestJson({ ...data, ...(deps.animationRunId ? { animationRunId: deps.animationRunId } : {}),...(deps.voiceRevision?{voiceRevision:deps.voiceRevision}:{}),documentVersion: undefined, expectedCost: undefined });
   // Recover an admitted task even if its channel was disabled or changed since.
   // The locked lookup below still resolves concurrent first submissions.
@@ -252,7 +254,18 @@ async function submitAdmittedJob(userId, data, key, db, deps, posterContext = nu
     // Only the server scheduler can supply this context. Verify it against the
     // persisted run; request JSON cannot opt out of canvas admission checks.
     let creation;
-    if (deps.animationRunId) {
+    if (deps.illustrationFence) {
+      // Server-only lease, held until the reservation and the outbox entry
+      // commit. A stale worker cannot spend against a newly paused version.
+      const f=deps.illustrationFence;
+      const active=await tx.$queryRaw`SELECT r.id FROM "AnimationRun" r JOIN "AnimationSession" s ON s.id=r."sessionId"
+        WHERE r.id=${deps.animationRunId} AND r."userId"=${userId} AND s."userId"=${userId} AND s.id=${data.documentId}
+        AND s.kind='html' AND s."currentVersion"=r.version AND r.status='running' AND r."eventSequence"=${f.eventSequence}
+        AND r."lockedUntil"=${f.lockedUntil} AND r."lockedUntil">NOW() AND (r."tokenUsage"->'artOrder'->'offer'->>'terms')=${deps.illustrationTerms}
+        FOR UPDATE OF r`;
+      if(!active.length || !["generate","edit"].includes(data.tool)) throw new AppError("ANIMATION_REVISION_STALE",409);
+      creation={animationRunId:deps.animationRunId,illustration:true};
+    } else if (deps.animationRunId) {
       const run = await tx.animationRun.findFirst({ where: { id: deps.animationRunId, userId, status: "completed", session: { kind: "html",userId } }, select: {sessionId:true,version:true,session:{select:{currentVersion:true}}} });
       if (!run || run.version!==run.session.currentVersion || data.documentId !== run.sessionId || !["tts", "generate"].includes(data.tool)) throw new AppError("ANIMATION_RUN_NOT_FOUND", 404);
       creation = { animationRunId: deps.animationRunId };

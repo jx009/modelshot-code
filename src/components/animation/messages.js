@@ -1,5 +1,11 @@
 // 动画模块的错误码文案：[中文, English]。未收录的错误码原样带出，便于排查。
 const MESSAGES = {
+  WORKER_UNAVAILABLE:["图片任务服务暂时离线，已保留进度。服务恢复后可继续制作。","Image processing is offline. Your progress is saved. Resume when the service returns."],
+  ILLUSTRATION_OFFLINE:["生图服务暂不可用，请检查图片模型配置。","Image generation is unavailable. Check image model settings."],
+  ILLUSTRATION_PRICE:["生图模型或价格已变化，未提交新图片。请刷新生图报价后确认。","Image terms changed. Refresh the image quote before continuing."],
+  ILLUSTRATION_EDITOR:["请在素材面板选择具体画面，调整运镜、替换图片或单张重绘。","Choose a picture in Assets to adjust the camera, replace or redraw it."],
+  ILLUSTRATION_PENDING:["生图结果还未确认，已暂停。继续时会先核对原任务，不重复下单。","Image results are unconfirmed. Resume to check the same jobs without duplicating them."],
+  ILLUSTRATION_FAILED:["有一张插画未能完成。已生成的图片会保留，继续制作会重新提交失败的图片并按成功结果扣费。","An illustration did not complete. Resume to retry it at the approved rate. Saved artwork is retained."],
   ANIMATION_PLAN_REVIEW:["连续两次未得到可用脚本，已暂停自动制作。可换导演后继续，已产生的调用按实际用量结算。","Two attempts did not deliver a usable script. Production paused. You can change directors before continuing. Completed calls remain billed."],
   ANIMATION_ART_REVIEW:["画面或动效连续两次未通过检查，已暂停。已保存的镜头不丢失，可修订分镜或更换导演。","Two visual checks failed. Saved shots are kept. Revise the board or change directors before continuing."],
   ANIMATION_LOCKED_TRACK:["此操作会移动或改写锁定轨。请先从时间轴解锁。","Unlock affected tracks in the timeline before editing."],

@@ -1,6 +1,9 @@
 // Exercise the orchestration boundary entirely in memory. No DB, network or paid calls.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { animationCatalog, animationSnapshot, auditionVoice, controlAnimation, postAnimationMessage, stepAnimationSession, testAnimationChannel } from "../../src/lib/domain/studio/animation-agent.js";
+import {advanceDrawings,illustrationChannels} from "../../src/lib/domain/studio/illustration-jobs.js";
+import {studioRequestId} from "../../src/lib/domain/studio/jobs.js";
+import {readPlan} from "../../src/lib/domain/studio/animation-project.js";
+import { editIllustration, animationCatalog, animationSnapshot, auditionVoice, controlAnimation, postAnimationMessage, stepAnimationSession, testAnimationChannel } from "../../src/lib/domain/studio/animation-agent.js";
 import { advanceAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { assertCreationAccess } from "../../src/lib/creation/access.js";
 import { publicUsage,reviewSamples } from "../../src/lib/domain/studio/animation-project.js";
@@ -21,6 +24,7 @@ vi.mock("../../src/lib/domain/studio/animation-sound.js",()=>({
 vi.mock("../../src/lib/domain/studio/speech-review.js",()=>({reviewSpeech:vi.fn()}));
 vi.mock("../../src/lib/prisma.js", () => ({ prisma: doubles.db }));
 vi.mock("../../src/lib/domain/studio/providers.js", () => ({
+  capabilities:async()=>({tools:[{id:"generate",cost:3,available:true},{id:"edit",cost:4,available:true}]}),
   studioConfig: doubles.config, imageClient: () => ({ chat: { completions: { create: doubles.provider } } }),
 }));
 vi.mock("../../src/lib/domain/billing/ledger.js", () => ({
@@ -1638,4 +1642,125 @@ it("tests a channel with the chosen reasoning effort and leaves room for it", as
   // A small channel limit is still the ceiling.
   await testAnimationChannel({...channel,animationReasoningEffort:"max"});
   expect(doubles.provider.mock.calls.at(-1)[0]).toMatchObject({max_tokens:2000,reasoning_effort:"max"});
+});
+
+it("directs a voiced illustration film, recovers the queue result, then edits the camera without a new charge",async()=>{
+  const files=await visualWorker(16000);
+  const plan=JSON.parse(files.get("timeline.json"));
+  files.clear();
+  files.set("spec.json",JSON.stringify(filmSpec(plan)));
+  delete run.tokenUsage.onlyScene;
+  delete run.tokenUsage.operation;
+  const illustration={style:"ink",density:"standard"};
+  const offer={terms:"offer",size:"16:9@1K",generate:3,edit:4,references:true};
+  Object.assign(run.tokenUsage,{illustration,boardApproved:true,artOrder:{...illustration,count:1,references:0,max:3,offer,shots:[],assets:{},spent:0}});
+  db.assetReference={createMany:vi.fn()};
+  db.tryOn={findMany:vi.fn(async()=>[{status:"succeeded",creditCost:3,requestId:studioRequestId("owner","film-art-run-art1-0"),resultData:{assets:[{id:"img1"}]}}])};
+  answerWith(["plan_illustrations",{cast:"",place:"",shots:[{number:1,picture:"Office",move:"in"}]}]);
+  await advanceAnimationQueue();
+  expect(provider.mock.calls[0][0].tools.map(t=>t.function.name)).toEqual(["plan_illustrations"]);
+  expect(run.tokenUsage.artOrder.directed).toBe(true);
+  await advanceAnimationQueue();
+  const saved=db.animationRun.updateMany.mock.calls.at(-1)[0].data;
+  expect(saved).toMatchObject({status:"completed",tokenUsage:{artProgress:{spent:3,total:1,done:1},written:true}});
+  expect(saved.tokenUsage.artOrder).toBeUndefined();
+  const rendered=readPlan(files);
+  expect(rendered.scenes.map(s=>s.imageId)).toEqual(["img1","img1","img1"]);
+  expect(rendered.scenes.map(s=>s.voiceId)).toEqual(["saved1","saved2","saved3"]);
+  expect(rendered.illustration.style).toBe("ink");
+  run={...run,...saved,eventSequence:2,updatedAt:new Date()};
+  db.animationRun.create=vi.fn(async()=>({id:"next"}));
+  db.animationSession.updateMany=vi.fn(async()=>({count:1}));
+  await editIllustration("owner",{...cursor,steps:2,revision:+run.updatedAt,shotId:rendered.scenes[0].shotId,part:0,move:"right",amount:16,x:50,y:50,zh:true});
+  expect(readPlan(files).scenes[0].panels[0].illustration.move).toBe("right");
+  expect(db.animationRun.create.mock.calls[0][0].data).toMatchObject({version:2,status:"completed",tokenUsage:{credits:0}});
+  expect(speech).not.toHaveBeenCalled();
+  expect(provider).toHaveBeenCalledOnce();
+  expect(db.animationCharge.create).toHaveBeenCalledOnce();
+});
+
+it("rejects stale price consent, admits each illustration once under a live lease, and honors the pause threshold",async()=>{
+  const plan={draft:true,title:"夜归",scenes:[{shotId:"s1",title:"街道",narration:"夜深了。",description:"夜归",duration:4}]};
+  run.status="waiting_input";
+  run.tokenUsage.illustration={style:"ink",density:"standard"};
+  run.transcript.push({role:"assistant",tool_calls:[{id:"board",function:{name:"confirm_script",arguments:"{}"}}]});
+  db.animationSession.findFirst=async()=>({...session,messages:[...session.messages,{kind:"script",plan}]});
+  db.animationFile.findMany=async()=>[{path:"spec.json",content:JSON.stringify(plan)}];
+  db.animationFile.createMany=vi.fn();
+  const {offer}=await illustrationChannels("owner","16:9");
+  const submit=max=>postAnimationMessage("owner",{...cursor,text:"批准",revision:+run.updatedAt,approve:true,artApproval:{terms:offer.terms,max,density:"economy"}});
+  await expect(submit(1)).rejects.toMatchObject({code:"ILLUSTRATION_PRICE"});
+  expect(db.animationFile.createMany).not.toHaveBeenCalled();
+  await submit(3);
+  const usage=db.animationRun.updateMany.mock.calls.at(-1)[0].data.tokenUsage;
+  expect(usage.illustration.density).toBe("economy");
+  expect(usage.artOrder).toMatchObject({max:3,count:1,spent:0,offer,density:"economy"});
+  expect(provider).not.toHaveBeenCalled();
+  const order={...usage.artOrder,bible:{cast:"",place:""},shots:[{number:1,picture:"A rainy street."}]};
+  const fence={eventSequence:1,lockedUntil:new Date(Date.now()+5000)};
+  const inputs={order,userId:"owner",session,run:{id:"run",tokenUsage:{credits:0}},fence};
+  let job;
+  db.tryOn={findMany:vi.fn(async()=>[]),findUnique:vi.fn(async()=>job),count:async()=>0,
+    create:vi.fn(async({data})=>job={...data,status:"queued",createTime:new Date()})};
+  db.creditReservation={create:vi.fn()};
+  db.outboxEvent={create:vi.fn()};
+  await expect(advanceDrawings(inputs)).rejects.toMatchObject({code:"ANIMATION_REVISION_STALE"});
+  expect(db.creditReservation.create).not.toHaveBeenCalled();
+  db.$queryRaw.mockResolvedValue([{id:"run"}]);
+  await advanceDrawings(inputs);
+  await advanceDrawings(inputs);
+  expect(db.tryOn.create).toHaveBeenCalledOnce();
+  expect(db.creditReservation.create).toHaveBeenCalledOnce();
+  expect(db.outboxEvent.create).toHaveBeenCalledOnce();
+  expect(job.snapshot).toMatchObject({animationRunId:"run",tool:"generate",illustration:true,price:3});
+  const next={...inputs,run:{id:"another",tokenUsage:{credits:2,pauseAt:2}}};
+  await advanceDrawings(next);
+  expect(db.outboxEvent.create).toHaveBeenCalledOnce();
+});
+
+it("saves finished illustrated shots early, charges a redraw only for its target and keeps previous audio",async()=>{
+  const files=await visualWorker(16000);
+  const plan=JSON.parse(files.get("timeline.json"));
+  files.clear();
+  files.set("spec.json",JSON.stringify(filmSpec(plan)));
+  db.$queryRaw.mockImplementation(async strings=>strings.join("").includes("DISTINCT ON")?[...files].map(([path,content])=>({path,content})):[]);
+  delete run.tokenUsage.onlyScene;
+  delete run.tokenUsage.operation;
+  const {offer}=await illustrationChannels("owner","16:9");
+  const illustration={style:"ink",density:"standard"};
+  const shots=[1,2,3].map(number=>({number,picture:"Room "+number,move:"in",x:50,y:40,amount:13,reuse:0}));
+  const order={...illustration,bible:{cast:"",place:""},shots,assets:{},offer,spent:0,max:9,directed:true,count:3};
+  Object.assign(run.tokenUsage,{illustration,boardApproved:true,artOrder:order,artProgress:{done:0,total:3,spent:0}});
+  db.assetReference={createMany:vi.fn()};
+  const results=(runId,done)=>shots.map(({number})=>({status:number<=done?"succeeded":"running",creditCost:3,createTime:new Date(),
+    requestId:studioRequestId("owner","film-art-"+runId+"-art"+number+"-0"),resultData:number<=done?{assets:[{id:runId+"-img"+number}]}:null}));
+  db.tryOn={findMany:vi.fn().mockResolvedValueOnce(results("run",1)).mockResolvedValueOnce(results("run",3)).mockResolvedValueOnce(results("new",1))};
+  await advanceAnimationQueue();
+  expect(run.tokenUsage.artProgress).toMatchObject({done:1,total:3,spent:3});
+  expect(files.has("scenes/1.json")).toBe(true);
+  expect(files.has("scenes/2.json")).toBe(false);
+  run.eventSequence=1;
+  delete run.tokenUsage.retryAt;
+  await advanceAnimationQueue();
+  expect(run.status).toBe("completed");
+  run.eventSequence=2;
+  const before=readPlan(files);
+  db.animationRun.create=vi.fn(async({data})=>({id:"new",...data}));
+  db.animationSession.updateMany=vi.fn(async()=>({count:1}));
+  const input={...cursor,steps:2,revision:+run.updatedAt,shotId:before.scenes[1].shotId,part:0,move:"left",x:42,y:40,amount:10,zh:true};
+  await expect(editIllustration("owner",{...input,redraw:{terms:offer.terms,price:1,picture:"Daylight"}})).rejects.toMatchObject({code:"ILLUSTRATION_PRICE"});
+  await editIllustration("owner",{...input,redraw:{terms:offer.terms,price:3,picture:"Daylight"}});
+  const data=db.animationRun.create.mock.calls[0][0].data;
+  expect(data.tokenUsage.artOrder).toMatchObject({max:3,redraw:{row:1,part:0},directed:true});
+  const current={...session,currentVersion:2};
+  db.animationSession.findFirst=async()=>current;
+  run={...data,session:current,updatedAt:new Date(),id:"new",eventSequence:0,lockedUntil:null};
+  await advanceAnimationQueue();
+  const after=readPlan(files);
+  expect(run.status).toBe("completed");
+  expect(after.scenes.map(s=>s.imageId)).toEqual(["run-img1","new-img1","run-img3"]);
+  expect(after.scenes.map(s=>s.voiceId)).toEqual(["saved1","saved2","saved3"]);
+  expect(after.scenes[1].panels[0].illustration).toMatchObject({move:"left",picture:"Daylight"});
+  expect(provider).not.toHaveBeenCalled();
+  expect(speech).not.toHaveBeenCalled();
 });

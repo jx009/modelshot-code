@@ -1,3 +1,4 @@
+import {illustrationAssets} from "./illustrations.js";
 export { soundtrack, playedWindow } from "./preview-audio.js";
 import {usedStickers} from "./stickers.js";
 import {locateFailure} from "./media-locations.js";
@@ -90,7 +91,7 @@ export async function layerDocument(file,scene,width,height,captions,signal) {
       }
       await filmPictures(film,signal,false,pictures,budget);
     }
-    if (imageId && !Object.hasOwn(pictures,imageId)) pictures[imageId]=file.pictures?.[imageId] ||
+    if (imageId && !Object.hasOwn(pictures,imageId)) pictures[imageId]=(!file.pictures?.[imageId]?.startsWith("plate:") && file.pictures?.[imageId]) ||
       await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`,signal,budget,'image');
   }
   await stickerPictures(file,[shot],pictures,budget,signal);
@@ -147,12 +148,15 @@ export async function prepareAnimation(file, session, signal, onVisuals) {
   if ((!file.preview && !file.compilePreview) || !["scenes","svg"].includes(file.mode)) return file;
   const pictures={},budget={left:filmMediaBytes(session.duration)},images=new Map(),sounds=new Map();
   const {width,height,duration}=session;
+  const art=illustrationAssets(file.scenes);
+  let slot=0;
+  for(const id of art) pictures[id]="plate:"+slot++;
   for (const {imageId,film} of file.scenes.flatMap(visualSources)) {
     if (film) images.set(`film:${film}`,async linked=>{
       try {await filmPictures(film,linked,false,pictures,budget);}
       catch(error) {linked.throwIfAborted();throw locateFailure(error,file,{kind:"image",film});}
     });
-    if (imageId) images.set(imageId,async linked=>{
+    if (imageId && !art.has(imageId)) images.set(imageId,async linked=>{
       try {pictures[imageId]=await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`,linked,budget,"image");}
       catch(error) {linked.throwIfAborted();throw locateFailure(error,file,{kind:"image",asset:imageId});}
     });
@@ -161,7 +165,7 @@ export async function prepareAnimation(file, session, signal, onVisuals) {
   const specs=mixPlan(file,file.scenes,file.score || [],duration);
   let preview=file.preview,remaining=images.size;
   function showPicture() {
-    if (file.mode==="scenes" && (file.compilePreview || images.size)) preview=scenePreview(file,session,pictures);
+    if (file.mode==="scenes" && (file.compilePreview || images.size || art.size)) preview=scenePreview(file,session,pictures);
     if (specs.length && onVisuals && !signal?.aborted) onVisuals({...file,preview,pictures,preparing:true,tracks:specs.map(publicTrack)});
   }
   if (!remaining) showPicture();
@@ -189,7 +193,7 @@ export async function prepareAnimation(file, session, signal, onVisuals) {
   signal?.throwIfAborted();
   const tracks=specs.map((spec,index)=>({...publicTrack(spec),src:sounds.get(paths[index])}));
   if (file.mode==="svg") return {...file,tracks};
-  return {...file,preview,pictures,tracks,content:file.content?standaloneDocument(preview,width,height,tracks,file.notices):undefined};
+  return {...file,preview,pictures,tracks,content:file.content && !art.size?standaloneDocument(preview,width,height,tracks,file.notices):undefined};
 }
 
 // The scene address is resolved against the current project, never against an asset ID.

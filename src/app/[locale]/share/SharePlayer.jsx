@@ -2,18 +2,31 @@
 
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { LoaderCircle, Maximize, Minimize, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import {connectPlates,fetchPlate} from "@/lib/video/plate-player";
 import { sharePlayback } from "@/lib/video/share-playback";
 
 const clock = value => Math.floor(value / 60) + ":" + String(Math.floor(value % 60)).padStart(2, "0");
 
-export default function SharePlayer({ ref, zh, width, height, tracks, duration, preview, initialTime = 0, reload }) {
-  const t = (cn, en) => zh ? cn : en;
+export default function SharePlayer({ ref, pictureCount,pictureLink,recordId,zh, width, height, tracks, duration, preview, initialTime = 0, reload }) {
   const root = useRef(null), stage = useRef(null), frame = useRef(null), player = useRef(null);
+  const [pictures,setPictures]=useState(pictureCount?"loading":"ready");
+  const resumePicture=useRef(false);
+  useEffect(()=>{
+    if(!pictureCount || !frame.current) return;
+    if(recordId) return connectPlates(frame.current,(picture,signal)=>picture<pictureCount?fetchPlate("/api/admin/video-records/playback",{
+      method:"POST",signal,cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:recordId,picture})
+    }):null);
+    if(!pictureLink) return;
+    return connectPlates(frame.current,(slot,signal)=>slot<pictureCount?fetchPlate("/api/animation/share",{
+      method:"POST",signal,cache:"no-store",body:new URLSearchParams({link:pictureLink,picture:String(slot)})
+    }):null);
+  },[pictureLink,recordId,pictureCount,preview]);
+  const t = (cn, en) => zh ? cn : en;
   const [ready, setReady] = useState("loading");
   const [scale, setScale] = useState(1);
   const [full, setFull] = useState(false), [expanded, setExpanded] = useState(false);
   const [{ state, time, muted, error }, update] = useState({ state: "paused", time: 0, muted: false });
-  useImperativeHandle(ref, () => ({ pause: () => player.current?.pause() }), []);
+  useImperativeHandle(ref, () => ({ pause: () => { resumePicture.current=false; player.current?.pause(); } }), []);
 
   useEffect(() => {
     const iframe = frame.current, screen = stage.current;
@@ -27,12 +40,28 @@ export default function SharePlayer({ ref, zh, width, height, tracks, duration, 
       waiting = true;
       send({ type: "seek", time, request: ++request });
     }
-    const engine = sharePlayback({ duration, tracks, draw, update });
+    let running=false;
+    const engine = sharePlayback({ duration, tracks, draw, update:view=>{
+      running=view.state!=="paused";
+      update(view);
+    } });
     player.current = engine;
     const timer = setTimeout(() => setReady("failed"), 20000);
     function receive(event) {
       const data = event.data;
       if (event.source !== iframe.contentWindow || data?.source !== "animation-preview") return;
+      if(data.type==="pictures" && ["loading","failed","ready"].includes(data.state)) {
+        setPictures(data.state);
+        if(data.state==="ready") {
+          if(resumePicture.current && !running && !document.hidden && engine.time<duration) engine.toggle();
+          resumePicture.current=false;
+        } else {
+          if(data.state==="failed") resumePicture.current=false;
+          else if(running) resumePicture.current=true;
+          if(running) engine.pause();
+        }
+        return;
+      }
       if (data.type === "ready") {
         clearTimeout(timer);
         if (data.controllable && !initialized) {
@@ -52,7 +81,7 @@ export default function SharePlayer({ ref, zh, width, height, tracks, duration, 
     function resize() {
       if (screen.clientWidth && screen.clientHeight) setScale(Math.min(screen.clientWidth / width, screen.clientHeight / height));
     }
-    function pause() { engine.pause(); }
+    function pause() { resumePicture.current=false; engine.pause(); }
     function visibility() { if (document.hidden) pause(); }
     function change() { setFull(document.fullscreenElement === root.current); }
     function escape(event) { if (event.key === "Escape") setExpanded(false); }
@@ -72,6 +101,7 @@ export default function SharePlayer({ ref, zh, width, height, tracks, duration, 
       document.removeEventListener("visibilitychange", visibility);
       document.removeEventListener("fullscreenchange", change);
       document.removeEventListener("keydown", escape);
+      resumePicture.current=false;
       engine.close();
       player.current = null;
     };
@@ -82,7 +112,7 @@ export default function SharePlayer({ ref, zh, width, height, tracks, duration, 
     if (document.fullscreenElement === root.current) return document.exitFullscreen();
     try { await root.current.requestFullscreen(); } catch { setExpanded(true); }
   }
-  const playing = state === "playing", busy = state === "preparing", disabled = ready !== "ready";
+  const playing = state === "playing", busy = state === "preparing", disabled = ready !== "ready" || pictures!=="ready";
   const toggle = () => player.current?.toggle();
   const label = busy ? t("取消缓冲", "Cancel buffering") : playing ? t("暂停", "Pause")
     : time >= duration ? t("重播", "Replay") : t("播放", "Play");
@@ -95,7 +125,8 @@ export default function SharePlayer({ ref, zh, width, height, tracks, duration, 
           srcDoc={preview} width={width} height={height} tabIndex={-1}
           style={{ width, height, maxWidth: "none", maxHeight: "none", display: "block", pointerEvents: "none", border: 0, transform: "scale(" + scale + ")", transformOrigin: "top left" }}/>
       </div>
-      {ready === "loading" ? <span role="status">{t("正在准备画面…", "Preparing film…")}</span>
+      {pictures==="failed" && ready!=="failed"?<button type="button" onClick={()=>frame.current?.contentWindow?.postMessage({type:"picture-probe"},"*")}>{t("插画加载失败，点击重试","Image unavailable. Tap to retry.")}</button>
+        : ready === "loading" || (ready==="ready" && pictures==="loading") ? <span role="status"><LoaderCircle size={18} className="motion-safe:animate-spin"/>{t("正在准备画面…", "Preparing film…")}</span>
         : ready === "failed" ? <button type="button" onClick={() => reload(initialTime)}>{t("画面加载失败，点击重试", "Film unavailable. Tap to retry.")}</button>
         : <button type="button" aria-label={label} onClick={toggle}>
           {!playing && <span>{icon(26)}</span>}

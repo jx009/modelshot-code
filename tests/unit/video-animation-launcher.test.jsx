@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import {useState} from "react";
+import {ArtEdit,ImageBudget,useArtQuote} from "../../src/components/video/IllustrationControls.jsx";
+import {embedPlates,ownerBridge} from "../../src/lib/video/plate-player.js";
 import AnimationLauncher from "../../src/components/video/AnimationLauncher.jsx";
 import { VideoDraftProvider } from "../../src/components/video/VideoDrafts.jsx";
 
@@ -17,7 +20,7 @@ vi.mock("@/components/animation/AnimationStyles", () => ({
 }));
 vi.mock("@/components/video/FrameParameters", () => ({
   default: () => null, SoundParameter: () => null,
-  FilmParameter: ({ variant, children }) => ["writing","styles"].includes(variant) ? children(() => {}) : null,
+  FilmParameter: ({ variant, title, children }) => (title==="Illustration settings" || ["writing","styles"].includes(variant)) ? children(() => {}) : null,
 }));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); api.mockReset(); vi.clearAllMocks(); });
@@ -43,6 +46,8 @@ it.each(["html","svg"])("sends the active channel template with the %s request a
   const body=api.mock.calls[1][1].body;
   expect(body).toMatchObject({kind:mode,prompt});
   if (mode==="svg") {
+    expect(screen.queryByText("Illustrated")).toBeNull();
+    expect(body.illustration).toBeUndefined();
     expect(body.style).toBeUndefined();
     expect(body.direction).toContain(template.paper);
     expect(body.direction).toContain("Draw in chalk");
@@ -206,4 +211,76 @@ it("leaves mixed paste, separators and trailing instructions intact and waits fo
   fireEvent.click(start);
   await waitFor(()=>expect(push).toHaveBeenCalledOnce());
   expect(api.mock.calls[1][1].body).toMatchObject({prompt:text,writing:{consent:true},storyPass:true,autoApprove:false});
+});
+
+it("switches visual formats without losing the manuscript, and quotes art only at review",async()=>{
+  const {editor,start}=await open();
+  const before=editor.value;
+  fireEvent.click(screen.getByRole("button",{name:"Illustrated"}));
+  expect(screen.getByRole("button",{name:"Illustrated"}).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByText("Pick template")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Animation"}));
+  expect(screen.getByText("Pick template")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Illustrated"}));
+  fireEvent.change(screen.getByRole("combobox",{name:/Art style/}),{target:{value:"wash"}});
+  fireEvent.change(screen.getByRole("combobox",{name:/Image frequency/}),{target:{value:"economy"}});
+  expect(editor.value).toBe(before);
+  expect(api).toHaveBeenCalledOnce();
+  fireEvent.click(start);
+  await waitFor(()=>expect(push).toHaveBeenCalledOnce());
+  const body=api.mock.calls[1][1].body;
+  expect(body).toMatchObject({kind:"html",manuscript:{text:before},illustration:{style:"wash",density:"economy"},autoApprove:false});
+  expect(body.style).toBeUndefined();
+  expect(body.direction).toBeUndefined();
+});
+
+it("shows a hard image budget separately from narration and bills a redraw only after clicking it",async()=>{
+  const offer={generate:3,edit:5,terms:"terms",references:true};
+  api.mockResolvedValueOnce(offer);
+  const value={style:"ink",density:"standard"};
+  const save=vi.fn(),choose=vi.fn(),seek=vi.fn();
+  const file={illustration:{anchors:{cast:"c"},bible:{cast:"person"}},sources:{"scenes/1.json":JSON.stringify({pieces:[{length:5},{length:7}]})}};
+  const scene={shotId:"shot1",index:1,panels:[0,1].map(i=>({imageId:"img"+i,illustration:{move:"left",x:20,y:30,amount:15,picture:"Park",cast:true}}))};
+  function Editor() {
+    const [density,changeDensity]=useState(value.density);
+    const quote=useArtQuote("16:9",true);
+    return <><ImageBudget rows={[{duration:12}]} {...{quote,changeDensity}} zh value={{...value,density}}/>
+      <ArtEdit {...{file,scene,save,choose,seek,quote}} index={0} current={scene.panels} zh/></>;
+  }
+  render(<Editor/>);
+  expect(await screen.findByText("生图最多 16 积分")).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox",{name:/画面密度/}),{target:{value:"rich"}});
+  expect(screen.getByText("生图最多 21 积分")).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox",{name:/画面密度/}),{target:{value:"standard"}});
+  expect(screen.getByText("生图最多 16 积分")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"画面 2"}));
+  expect(choose).toHaveBeenCalledWith(1);
+  expect(seek).toHaveBeenCalledWith(5);
+  fireEvent.change(screen.getByRole("combobox",{name:/镜头运动/}),{target:{value:"in"}});
+  fireEvent.click(screen.getByRole("button",{name:/保存运镜/}));
+  expect(save.mock.calls[0][0]).toMatchObject({shotId:"shot1",part:0,move:"in"});
+  expect(save.mock.calls[0][0].redraw).toBeUndefined();
+  const redraw=await screen.findByRole("button",{name:/只重绘这一幅 · 5 积分/});
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:" Rainy park "}});
+  fireEvent.click(redraw);
+  expect(save.mock.calls[1][0].redraw).toEqual({terms:"terms",price:5,picture:"Rainy park"});
+  expect(api).toHaveBeenCalledOnce();
+});
+it("loads only known picture slots for the active sandbox and embeds their bytes in offline HTML",async()=>{
+  const fetch=vi.fn(async()=>({ok:true,headers:new Headers({"content-type":"image/webp"}),blob:async()=>new Blob(["frame"],{type:"image/webp"})}));
+  vi.stubGlobal("fetch",fetch);
+  const frame={contentWindow:{postMessage:vi.fn()}},pictures={privateId:"plate:0"};
+  const close=ownerBridge(frame,pictures);
+  const request=(source,slot)=>window.dispatchEvent(new MessageEvent("message",{source,data:{type:"need-picture",slot}}));
+  try {
+    request(window,0);request(frame.contentWindow,1);
+    expect(fetch).not.toHaveBeenCalled();
+    request(frame.contentWindow,0);request(frame.contentWindow,0);
+    await waitFor(()=>expect(frame.contentWindow.postMessage).toHaveBeenCalledWith({type:"film-picture",slot:0,src:"data:image/webp;base64,ZnJhbWU="},"*"));
+    expect(fetch).toHaveBeenCalledOnce();
+    const html=await embedPlates('const pictures={"image0":"plate:0"}',pictures);
+    expect(html).toBe('const pictures={"image0":"data:image/webp;base64,ZnJhbWU="}');
+  } finally {close();}
+  request(frame.contentWindow,0);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

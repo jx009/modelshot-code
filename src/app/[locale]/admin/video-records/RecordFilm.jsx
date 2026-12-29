@@ -25,7 +25,7 @@ export const playable = r => r.kind === "video" ? r.status === "succeeded" && r.
 async function openFilm(id, stream, signal) {
   const response = await fetch("/api/admin/video-records/playback", {
     method:"POST", signal, cache:"no-store", body:JSON.stringify({id}),
-    headers:{"Content-Type":"application/json", ...(stream && canStreamFilm() ? {"X-Film-Stream":"1"} : {})},
+    headers:{"Content-Type":"application/json","X-Film-Pictures":"1", ...(stream && canStreamFilm() ? {"X-Film-Stream":"1"} : {})},
   });
   if (response.ok) return {film:await readFilm(response, signal)};
   const {code} = await response.json().catch(() => ({}));
@@ -65,7 +65,7 @@ export function RecordFilm({id}) {
       }}>
       <VideoPlayer src={film.src}/>
     </div> : <Suspense fallback={loading}>
-      <SharePlayer zh preview={film.preview} tracks={film.tracks} width={film.width} height={film.height}
+      <SharePlayer zh recordId={id} pictureCount={film.pictureCount} preview={film.preview} tracks={film.tracks} width={film.width} height={film.height}
         duration={film.duration} initialTime={attempt.time} reload={reload}/>
     </Suspense>}
   </div>;

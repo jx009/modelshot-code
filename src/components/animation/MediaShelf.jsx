@@ -14,7 +14,7 @@ function revealError(node) {
 
 // Keep references scoped to the current user's catalog or current project.
 // An asset may appear in more than one shot. Replacing one use never edits the source.
-export default function MediaShelf({upload,locate,setScenes,zh,scenes,original,images,sounds,patch,current,locked,speechAsset,musicAsset,audioUse,locks=[],more,loadMore,disabled,onRemoved,protectedIds}) {
+export default function MediaShelf({picture,upload,locate,setScenes,zh,scenes,original,images,sounds,patch,current,locked,speechAsset,musicAsset,audioUse,locks=[],more,loadMore,disabled,onRemoved,protectedIds}) {
   const t=(cn,en)=>zh?cn:en;
   const [ask,decision]=useDecision(zh);
   const [query,search]=useState(""),[group,filter]=useState("all"),[scope,limit]=useState("");
@@ -60,7 +60,7 @@ export default function MediaShelf({upload,locate,setScenes,zh,scenes,original,i
   const visible=rows.slice(currentPage*pageSize,(currentPage+1)*pageSize);
   const shot=scenes[current];
   const artwork=shot.panels?.some(p=>p.imageId) || shot.imageId;
-  const activeImage=shot.panels?.some(p=>p.imageId!==shot.imageId)?null:shot.imageId;
+  const activeImage=picture!=null?shot.panels[picture].imageId:shot.panels?.some(p=>p.imageId!==shot.imageId)?null:shot.imageId;
   function resetFilters() {
     search("");filter("all");limit("");setPage(0);
   }
@@ -82,7 +82,9 @@ export default function MediaShelf({upload,locate,setScenes,zh,scenes,original,i
   async function applyAsset(item) {
     if (disabled || (item.audio ? speechAsset || locks.includes("voice") || locked : locked)) return;
     const replacing=item.audio?shot.voiceId && shot.voiceId!==item.id:artwork && activeImage!==item.id;
-    if (replacing && !await ask(t(`只替换第 ${current+1} 镜的${item.audio?"旁白":"配图"}，不改变其他引用。`,`Replace ${item.audio?"speech":"artwork"} in shot ${current+1} only?`))) return;
+    if (replacing && !await ask(!item.audio && picture!=null
+      ? t(`只替换第 ${current+1} 镜的画面 ${picture+1}？保留其他画面和配音。`,`Replace only picture ${picture+1} in shot ${current+1} and keep the audio?`)
+      : t(`只替换第 ${current+1} 镜的${item.audio?"旁白":"配图"}，不改变其他引用。`,`Replace ${item.audio?"speech":"artwork"} in shot ${current+1} only?`))) return;
     patch(item.audio ? {voiceId:item.id,voiceOffset:0}:{imageId:item.id});
   }
   async function removeUpload(item) {
@@ -106,15 +108,15 @@ export default function MediaShelf({upload,locate,setScenes,zh,scenes,original,i
     {decision}
     {error && <p role="alert" ref={revealError}>{error}</p>}
     <div className="vt-artwork-tools">
-      <label className="an-file"><Upload size={15}/>{t("上传配图","Upload image")}
-        <input className="sr-only" type="file" accept="image/jpeg,image/webp,image/png" aria-label={t("上传配图","Upload image")} disabled={disabled || locked}
+      <label className="an-file"><Upload size={15}/>{picture!=null?t(`替换画面 ${picture+1}`,`Replace picture ${picture+1}`):t("上传配图","Upload image")}
+        <input className="sr-only" type="file" accept="image/jpeg,image/webp,image/png" aria-label={picture!=null?t(`替换画面 ${picture+1}`,`Replace picture ${picture+1}`):t("上传配图","Upload image")} disabled={disabled || locked}
           onChange={event=>{
             const file=event.target.files?.[0];event.target.value="";
             if (!file || disabled || locked) return;
             resetFilters();void upload(file);
           }}/>
       </label>
-      {artwork && <button type="button" className="vt-link" disabled={disabled || locked} onClick={()=>patch({imageId:null})}>
+      {artwork && picture==null && <button type="button" className="vt-link" disabled={disabled || locked} onClick={()=>patch({imageId:null})}>
         <X size={14}/>{t("移除本镜配图","Clear artwork")}
       </button>}
     </div>

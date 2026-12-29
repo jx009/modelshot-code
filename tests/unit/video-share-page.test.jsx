@@ -116,6 +116,27 @@ function viewer(bytes, resume = vi.fn(async () => {}), initialTime = 0) {
   return {toggle,post,report,unmount,resume,close,reload};
 }
 
+it("resumes after a slow picture during playback but stays paused on a hidden page or a failed image",async()=>{
+  const {toggle,report,resume}=viewer(new Promise(()=>{}));
+  toggle();
+  expect(resume).toHaveBeenCalledOnce();
+  report({type:"pictures",state:"loading"});
+  expect(screen.getByText("正在准备画面…")).toBeTruthy();
+  report({type:"pictures",state:"ready"});
+  expect(resume).toHaveBeenCalledTimes(2);
+  report({type:"pictures",state:"loading"});
+  act(()=>window.dispatchEvent(new Event("pagehide")));
+  report({type:"pictures",state:"ready"});
+  expect(resume).toHaveBeenCalledTimes(2);
+  toggle();
+  report({type:"pictures",state:"loading"});
+  report({type:"pictures",state:"failed"});
+  report({type:"pictures",state:"ready"});
+  await act(async()=>{});
+  expect(resume).toHaveBeenCalledTimes(3);
+  expect(screen.getAllByLabelText("播放")).toHaveLength(2);
+});
+
 it("unlocks audio on the tap and never restarts a pending take after pagehide or seek", async () => {
   let finish;
   const { toggle, resume, post, report, unmount, close } = viewer(new Promise(resolve => { finish = resolve; }));

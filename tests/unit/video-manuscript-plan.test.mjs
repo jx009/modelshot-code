@@ -6,12 +6,16 @@ import {applyToolCalls,MANIFEST,projectMode,publicUsage,readPlan,STALL_THRESHOLD
 import {animationTools} from "../../src/lib/domain/studio/animation-tools.js";
 import {bindManuscript,manuscriptContext,manuscriptDirection,planAdaptation,reopenManuscript} from "../../src/lib/domain/studio/manuscript-plan.js";
 import {animationCatalog,createAnimationSession,controlAnimation,narrateAnimation,postAnimationMessage,stepAnimationSession} from "../../src/lib/domain/studio/animation-agent.js";
+import {illustrationChannels} from "../../src/lib/domain/studio/illustration-jobs.js";
+import {artEstimate} from "../../src/lib/video/illustrations.js";
+import {studioRequestId} from "../../src/lib/domain/studio/jobs.js";
 import {editableShots} from "../../src/lib/video/shot-plan.js";
 import {applySuggestions} from "../../src/lib/video/script-editor.js";
 
 const fake=vi.hoisted(()=>({db:{},provider:vi.fn(),debit:vi.fn(),sound:vi.fn(),config:vi.fn()}));
 vi.mock("../../src/lib/prisma.js",()=>({prisma:fake.db}));
 vi.mock("../../src/lib/domain/studio/providers.js",()=>({
+  capabilities:async()=>({tools:[{id:"generate",cost:3,available:true},{id:"edit",cost:4,available:true}]}),
   studioConfig:fake.config,imageClient:()=>({chat:{completions:{create:fake.provider}}})
 }));
 vi.mock("../../src/lib/domain/studio/animation-sound.js",()=>({
@@ -970,6 +974,48 @@ describe("server-directed narration before visual production",()=>{
     expect(readPlan(files,true).writing.paragraphs).toEqual(paragraphs);
     expect(run.tokenUsage).toMatchObject({writingStage:"review",background:true,autoApprove:false});
     expect(db.animationCharge.create).toHaveBeenCalledTimes(2);
+  });
+  it("carries a reviewed script through speech into illustrated production at the density approved in the studio",async()=>{
+    const {step,run,project,files,sound,answer,db,sessionId}=await start(raw,{autoApprove:false,illustration:{style:"wash",density:"rich"}});
+    await step("plan_narration",planning);
+    await step("write_narration",{paragraphs,more:false});
+    await step("review_narration",review);
+    expect(run.status).toBe("waiting_input");
+    const script=editableShots(project.messages.at(-1).plan.scenes);
+    const {offer}=await illustrationChannels("author","16:9");
+    const voice={mode:"library",provider:"test",id:"speaker",cost:2,quote:"offer"};
+    const {max,count}=artEstimate(script,{density:"economy"},offer);
+    await answer({approve:true,text:"按这份稿子制作",sound:{...sound,voice},script,voiceAmount:6,
+      artApproval:{terms:offer.terms,density:"economy",max}});
+    expect(run.tokenUsage.artOrder).toMatchObject({max,count,density:"economy"});
+    await step("stage_narration",{style:"水墨",scenes:[art(1),art(2),art(3)]});
+    expect(run.tokenUsage.voicePending).toBe(true);
+    const advance=()=>stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:+run.updatedAt});
+    db.asset={create:vi.fn()};
+    db.assetReference={createMany:vi.fn()};
+    for(const row of script) {
+      fake.sound.mockResolvedValueOnce({bytes:Buffer.from("fixture"),duration:row.duration,fixedCost:2,speechProvider:voice.provider,
+        tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}});
+      await advance();
+    }
+    expect(run).toMatchObject({status:"running",tokenUsage:{voicePending:false,writingStage:"done"}});
+    const takes=readPlan(files).scenes.map(s=>s.voiceId);
+    expect(takes.every(Boolean)).toBe(true);
+    const shots=Array.from({length:count},(_,i)=>({number:i+1,picture:"日历第"+(i+1)+"页",move:"in"}));
+    const direction=await step("plan_illustrations",{cast:"",place:"",shots});
+    expect(direction.tools.map(t=>t.function.name)).toEqual(["plan_illustrations"]);
+    expect(run.tokenUsage.artOrder.directed).toBe(true);
+    db.tryOn={findMany:vi.fn(async()=>shots.map(({number})=>({status:"succeeded",creditCost:3,
+      requestId:studioRequestId("author","film-art-"+run.id+"-art"+number+"-0"),resultData:{assets:[{id:"asset"+number}]}})))};
+    await advance();
+    expect(run.status).toBe("completed");
+    const final=readPlan(files);
+    expect(final.illustration).toMatchObject({density:"economy",style:"wash"});
+    expect(final.scenes.map(s=>s.voiceId)).toEqual(takes);
+    expect(final.scenes.map(s=>s.narration)).toEqual(script.map(s=>s.narration));
+    expect(final.scenes.every(s=>s.panels.length && s.imageId)).toBe(true);
+    expect(fake.sound).toHaveBeenCalledTimes(script.length);
+    expect(fake.provider).toHaveBeenCalledTimes(5);
   });
   it("holds recording through a rejected storyboard and uses the approved wording once",async()=>{
     const {step,run,project,files,sound,answer,db,sessionId}=await start();

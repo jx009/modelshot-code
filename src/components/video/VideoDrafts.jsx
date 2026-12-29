@@ -32,7 +32,7 @@ export function useVideoDrafts() {
   const { state, setState } = useContext(Drafts);
   return {
     draft: kind => state[kind],
-    edit: (kind, patch) => setState(current => ({ ...current, [kind]: { ...current[kind], ...patch } })),
+    edit: (kind, patch) => setState(current => ({ ...current, [kind]: { ...current[kind], ...(patch.style?{illustration:null}:{}), ...patch } })),
     clear: kind => setState(current => current[kind] === state[kind] ? { ...current, [kind]: empty[kind] } : current),
   };
 }

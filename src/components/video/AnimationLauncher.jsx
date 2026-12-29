@@ -1,5 +1,7 @@
 "use client";
 
+import {PictureType,ArtSettings} from "./IllustrationControls";
+import {artName} from "@/lib/video/illustrations";
 import { sendOnEnter } from "@/lib/video/composer-keys";
 import {styleName} from "@/lib/video/style-catalog";
 import { rateLabel } from "@/lib/video/speech-selection";
@@ -113,6 +115,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   }
   return <div className="vx-launch">
     <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); onMode(next); }} />
+    {!svg && <PictureType value={draft.illustration} {...{zh,edit}} disabled={busy || reading}/>}
     <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading,draftError}} disabled={busy}>
       <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={svg?4000:MIXED_INPUT_LIMIT} value={prompt} disabled={busy}
       placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("描述想做的视频，也可以把创作要求和文章一起粘贴进来…", "Describe your video or paste your instructions and article together…")}
@@ -121,11 +124,13 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     <div className="vx-tools">
       <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
-      <FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752}
+      {!svg && draft.illustration?<FilmParameter disabled={busy} icon={Palette} title={t("插画设置","Illustration settings")} highlighted label={artName(draft.illustration.style,zh)} width={320}>
+        {()=><ArtSettings value={draft.illustration} {...{zh,edit}} disabled={busy}/>}
+      </FilmParameter>:<FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752}
         highlighted={brief.styles.some(item => item.id === brief.style)}
         label={chosenStyle || (direction?t("自定义风格","Custom"):t("自动风格","Style"))}>
         {close=><AnimationStyles compact allowGroup={!svg} styles={brief.styles} zh={zh} value={brief.style || (direction ? 'custom' : '')} onChange={style=>{edit({style,direction:""});close();}}/>}
-      </FilmParameter>
+      </FilmParameter>}
       {svg ? <SoundParameter {...{zh,autoSound,edit}} disabled={busy}/> :
         <FilmParameter disabled={busy} icon={Mic} title={t("配音音色","Narration")} width={344} label={sound.voice.mode==="auto"?t("默认旁白","Auto voice"):sound.voice.mode==="off"?t("无人声","No speech"):library.find(p=>p.provider===sound.voice.provider)?.voices.find(v=>v.id===sound.voice.id)?.label || t("已选旁白","Voice")}>
           {close=><LauncherVoices refresh={()=>setRevision(n=>n+1)} {...{zh,account}} library={loading ? null : catalog === false ? false : library} voice={sound.voice} select={voice=>{edit({audio:{...audio,voice}});close();}} open={()=>{close();settings();}}/>}
@@ -144,6 +149,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
         {t(`同意将「${sources}」发送给 ${model.label} 用于本次创作，按用量计费。参考图仅发送缩略图。`,
           `Share ${sources} with ${model.label} for this project. Usage charges apply. Only thumbnails of reference images are sent.`)}
       </label>}
+      {draft.illustration && !svg && <span>{t("生图费用另计，审稿时确认上限","Images quoted separately at script review")}</span>}
       {quote && background && <span>{t("后台制作，关页后继续并计费","Runs in the background and bills after you leave")}</span>}
       {loading ? <span role="status">{t("正在加载模型和价格…","Loading models and rates…")}</span>
         : quote && <details>

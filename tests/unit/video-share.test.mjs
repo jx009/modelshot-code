@@ -5,6 +5,8 @@ import { animationFeedback, sharedAnimation } from "../../src/lib/domain/studio/
 import { publicUsage, nextUsage } from "../../src/lib/domain/studio/animation-project.js";
 
 const { db, prepare } = vi.hoisted(() => ({ db: {}, prepare: vi.fn() }));
+vi.mock("../../src/lib/domain/assets/preview.js",()=>({imagePreview:vi.fn(async asset=>Buffer.from(asset.id))}));
+vi.mock("../../src/lib/infra/storage/s3.js",()=>({objectStorage:()=>({})}));
 vi.mock("../../src/lib/prisma.js", () => ({ prisma: db }));
 vi.mock("../../src/lib/creation/access.js", () => ({ getCreationEnv: vi.fn(), assertCreationAccess: vi.fn() }));
 vi.mock("../../src/lib/domain/studio/animation-render.js", () => ({ sharedDocument: prepare, animationEngine: vi.fn(), renderProject: vi.fn(), rendererEnabled: () => false }));
@@ -85,4 +87,24 @@ it.each(["video", "motion-render"])("only serves a verified %s output while its 
   await expect(sharedVideo("movie", token)).rejects.toMatchObject({ status: 404 });
   await manageVideoShare("owner", "movie", false);
   await expect(sharedVideo("movie", token)).rejects.toMatchObject({ status: 404 });
+});
+
+it("checks the link on every image request and only resolves displayed images, never private references",async()=>{
+  const share=issueFilmShare();
+  const token=ownerFilmShare(share,"record").link.split(".").at(-1);
+  const run={userId:"owner",session:{kind:"html",promptRatio:"16:9",promptDuration:6},tokenUsage:share};
+  db.animationRun={findFirst:vi.fn(async()=>run)};
+  const content=JSON.stringify({illustration:{anchors:{cast:"private"}},scenes:[{panels:[
+    {imageId:"first-published-image",illustration:{}},{imageId:"first-published-image",illustration:{}},{imageId:"second-published-image",illustration:{}}
+  ]}]});
+  db.animationFile={findFirst:vi.fn(async()=>({content}))};
+  db.asset={findFirst:vi.fn(async({where})=>({id:where.id}))};
+  const read=picture=>sharedAnimation("record",token,{picture});
+  await expect(read(0)).resolves.toEqual(Buffer.from("first-published-image"));
+  await expect(read(1)).resolves.toEqual(Buffer.from("second-published-image"));
+  await expect(read(2)).rejects.toMatchObject({status:404});
+  expect(db.asset.findFirst).toHaveBeenCalledWith(expect.objectContaining({where:{id:"first-published-image",userId:"owner",status:"active"}}));
+  run.tokenUsage={};
+  await expect(read(0)).rejects.toMatchObject({status:404});
+  expect(db.asset.findFirst).toHaveBeenCalledTimes(2);
 });

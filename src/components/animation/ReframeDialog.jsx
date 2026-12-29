@@ -24,7 +24,7 @@ export default function ReframeDialog({file,session,run,initial,zh,close,save,bu
     <header><b>{title}</b><Choice zh={zh} aria-label={title} value={ratio} onChange={e=>changeRatio(e.target.value)}>{ANIMATION_RATIOS.map(r=><option key={r}>{r}</option>)}</Choice>
       <Choice zh={zh} value={index} aria-label={t("调整镜头","Adjust shot")} onChange={e=>select(Number(e.target.value))}>{file.scenes.map((s,i)=><option key={s.shotId} value={i}>{i+1} · {s.title}</option>)}</Choice>
       <button type="button" className="ml-auto" disabled={busy} onClick={close} aria-label={t("关闭","Close")}><X size={16}/></button></header>
-    <AnimationPreview key={`${index}-${ratio}-${JSON.stringify(frames)}`} initialTime={file.scenes[index].start+file.scenes[index].duration*.4} {...{zh,width,height,preview}} duration={session.duration} safeArea/>
+    <AnimationPreview key={`${index}-${ratio}-${JSON.stringify(frames)}`} initialTime={file.scenes[index].start+file.scenes[index].duration*.4} {...{zh,width,height,preview}} pictures={file.pictures} duration={session.duration} safeArea/>
     <footer>
       <Choice zh={zh} aria-label={t("取景方式","Fit")} value={active.fit} onChange={e=>update({fit:e.target.value})}>
         <option value="contain">{t("模板重排 / 完整显示","Reflow / Fit")}</option><option value="cover">{t("铺满裁切","Fill & crop")}</option>

@@ -9,7 +9,7 @@ export function speechSlices(scene) {
   return takes.map((take,i)=>({...take,...(i===0?{fadeIn:scene.voiceFade.fadeIn}:{}),...(i===takes.length-1?{fadeOut:scene.voiceFade.fadeOut}:{})}));
 }
 export function referencedIds(plan) {
-  return [...new Set([plan.musicAsset,plan.speechAsset,...plan.scenes.flatMap(scene=>[
+  return [...new Set([plan.musicAsset,plan.speechAsset,plan.illustration?.supplied?.id,...Object.values(plan.illustration?.anchors || {}),...plan.scenes.flatMap(scene=>[
     ...visualSources(scene).map(s=>s.imageId),...speechSlices(scene).map(s=>s.asset),...(scene.fx||[]).map(s=>s.asset),
   ])].filter(Boolean))];
 }

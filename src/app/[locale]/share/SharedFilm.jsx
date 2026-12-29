@@ -21,13 +21,14 @@ async function openFilm(link, signal, allowStream) {
   const response = await fetch(mp4 ? `/api/video/share/${mp4[1]}` : "/api/animation/share", {
     method: "POST", signal, cache: "no-store", credentials: "same-origin",
     headers: mp4 ? { "Content-Type": "application/json" } : {
-      Accept: "application/json", "X-Film-Score": "1",
+      Accept: "application/json", "X-Film-Score": "1","X-Film-Pictures":"1",
       ...(allowStream && canStreamFilm() ? { "X-Film-Stream": "1" } : {}),
     },
     body: mp4 ? JSON.stringify({ token: mp4[2] }) : new URLSearchParams({ link }),
   });
   if (!response.ok) return { error: response.status === 404 ? "unavailable" : response.status === 429 ? "busy" : "network" };
-  return { film: await readFilm(response, signal) };
+  const film=await readFilm(response,signal);
+  return {film:film.pictureCount?{...film,pictureLink:link}:film};
 }
 
 export default function SharedFilm({ locale, canCreate = true }) {
@@ -101,7 +102,7 @@ export default function SharedFilm({ locale, canCreate = true }) {
             if (video.videoWidth && video.videoHeight) setView({ film: { ...film, width: video.videoWidth, height: video.videoHeight } });
           }}>
           <VideoPlayer src={film.src} zh={zh}/>
-        </div> : <SharePlayer ref={player} zh={zh} preview={film.preview} tracks={film.tracks} width={film.width} height={film.height}
+        </div> : <SharePlayer ref={player} zh={zh} pictureCount={film.pictureCount} pictureLink={film.pictureLink} preview={film.preview} tracks={film.tracks} width={film.width} height={film.height}
           duration={film.duration} initialTime={film.initialTime} reload={reload}/>}
       </section> : <section className={styles.placeholder} role={error ? "alert" : "status"}>
         {error ? <><Link2Off size={28}/><p>{errors[error]}</p>

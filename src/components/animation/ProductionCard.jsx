@@ -78,9 +78,12 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
     fill && (legacyStop || run.usage.awaitingShots) ? (fill.shots.length===1?t(`只差第 ${fill.shots[0].index} 镜画面`,`Only shot ${fill.shots[0].index} is missing`):t(`还有 ${fill.shots.length} 镜待生成`,`${fill.shots.length} visuals remaining`)) : status;
   return <div className="an-production an-state-card" data-state={state} role="status">
     <div>{running || (state==="loading" && !previewFailed)?<LoaderCircle size={15} className="animate-spin"/>:<CircleAlert size={15}/>}<small>{session.kind.toUpperCase()} · V{run.version} · {session.ratio} · {duration}s</small></div>
-    <strong>{title}</strong>
+    <strong>{running && run.usage.artPlanning?.directed?t("正在生成插画","Generating illustrations"):title}</strong>
+    {run.usage.artPlanning?.directed && run.usage.artProgress && <progress className="w-full" aria-label={t("插画进度","Image progress")} max={run.usage.artProgress.total} value={run.usage.artProgress.done}/>}
+    {run.usage.artProgress && <p>{t("插画与参考图","Illustrations & references")} {run.usage.artProgress.done}/{run.usage.artProgress.total} · {run.usage.artProgress.spent} {t("积分","credits")}</p>}
+    {running && run.usage.artPlanning?.planned>0 && !run.usage.artPlanning.directed && <p>{t("已规划画面","Pictures planned")} {run.usage.artPlanning.planned}/{run.usage.artPlanning.count}</p>}
     {timing && <RunTime key={run.serverAt} timing={timing} zh={zh}/>}
-    {!!scenes.length && <><p>{t("画面","Visuals")} {ready}/{scenes.length}　{fullTrack?t("整轨旁白","Full narration"):speech && lines>0 && `${t("人声","Speech")} ${spoken}/${lines}`}　{captions && captions!=="off" && t("字幕","Captions")}</p>
+    {!!scenes.length && !run.usage.artPlanning?.directed && <><p>{t("画面","Visuals")} {ready}/{scenes.length}　{fullTrack?t("整轨旁白","Full narration"):speech && lines>0 && `${t("人声","Speech")} ${spoken}/${lines}`}　{captions && captions!=="off" && t("字幕","Captions")}</p>
       <div className="an-state-bars" role="progressbar" aria-label={t("画面进度","Shot progress")} aria-valuemin={0} aria-valuemax={scenes.length} aria-valuenow={ready}>{scenes.map(s=><i key={s.shotId||s.index} data-state={saved(s) && (fullTrack || !speech || !s.narration || voiced(s))?"ready":saved(s) || voiced(s)?"part":"pending"}/>)}</div></>}
     {intervals.length>0 && ready>0 && ready<scenes.length && <div className="an-saved-intervals">
       <small>{t("可预览范围","Ready to preview")}</small>

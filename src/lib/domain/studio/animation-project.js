@@ -3,6 +3,7 @@ import {storyPlan,assignBeats,focusWindow} from "../../video/film-story.js";
 import {SPEC_FILE,OLD_TIMELINE,editorPlan,directSpec,orientationFor,filmPaper} from "../../video/film-spec.js";
 import {sourceNumbers,proposalProblem} from "../../video/storyboard-review.js";
 import {mentionedImage} from "../../video/image-references.js";
+import {drawingList} from "../../video/illustration-director.js";
 import {pendingVisuals} from "../../video/production-revision.js";
 import {compositionFor} from "../../video/shot-composition.js";
 import {fullNarration} from "../../video/clip-sources.js";
@@ -704,7 +705,13 @@ export function publicUsage(usage = {}) {
   const recording=selected?.mode==="library"?{id:selected.id,provider:selected.provider,cost:selected.cost,meter:selected.meter,speed:selected.speed || 1}:null;
   const ref=usage?.frameRef;
   const issue=usage?.writingStage && writingIssue(usage.writingProblem);
-  return {...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
+  const art=usage?.artOrder;
+  const pendingStudies=art?.directed && art.offer.references
+    ? drawingList(art).filter(item=>!item.key.startsWith("art") && !art.assets[item.key]).length:0;
+  return {...(usage?.illustration?{illustration:usage.illustration,artReference:usage.reference?.role || null}:{}),
+    ...(usage?.artProgress?{artProgress:usage.artProgress}:{}),
+    ...(art?{artPlanning:{planned:art.shots.length,count:art.count,max:art.max,directed:!!art.directed,pendingStudies}}:{}),
+    ...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
     ...(["plan","write","review","approval","board"].includes(usage?.writingStage)?{writingStage:usage.writingStage}:{}),
     ...(issue?{writingIssue:issue}:{}),
     ...(usage?.pendingSettlement?{pendingSave:true}:{}),

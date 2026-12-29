@@ -96,6 +96,25 @@ it("keeps the phone editor on the audio clock when old frame messages arrive, in
   expect(ref.current.time()).toBe(3.2);
 });
 
+it("holds the phone audio clock for a late illustration and resumes only an uninterrupted play",async()=>{
+  const {toggle,tick,nodes,report,ref}=phone();
+  await act(async()=>toggle());
+  tick(.6);
+  const position=ref.current.time();
+  report({type:"pictures",state:"loading",time:position});
+  expect(nodes[0].stop).toHaveBeenCalled();
+  expect(screen.getByText("Loading artwork…")).toBeTruthy();
+  report({type:"pictures",state:"ready"});
+  await act(async()=>{});
+  expect(nodes[1].start).toHaveBeenCalledWith(expect.any(Number),position);
+  report({type:"pictures",state:"loading",time:position});
+  act(()=>ref.current.seek(2));
+  report({type:"pictures",state:"ready"});
+  await act(async()=>{});
+  expect(nodes).toHaveLength(2);
+  expect(ref.current.time()).toBe(2);
+});
+
 it("cancels a phone start during device wake-up and stops output when leaving the page",async()=>{
   let wake;
   const resume=vi.fn(async()=>{}).mockImplementationOnce(()=>new Promise(resolve=>{wake=resolve;}));

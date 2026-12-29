@@ -30,8 +30,8 @@ export function visualPieces(scene,part) {
   return [{html,css,tracks,...(vector?{vector}:{}),from:0,length:scene.duration,rate:1,original:scene.duration,transition:scene.transition || 'cut'}];
 }
 function frameSource(scene,i) {
-  const {imageId,imageLayout,camera,film,captionStyle,styleTemplate}=scene.panels?.[i] || scene;
-  return {imageId,imageLayout,camera,film,captionStyle,...(styleTemplate!==undefined?{styleTemplate}:{})};
+  const {imageId,imageLayout,camera,film,captionStyle,styleTemplate,illustration}=scene.panels?.[i] || scene;
+  return {imageId,imageLayout,camera,film,captionStyle,...(illustration?{illustration}:{}),...(styleTemplate!==undefined?{styleTemplate}:{})};
 }
 function windows(scene,part,from,to) {
   const pieces=[],panels=[];

@@ -1,4 +1,5 @@
 "use client";
+import {ArtEdit,useArtQuote} from "@/components/video/IllustrationControls";
 import {scoreLabel,scoreStyleIds} from "@/lib/video/score-styles";
 import {planSeconds} from "@/lib/video/shot-plan";
 import {alignEffect} from "@/lib/video/motion-edit";
@@ -48,7 +49,7 @@ export function mixerSection(lane) {
   return lane==="text"?"captions":["voice","speech"].includes(lane)?"voice":lane==="effects"?"effects":["music","score"].includes(lane)?"music":"assets";
 }
 
-export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,refreshVoices,onListen,combined,correctVoice,recovered,file, width, height, locate, seek, playhead, review, sessionId, runId, usage, zh, save, disabled, onState, active, index, setIndex, targetLane }) {
+export default function AnimationMixer({ saveArt,ratio,ref,openVoices,library:voiceLibrary,refreshVoices,onListen,combined,correctVoice,recovered,file, width, height, locate, seek, playhead, review, sessionId, runId, usage, zh, save, disabled, onState, active, index, setIndex, targetLane }) {
   const [ask,decision] = useDecision(zh);
   const t = (cn, en) => zh ? cn : en;
   const section=mixerSection(targetLane?.lane);
@@ -92,6 +93,10 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   }, [active,section]);
   useEffect(() => {
     if (!active || !targetLane || (targetLane.index && targetLane.index!==index+1)) return;
+    if(file.illustration && ["references","image"].includes(targetLane.lane)) {
+      panel.current.scrollTop=0;
+      return;
+    }
     if (section==="music") {
       panel.current.scrollTop=0;
       if (!targetLane.fromRail) panel.current.querySelector(".vt-soundtrack")?.focus({preventScroll:true});
@@ -103,7 +108,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
     if (targetLane.fromRail) return;
     control?.focus({ preventScroll: true });
     if (control) panel.current.scrollTop = control.getBoundingClientRect().top - panel.current.getBoundingClientRect().top + panel.current.scrollTop - 36;
-  }, [active, targetLane,index,section]);
+  }, [active, targetLane,index,section,file.illustration]);
   const options = models.flatMap(model => model.voices.map((item,i) => ({ provider:model.id,voiceRevision:model.revision,voice:item.id,label: `${model.label} · ${item.label && item.label!==item.id?item.label:t(`音色 ${i+1}`,`Voice ${i+1}`)}`, cost: model.cost })));
   const selected = options[voice], scene = scenes[index];
   const songs=musicChoices(zh,library);
@@ -140,6 +145,11 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
     change("recompose")({style,take:(recompose?.take || 0)%1000000+1});
   }
   const clip={...file.scenes[index],...scene};
+  const [artSelection,selectArt]=useState({});
+  const isArt=!!(file.illustration && file.scenes[index]?.panels?.[0]?.illustration && saveArt);
+  const artQuote=useArtQuote(ratio,isArt && active && section==="assets");
+  const artIndex=artSelection.shot===index && artSelection.target===targetLane ? artSelection.part:
+    targetLane?.index===index+1 && file.scenes[index].panels?.[targetLane.part]?targetLane.part:0;
   // Sliced shots can be two halves of one continuous camera move.
   const canDissolve=(item,i)=>i>0 && (item.transition || "cut")==="cut" &&
     [file.scenes[i-1],file.scenes[i]].every(s=>s.ready && !s.locked && !s.panels);
@@ -189,7 +199,11 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
   const imageLayout=scene.imageLayout || (pickedLayer?{...defaultBox,layer:pickedLayer,fit:pickedLayer==="background"?"cover":"contain"}:undefined);
   function patch(change) {
     const visual=change.imageId && imageLayout ? {imageLayout} : {};
-    if (file.scenes[index].panels && "imageId" in change) visual.panels=file.scenes[index].panels.map(()=>({imageId:change.imageId}));
+    if (isArt && "imageId" in change) {
+      if(!change.imageId || clip.locked || file.locks?.includes("visual")) return;
+      const panels=scene.panels.map((panel,i)=>i===artIndex?{imageId:change.imageId}:panel);
+      change={...change,panels,imageId:panels[0].imageId};
+    } else if (file.scenes[index].panels && "imageId" in change) visual.panels=file.scenes[index].panels.map(()=>({imageId:change.imageId}));
     setScenes(items=>items.map((item,i)=>i===index?{...item,...visual,...("voiceId" in change?{voiceFit:undefined}:{}),...change}:item));
   }
   // A timeline level edit needs the history but not the asset catalogs.
@@ -354,11 +368,13 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
           </button>)}
       </fieldset>}
       <div className="space-y-3" hidden={section!=="assets"}>
-      <MediaShelf upload={file=>addMedia(null,file)} locate={locate} setScenes={setScenes} protectedIds={new Set([...history.past,...history.future].flatMap(referencedIds))} onRemoved={id=>{
+      {isArt && active && section==="assets" && <ArtEdit key={file.id+"-"+index+"-"+artIndex} scene={file.scenes[index]} current={scene.panels} index={artIndex} choose={part=>selectArt({shot:index,part,target:targetLane})}
+        {...{file,zh}} quote={artQuote} disabled={disabled || busy || dirty || combined || clip.locked || file.locks?.includes("visual")} seek={at=>seek(index,at)} save={saveArt}/>}
+      <MediaShelf picture={isArt?artIndex:undefined} upload={file=>addMedia(null,file)} locate={locate} setScenes={setScenes} protectedIds={new Set([...history.past,...history.future].flatMap(referencedIds))} onRemoved={id=>{
         setImages(items=>items.filter(a=>a.id!==id));setSounds(items=>items.filter(a=>a.id!==id));
       }} original={file.scenes} {...{zh,scenes,images,sounds,patch,speechAsset,musicAsset,audioUse,loadMore}} locks={scoreLocked?[...file.locks,"music"]:file.locks} disabled={disabled || busy} current={index} locked={!!file.scenes[index].locked} more={!!after}/>
       <LayerStack key={`${index}-${targetLane?.layerId || ""}`} scene={clip} {...{zh,images,patch,file,width,height,captions}} target={targetLane?.index===index+1 ? targetLane:null}/>
-      <MotionEditor key={`motion-${index}`} source={file.sources?.[`scenes/${index+1}.json`]} scene={clip} edits={scene.motions} {...{patch,zh}}/>
+      {!isArt && <MotionEditor key={`motion-${index}`} source={file.sources?.[`scenes/${index+1}.json`]} scene={clip} edits={scene.motions} {...{patch,zh}}/>}
       <TextLayers scene={file.scenes[index]} edits={scene.labels} {...{patch,zh}}/>
       </div>
       <div className="space-y-3" hidden={section!=="voice" && section!=="captions"}>
@@ -412,7 +428,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
       </div>
       <div className="space-y-3" hidden={section!=="assets"}>
       <fieldset disabled={file.scenes[index].locked} className="space-y-2 border-t border-divider pt-3">
-        <ImageLayout scene={file.scenes[index]} value={imageLayout} {...{patch,zh}}/>
+        {!isArt && <ImageLayout scene={file.scenes[index]} value={imageLayout} {...{patch,zh}}/>}
         {usage.sources?.length > 0 && <details className="py-2"><summary className="cursor-pointer text-primary">{t("联网调研来源", "Research sources")} ({usage.sources.length})</summary>{usage.sources.map(source => <a className="mt-2 block underline" rel="noreferrer" target="_blank" href={source.url} key={source.url}>{source.title}</a>)}</details>}
         {usage.stockEnabled && <details className="py-2">
           <summary className="cursor-pointer text-primary">{t("网络素材", "Stock photos")} · Pexels ({stock.length})</summary>
@@ -422,7 +438,7 @@ export default function AnimationMixer({ ref,openVoices,library:voiceLibrary,ref
             <a className="block truncate underline" target="_blank" rel="noreferrer" href={`https://www.pexels.com/photo/${item.id}/`}>{item.photographer} · Pexels</a>
           </div>)}</div>
         </details>}
-        {imageCost !== null && <div className="flex gap-2"><input className={`${field} flex-1`} placeholder={t("描述要生成的图片", "Describe an image")} value={prompt} maxLength={1500} onChange={event => setPrompt(event.target.value)} /><button className={button} disabled={!prompt.trim()} onClick={() => addMedia("generate")}>{t("生成配图", "Generate image")} · {imageCost} {t("积分", "credits")}</button></div>}
+        {!isArt && imageCost !== null && <div className="flex gap-2"><input className={`${field} flex-1`} placeholder={t("描述要生成的图片", "Describe an image")} value={prompt} maxLength={1500} onChange={event => setPrompt(event.target.value)} /><button className={button} disabled={!prompt.trim()} onClick={() => addMedia("generate")}>{t("生成配图", "Generate image")} · {imageCost} {t("积分", "credits")}</button></div>}
       </fieldset>
       </div>
       <div className="vt-stack" hidden={section!=="effects"}>

@@ -137,6 +137,100 @@ const SVG_RUNTIME = `(function () {
 // 分镜只使用统一的采样时钟。旧版自由 HTML 仍可使用内嵌 GSAP。
 const SCENE_RUNTIME = `
 const imageLoads = [];
+const plateNodes=new Map(), perFrame=new Map(), loadedPlates=new Map(), requests=new Map();
+let wantedPlates=new Set(), visiblePlates=[], currentPlate=-1, blending=false, pictureState="";
+const inView=entry=>entry.index===currentPlate || (blending && entry.index===currentPlate-1);
+function attachPicture(node,src,index) {
+  if(!src?.startsWith("plate:")) {
+    node.src=src;
+    imageLoads.push(node.decode());
+    return;
+  }
+  const slot=Number(src.slice(6));
+  if(!plateNodes.has(slot)) plateNodes.set(slot,[]);
+  if(!perFrame.has(index)) perFrame.set(index,new Set());
+  plateNodes.get(slot).push({node,index});
+  perFrame.get(index).add(slot);
+}
+function pictureStatus(force=false) {
+  let state="ready";
+  for(const slot of visiblePlates) {
+    if(requests.get(slot)?.failed) {state="failed";break;}
+    if(!loadedPlates.has(slot) || plateNodes.get(slot).some(e=>inView(e) && !e.decoded)) state="loading";
+  }
+  if(force || state!==pictureState) parent.postMessage({source:"animation-preview",type:"pictures",state,time},"*");
+  pictureState=state;
+}
+function pictureFailed(slot) {
+  if(!wantedPlates.has(slot)) return;
+  loadedPlates.delete(slot);
+  const req=requests.get(slot);
+  if(req) {req.when=Date.now()-3500;req.failed=req.attempts>=3;}
+  pictureStatus();
+}
+function mountPlate(slot,src) {
+  if(!wantedPlates.has(slot)) return;
+  if(typeof src!=="string" || !src.startsWith("data:image/webp;base64,")) return pictureFailed(slot);
+  loadedPlates.set(slot,src);
+  for(const entry of plateNodes.get(slot)) {
+    const {node,index}=entry;
+    if(index<currentPlate-1 || index>currentPlate+2 || node.hasAttribute('src')) continue;
+    node.src=src;
+    const stamp=entry.stamp={};
+    node.decode().then(()=>{
+      if(entry.stamp!==stamp) return;
+      entry.decoded=true;
+      pictureStatus();
+    },()=>{
+      if(entry.stamp!==stamp) return;
+      node.removeAttribute('src');
+      pictureFailed(slot);
+    });
+  }
+}
+function requestPlate(slot) {
+  const last=requests.get(slot);
+  if(last?.failed || loadedPlates.has(slot)) return;
+  if(last?.attempts>=3) {last.failed=true;pictureStatus();return;}
+  requests.set(slot,{when:Date.now(),attempts:(last?.attempts || 0)+1});
+  parent.postMessage({type:"need-picture",slot},"*");
+}
+function loadPictures(index,force=false) {
+  if(!plateNodes.size || index<0) return;
+  const shot=data[index];
+  const blend=index>0 && (shot.transition==="fade" || shot.transition==="slide") && time<shot.start+Math.min(.4,shot.duration/3);
+  if(!force && currentPlate===index && blending===blend) return;
+  currentPlate=index;
+  blending=blend;
+  const next=new Set();
+  visiblePlates=[];
+  for(const j of [index,index-1,index+1,index+2]) {
+    for(const slot of perFrame.get(j) || []) {
+      next.add(slot);
+      if((j===index || (j===index-1 && blending)) && !visiblePlates.includes(slot)) visiblePlates.push(slot);
+    }
+  }
+  for(const slot of wantedPlates) {
+    if(!next.has(slot)) {loadedPlates.delete(slot);requests.delete(slot);}
+    for(const e of plateNodes.get(slot)) if(!next.has(slot) || e.index<index-1 || e.index>index+2) {
+      e.stamp=null;e.decoded=false;e.node.removeAttribute('src');
+    }
+  }
+  wantedPlates=next;
+  for(const slot of next) {
+    if(loadedPlates.has(slot)) mountPlate(slot,loadedPlates.get(slot));
+    else if(!requests.has(slot)) requestPlate(slot);
+  }
+  pictureStatus(force);
+}
+addEventListener('message',event=>{
+  if(event.source!==parent || !plateNodes.size) return;
+  if(event.data?.type==='picture-probe') {
+    for(const slot of wantedPlates) if(!loadedPlates.has(slot)) requests.delete(slot);
+    loadPictures(currentPlate,true);
+  }
+  if(event.data?.type==='film-picture') mountPlate(event.data.slot,event.data.src);
+});
 // The guide lives outside the dissolving scene hosts and uses absolute
 // speech cues, so a seek has the same result as uninterrupted playback.
 function makeGuide(guide) {
@@ -193,7 +287,7 @@ function textVisibility(stage) {
     return shown;
   };
 }
-const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,layers,overlays,chunks,layout,captionStyle,transition,vector,localPaper}) => {
+const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,layers,overlays,chunks,layout,captionStyle,transition,vector,localPaper},frameIndex) => {
   const host = document.createElement('section');
   document.body.append(host);
   // Composite each scene as one opaque frame. Captions stay on the film clock,
@@ -237,19 +331,20 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
     if (!box) continue;
     const layer = new Image();
     const replacement=imageId && ((imageLayout?.layer==='background' && slot==='art') || (imageLayout?.layer==='icon' && slot==='icon'));
-    layer.src=pictures[replacement ? imageId : key];
+    attachPicture(layer,pictures[replacement ? imageId : key],frameIndex);
     if (replacement) layer.style.objectFit=imageLayout.fit;
-    box.append(layer); imageLoads.push(layer.decode());
+    box.append(layer);
   }
   let overlay=null;
   if (imageId && pictures[imageId] && (!imageLayout || imageLayout.layer==='overlay' || !stage.querySelector(imageLayout.layer==='background'?'[data-film="art"]':'[data-film="icon"]'))) {
     const image = new Image();
-    image.src = pictures[imageId];
+    const src=pictures[imageId];
+    const plate=stage.querySelector(".film-plate");
+    attachPicture(image,src,frameIndex);
     image.style.cssText = 'position:absolute;right:5%;top:10%;width:38%;height:70%;object-fit:contain;z-index:100';
     overlay=image;
     if (imageLayout) Object.assign(image.style,{right:'auto',left:imageLayout.x+'%',top:imageLayout.y+'%',width:imageLayout.w+'%',height:imageLayout.h+'%',objectFit:imageLayout.fit});
-    imageLoads.push(image.decode());
-    root.append(image);
+    (plate || root).append(image);
   }
   const objects=(overlays || []).map((item,i)=>{
     const node=document.createElement(item.type==='text'?'div':'img');
@@ -261,7 +356,7 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
         textAlign:item.align,color:item.color,overflowWrap:'anywhere',whiteSpace:'pre-wrap',textShadow:'0 2px 8px #0004'});
     } else {
       node.style.objectFit=item.fit;
-      if (item.picture) {node.src=pictures[item.picture];imageLoads.push(node.decode());}
+      if (item.picture) attachPicture(node,pictures[item.picture],frameIndex);
     }
     root.append(node);
     return {node,item};
@@ -343,15 +438,37 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
   return {host,artwork,stage,animations,start,duration,caption,chunks,transition,animatedVector,objects,styleCaption,pick,labelCount:texts.length};
 });
 let time = 0, origin = 0, playing = false, raf = 0, speed = 1;
+// Long illustrated films can contain hundreds of cuts. Touch just the
+// current frame and its outgoing transition on the playback clock.
+let displayed=-1;
+if(plateNodes.size) for(const shot of shots) shot.host.style.display='none';
+function visitFrames(sample) {
+  if(!plateNodes.size) return shots.forEach(sample);
+  let index=displayed;
+  if(index<0 || time<shots[index].start || (shots[index+1] && time>=shots[index+1].start)) {
+    let low=0,high=shots.length;
+    while(low+1<high) {
+      const mid=(low+high)>>1;
+      if(shots[mid].start<=time) low=mid;else high=mid;
+    }
+    index=low;
+    if(displayed>=0) shots[displayed].host.style.display='none';
+    if(displayed>0) shots[displayed-1].host.style.display='none';
+    displayed=index;
+  }
+  if(index) sample(shots[index-1],index-1);
+  sample(shots[index],index);
+}
 function draw(t) {
   time = Math.max(0, Math.min(total,t));
   if (updateGuide) updateGuide(time);
-  shots.forEach(({host,artwork,animations,start,duration,caption,chunks,transition,animatedVector,objects}, i) => {
+  visitFrames(({host,artwork,animations,start,duration,caption,chunks,transition,animatedVector,objects}, i) => {
     const next = shots[i+1];
     const active = time >= start && (!next || time < next.start);
     const blend = next && (next.transition === 'fade' || next.transition === 'slide') && time >= next.start && time < next.start+Math.min(.4,next.duration/3);
     host.style.display = active || blend ? 'block' : 'none';
     if (!active && !blend) return;
+    if(active) loadPictures(i);
     // Layers have an exclusive end. Hold the last visible pose of the outgoing
     // frame instead of dropping its overlays at the very start of a dissolve.
     const elapsed = blend ? Math.max(0,duration-.00001) : Math.min(duration,time-start);
@@ -385,7 +502,7 @@ function tick() {
 // Check visible text at a representative frame of each scene, before playback.
 const overflow = [],overlap=[];
 shots.forEach(({stage,start,duration,caption,chunks}, i) => {
-  if (!data[i].ready) return;
+  if (!data[i].ready || perFrame.has(i)) return;
   const shotIndex=data[i].index || i+1;
   // Measure the settled composition, not just the entrance. A second sample
   // catches a late pan carrying a partially visible label across an edge.
@@ -437,7 +554,14 @@ shots.forEach(({stage,start,duration,caption,chunks}, i) => {
   }
 });
 draw(0);
+if(plateNodes.size) setInterval(()=>{
+  for(const [slot,req] of requests) if(!req.failed && !loadedPlates.has(slot) && Date.now()-req.when>4500) requestPlate(slot);
+},1000);
 window.mainTimeline = {
+  missingPictures:()=>visiblePlates.filter(slot=>!loadedPlates.has(slot)),
+  decodingPictures:()=>pictureState==="loading",
+  mountPlate,
+  decodePictures:()=>Promise.all(visiblePlates.flatMap(slot=>plateNodes.get(slot).filter(inView).map(e=>e.node.decode()))),
   pick(x,y) {
     let index=shots.findLastIndex(s=>time>=s.start);
     const inside=rect=>x>=rect.left && x<=rect.right && y>=rect.top && y<=rect.bottom;

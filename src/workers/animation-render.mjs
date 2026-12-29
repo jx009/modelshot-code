@@ -2,6 +2,7 @@
 import { createServer } from "node:http";
 import { spawn,execFile } from "node:child_process";
 import { promisify } from "node:util";
+import {PLATE_TYPE,receivePlates} from "../lib/video/plate-transport.mjs";
 import {FILM_FPS,MAX_FILM_SECONDS,renderRequestBytes,renderTimeoutMs,videoRateLimit} from "../lib/video/film-capacity.mjs";
 import {renderScore} from "../lib/video/animation-score.js";
 import {mixGraph,verifyNarration,verifyOutput} from "./animation-audio.mjs";
@@ -112,7 +113,7 @@ async function encode(page, seek, project, directory, signal) {
   } finally { signal.removeEventListener("abort", terminate); terminate(); await closed; }
 }
 
-async function render(project, frames, res, signal) {
+async function render(project, frames, res, signal, pictures) {
   const { width, height, duration, times, preview } = project;
   if (!Array.isArray(project.audio) || !Array.isArray(project.tracks) || project.audio.length>project.tracks.length || project.tracks.some((track,i)=>{ const n=track.input ?? i;return !Number.isInteger(n) || n<0 || n>=project.audio.length; }) || typeof preview !== "string" || !preview.length || (frames && project.audio.length)) throw new Error("Invalid payload");
   if (![width, height].every(Number.isInteger) || !Number.isFinite(duration) || width < 1 || height < 1 || Math.max(width, height) > 1280 || duration < 1 || duration > MAX_FILM_SECONDS || project.tracks.length > 64) throw new Error("Invalid project");
@@ -136,10 +137,21 @@ async function render(project, frames, res, signal) {
       await document.fonts.ready;
       if (!window.mainTimeline || await window.mainTimeline.imagesReady === false) throw new Error("Incomplete frame");
     });
-    const seek = time => shot.evaluate(t => {
-      if (window.mainTimeline) window.mainTimeline.pause(t);
-      else { const svg = document.querySelector("svg"); svg.pauseAnimations(); svg.setCurrentTime(t); }
-    }, time);
+    const seek = async time => {
+      const pending=await shot.evaluate(t => {
+        if (window.mainTimeline) window.mainTimeline.pause(t);
+        else { const svg = document.querySelector("svg"); svg.pauseAnimations(); svg.setCurrentTime(t); }
+        const missing=window.mainTimeline?.missingPictures?.() || [];
+        return missing.length || window.mainTimeline?.decodingPictures?.() ? missing : null;
+      }, time);
+      if(!pending) return;
+      for(const slot of new Set(pending)) {
+        if(!pictures || !Number.isSafeInteger(slot) || slot<0 || slot>=project.pictureCount) throw Error("Missing picture");
+        const data=await readFile(join(pictures,String(slot)),{signal});
+        await shot.evaluate(({slot,src})=>window.mainTimeline.mountPlate(slot,src),{slot,src:"data:image/webp;base64,"+data.toString("base64")});
+      }
+      await shot.evaluate(()=>window.mainTimeline.decodePictures());
+    };
     if (frames) {
       const images = [];
       for (const t of times) { await seek(t); images.push((await page.screenshot({ type: "jpeg", quality: 82 })).toString("base64")); }
@@ -157,7 +169,7 @@ async function render(project, frames, res, signal) {
   } finally { signal.removeEventListener("abort", abort); await browser.close(); }
 }
 
-createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
+createServer({ requestTimeout: 180000, headersTimeout: 10000 }, async (req, res) => {
   if (req.headers.authorization !== `Bearer ${key}`) return res.writeHead(403).end();
   if (req.method==="GET" && req.url==="/ready") return res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"})
     .end(JSON.stringify({mix:3,review:2,indexedAudio:true,frames:true,busy}));
@@ -175,23 +187,32 @@ createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) 
   const controller = new AbortController();
   res.on("close", () => { if (!res.writableEnded) controller.abort(); });
   const expire=()=>{controller.abort(); if (!req.complete) req.destroy();};
-  let timer=setTimeout(expire,21000);
+  const withPictures=req.url==="/mp4" && req.headers["content-type"]===PLATE_TYPE;
+  let timer=setTimeout(expire,withPictures?180000:21000);
+  let pictures;
   try {
-    const chunks = []; let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size>maxBytes) return res.writeHead(413).end();
-      chunks.push(chunk);
+    let project,size=0;
+    if(withPictures) {
+      pictures=await mkdtemp(join(tmpdir(),"plates-"));
+      size=Number(req.headers["x-manifest-bytes"]);
+      project=await receivePlates(req,size,maxBytes,(slot,bytes)=>writeFile(join(pictures,String(slot)),bytes,{signal:controller.signal}));
+    } else {
+      const chunks = [];
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size>maxBytes) return res.writeHead(413).end();
+        chunks.push(chunk);
+      }
+      controller.signal.throwIfAborted();
+      project=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      chunks.length=0;
     }
-    controller.signal.throwIfAborted();
-    const project=JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    chunks.length=0;
     if (size>renderRequestBytes(project.duration)) return res.writeHead(413).end();
     if (req.url==="/mp4") {
       clearTimeout(timer);
       timer=setTimeout(expire,renderTimeoutMs(project.duration)-10000);
     }
-    await render(project,req.url==="/frames",res,controller.signal);
+    await render(project,req.url==="/frames",res,controller.signal,pictures);
   } catch (error) {
     if (res.headersSent) res.destroy();
     else if (error.code==="ANIMATION_MIX_MISMATCH") {
@@ -201,5 +222,9 @@ createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) 
     }
     else res.writeHead(500).end();
   }
-  finally { clearTimeout(timer); busy = false; activeJob=null; }
+  finally {
+    clearTimeout(timer);
+    if(pictures) await rm(pictures,{recursive:true,force:true}).catch(()=>{});
+    busy = false; activeJob=null;
+  }
 }).listen(Number(process.env.PORT || 8094), process.env.ANIMATION_RENDER_HOST || "127.0.0.1");

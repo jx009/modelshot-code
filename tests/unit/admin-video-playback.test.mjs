@@ -4,6 +4,8 @@ import { AppError } from "../../src/lib/http.js";
 import { FILM_STREAM, readFilm, streamFilm } from "../../src/lib/video/film-stream.js";
 
 const { db, auth, limit, prepare } = vi.hoisted(() => ({ db: {}, auth: vi.fn(), limit: vi.fn(), prepare: vi.fn() }));
+vi.mock("../../src/lib/domain/assets/preview.js",()=>({imagePreview:async asset=>Buffer.from(asset.id)}));
+vi.mock("../../src/lib/infra/storage/s3.js",()=>({objectStorage:()=>({})}));
 vi.mock("../../src/lib/prisma.js", () => ({ prisma: db }));
 vi.mock("@/lib/admin-auth", () => ({ requireAdmin: auth }));
 vi.mock("@/lib/domain/identity/rate-limit", () => ({ rateLimit: limit }));
@@ -36,6 +38,27 @@ it("rejects visitors and unexpected input before looking up a record", async () 
   expect((await open(undefined, { "sec-fetch-site": "cross-site" })).status).toBe(403);
   expect(db.animationRun.findUnique).not.toHaveBeenCalled();
   expect(db.adminAuditLog.create).not.toHaveBeenCalled();
+});
+
+it("authorizes and audits a numbered illustration without exposing a reference slot",async()=>{
+  const body={id:"record",picture:0};
+  auth.mockResolvedValueOnce({response:new Response(null,{status:403})});
+  expect((await open(body)).status).toBe(403);
+  expect(db.animationRun.findUnique).not.toHaveBeenCalled();
+  db.adminAuditLog.createMany=vi.fn();
+  const content=JSON.stringify({illustration:{anchors:{cast:"private-reference"}},scenes:[
+    {panels:[{imageId:"displayed-illustration",illustration:{}}]}]});
+  db.animationFile.findFirst=vi.fn(async()=>({content}));
+  asset={id:"displayed-illustration"};
+  const picture=await open(body);
+  expect(picture.status).toBe(200);
+  expect(picture.headers.get("content-type")).toBe("image/webp");
+  expect(await picture.text()).toBe(asset.id);
+  expect(db.adminAuditLog.createMany).toHaveBeenCalledWith({data:[expect.objectContaining({
+    adminId:"admin",action:"READ_VIDEO",targetUserId:"owner",businessKey:expect.stringMatching(/^read-film-art:admin:record:/)
+  })],skipDuplicates:true});
+  expect((await open({...body,picture:1})).status).toBe(404);
+  expect(db.asset.findFirst).toHaveBeenCalledOnce();
 });
 
 it("restores the pinned version without a share link and audits the read", async () => {

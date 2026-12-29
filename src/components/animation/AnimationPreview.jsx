@@ -14,6 +14,8 @@ import { soundtrack } from "@/lib/video/preview-audio";
 import { trackVolumes } from "@/lib/video/track-volume";
 import { Ellipsis, Scissors, Scan, SkipBack,SkipForward, PanelBottom, Volume2, VolumeX, Pause, Play, RotateCcw, Repeat, Maximize, Minimize, PencilLine, LoaderCircle } from "lucide-react";
 
+import {ownerBridge} from "@/lib/video/plate-player";
+
 const compactQuery = "(max-width: 820px), (max-width: 1024px) and (max-height: 520px) and (pointer: coarse)";
 const compactScreen = () => Boolean(window.matchMedia?.(compactQuery).matches);
 function watchScreen(refresh) {
@@ -34,6 +36,9 @@ const post = (frame, message) => frame.current?.contentWindow?.postMessage(messa
 export default function AnimationPreview({ ref,workbench=false,loadingAudio=false,onFrame,autoPlay=true,onVectorPick,onStart,playRequest, onPlayed, safeArea=false, initialTime = 0, preview, width, height, duration, zh, scenes = [], sources, pictures, captions, svg, demo = false, onEdit, selectedScene, selectedIds, editTimeline, onSplice, onLane,locks, onSelectScene, exportName, tracks, onMix, onRecording, obscured = false, savedMix, draftMix, onLevel, levelBusy }) {
   const t = (cn, en) => zh ? cn : en;
   const frame = useRef(null), stage = useRef(null);
+  const [pictureState,showPictureState]=useState(()=>Object.values(pictures || {}).some(src=>src?.startsWith("plate:"))?"loading":"ready");
+  const resumePicture=useRef(null);
+  useEffect(()=>ownerBridge(frame.current,pictures),[preview,pictures]);
   const sequence=useRef(0), requested=useRef(null), scrubbing=useRef(false);
   const sliderDrag=useRef(null);
   const jump = useRef(retainPlayhead(scenes,initialTime,duration));
@@ -127,6 +132,7 @@ export default function AnimationPreview({ ref,workbench=false,loadingAudio=fals
   const [preparing,setPreparing]=useState(false);
   const type = state.ready && recordingType(Boolean(tracks?.length));
   const cancelStartup=useCallback(()=>{
+    resumePicture.current=null;
     if (!startup.current) return;
     startup.current.controller.abort();
     startup.current=null;
@@ -349,7 +355,7 @@ export default function AnimationPreview({ ref,workbench=false,loadingAudio=fals
       const slot=shotCaptions(scene,width).findIndex(c=>c.start<=at && at<c.end);
       onMix(data.index,"text",{slot:Math.max(0,slot)});
     }
-    if (data.lane==="image" && ["background","icon","overlay"].includes(data.layer)) onMix(data.index,"image",{layer:data.layer});
+    if (data.lane==="image" && ["background","icon","overlay"].includes(data.layer)) onMix(data.index,"image",{layer:data.layer,time:data.time});
     if (data.lane==="shot") {
       if (onFrame && data.index===active?.index) position({type:"pause"},true,true);
       else onEdit?.(data.index);
@@ -370,12 +376,32 @@ export default function AnimationPreview({ ref,workbench=false,loadingAudio=fals
       post(frame, { type: "play", time: 0 });
     }
   });
+  const pictureStatus=useEffectEvent((value,at)=>{
+    if(!["ready","loading","failed"].includes(value)) return;
+    showPictureState(value);
+    if(value==="ready") {
+      const pending=resumePicture.current;
+      resumePicture.current=null;
+      if(pending!=null && !scrubbing.current && !requested.current) void startPlayback(pending);
+      return;
+    }
+    if(value==="failed") resumePicture.current=null;
+    if(!state.playing && !startup.current && !mobile.current?.active && !capture.current) return;
+    const resume=value==="loading" && !capture.current && !scrubbing.current && !requested.current;
+    const positionAt=mobile.current?.active?mobile.current.time:startup.current?.start ?? (Number.isFinite(at)?at:time);
+    capture.current?.abort();
+    audio.current?.sync(positionAt,false);
+    position({type:"seek",time:positionAt});
+    // An explicit seek, pause, page hide or audition cancels this continuation.
+    if(resume && positionAt<total) resumePicture.current=positionAt;
+  });
   useEffect(() => {
     const timer = setTimeout(() => setState(current => current.ready ? current : { ...current, ready: true }), 10000);
     let autoplay = autoPlay && !jump.current && (demo || (svg && !tracks?.length)) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const onMessage = event => {
       const data = event.data;
       if (event.source !== frame.current?.contentWindow || data?.source !== "animation-preview") return;
+      if(data.type==="pictures") {pictureStatus(data.state,data.time);return;}
       if (data.type==="time" && data.request<0) {mobile.current?.acknowledge(data.request);return;}
       if (mobile.current?.active && (data.type==="time" || data.type==="audio-clock")) return;
       if (data.type==="audio-clock") {
@@ -442,10 +468,10 @@ export default function AnimationPreview({ ref,workbench=false,loadingAudio=fals
   });
   const played=useRef(null);
   useEffect(()=>{
-    if (playRequest && played.current!==playRequest && !loadingAudio && !obscured && state.controllable) {
+    if (playRequest && played.current!==playRequest && pictureState==="ready" && !loadingAudio && !obscured && state.controllable) {
       played.current=playRequest; startRequested(playRequest); onPlayed?.(null);
     }
-  },[playRequest,loadingAudio,obscured,state.controllable,onPlayed]);
+  },[playRequest,loadingAudio,pictureState,obscured,state.controllable,onPlayed]);
   function position(message,reference,focus=false) {
     cancelStartup();
     const stopped=stopMobile();
@@ -504,10 +530,10 @@ export default function AnimationPreview({ ref,workbench=false,loadingAudio=fals
     } catch { setExpanded(!full); }
   }
   useImperativeHandle(ref, () => ({ seek, pendingFrame:()=>!!(requested.current || scrubbing.current), reference:()=>position({type:"pause"},true), pause:()=>position({type:"pause"}),time:()=>mobile.current?.active?mobile.current.time:time, record(gif=false) {
-    if (type && exportName && state.controllable && !recording && !obscured && (!gif || total<=15)) void record(gif?"image/gif":type);
+    if (pictureState==="ready" && type && exportName && state.controllable && !recording && !obscured && (!gif || total<=15)) void record(gif?"image/gif":type);
   } }));
   const partial=playableWindow(scenes,time);
-  const disabled = loadingAudio || recording || !state.controllable || partial?.end===0;
+  const disabled = pictureState!=="ready" || loadingAudio || recording || !state.controllable || partial?.end===0;
   const jumpShot=delta=>{
     const next=scenes[(active?.index || 1)-1+delta];
     if (next?.ready) {seek(next.start,!!onFrame);if (!onFrame) onSelectScene?.(next.index);}
@@ -551,6 +577,10 @@ export default function AnimationPreview({ ref,workbench=false,loadingAudio=fals
           }}/>}
         {guides && !recording && <div aria-hidden="true" className="pointer-events-none absolute inset-[6%] z-10 border border-dashed border-white/80"/>}
         {artwork}
+        {pictureState!=="ready" && <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50 text-sm text-white">
+          {pictureState==="failed"?<button className="rounded-lg bg-black/60 px-4 py-2" type="button" onClick={()=>post(frame,{type:"picture-probe"})}>{t("插画加载失败，点击重试","Image unavailable. Tap to retry.")}</button>:
+            <span role="status" className="inline-flex items-center gap-2"><LoaderCircle size={18} className="motion-safe:animate-spin"/>{t("正在载入插画…","Loading artwork…")}</span>}
+        </div>}
       </div>
     </div>
 

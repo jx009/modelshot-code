@@ -62,7 +62,7 @@ export function studioProgress(run, kind, board, op) {
   const usage = run.tokenUsage || {};
   let phase = run.status;
   if (phase === "running") {
-    phase = usage.retryAt > Date.now() ? (usage.capacityWait ? "queued" : "retry") :
+    phase = usage.artOrder?.directed ? "illustrating" : usage.retryAt > Date.now() ? (usage.capacityWait ? "queued" : "retry") :
       !op && usage.background && !run.lockedUntil ? "queued" : op?.stage ||
       (usage.researchPending ? "research" :
         ["plan","write","review","board"].includes(usage.writingStage) ? "script" : usage.voicePending || usage.voiceLead ? "voice" :
@@ -100,6 +100,7 @@ export async function projectProgress(db, userId, ids, cursors) {
     r."tokenUsage"->>'listenRequired'='true' AS "listenRequired",
     r."tokenUsage"#>>'{pendingSettlement,cost}' IS NOT NULL AS held,
     CASE WHEN r.status='paused' THEN r."tokenUsage"#>>'{timing,index}' END AS "timingShot",
+    r."tokenUsage"->'artProgress' AS "artProgress",
     r."tokenUsage"#>>'{speechProgress,requested}' AS "voiceRequested",
     r."tokenUsage"#>>'{speechProgress,ready}' AS "voiceReady",
     r."tokenUsage"->>'operation' AS operation, r."tokenUsage"->>'written'='true' AS written,
@@ -115,7 +116,7 @@ export async function projectProgress(db, userId, ids, cursors) {
     return { id, currentVersion, status, cursor, runId, steps, updatedAt, revisionPending, listenRequired, held, timingShot,
       ...(status === "completed" ? { lastPlayable:currentVersion } : {}),
       promptDuration:board?.duration ?? promptDuration,
-      voiceReady:row.voiceReady, voiceRequested:row.voiceRequested,
+      voiceReady:row.voiceReady, voiceRequested:row.voiceRequested,artProgress:row.artProgress,
       ...(board ? { ready:board.ready, total:board.total } : {}) };
   });
 }

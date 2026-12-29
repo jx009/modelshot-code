@@ -25,6 +25,13 @@ async function finishedJob(id, db) {
 export async function recordedFilm(adminId, id, options, db = prisma) {
   const run = await db.animationRun.findUnique({ where: { id }, select: { userId: true, status: true } });
   if (run && run.status !== "completed") throw new AppError("VIDEO_RECORD_UNFINISHED", 409);
+  if(options?.picture!=null) {
+    if(!run) throw new AppError("VIDEO_RECORD_NOT_FOUND",404);
+    const businessKey=`read-film-art:${adminId}:${id}:${Math.floor(Date.now()/3600000)}`;
+    await db.adminAuditLog.createMany({data:[{adminId,businessKey,action:"READ_VIDEO",targetUserId:run.userId,
+      detail:JSON.stringify({recordId:id,reason:"generation_audit",pictures:true})}],skipDuplicates:true});
+    return savedAnimation(id,options);
+  }
   const { owner, film } = run ? { owner: run.userId, film: await savedAnimation(id, options) } : await finishedJob(id, db);
   await db.adminAuditLog.create({ data: { adminId, action: "READ_VIDEO", targetUserId: owner, detail: JSON.stringify({ recordId: id, reason: "generation_audit" }) } });
   return film;

@@ -1,4 +1,6 @@
 "use client";
+import {PictureType,ArtSettings} from "@/components/video/IllustrationControls";
+import {artName} from "@/lib/video/illustrations";
 import {styleName} from "@/lib/video/style-catalog";
 import {DesignFields} from "./DesignLock";
 import { confirmProduction, DesignEntry, DirectorRates, PauseLimit } from "./StudioSettings";
@@ -72,7 +74,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const { preferredSound, sound, intent, automatic, seconds, storyPass, styles, style, direction, voiceUnavailable } = brief;
   const {manuscript,prompt}=brief;
   const draftError = animationDraftError(brief, zh);
-  const autoApprove=!manuscript && allowAuto;
+  const autoApprove=!manuscript && !draft.illustration && allowAuto;
   const setStyle = value => update({ style:value });
   const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
   const demoMusic = kind === "svg" ? autoSound : sound.music === "original";
@@ -136,6 +138,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         const price=t(`暂按 ${count} 镜估算，约 ${costs.join("–")} 积分。分镜可调整，按实际用量结算。`,`Estimate based on ${count} shots, ${costs.join("–")} credits. Final shot count and usage may vary.`);
         const flexible=automatic && intent.requested==null && sound.voice.mode!=="upload";
         const details=[flexible?`${ratio} · ${t(`按内容和录音确定时长，当前渲染容量为 ${MAX_FILM_SECONDS} 秒。`,`Timing follows the story and voice. Render capacity is ${MAX_FILM_SECONDS}s.`)}`:`${ratio} · ${seconds}s`,
+          draft.illustration && t("插画按实际生成张数另计。先审稿并确认生图积分上限，再开始绘制。","Images are billed separately. Review the script and confirm the image cap before drawing."),
           brief.writing && t("AI 通读输入、写稿和审稿，再设计分镜。长稿可分批处理，按实际用量计费。","AI reads, writes and reviews before storyboarding. Long scripts may be billed in batches."),
           !storyPass && longScript && t("长稿可能分批编写，每次调用按用量计费。","Long scripts may take several metered calls."),
           clips>narrationCapacity(sound) && t(`当前混音可容纳 ${narrationCapacity(sound)} 段独立配音。可在一镜中连续演示多个动作，或上传整段旁白。`,`This mix can hold ${narrationCapacity(sound)} voice clips. Group actions within shots or use a single uploaded narration.`),
@@ -223,8 +226,9 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           <h2>{t("从一个想法开始", "Start from an idea")}</h2>
           <div className="an-suggestions">{[["描边 Logo","Draw a logo"],["加载动画","Loading loop"],["文字动效","Kinetic type"],["线条描绘","Line tracing"],["手绘风","Sketch"],["流程图","Flowchart"],["数据可视化","Data story"],["地图路线","Route map"],["火柴人","Stick figure"],["产品演示","Product demo"],["科普图解","Illustration"]].map(([cn,en]) => <button key={cn} type="button" disabled={busy} onClick={() => { update({ prompt: `${t(cn,en)} · ${prompt}`.slice(0,4000) }); closePanel();setMobilePreview(false);requestAnimationFrame(()=>editor.current?.focus()); }}>{t(cn,en)}<ArrowUpRight size={13}/></button>)}</div>
         </>:<>
+          {draft.illustration?<ArtSettings value={draft.illustration} edit={update} zh={zh} disabled={busy}/>:<>
           <div className="flex items-center justify-between gap-2"><h2>{t("视觉风格", "Visual style")}</h2><button type="button" className="text-xs text-primary" disabled={templateLocked} onClick={()=>showShelf(true)}>{t("浏览模板 →","Browse templates →")}</button></div>
-          <DirectionPicker expanded disabled={busy} zh={zh} styles={styles} value={style} onChange={setStyle} direction={direction} setDirection={value => update({ direction: value })} history={intent.history} />
+          <DirectionPicker expanded disabled={busy} zh={zh} styles={styles} value={style} onChange={setStyle} direction={direction} setDirection={value => update({ direction: value })} history={intent.history} /></>}
         </>}
       </div>
       {!svg && <div hidden={!["voice","music","effects","captions"].includes(panel)} className="vs-fields">
@@ -250,7 +254,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           <h3>{t("导演模式", "Director mode")}</h3>
           <div className="an-direct-mode" role="group" aria-label={t("导演模式", "Director mode")}>
             <button type="button" disabled={busy} aria-pressed={!autoApprove} onClick={()=>setAutoApprove(false)}>{t("先审脚本", "Review script")}</button>
-            <button type="button" disabled={busy} aria-pressed={autoApprove} onClick={()=>setAutoApprove(true)}>{t("全自动 · 持续计费", "Auto · keep billing")}</button>
+            <button type="button" disabled={busy || !!draft.illustration} aria-pressed={autoApprove} onClick={()=>setAutoApprove(true)}>{t("全自动 · 持续计费", "Auto · keep billing")}</button>
           </div>
           <label className="vs-setting-check">
             <input type="checkbox" checked={storyPass} disabled={busy} onChange={e=>setStoryChoice(e.target.checked)}/>
@@ -271,6 +275,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
       <div className="vs-brief">
         <h1>{t("想做一部怎样的","What will your next ")}<em>{svg?t("动画","animation"):t("视频","film")}</em>{t("？"," be?")}</h1>
         <VideoModes {...{ mode: kind, modes, zh }} disabled={busy || processing || uploading} onMode={next => { closePanel();setError(""); setAutoApprove(false); setResearch(false); onMode(next); }} />
+        {!svg && <PictureType value={draft.illustration} edit={update} zh={zh} disabled={busy || processing || uploading}/>}
         <form className="an-composer" ref={composer} onSubmit={create}>
         <ManuscriptInput key={kind} {...{brief,zh,draftError}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
           <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest} value={draft.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})} placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…") : t("描述你想做的视频，也可以把要求和文章一起粘贴进来…", "Describe the video or paste your instructions and article together…")} />
@@ -281,8 +286,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
             <FrameParameters {...{zh,ratio,seconds,automatic,svg}} disabled={busy} edit={update}/>
             {!svg && <button type="button" onClick={()=>setPanel("voice")}><Mic size={15}/>{label}</button>}
             {svg && <SoundParameter {...{zh,autoSound}} disabled={busy} edit={update}/>}
-            <button type="button" data-parameter="styles" data-highlighted={selectedTemplate ? true : undefined}
-              onClick={()=>setPanel("style")}><Palette size={15}/>{styleName(style,styles,zh) || (direction?t("自定义","Custom"):t("风格","Style"))}</button>
+            <button type="button" data-parameter="styles" data-highlighted={selectedTemplate || draft.illustration ? true : undefined}
+              onClick={()=>setPanel("style")}><Palette size={15}/>{draft.illustration?artName(draft.illustration.style,zh):styleName(style,styles,zh) || (direction?t("自定义","Custom"):t("风格","Style"))}</button>
             <button type="button" onClick={()=>setPanel("settings")}><SlidersHorizontal size={15}/>{selected?.label || t("高级","Settings")}</button>
             <span className="an-submit">
           <button disabled={processing || uploading || busy || (!guest && (!selected || !prompt.trim()))} type="submit">{busy ? <LoaderCircle size={15} className="animate-spin"/> : <ArrowUp size={16}/>}{guest ? t("登录后创作", "Sign in to create") : t("开始创作", "Create")}</button>

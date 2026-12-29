@@ -97,6 +97,11 @@ export function useVisibleProject(host, row, enabled = true) {
 }
 
 export function progressLabel(project, zh) {
-  if (project.status !== "running" || !project.total) return null;
+  if (project.status !== "running") return null;
+  if(project.artProgress) {
+    const {done,total}=project.artProgress;
+    return zh?`绘制中 · ${done}/${total} 张`:`Illustrating · ${done}/${total}`;
+  }
+  if(!project.total) return null;
   return zh ? `制作中 · ${project.ready}/${project.total} 镜` : `Rendering · ${project.ready}/${project.total}`;
 }

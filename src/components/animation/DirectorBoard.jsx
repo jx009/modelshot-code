@@ -29,6 +29,11 @@ export function productionPhase(run, session, zh) {
   const { phase, targets = [], shots } = run.progress || {};
   const numbers = targets.join(zh ? "、" : ", ");
   if (run.status==="running" && run.usage?.pendingSave) return t("结果已暂存，正在恢复保存","Saving the returned result");
+  if(phase==="illustrating" && run.usage?.artProgress) {
+    const {done,total}=run.usage.artProgress;
+    return t(`正在绘制插画 · 已完成 ${done}/${total} 张`,`Illustrating · ${done}/${total} pictures ready`);
+  }
+  if(run.status==="running" && run.usage?.artPlanning?.planned>0 && !run.usage.artPlanning.directed) return t("正在设计插画和运镜","Planning illustrations and camera moves");
   if (phase==="queued") return t("排队中，空出名额后自动继续","Queued. Production will resume when a slot opens.");
   if (run.status==="running" && run.usage?.writingIssue==="script_duration") {
     return t("正在按时长调整稿件和配音分段","Fitting the script and voice clips to the available time");
@@ -177,7 +182,9 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
       {scenes.length > 0 && <div className="an-milestones">
         {run.usage.sources?.length > 0 && <span>{run.usage.sources.length} {t("条来源", "sources")}</span>}
         <span>{t("脚本", "Script")} · {count} {t("字", "chars")}</span>
-        {!drafting && <span>{t("画面", "Visuals")} · {ready}/{scenes.length}</span>}
+        {run.usage.artPlanning?.directed && run.usage.artProgress
+          ? <span>{t("插画","Art")} · {run.usage.artProgress.done}/{run.usage.artProgress.total}</span>
+          : !drafting && <span>{t("画面", "Visuals")} · {ready}/{scenes.length}</span>}
         {drafting ? null : file?.speechAsset || progress?.fullTrack ? <span>{t("整片人声", "Full narration")}</span> : total>0 && (run.usage.speech || run.usage.voicePending || voices > 0) && <span>{t("人声", "Voice")} · {voices}/{total}</span>}
         {run.usage.reviewed > 0 && <span>{t("复核", "Checked")} · {run.usage.reviewed} {t("帧", "frames")}</span>}
       </div>}

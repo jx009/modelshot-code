@@ -140,10 +140,12 @@ export async function startAnimation(brief, request, account, options = {}) {
     material: material ? { ...material, consent: true } : undefined,
     reference: reference ? { id: reference.id, role: referenceRole, consent: true } : undefined,
     recommended: html && preferredSound.voice.mode === "auto" && sound.voice.mode === "library",
-    flexible: automatic, direction: direction.trim() || undefined, style: html ? style : undefined,
+    flexible: automatic, direction: draft.illustration && html ? undefined : direction.trim() || undefined,
+    style: html && !draft.illustration ? style : undefined,
+    ...(html && draft.illustration?{illustration:draft.illustration}:{}),
     sound: html ? sound : undefined, autoSound: autoSound && !intent.silent,
     duration: seconds, prompt: brief.writing?prompt:prompt.trim(), model: model.id, terms: model.terms,
-    research: Boolean(html && !manuscript && model.webSearch && research), autoApprove: Boolean(html && !manuscript && autoApprove),
+    research: Boolean(html && !manuscript && model.webSearch && research), autoApprove: Boolean(html && !draft.illustration && !manuscript && autoApprove),
     background: Boolean(background), pauseAt: pauseAt ? Number(pauseAt) : undefined,
   };
   const digest = JSON.stringify([account, body]);

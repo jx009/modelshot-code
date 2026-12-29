@@ -1,10 +1,10 @@
 // Exercise the orchestration boundary entirely in memory. No DB, network or paid calls.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { animationCatalog, animationSnapshot, auditionVoice, controlAnimation, postAnimationMessage, stepAnimationSession } from "../../src/lib/domain/studio/animation-agent.js";
+import { animationCatalog, animationSnapshot, auditionVoice, controlAnimation, postAnimationMessage, stepAnimationSession, testAnimationChannel } from "../../src/lib/domain/studio/animation-agent.js";
 import { advanceAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { assertCreationAccess } from "../../src/lib/creation/access.js";
 import { publicUsage,reviewSamples } from "../../src/lib/domain/studio/animation-project.js";
-import { LOST_LIMIT,STALL_THRESHOLD } from "../../src/lib/domain/studio/animation-recovery.js";
+import { DIRECTOR_IDLE_MS,LOST_LIMIT,STALL_THRESHOLD } from "../../src/lib/domain/studio/animation-recovery.js";
 import { filmSpec } from "../../src/lib/video/film-spec.js";
 import {styleRequest} from "../../src/lib/domain/studio/style-direction.js";
 import { synthesizeSpeech } from "../../src/lib/domain/studio/voice.js";
@@ -1559,7 +1559,8 @@ it("releases a silent provider for retry without blocking other work",async()=>{
     signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
   }));
   const pending=advanceAnimationQueue();
-  await vi.advanceTimersByTimeAsync(299999);
+  expect(DIRECTOR_IDLE_MS).toBe(600000);
+  await vi.advanceTimersByTimeAsync(DIRECTOR_IDLE_MS-1);
   expect(run.lockedUntil).toBeInstanceOf(Date);
   await vi.advanceTimersByTimeAsync(1);
   await pending;
@@ -1622,4 +1623,19 @@ it('leaves a library retake in comparison before applying the take',async()=>{
   expect(speech).toHaveBeenCalledTimes(1);
   expect(db.animationRun.update.mock.calls[0][0].data).toMatchObject({status:'candidate',tokenUsage:{voicePending:false}});
   expect(db.videoOperation.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({shots:[1],respondedAt:expect.any(Date)})}));
+});
+
+it("tests a channel with the chosen reasoning effort and leaves room for it", async () => {
+  const ping={choices:[{finish_reason:"tool_calls",message:{content:null,tool_calls:[{id:"call_1",type:"function",function:{name:"ping",arguments:'{"ok":true}'}}]}}],usage:response.usage};
+  doubles.provider.mockResolvedValue(ping);
+  await testAnimationChannel(channel);
+  expect(doubles.provider.mock.calls.at(-1)[0]).toMatchObject({max_tokens:200});
+  expect(doubles.provider.mock.calls.at(-1)[0]).not.toHaveProperty("reasoning_effort");
+  expect(doubles.provider.mock.calls.at(-1)[1]).toMatchObject({timeout:15000,maxRetries:0});
+  await testAnimationChannel({...channel,animationMaxOutputTokens:16000,animationReasoningEffort:"xhigh"});
+  expect(doubles.provider.mock.calls.at(-1)[0]).toMatchObject({max_tokens:4000,reasoning_effort:"xhigh",tool_choice:"auto"});
+  expect(doubles.provider.mock.calls.at(-1)[1]).toMatchObject({timeout:45000,maxRetries:0});
+  // A small channel limit is still the ceiling.
+  await testAnimationChannel({...channel,animationReasoningEffort:"max"});
+  expect(doubles.provider.mock.calls.at(-1)[0]).toMatchObject({max_tokens:2000,reasoning_effort:"max"});
 });

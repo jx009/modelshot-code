@@ -2,6 +2,10 @@
 // exchange rate is independent of these customer-facing billing terms.
 export const ANIMATION_PRICING_DEFAULTS = { cnyPerUsd: 7, multiplier: 1 };
 export const CREDITS_PER_CNY = 10;
+// The wire format a channel speaks and how hard its model reasons. Without an
+// effort nothing is sent, so the model's own default applies.
+export const ANIMATION_API_FORMATS = ["chat", "responses", "messages"];
+export const ANIMATION_REASONING_EFFORTS = ["medium", "high", "xhigh", "max"];
 const rateKeys = ["inputTokensPer1M", "cachedInputTokensPer1M", "outputTokensPer1M"];
 const decimalPlaces = 4;
 const scale = 10 ** decimalPlaces;

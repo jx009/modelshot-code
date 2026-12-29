@@ -1,5 +1,5 @@
 import {isDoubaoChannel,selectedSpeech} from "../../../../lib/studio/doubao-speech.js";
-import { ANIMATION_PRICING_DEFAULTS, validAnimationPricing } from "../../../../lib/studio/animation-channels.js";
+import { ANIMATION_API_FORMATS, ANIMATION_PRICING_DEFAULTS, ANIMATION_REASONING_EFFORTS, validAnimationPricing } from "../../../../lib/studio/animation-channels.js";
 import { MAX_ANIMATION_STYLES } from "../../../../lib/video/animation-styles.js";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
@@ -73,7 +73,10 @@ const channelFields = { scope: z.enum(["public", "tool", "language"]).optional()
     multiplier: z.number().default(ANIMATION_PRICING_DEFAULTS.multiplier),
   }).strict().refine(validAnimationPricing).optional(),
   animationMaxOutputTokens: z.number().int().min(1000).max(100000).optional(),
+  animationLimitOutput: z.boolean().optional(),
   animationStreaming: z.boolean().optional(),
+  animationApiFormat: z.enum(ANIMATION_API_FORMATS).optional(),
+  animationReasoningEffort: z.enum(["", ...ANIMATION_REASONING_EFFORTS]).optional(),
   animationPexels: z.boolean().optional(),
   animationStyles: z.array(z.object({ id: z.string().regex(/^[a-z0-9_-]{1,64}$/), zh: z.string().trim().min(1).max(30), en: z.string().trim().min(1).max(40),
     title: z.string().trim().min(1).max(16), brief: z.string().trim().min(1).max(500), paper: z.string().regex(/^#[a-f0-9]{6}$/i),
@@ -120,8 +123,11 @@ function safeConfig(configStr, row) {
     ...(channelCapability(row, cfg) === "animation" ? {
       animationPricing: { ...ANIMATION_PRICING_DEFAULTS, ...cfg.animationPricing },
       animationMaxOutputTokens: cfg.animationMaxOutputTokens || 16000,
+      animationLimitOutput: Boolean(cfg.animationLimitOutput),
       animationStyles: cfg.animationStyles,
       animationStreaming: Boolean(cfg.animationStreaming),
+      animationApiFormat: cfg.animationApiFormat || "chat",
+      animationReasoningEffort: cfg.animationReasoningEffort || "",
       animationPexels: Boolean(cfg.animationPexels),
       animationReviewFrames: cfg.animationReviewFrames ?? 0,
       animationSupportsVision: cfg.animationSupportsVision !== false,
@@ -198,7 +204,7 @@ function animationProbeKey(kind, cfg) {
   if (cfg.studioCapability !== "animation") return null;
   if (!cfg.apiKeyEnc || !allowedProviderBaseURL(cfg.baseURL) || !validChannel(kind, cfg)) throw new AppError("ANIMATION_NOT_CONFIGURED", 422);
   const channel = { ...cfg, kind, apiKey: decryptSecret(cfg.apiKeyEnc) };
-  return { channel, digest: createHash("sha256").update(JSON.stringify([kind, cfg.model, cfg.baseURL, channel.apiKey, Boolean(cfg.animationStreaming)])).digest("hex") };
+  return { channel, digest: createHash("sha256").update(JSON.stringify([kind, cfg.model, cfg.baseURL, channel.apiKey, Boolean(cfg.animationStreaming), cfg.animationApiFormat || "chat", cfg.animationReasoningEffort || ""])).digest("hex") };
 }
 // A switch must not displace a working channel with an unreadable default.
 // Only read the one or two approved samples; no supplier call or DB lock here.
@@ -313,7 +319,7 @@ export async function PATCH(req) {
       if (cfg.studioCapability !== "video") { delete cfg.videoPricing; delete cfg.videoParamMode; delete cfg.videoResolutionModels; }
       if (input.pexelsKey) cfg.pexelsKeyEnc = encryptSecret(input.pexelsKey);
       if (cfg.animationPexels && !cfg.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
-      if (cfg.studioCapability !== "animation") { delete cfg.pexelsKeyEnc; delete cfg.animationPexels; delete cfg.animationStreaming; delete cfg.animationAudioVoice; delete cfg.animationVoices; delete cfg.animationStyles; delete cfg.animationMaxSteps; delete cfg.animationReviewFrames; delete cfg.animationPricing; delete cfg.animationMaxOutputTokens; delete cfg.animationSupportsVision; delete cfg.animationSupportsPromptCache; delete cfg.animationSupportsWebSearch; delete cfg.animationMinBalance; }
+      if (cfg.studioCapability !== "animation") { delete cfg.pexelsKeyEnc; delete cfg.animationPexels; delete cfg.animationStreaming; delete cfg.animationApiFormat; delete cfg.animationReasoningEffort; delete cfg.animationAudioVoice; delete cfg.animationVoices; delete cfg.animationStyles; delete cfg.animationMaxSteps; delete cfg.animationReviewFrames; delete cfg.animationPricing; delete cfg.animationMaxOutputTokens; delete cfg.animationLimitOutput; delete cfg.animationSupportsVision; delete cfg.animationSupportsPromptCache; delete cfg.animationSupportsWebSearch; delete cfg.animationMinBalance; }
       // 价格表清空（没有任何可用档位）表示改回单次固定价，直接移除而不是拒绝保存。
       if (cfg.videoPricing && !pricedResolutions(cfg.videoPricing).length) delete cfg.videoPricing;
       if (!validChannel(kind, cfg)) throw new AppError("PROVIDER_CAPABILITY_UNSUPPORTED", 422);
@@ -358,7 +364,7 @@ export async function PUT(req) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('provider-config', 0))::text`;
       const priority = (await tx.modelProvider.aggregate({ _max: { priority: true } }))._max.priority || 0;
       const config = { model: input.model, ...(input.chatModel ? { chatModel: input.chatModel } : {}), ...(input.baseURL ? { baseURL: normalizeBaseURL(input.baseURL) } : {}), ...(input.apiKey.trim() ? { apiKeyEnc: encryptSecret(input.apiKey.trim()) } : {}) };
-      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationStreaming", "animationPexels", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
+      for (const field of ["studioCapability", "imageMode", "scope", "videoInputMode", "videoDurations", "videoReferenceMode", "videoApi", "videoParameters", "videoVariants", "videoFieldChoices", "voiceOptions", "videoPricing", "videoParamMode", "videoResolutionModels", "animationStyles", "animationStreaming", "animationApiFormat", "animationReasoningEffort", "animationPexels", "animationReviewFrames", "animationPricing", "animationMaxOutputTokens", "animationLimitOutput", "animationSupportsVision", "animationSupportsPromptCache", "animationSupportsWebSearch", "animationMinBalance"]) if (input[field] !== undefined) config[field] = input[field];
       if (input.pexelsKey && config.studioCapability === "animation") config.pexelsKeyEnc = encryptSecret(input.pexelsKey);
       if (config.animationPexels && !config.pexelsKeyEnc) throw new AppError("PEXELS_KEY_REQUIRED", 422);
       if (config.videoPricing && !pricedResolutions(config.videoPricing).length) delete config.videoPricing;

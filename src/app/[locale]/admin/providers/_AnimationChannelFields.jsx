@@ -1,5 +1,5 @@
 import { channelPresets, channelStyles, MAX_ANIMATION_STYLES } from "@/lib/video/animation-styles";
-import { ANIMATION_PRICING_DEFAULTS, CREDITS_PER_CNY, animationCharge, animationCreditRates, validAnimationPricing } from "@/lib/studio/animation-channels";
+import { ANIMATION_API_FORMATS, ANIMATION_PRICING_DEFAULTS, ANIMATION_REASONING_EFFORTS, CREDITS_PER_CNY, animationCharge, animationCreditRates, validAnimationPricing } from "@/lib/studio/animation-channels";
 import { cloneElement, useState } from "react";
 
 function Field({ label, children }) {
@@ -7,6 +7,7 @@ function Field({ label, children }) {
 }
 
 const EMPTY_PRICING = { inputTokensPer1M: "", cachedInputTokensPer1M: "", outputTokensPer1M: "", ...ANIMATION_PRICING_DEFAULTS };
+const FORMAT_LABELS = { chat: "/v1/chat/completions（默认）", responses: "/v1/responses", messages: "/v1/messages" };
 const whole = event => Math.max(0, Math.round(Number(event.target.value) || 0));
 const sample = { inputTokens: 10000, cachedInputTokens: 10000, outputTokens: 1000 };
 const format = value => value.toLocaleString("zh-CN", { maximumFractionDigits: 12 });
@@ -47,11 +48,22 @@ export function AnimationSettingsFields({ value, onChange }) {
       <p className="text-xs leading-relaxed text-secondary-text">每次调用的美元金额 × 结算汇率 × {CREDITS_PER_CNY} × 扣费倍率，最后向上取整。缓存命中只计一次。倍率为 0 时模型免费。配音和导出按各自配置计费。</p>
     </fieldset>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <Field label="最大输出 token 数（1000–100000）"><input required type="number" min="1000" max="100000" step="1000" value={value.animationMaxOutputTokens ?? 16000} onChange={event => onChange({ animationMaxOutputTokens: whole(event) })} /></Field>
+      <Field label="单步输出预算 token 数（1000–100000）"><input required type="number" min="1000" max="100000" step="1000" value={value.animationMaxOutputTokens ?? 16000} onChange={event => onChange({ animationMaxOutputTokens: whole(event) })} /></Field>
       <Field label="关键帧自查（每版 0–12 张，0 关闭）"><input type="number" required min="0" max="12" disabled={value.animationSupportsVision === false} value={value.animationReviewFrames ?? 0} onChange={event => onChange({ animationReviewFrames: whole(event) })} /></Field>
       <label className="text-xs text-secondary-text"><input type="checkbox" checked={value.animationSupportsVision !== false} onChange={event => onChange({ animationSupportsVision: event.target.checked })} /> 支持图片输入（自查需隔离渲染服务，按实际 token 计费）</label>
       <Field label="余额阈值（积分）"><input required type="number" min="0" max="10000" step="1" value={value.animationMinBalance ?? ""} onChange={event => onChange({ animationMinBalance: event.target.value === "" ? "" : whole(event) })} /></Field>
     </div>
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <Field label="调用格式"><select value={value.animationApiFormat || "chat"} onChange={event => onChange({ animationApiFormat: event.target.value })}>
+        {ANIMATION_API_FORMATS.map(format => <option key={format} value={format}>{FORMAT_LABELS[format]}</option>)}
+      </select></Field>
+      <Field label="思考强度"><select value={value.animationReasoningEffort || ""} onChange={event => onChange({ animationReasoningEffort: event.target.value })}>
+        <option value="">模型默认（不指定）</option>
+        {ANIMATION_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{effort}</option>)}
+      </select></Field>
+    </div>
+    <label className="block text-xs text-secondary-text"><input type="checkbox" checked={Boolean(value.animationLimitOutput)} onChange={event => onChange({ animationLimitOutput: event.target.checked })} /> 把单步输出预算作为硬上限发给模型（默认不限制，由模型自行决定输出和思考的长度）</label>
+    <p className="text-xs text-secondary-text">单步输出预算用于规划每步画几镜和费用预估。调用格式和思考强度都需要通道与模型支持，保存时的连接测试会按所选设置发起。思考越强越慢、越贵；不限制时单次调用的费用没有上限，开启硬上限后思考也计入其中。联网调研不使用思考强度。/v1/messages 必须带上限，不限制时按 128000 发送。</p>
     <label className="block text-xs text-secondary-text"><input type="checkbox" checked={Boolean(value.animationStreaming)} onChange={event => onChange({ animationStreaming: event.target.checked })} /> 流式接收模型输出（通道必须支持流式工具调用与 include_usage，整步结束再保存）</label>
     <p className="text-xs text-secondary-text">旁白由「视频旁白与音色」中指定的豆包语音通道合成。动画模型只负责导演与画面，不需要支持音频输出。</p>
     <details className="rounded-xl border border-divider p-3 text-xs text-secondary-text">

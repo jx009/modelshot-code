@@ -78,7 +78,8 @@ export function transientGenerationFailure(error, speech) {
   return ["ANIMATION_MODEL_TIMEOUT","ANIMATION_MODEL_FAILED","ANIMATION_MODEL_LIMITED","EMPTY_PROVIDER_RESULT"].includes(error.code);
 }
 
-export const DIRECTOR_IDLE_MS = 5 * 60 * 1000;
+// Deep reasoning can stay silent for minutes before the first output.
+export const DIRECTOR_IDLE_MS = 10 * 60 * 1000;
 
 // Long streams can outlive many leases. Only a silent connection expires.
 // Await the last renewal before settling under the latest lease token.

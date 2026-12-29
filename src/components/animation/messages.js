@@ -103,6 +103,8 @@ const writingReasons={
   script_length:["模型多次未能在单次输出上限内返回完整内容","The model repeatedly ran out of output space"],
   script_format:["模型返回的稿件信息不完整","The model returned incomplete script data"],
   script_board:["分镜编号或画面说明还不完整","Some shot numbers or visual directions are missing"],
+  ...Object.fromEntries(["board_summary","board_summary_long","board_animation","board_animation_long","board_handoff","board_handoff_long",
+    "board_style","board_style_long","board_order"].map(key=>[key,["分镜编号或画面说明还不完整","Some shot numbers or visual directions are missing"]])),
   script_numbers:["稿件中的数字还没和原文核对上","Some figures still need to be checked against the source"],
   script_evidence:["部分要点或引用还需核对","Some claims or citations need checking"],
   script_paragraphs:["段落长度、顺序或数量不符合要求","Paragraph length, order or count needs adjustment"],

@@ -10,6 +10,7 @@ import {arrangement} from "../../video/film-score.js";
 import {chapterGuide,bindGuide} from "../../video/film-guide.js";
 import {sourceNumbers} from "../../video/storyboard-review.js";
 import {compositionFor} from "../../video/shot-composition.js";
+import {HANDOFF_LIMIT,SHOT_TEXT_LIMIT} from "../../video/shot-plan.js";
 import {MAX_FILM_SECONDS,planSeconds,validFilmSeconds,TIMELINE_SLOTS} from "../../video/shot-plan.js";
 import {checkCoverage,editorialScope} from "../../video/film-scope.js";
 
@@ -300,18 +301,37 @@ function proposal(plan,paragraphs,review,ctx) {
   return result;
 }
 
+// A director cannot count characters, and a few more never hurt a drawing.
+// Keep every word. Refuse only a missing field or a runaway reply, and name
+// the paragraph, the field and its size, so the next attempt can fix it.
+function boardFault(value,max,name,number) {
+  const at="Paragraph "+number+": "+name;
+  if (typeof value!=="string" || !value.trim()) return at+" is missing. Supply visualSummary, animation and handoff as text for this paragraph.";
+  if (value.length>max) return at+" has "+value.length+" characters. Keep it under "+max+".";
+  return validCopy(value,max)?"":at+" is missing usable text. Rewrite it as plain text.";
+}
+const styleFault=value=>typeof value!=="string" || !value.trim()?"Style is missing. Supply style: one coherent art style for the whole film.":
+  value.length>SHOT_TEXT_LIMIT?"Style has "+value.length+" characters. Keep it under "+SHOT_TEXT_LIMIT+".":
+  validCopy(value,SHOT_TEXT_LIMIT)?"":"Style is missing usable text. Rewrite it as plain text.";
+
 function stageBoard(plan,args,ctx) {
   const {writing}=plan,first=writing.next || 1;
   check(Array.isArray(args.scenes) && args.scenes.length,"Supply a consecutive batch of remaining shots.");
   const scenes=plan.scenes.slice();
-  let next=first;
+  let next=first,fault="";
   for (const row of args.scenes) {
     if (Number.isInteger(row?.number) && row.number<next) continue;
-    if (row?.number!==next || next>scenes.length) break;
+    if (next>scenes.length) break;
+    if (row?.number!==next) {
+      fault="Start at paragraph "+next+". The entry received is numbered "+(Number.isInteger(row?.number)?row.number:"without a whole number")+".";
+      break;
+    }
     const prior=scenes[next-1];
     const description=prior.authorVisual?prior.description:row.visualSummary;
-    const handoff=prior.handoff || (typeof row.handoff==="string"?row.handoff.slice(0,100).replace(/[\uD800-\uDBFF]$/u,""):"");
-    if (!validCopy(description,500) || !validCopy(row.animation,320) || !validCopy(handoff,100)) break;
+    const handoff=prior.handoff || row.handoff;
+    fault=boardFault(description,SHOT_TEXT_LIMIT,"visualSummary",next) || boardFault(row.animation,SHOT_TEXT_LIMIT,"animation",next) ||
+      boardFault(handoff,HANDOFF_LIMIT,"handoff",next);
+    if (fault) break;
     const {layout,imagePlan,acceptance}=sceneBrief(row);
     const focus=typeof row.focusPhrase==="string" && row.focusPhrase.length<=80 && prior.narration.includes(row.focusPhrase)?row.focusPhrase:"";
     const composition=prior.composition && prior.composition!=="auto"?prior.composition:compositionFor({...prior,description,composition:row.composition});
@@ -319,10 +339,12 @@ function stageBoard(plan,args,ctx) {
       animation:row.animation.trim(),layout,imagePlan,acceptance,composition,handoff,...(focus?{focusPhrase:focus}:{})};
     next++;
   }
-  check(next>first,"Continue at paragraph "+first+" in order. Supply visualSummary, animation and handoff for this paragraph.");
+  check(next>first,fault || "Continue at paragraph "+first+" in order. Supply visualSummary, animation and handoff for this paragraph.");
   const staged={...plan,scenes};
   if (first===1) {
-    staged.style=plan.style || copyField(args.style || args.visualDirection?.styleName,500,"coherent art style");
+    const style=plan.style || args.style || args.visualDirection?.styleName;
+    check(!styleFault(style),styleFault(style));
+    staged.style=style.trim();
     const design=artDirection(args.visualDirection,staged.style);
     if (Object.hasOwn(plan,"originalDirection") || plan.styleId && plan.styleId!=="custom") {
       design.colors=plan.visualDirection.colors;
@@ -356,7 +378,7 @@ function directBoard(plan,ctx) {
   const first=plan.writing.next || 1;
   const remaining=plan.scenes.slice(first-1);
   if (!remaining.length || ctx.hasReference && first===1 ||
-      remaining.some(row=>!validCopy(row.description,500) || !validCopy(row.narration,400))) return null;
+      remaining.some(row=>!validCopy(row.description,SHOT_TEXT_LIMIT) || !validCopy(row.narration,400))) return null;
   const scenes=plan.scenes.map((row,i)=>i+1<first?row:{...row,composition:compositionFor(row)});
   const staged={...plan,scenes,writing:{...plan.writing,stage:"done",next:undefined,directFrom:first}};
   return {status:"running",errorCode:null,planned:true,localRecovery:true,names:["stage_narration"],results:[],

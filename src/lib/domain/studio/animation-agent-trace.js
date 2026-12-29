@@ -12,6 +12,10 @@ const tools=new Set(["read_scene","write_scene","repair_scene","write_film","con
 const writingIssues=[
   [/^Response truncated\. Send a shorter complete call/i,"script_length"],
   [/^Return exactly one (?:plan|write|review|stage)_narration tool|^Check all required fields and arrays for .*_narration|^Return changes and checks/i,"script_format"],
+  [/^Paragraph \d+: visualSummary has \d/i,"board_summary_long"],[/^Paragraph \d+: visualSummary/i,"board_summary"],
+  [/^Paragraph \d+: animation has \d/i,"board_animation_long"],[/^Paragraph \d+: animation/i,"board_animation"],
+  [/^Paragraph \d+: handoff has \d/i,"board_handoff_long"],[/^Paragraph \d+: handoff/i,"board_handoff"],
+  [/^Style has \d/i,"board_style_long"],[/^Style is missing/i,"board_style"],[/^Start at paragraph/i,"board_order"],
   [/^Continue at paragraph|^Supply a consecutive batch of remaining shots|^Supply coherent art style/i,"script_board"],
   [/unsupported numbers|figures against cited|figures and qualifications/i,"script_numbers"],
   [/missing facts|fact IDs|fact and paragraph|revised narration|source blocks|missing blocks|original passage|verified by this excerpt/i,"script_evidence"],

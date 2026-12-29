@@ -4,7 +4,7 @@ import {sourceNumbers} from "@/lib/video/storyboard-review";
 import {compositions} from "@/lib/video/shot-composition";
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Redo2, Scissors, Trash2, Undo2 } from "lucide-react";
 import { requestKey } from "@/lib/client-api";
-import { MAX_FILM_SECONDS,TIMELINE_SLOTS, cutScript, joinScript, moveShot, planProblem, planSeconds } from "@/lib/video/shot-plan";
+import { HANDOFF_LIMIT,MAX_FILM_SECONDS,SHOT_TEXT_LIMIT,TIMELINE_SLOTS, cutScript, joinScript, moveShot, planProblem, planSeconds } from "@/lib/video/shot-plan";
 import { narrationFits } from "@/lib/video/animation-director";
 import {changeLine} from "@/lib/video/script-editor";
 import { Choice } from "./DirectorControls";
@@ -50,7 +50,7 @@ export default function ShotFields({rows,i,update,zh,bound=false,verbatim=false,
     {!finished && <details className="an-shot-guidance">
       <summary>{t("讲解重点、衔接与参考","Intent, handoff & references")} {sources.length?`· ${sources.length}`:""}</summary>
       <label>{t("本镜新信息","New idea")}<textarea rows={2} value={row.intent || ""} maxLength={120} onChange={e=>patch({intent:e.target.value})}/></label>
-      <label>{next?t("如何引向下一镜","Handoff to next shot"):t("收尾画面","Final pose")}<textarea rows={2} value={row.handoff || ""} maxLength={100} onChange={e=>patch({handoff:e.target.value})}/></label>
+      <label>{next?t("如何引向下一镜","Handoff to next shot"):t("收尾画面","Final pose")}<textarea rows={2} value={row.handoff || ""} maxLength={HANDOFF_LIMIT} onChange={e=>patch({handoff:e.target.value})}/></label>
       {references.length>0?<>
         <p>{t("标记供核查的参考资料，不会加入朗读。改动事实描述后请重新勾选。","Mark sources for review, not narration. Recheck them after editing the claims.")}</p>
         {references.map((source,n)=><div key={source.url} className="an-shot-citation">
@@ -59,7 +59,7 @@ export default function ShotFields({rows,i,update,zh,bound=false,verbatim=false,
         </div>)}
       </>:<small>{t("没有可引用的联网资料，请核对专名、数字和出处。","No web sources available. Check names, numbers and attribution.")}</small>}
     </details>}
-    {!finished && <label>{t("画面与运镜","Visual direction")}<textarea rows={3} maxLength={500} value={row.description} onChange={e=>patch({description:e.target.value})}/></label>}
+    {!finished && <label>{t("画面与运镜","Visual direction")}<textarea rows={3} maxLength={SHOT_TEXT_LIMIT} value={row.description} onChange={e=>patch({description:e.target.value})}/></label>}
     <div className="an-shot-tools"><label>{t("时长（秒）","Seconds")}<input type="number" min={.5} max={MAX_FILM_SECONDS} step="any" value={row.duration || ""} onChange={e=>patch({duration:Number(e.target.value)})}/></label>
       <Choice zh={zh} aria-label={t("转场","Transition")} value={row.transition} onChange={e=>patch({transition:e.target.value})}>
         <option value="cut">{t("切入","Cut")}</option><option value="fade">{t("淡入","Fade")}</option><option value="slide">{t("滑入","Slide")}</option>

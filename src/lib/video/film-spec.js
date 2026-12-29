@@ -1,5 +1,6 @@
 // The disk format is also the director's contract. Editor-only state stays in
 // production so it can be omitted from a portable brief and model context.
+import {SHOT_TEXT_LIMIT} from "./shot-plan.js";
 export const SPEC_FILE = "spec.json";
 export const OLD_TIMELINE = "timeline.json";
 export const SPEC_VERSION = "html-video-spec-v1";
@@ -40,8 +41,8 @@ export function artDirection(input,style="",preset) {
     styleName:line(input?.styleName,60) || line(preset?.title,60) || line(style,60),
     theme:light?"light":"dark",
     colors:{background,text,subText:color(colors?.subText) || text,accent,accent2:color(colors?.accent2) || accent},
-    font:line(input?.font,60),background:line(input?.background) || line(style),
-    typography:line(input?.typography),layout:line(input?.layout),motion:line(input?.motion)
+    font:line(input?.font,60),background:line(input?.background,SHOT_TEXT_LIMIT) || line(style,SHOT_TEXT_LIMIT),
+    typography:line(input?.typography,SHOT_TEXT_LIMIT),layout:line(input?.layout,SHOT_TEXT_LIMIT),motion:line(input?.motion,SHOT_TEXT_LIMIT)
   };
 }
 
@@ -51,7 +52,7 @@ export function sceneBrief(input) {
   return {
     ...(Number.isInteger(input?.beat) && input.beat>0 ? {beat:input.beat}:{}),
     ...(line(input?.focusPhrase,80)?{focusPhrase:line(input.focusPhrase,80)}:{}),
-    layout:line(input?.layout),animation:line(input?.animation,320),
+    layout:line(input?.layout,SHOT_TEXT_LIMIT),animation:line(input?.animation,SHOT_TEXT_LIMIT),
     imagePlan:{kind:"none",subject:line(input?.imagePlan?.subject,120),sourceUrl:"",searchKeywords:"",
       prompt:"",fallback:"html_animation",note:line(input?.imagePlan?.note,120)},
     acceptance:list(input?.acceptance,4)

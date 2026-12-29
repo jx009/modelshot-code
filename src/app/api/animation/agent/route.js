@@ -1,6 +1,6 @@
 import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,usesEditorialPlan} from "@/lib/video/manuscript";
 import {scoreStyleIds} from "@/lib/video/score-styles";
-import {validFilmSeconds,MAX_FILM_SECONDS,MAX_SVG_SECONDS,MIN_SHOT_SECONDS,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
+import {validFilmSeconds,HANDOFF_LIMIT,MAX_FILM_SECONDS,MAX_SVG_SECONDS,MIN_SHOT_SECONDS,SHOT_TEXT_LIMIT,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {openFilms} from "@/lib/video/open-films";
 import {metricIds} from "@/lib/video/film-variables";
 import {stickers} from "@/lib/video/stickers";
@@ -25,8 +25,8 @@ const control = { ...cursor, revision: z.number().int().positive() };
 const shotId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 const shot = z.object({shotId,title:z.string().trim().min(1).max(80),duration:z.number().min(MIN_SHOT_SECONDS).max(MAX_FILM_SECONDS),transition:z.enum(["slide","fade","cut"])}).strict();
 const composition=z.enum(compositions.map(([key])=>key)).optional();
-const guidance={intent:z.string().trim().max(120).optional(),handoff:z.string().trim().max(100).optional(),sources:z.array(z.number().int().min(1).max(6)).max(6).optional()};
-const scriptRow = shot.extend({...guidance,composition,description:z.string().trim().min(1).max(500),narration:z.string().trim().max(400)}).strict();
+const guidance={intent:z.string().trim().max(120).optional(),handoff:z.string().trim().max(HANDOFF_LIMIT).optional(),sources:z.array(z.number().int().min(1).max(6)).max(6).optional()};
+const scriptRow = shot.extend({...guidance,composition,description:z.string().trim().min(1).max(SHOT_TEXT_LIMIT),narration:z.string().trim().max(400)}).strict();
 const script = z.array(scriptRow).min(1).max(TIMELINE_SLOTS);
 const captionStyle=z.object({font:z.enum(["system-ui","serif","monospace","sans-serif"]),size:z.number().int().min(16).max(80),bottom:z.number().min(2).max(86),
   color:z.string().regex(/^#[0-9a-f]{6}$/i),background:z.enum(["transparent","#000000aa","#000000","#ffffffcc"]),stroke:z.number().min(0).max(5)}).strict();
@@ -82,7 +82,7 @@ const mixSchema=z.object({ ...cursor,rows:arrangement.optional(), revision:z.num
 const draftMix=mixSchema.omit({rows:true,sessionId:true,runId:true,steps:true,revision:true,previewOnly:true,waiveSpeech:true})
   .extend({musicDuration:z.number().min(0).max(1800).nullable().optional()});
 const draftRow=shot.extend({...guidance,composition,title:z.string().max(80),duration:z.number().min(0).max(MAX_FILM_SECONDS),source:shotId.optional(),locked:z.boolean().optional(),
-  description:z.string().max(500).optional(),narration:z.string().max(400).optional()}).strict();
+  description:z.string().max(SHOT_TEXT_LIMIT).optional(),narration:z.string().max(400).optional()}).strict();
 const design=z.object({color:z.string().regex(/^#[a-f0-9]{6}$/i).optional(),subject:z.string().trim().max(180).optional()}).strict();
 // Template inputs are content only. Never accept a source file, an asset ID,
 // an endpoint, a price, or any authority to generate or charge on this route.
@@ -165,7 +165,7 @@ const schemas = {
   replaceVoice:z.object({...control,voice:libraryVoice,reuse,amount:z.number().int().nonnegative()}).strict(),
   feedback: z.object({ ...cursor, rating: z.number().int().min(1).max(5).optional(), favorite: z.boolean().optional(), share: z.union([z.boolean(), z.literal("status")]).optional() }).strict(),
   mix:mixSchema,
-  stageEdit:z.object({...cursor,shotId,reviseSource:z.literal(true).optional(),redraw:z.array(shotId).min(1).max(TIMELINE_SLOTS).optional(),description:z.string().trim().min(1).max(500),base:z.string().max(500),nonce:shotId,
+  stageEdit:z.object({...cursor,shotId,reviseSource:z.literal(true).optional(),redraw:z.array(shotId).min(1).max(TIMELINE_SLOTS).optional(),description:z.string().trim().min(1).max(SHOT_TEXT_LIMIT),base:z.string().max(SHOT_TEXT_LIMIT),nonce:shotId,
     retake:z.object({voice:libraryVoice,visual:z.boolean(),revision:control.revision,model:z.string().min(1).max(128),terms}).strict().optional(),
     original:z.object({title:z.string().max(80),narration:z.string().max(400),transition:shot.shape.transition,composition:z.string().max(16)}).strict().optional(),
     title:shot.shape.title.optional(),narration:z.string().trim().max(400).optional(),transition:shot.shape.transition.optional(),composition:z.enum(["auto",...compositions.map(([key])=>key)]).optional(),

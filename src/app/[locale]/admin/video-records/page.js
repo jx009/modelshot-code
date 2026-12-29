@@ -239,6 +239,9 @@ const traceIssues={
   continuity:"背景或角色衔接失败",markup:"画面结构或样式无效",script:"脚本校验失败",validation:"内容未通过检查",
   script_length:"稿件输出达到上限",script_numbers:"稿件数字与原文未核对通过",script_evidence:"稿件要点或引用待核对",
   script_format:"写稿返回格式不完整",script_board:"分镜编号或画面说明不完整",
+  board_summary:"分镜缺少画面概述",board_summary_long:"分镜画面概述长得离谱",board_animation:"分镜缺少动作说明",board_animation_long:"分镜动作说明长得离谱",
+  board_handoff:"分镜缺少衔接说明",board_handoff_long:"分镜衔接说明长得离谱",board_style:"分镜缺少美术风格",board_style_long:"分镜美术风格长得离谱",
+  board_order:"分镜没有从指定段落开始",
   script_paragraphs:"稿件段落、顺序或数量不符",script_duration:"稿件超出时长或配音容量",
 };
 function ProductionStats({events,truncated}) {

@@ -3,6 +3,7 @@
 import {requestKey} from "@/lib/client-api";
 import {revisionImpact} from "@/lib/video/production-revision";
 import {compositions} from "@/lib/video/shot-composition";
+import {SHOT_TEXT_LIMIT} from "@/lib/video/shot-plan";
 import {narrationFits} from "@/lib/video/animation-director";
 import {speechTotal,speechQuote} from "@/lib/video/speech-selection";
 import Modal from "@/components/ui/Modal";
@@ -32,7 +33,7 @@ export function ShotRevision({draft,update,close,save,zh,busy,error}) {
           <option value="cut">{t("切入","Cut")}</option><option value="fade">{t("淡入","Fade")}</option><option value="slide">{t("滑入","Slide")}</option>
         </Choice>
       </div>
-      <label>{t("画面和运镜","Visual direction")}<textarea rows={4} maxLength={500} value={draft.description} onChange={e=>field("description",e.target.value)}/></label>
+      <label>{t("画面和运镜","Visual direction")}<textarea rows={4} maxLength={SHOT_TEXT_LIMIT} value={draft.description} onChange={e=>field("description",e.target.value)}/></label>
       {draft.verbatim && draft.canChangeLine && <label>
         <input type="checkbox" checked={!!draft.reviseSource} onChange={event=>update({...draft,reviseSource:event.target.checked,narration:original.narration,nonce:requestKey()})}/>
         {t("修订本段原稿并另存新版，保留初稿","Revise this source passage in a new version and retain the original")}

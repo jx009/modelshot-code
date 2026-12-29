@@ -58,6 +58,9 @@ const boardBatch=[
   "First batch: give style, visualDirection with five hex colors, recurring spatial anchor, typography and motion, audioPlan and acceptanceChecklist. Maintain them throughout. For chronology an optional guide can track the timeline.",
   "Include layout, composition, a phrase copied from the approved speech for focusPhrase and observable acceptance for each paragraph."
 ].join("\n");
+// Sizes are a target, not a pass mark. The application keeps every word and
+// refuses only a missing field or a reply several times this long.
+const boardSizes="Aim for about these sizes in characters: visualSummary 300, animation 320, handoff 100, style 300, each visualDirection field and layout 240. A little more is fine when the paragraph needs it. Never pad.";
 
 function repairInstructions(stage,ctx,focus) {
   if (!ctx.stalled && !ctx.retry && !ctx.problem) return "";
@@ -156,7 +159,7 @@ export function narrationTurn(plan,ctx) {
   } else if (board && (ctx.stalled || ctx.retry)) {
     focus={number:context.next,needsStyle:context.next===1 && !plan.style};
     context.paragraphs=context.paragraphs.slice(Math.max(0,context.next-2),context.next+1);
-    repair="Direct only paragraph next. Return visualSummary, animation, handoff and optionally style. The adjacent lines are context only.";
+    repair="Direct only paragraph next. Return visualSummary, animation, handoff and optionally style, each as plain text. The adjacent lines are context only.";
   }
   return {stage,focus,rebalance,tools:writingTools(stage,focus),messages:[
     {role:"system",content:[focus?.reviewBeat?"You are the independent final editor. Call review_narration once.":task,!focus && (board?boardBatch:stage==="write"?writeBatch:""),
@@ -166,6 +169,7 @@ export function narrationTurn(plan,ctx) {
       stage==="plan" && input.keepWords && "Keep the full manuscript verbatim. Only the timing constraint changed.",
       stage==="plan" && input.condense && "The author explicitly permits condensing the source. Adapt the substance within the available time. Do not use verbatim.",
       stage==="plan" && !plan.styleTemplate && selectionPrompt(ctx.templateRequest),
+      board && boardSizes,
       board && styleInstruction(plan.styleTemplate,ctx.ratio),
       repairInstructions(stage,ctx,focus),repair,
       ctx.problem?"Previous validation feedback: "+ctx.problem:""].filter(Boolean).join("\n")},

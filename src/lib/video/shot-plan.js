@@ -2,6 +2,9 @@
 // impose a second cap tied to how many calls the director has made.
 import {MAX_FILM_SECONDS,MIN_SHOT_SECONDS} from "./film-capacity.mjs";
 export {MIN_SHOT_SECONDS,MAX_SVG_SECONDS,TIMELINE_SLOTS,MAX_FILM_SECONDS} from "./film-capacity.mjs";
+// Shot directions are prose for the illustrator, so their length is guidance.
+// These bounds only stop a runaway reply. Nothing below them is cut or refused.
+export const SHOT_TEXT_LIMIT=2000, HANDOFF_LIMIT=500;
 export const millis = value => Math.round(value*1000)/1000;
 export const filmSeconds = value => Math.max(1, Math.min(MAX_FILM_SECONDS, millis(Number(value) || 1)));
 export const validFilmSeconds = value => Number.isFinite(value) && value>=1 && value<=MAX_FILM_SECONDS && value===millis(value);
@@ -42,7 +45,7 @@ export function cutScript(row,id) {
 export function joinScript(a,b) {
   const narration=[a.narration,b.narration].filter(Boolean).join(/\p{Script=Han}/u.test(a.narration || "")?"":" ");
   const description=[a.description,b.description].filter(Boolean).join("\n");
-  if (narration.length>400 || description.length>500) return null;
+  if (narration.length>400 || description.length>SHOT_TEXT_LIMIT) return null;
   return {...a,narration,description,intent:[a.intent,b.intent].filter(Boolean).join(" · ").slice(0,120),handoff:b.handoff,sources:[],duration:Math.round((a.duration+b.duration)*1000)/1000};
 }
 export function editHistory(history,rows) {

@@ -6,7 +6,7 @@ import {mentionedImage} from "../../video/image-references.js";
 import {pendingVisuals} from "../../video/production-revision.js";
 import {compositionFor} from "../../video/shot-composition.js";
 import {fullNarration} from "../../video/clip-sources.js";
-import { millis,planSeconds,validFilmSeconds,retimePart, MAX_SVG_SECONDS, MAX_FILM_SECONDS, MIN_SHOT_SECONDS, TIMELINE_SLOTS } from "../../video/shot-plan.js";
+import { millis,planSeconds,validFilmSeconds,retimePart, HANDOFF_LIMIT, MAX_SVG_SECONDS, MAX_FILM_SECONDS, MIN_SHOT_SECONDS, SHOT_TEXT_LIMIT, TIMELINE_SLOTS } from "../../video/shot-plan.js";
 import { narrationFits,shotCaptions } from "../../video/animation-director.js";
 import {arrangement,filmMusic,chapterMusic} from "../../video/film-score.js";
 import {scoreStyleIds} from "../../video/score-styles.js";
@@ -148,7 +148,7 @@ export function reuseSceneImage(files, target, source, slot) {
 export function validatedPlan(args, duration, direction = {}) {
   requireValue(Array.isArray(args.scenes) && args.scenes.length > 0 && args.scenes.length <= TIMELINE_SLOTS, "Provide a storyboard that fits the film duration");
   const scenes = args.scenes.map(item => {
-    const title = line(item?.title, 80), description = line(item?.description, 500);
+    const title = line(item?.title, 80), description = line(item?.description, SHOT_TEXT_LIMIT);
     requireValue(title && description && Number.isFinite(item.duration) && item.duration >= MIN_SHOT_SECONDS, "Each scene needs a title, description and at least 0.5s");
     const narration = line(item.narration, 400);
     if ((direction.lesson && !direction.noCaptions) || (direction.spoken && direction.voiced)) {
@@ -157,7 +157,7 @@ export function validatedPlan(args, duration, direction = {}) {
     if (direction.voiced && narration) {
       requireValue(narrationFits(narration, item.duration), `Shorten narration in ${title} to fit ${item.duration}s without rushing`);
     }
-    const intent=line(item.intent,120),handoff=line(item.handoff,100),sources=sourceNumbers(item.sources,direction.sourceCount || 0);
+    const intent=line(item.intent,120),handoff=line(item.handoff,HANDOFF_LIMIT),sources=sourceNumbers(item.sources,direction.sourceCount || 0);
     return { title, description,...(intent?{intent}:{}),...(handoff?{handoff}:{}),...(sources.length?{sources}:{}),duration: direction.flexible ? millis(item.duration) : item.duration,...(item.composition && compositionFor(item)===item.composition?{composition:item.composition}:{}), ...(narration ? { narration } : {}),
       ...(["fade", "cut", "slide"].includes(item.transition) ? { transition: item.transition } : {}) };
   });

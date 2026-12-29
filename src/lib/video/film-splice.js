@@ -3,6 +3,7 @@ import {speechSlices} from "./clip-sources.js";
 // Version-local clips. The API never accepts a serialized piece, media path or
 // clock from the browser. Only an existing shot ID and a cut position are inputs.
 import {shotCaptions} from './animation-director.js';
+import {SHOT_TEXT_LIMIT} from './shot-plan.js';
 import {guideWindow} from './film-guide.js';
 
 const round=n=>Number(n.toFixed(6));
@@ -121,12 +122,12 @@ export function mergeFinished(first,second,width) {
   const join=(x,y)=>[...x,...y.map(c=>({...c,start:round(c.start+a.duration)}))];
   const captions=join(shotCaptions(a,width),shotCaptions(b,width).map(c=>({...c,end:round(c.end+a.duration)})));
   const scene={...a,...left.panels[0],sources:[],handoff:b.handoff,intent:undefined,layers:combineLayers(a,b),panels:[...left.panels,...right.panels],duration:round(a.duration+b.duration),
-    title:`${a.title} · ${b.title}`.slice(0,80),description:[a.description,b.description].join('\n').slice(0,500),
+    title:`${a.title} · ${b.title}`.slice(0,80),description:[a.description,b.description].join('\n').slice(0,SHOT_TEXT_LIMIT),
     narration:[a.narration,b.narration].filter(Boolean).join(a.phraseTiming==="characters" && /\p{Script=Han}/u.test(a.narration || "")?"":" "),subtitles:captions,fx:join(a.fx || [],b.fx || []),
     autoCuts:(a.autoCuts ?? !Array.isArray(a.subtitles)) && (b.autoCuts ?? !Array.isArray(b.subtitles))};
   if (a.beat!==b.beat) {delete scene.beat;delete scene.focusPhrase;}
   if (a.acceptance || b.acceptance) scene.acceptance=[...new Set([...(a.acceptance || []),...(b.acceptance || [])])];
-  if (a.animation || b.animation) scene.animation=[a.animation,b.animation].filter(Boolean).join("\n").slice(0,500);
+  if (a.animation || b.animation) scene.animation=[a.animation,b.animation].filter(Boolean).join("\n").slice(0,SHOT_TEXT_LIMIT);
   if (a.waypoints || b.waypoints) scene.waypoints=[
     ...guideWindow(a,0,a.duration,0,scene.duration),...guideWindow(b,0,b.duration,a.duration,scene.duration)
   ];

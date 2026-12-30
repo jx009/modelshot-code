@@ -10,7 +10,7 @@ vi.mock("@/components/discover/CaseDetail", () => ({ default: () => null }));
 vi.mock("@/components/discover/InspirationDetail", () => ({ default: () => null }));
 vi.mock("@/components/seo/FeaturePage", () => ({ default: () => null }));
 vi.mock("@/components/ui/NavigationLink", () => ({ default: () => null }));
-vi.mock("@/lib/prisma", () => ({prisma:{ modelProvider:{findMany:async()=>[]} }}));
+vi.mock("@/lib/prisma", () => ({prisma:{ modelProvider:{findMany:async()=>[]}, seoGuide:{findMany:async()=>[]} }}));
 
 const { pageMetadata, routeMetadata } = await import("@/lib/seo/metadata");
 const { PAGE_META } = await import("@/lib/seo/pages");
@@ -19,6 +19,11 @@ const { getFeature } = await import("@/lib/seo/features");
 const { default: JsonLd } = await import("@/components/seo/JsonLd");
 const { default: robots } = await import("@/app/robots");
 const { default: sitemap } = await import("@/app/sitemap");
+const { llmsText } = await import("@/lib/seo/llms");
+const { videoTools } = await import("@/lib/seo/video-tools");
+const { styleGroups } = await import("@/lib/video/style-catalog");
+const { guideDefaults } = await import("@/lib/seo/guides");
+const llms = await import("@/app/llms.txt/route");
 const { routing } = await import("@/i18n/routing");
 const work = await import("@/app/[locale]/(creative)/explore/[slug]/page");
 const feature = await import("@/app/[locale]/(creative)/features/[slug]/page");
@@ -42,7 +47,7 @@ test("canonical and hreflang point at the page itself on the primary domain", ()
   expect(meta.alternates.languages).toEqual({
     zh: "https://letaidraw.cn/zh/commerce", en: "https://letaidraw.cn/en/commerce", "x-default": "https://letaidraw.cn/zh/commerce",
   });
-  expect(meta.openGraph.images[0].url).toBe("/og/en.png");
+  expect(meta.openGraph.images[0].url).toBe("/og/en/commerce");
   expect(meta.twitter.card).toBe("summary_large_image");
 });
 
@@ -77,7 +82,34 @@ test("robots blocks the localized admin and keeps the public gallery API crawlab
   expect(rule.allow).toContain("/api/inspiration");
   expect(rule.allow).toContain("/api/public-films/");
   expect(rule.disallow).toContain("/api/public-films/*/review.mp4$");
+  // Prefetch payloads duplicate the page and must not use up crawl budget.
+  expect(rule.disallow).toContain("/*_rsc=");
   expect(url).toEqual(["https://letaidraw.cn/sitemap.xml","https://letaidraw.cn/published-sitemap.xml"]);
+});
+
+test("llms.txt leads with what the site does and fits the part AI crawlers read", () => {
+  const text = llmsText({ video: true, animation: true, groups: styleGroups, guides: guideDefaults("zh", true) });
+  expect(text.startsWith("# 来塔绘梦（Letai Draw）\n\n> ")).toBe(true);
+  const order = ["## 核心功能", "## 功能介绍与常见问题", "## 视频工具", "## 视频模板", "## 使用指南"].map(heading => text.indexOf(heading));
+  expect(order.every((at, n) => at > 0 && at > (order[n - 1] ?? 0))).toBe(true);
+  expect(Buffer.byteLength(text.slice(0, order[2]))).toBeLessThan(4000);
+  expect(Buffer.byteLength(text)).toBeLessThan(10000);
+  for (const { slug } of videoTools) expect(text).toContain("](https://letaidraw.cn/zh/tools/" + slug + ")");
+  expect(text).toContain("](https://letaidraw.cn/zh/guides/article-to-script)");
+  expect(text).not.toMatch(/\/(projects|assets|admin|api)\b/);
+});
+
+test("llms.txt lists only what a visitor can open and keeps admin text from breaking links", async () => {
+  const text = llmsText({ guides: [{ slug: "note", title: "[草稿]\n标题", summary: "第一行\n第二行" }] });
+  expect(text).not.toContain("/zh/video");
+  expect(text).not.toContain("/tools");
+  expect(text).not.toContain("/templates");
+  expect(text).toContain("- [草稿 标题](https://letaidraw.cn/zh/guides/note)：第一行 第二行");
+  const response = await llms.GET(), body = await response.text();
+  expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+  expect(body).toContain("](https://letaidraw.cn/zh/video)");
+  expect(body).toContain("](https://letaidraw.cn/zh/guides/product-photo)");
+  expect(body).not.toContain("/zh/tools");
 });
 
 test("sitemap lists configured works and features, never personal pages", async () => {

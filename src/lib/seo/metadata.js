@@ -1,12 +1,14 @@
 import { SITE_NAME, SITE_NAME_EN, languageUrls, localeUrl } from "./site.js";
 import { PAGE_META } from "./pages.js";
+import { cardPath } from "./share-paths.js";
 
 const clip = (text, length) => {
   const value = String(text || "").replace(/\s+/g, " ").trim();
   return value.length > length ? `${value.slice(0, length - 1).trimEnd()}…` : value;
 };
 
-const shareImage = (locale, alt) => ({ url: `/og/${locale === "en" ? "en" : "zh"}.png`, width: 1200, height: 630, alt });
+// 每个页面有自己的分享图（见 app/og），打包时生成。地址不带图片后缀，避免被服务器的静态文件规则拦下。
+const shareImage = (locale, path, alt) => ({ url: `/og/${locale === "en" ? "en" : "zh"}${cardPath(path)}`, width: 1200, height: 630, type: "image/jpeg", alt });
 
 /**
  * 单个页面的完整元数据。canonical 与 hreflang 必须逐页给出：
@@ -17,7 +19,7 @@ export function pageMetadata({ locale, path = "", title, description, image, ind
   const fullTitle = title.includes(brand) ? title : `${title} - ${brand}`;
   const summary = clip(description, locale === "en" ? 200 : 120);
   if (!index) return { title: fullTitle, description: summary, robots: { index: false, follow: true } };
-  const images = [image || shareImage(locale, fullTitle)];
+  const images = [image || shareImage(locale, path, fullTitle)];
   return {
     title: fullTitle,
     description: summary,

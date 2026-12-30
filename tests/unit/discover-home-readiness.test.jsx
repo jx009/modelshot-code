@@ -153,6 +153,51 @@ async function openVideo(submit, extra) {
   return screen.getByRole("textbox", { name: "视频创意" });
 }
 
+test("shows one selected format and keeps the gallery, wall and settings in sync across all three choices", async () => {
+  const submit = vi.fn();
+  const input = await openVideo(submit);
+  const brief = "小猫从屋顶望向远处的海";
+  fireEvent.change(input, { target: { value: brief } });
+  const formats = within(screen.getByRole("group", { name: "视频创作方式" }));
+  expect(formats.getAllByRole("button")).toHaveLength(3);
+  function choose(name) {
+    fireEvent.click(formats.getByRole("button", { name }));
+    expect(formats.getByRole("button", { pressed: true })).toBe(formats.getByRole("button", { name }));
+  }
+  choose("插画视频");
+  const wall = document.querySelector(".lh-wall");
+  expect(wall.querySelector("[data-style]")).toBeNull();
+  expect(wall.querySelector("[data-art]")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "模板库" })).toBeNull();
+  const gallery = within(screen.getByRole("region", { name: "插画风格" }));
+  expect(gallery.getAllByRole("button")).toHaveLength(8);
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const settings = () => screen.getByRole("button", { name: "插画设置" });
+  fireEvent.click(gallery.getByRole("button", { name: "国风水墨" }));
+  await waitFor(() => expect(scroll).toHaveBeenCalledWith({ top: 0, behavior: "instant" }));
+  expect(document.activeElement).toBe(input);
+  expect(settings().textContent).toBe("国风水墨");
+  expect(settings().dataset.highlighted).toBe("true");
+  fireEvent.click(settings());
+  const panel = within(screen.getByRole("dialog", { name: "插画设置" }));
+  expect(panel.getByRole("button", { name:"国风水墨", pressed:true })).toBeTruthy();
+  fireEvent.click(panel.getByRole("button", { name:/精致/ }));
+  fireEvent.click(panel.getByRole("button", { name:"治愈绘本" }));
+  fireEvent.click(panel.getByRole("button", { name:"完成" }));
+  expect(gallery.getByRole("button", { pressed: true }).textContent).toBe("治愈绘本");
+  choose("SVG 动画");
+  expect(wall.querySelector("[data-art]")).toBeNull();
+  expect(screen.getByLabelText("视频创意").value).toBe("");
+  choose("HTML 视频");
+  expect(screen.getByLabelText("视频创意").value).toBe(brief);
+  expect(screen.getByRole("region", { name:"模板库" })).toBeTruthy();
+  choose("SVG 动画");
+  choose("插画视频");
+  expect(settings().textContent).toBe("治愈绘本");
+  expect(screen.getByLabelText("视频创意").value).toBe(brief);
+  expect(submit).not.toHaveBeenCalled();
+});
+
 test("keeps HTML and SVG briefs and opens the created SVG session without putting the prompt in the URL", async () => {
   const submit = vi.fn().mockResolvedValue({ sessionId: "svg-session" });
   await openVideo(submit);

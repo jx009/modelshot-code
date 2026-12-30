@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AnimationStudio from "../../src/components/animation/AnimationStudio";
 import { productionPhase } from "../../src/components/animation/DirectorBoard";
+import { animationMessage } from "../../src/components/animation/messages";
 import { PageVisibilityContext } from "../../src/components/ui/LocalNavigation";
 import ProjectCover from "../../src/components/discover/ProjectCover";
 import { api } from "../../src/lib/client-api.js";
@@ -126,6 +127,20 @@ it("does not infer a shot from the draft, missing targets, or a pending redraw",
   expect(phase(null)).toBe("正在同步制作进度");
   expect(phase({ phase:"visual", targets:[] })).toBe("正在绘制画面");
   expect(phase({ phase:"voice", targets:[5] })).toBe("正在为第 5 镜配音");
+});
+
+it("distinguishes illustration planning from narration, retries and paid image production",()=>{
+  const usage={artPlanning:{planned:0,count:21,directed:false}};
+  const phase=name=>productionPhase({status:"running",usage,progress:{phase:name}},initial.session,true);
+  expect(phase("voice")).toContain("录制解说词");
+  expect(phase("visual")).toBe("正在设计插画和运镜");
+  usage.artPlanning.planned=6;
+  expect(phase("retry")).toContain("自动重试");
+  expect(animationMessage("ANIMATION_RETRIES_EXHAUSTED",true,usage)).toContain("第 7 张插画规划未完成");
+  expect(animationMessage("ANIMATION_RETRIES_EXHAUSTED",true,{...usage,writingStage:"board"})).toContain("定稿已保存");
+  usage.artPlanning.directed=true;
+  usage.artProgress={done:2,total:21};
+  expect(phase("illustrating")).toContain("已完成 2/21 张");
 });
 
 it("explains narration capacity repairs during a scheduled retry",()=>{

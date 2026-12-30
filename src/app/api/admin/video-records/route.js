@@ -11,7 +11,7 @@ import {originalVideoInput} from "./original-input";
 
 const text=z.string().trim().max(160).optional();
 const filters=z.object({failureChannel:text,since:z.string().datetime().optional(),until:z.string().datetime().optional(),samples:z.literal("1").optional(),metrics:z.literal("1").optional(),shortage:text,q:text,project:text,account:text,model:text,voice:text,status:text,stage:text,
-  type:z.enum(["html","svg","video"]).optional(),order:z.enum(["asc","desc"]).default("desc"),
+  type:z.enum(["html","illustration","svg","video"]).optional(),order:z.enum(["asc","desc"]).default("desc"),
   from:z.string().datetime().optional(),to:z.string().datetime().optional(),page:z.coerce.number().int().min(1).max(5000).default(1),
   detail:z.string().min(1).max(128).optional()}).strict();
 const take=20;
@@ -50,7 +50,8 @@ function base(f) {
   if (f.shortage) predicates.push(Prisma.sql`(v.speech->>'provider'=${f.shortage} AND (v.speech->>'requested')::int>(v.speech->>'ready')::int AND v.status IN ('paused','failed','cancelled','completed','held','ended'))`);
   if (f.detail) predicates.push(Prisma.sql`v.id=${f.detail}`);
   return Prisma.sql`SELECT v.id,v.name,v.speech,v.kind,v.owner,u.email,v.project,v.version,v.status,v.created,v.updated,v.ended,v.error,v.provider,v.model,v.voice,v.duration,v.pending,v.operation,v.request,v.cost,v.origin,v.timing,v.waived,v.revision FROM (
-    SELECT r.id, s.kind, r."userId" AS owner, r."sessionId" AS project, s.name, r.version,
+    SELECT r.id, CASE WHEN s.kind='html' AND r."tokenUsage"#>>'{illustration,style}' IS NOT NULL THEN 'illustration' ELSE s.kind END AS kind,
+      r."userId" AS owner, r."sessionId" AS project, s.name, r.version,
       CASE WHEN r."tokenUsage"->'pendingSettlement'->>'cost' IS NOT NULL THEN 'held' ELSE r.status END AS status,
       r."createdAt" AS created,r."updatedAt" AS updated,r."completedAt" AS ended,r."errorCode" AS error,
       r."tokenUsage"->>'channel' AS provider,NULL::text AS model,r."tokenUsage"#>>'{sound,voice,provider}' AS voice,

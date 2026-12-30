@@ -133,6 +133,7 @@ function Table({columns, rows, main = columns.length}) {
     </table>
   </div>;
 }
+const pictureRange=({firstPicture,lastPicture})=>firstPicture===lastPicture ? `第 ${firstPicture} 张` : `第 ${firstPicture}–${lastPicture} 张`;
 function Trace({data}) {
   const [page,turn]=useState(1);
   const entries=useMemo(()=>videoTrace(data),[data]);
@@ -142,7 +143,8 @@ function Trace({data}) {
     <summary className="cursor-pointer">按时间核对制作、素材、导出和账本 · {entries.length} 个节点</summary>
     <p>仅“账本变动”代表实际资金变化。进入请求是本地提交边界，非上游成功证明；旧数据缺时间不补推。括号为所属任务或结算键。</p>
     <Table key={current} main={5} columns={["时间","节点","阶段 / 镜头","通道","状态或金额","调用 / 流水 ID","上游 ID / 错误"]} rows={entries.slice((current-1)*size,current*size).map(e=>[
-      date(e.at),kinds[e.kind]+(e.attempt?` #${e.attempt}`:""),[phases[e.stage]||e.stage,e.shots?.length?`镜 ${e.shots.join("、")}`:""].filter(Boolean).join(" · ")||"—",e.provider || e.channel,
+      date(e.at),kinds[e.kind]+(e.attempt?` #${e.attempt}`:""),e.firstPicture ? "插画规划 · "+pictureRange(e) :
+        [phases[e.stage]||e.stage,e.shots?.length?`镜 ${e.shots.join("、")}`:""].filter(Boolean).join(" · ")||"—",e.provider || e.channel,
       [({consume:"消费",refund:"冲正"})[e.status] || statuses[e.status] || e.status,e.amount].filter(v=>v!=null).join(" · ")||"—",
       <span key="trace">{e.id}{e.parent && <><br/>({e.parent})</>}</span>,[e.request,e.error].filter(Boolean).join(" · ") || "—"])}/>
     {total>1 && <div><button className={button} disabled={current<=1} onClick={()=>turn(current-1)}>上一页</button> {current} / {total} <button className={button} disabled={current>=total} onClick={()=>turn(current+1)}>下一页</button></div>}
@@ -227,7 +229,7 @@ function Usage({entry:e,costs}) {
   return <>{e.units!=null && `${e.units} ${e.model?.startsWith("cosyvoice-")?"计费字符":e.stage==="voice"?"字":"tokens"}`}{e.audioMs!=null && ` · ${e.audioMs/1000}s`}
     {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="minutes"?"分钟":e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
 }
-const strategies={shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",fresh:"清空重画",restage:"换构图重画",minimal:"最简画面重画",direct:"按已确认的脚本直接制作",
+const strategies={illustrations:"插画规划",shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",fresh:"清空重画",restage:"换构图重画",minimal:"最简画面重画",direct:"按已确认的脚本直接制作",
   rebuild:"重组上下文，单镜绘制",compact:"精简上下文，单镜绘制",clarify:"等待用户选择",rebalance:"重新分配各段时长"};
 const writingConstraints={length:"原稿超过字数上限",duration:"指定时长不足以逐字朗读",capacity:"完整朗读超过单片时长",
   tracks:"配音分段超过可用音轨数",requested:"指定时长超过单片上限",draft:"多次调整后仍超出稿件容量",invalid:"稿件多次未通过校验"};
@@ -269,6 +271,7 @@ function AgentTrace({trace}) {
     </summary>
     <div className="text-secondary-text">
       距上次更新 {(trace.waitMs/1000).toFixed(1)} 秒
+      {trace.strategy==="illustrations" && trace.planned!=null && <div>本次规划 {trace.planned} 张插画</div>}
       {!!trace.targets?.length && <div>目标镜头 {trace.targets.join("、")}</div>}
       {trace.context && <div>已读取衔接参考</div>}
       {!!trace.stalled && <div>连续未保存新成果 {trace.stalled} 轮</div>}
@@ -353,10 +356,13 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
       <h3>制作步骤及导出</h3>
       <ProductionStats events={data.events} truncated={data.truncated}/>
       <Table main={7} columns={["阶段","镜头","成本（元）","用量","模型 / 通道","状态","耗时","调度与工具","时间","音色","保存","用户积分","失败原因","本地调用 ID","网关请求 ID","上游 ID","复用试听 ID"]} rows={data.events.map(e=>[
-        phases[e.stage]||e.stage,e.shots?.length?e.shots.join("、"):e.shot,
+        e.agentTrace?.strategy==="illustrations" ? "插画规划" : phases[e.stage]||e.stage,
+        e.agentTrace?.firstPicture ? pictureRange(e.agentTrace) : e.shots?.length?e.shots.join("、"):e.shot,
         <CostAmount key="cost" entry={e} costs={costs}/>,<Usage key="usage" entry={e} costs={costs}/>,
         <div key="model">{e.model || missing}<div className="text-secondary-text">{e.provider}</div></div>,
-        statuses[e.status]||e.status,elapsed(e.submittedAt || e.createdAt,e.respondedAt || e.endedAt),<AgentTrace key="agent" trace={e.agentTrace}/>,date(e.createdAt),e.voice,
+        <div key="status">{statuses[e.status]||e.status}{e.errorCode && <div className="text-danger break-all">{e.errorCode}</div>}
+          {e.agentTrace?.issue && <div className="text-danger">{traceIssues[e.agentTrace.issue]}</div>}</div>,
+        elapsed(e.submittedAt || e.createdAt,e.respondedAt || e.endedAt),<AgentTrace key="agent" trace={e.agentTrace}/>,date(e.createdAt),e.voice,
         e.saved?"是":"否",e.credits,e.errorCode||"—",e.id,e.gatewayRequestId,e.requestId,
         e.auditionId?<button key="audition" type="button" className="text-primary" onClick={()=>lookupSample(e.auditionId)}>{e.auditionId} · 查原流水</button>:"—"])}/>
       <h3>视频及关联素材任务</h3>

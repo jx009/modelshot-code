@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { defaultArt } from "@/lib/video/illustrations";
 
 const Drafts = createContext(null);
 const Selection = createContext(null);
@@ -12,13 +13,25 @@ export function VideoDraftProvider({ userId, children }) {
   const [state, setState] = useState(() => ({ ...empty, userId }));
   if (state.userId !== userId) setState({ ...(!state.userId && userId ? state : empty), userId });
   const setMode = useCallback(mode => setState(current => current.mode === mode ? current : { ...current, mode }), []);
+  // Both film formats share the text, media and audio. Keep the inactive
+  // format's choices in this draft only, never in the request or the URL.
+  const illustrated = !!state.html.illustration;
+  const setIllustrated = useCallback(enabled => setState(current => {
+    const { html } = current;
+    if (enabled === !!html.illustration) return current;
+    const patch = enabled
+      ? { illustration: html.lastIllustration || defaultArt }
+      : { lastIllustration: html.illustration, illustration: null };
+    return { ...current, html: { ...html, ...patch } };
+  }), []);
   const handoff=useCallback((origin,kind,template)=>setState(current=>{
     if (current.userId) return current;
     return {...current,mode:kind,resume:{origin,kind,template}};
   }),[]);
   const consume=useCallback(origin=>setState(current=>current.resume?.origin===origin?{...current,resume:null}:current),[]);
   const resume=state.userId?state.resume:null;
-  const selection = useMemo(() => ({ mode: state.mode, setMode,handoff,resume,consume }), [state.mode, setMode,handoff,resume,consume]);
+  const selection = useMemo(() => ({ mode: state.mode, setMode, illustrated, setIllustrated, handoff, resume, consume }),
+    [state.mode, setMode, illustrated, setIllustrated, handoff, resume, consume]);
   return <Selection.Provider value={selection}>
     <Drafts.Provider value={{ state, setState }}>{children}</Drafts.Provider>
   </Selection.Provider>;

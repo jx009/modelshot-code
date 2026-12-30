@@ -33,7 +33,6 @@ export function productionPhase(run, session, zh) {
     const {done,total}=run.usage.artProgress;
     return t(`正在绘制插画 · 已完成 ${done}/${total} 张`,`Illustrating · ${done}/${total} pictures ready`);
   }
-  if(run.status==="running" && run.usage?.artPlanning?.planned>0 && !run.usage.artPlanning.directed) return t("正在设计插画和运镜","Planning illustrations and camera moves");
   if (phase==="queued") return t("排队中，空出名额后自动继续","Queued. Production will resume when a slot opens.");
   if (run.status==="running" && run.usage?.writingIssue==="script_duration") {
     return t("正在按时长调整稿件和配音分段","Fitting the script and voice clips to the available time");
@@ -50,6 +49,9 @@ export function productionPhase(run, session, zh) {
   if (writingStage==="review") return t("核对原意、细节与口播节奏","Reviewing the script and pacing");
   if (writingStage==="board") return t("按定稿设计连续分镜","Storyboarding the approved script");
   if (phase==="voice") return numbers ? t(`正在为第 ${numbers} 镜配音`, `Recording shot ${numbers}`) : t("正在录制解说词", "Recording narration");
+  if (run.status==="running" && run.usage?.artPlanning && !run.usage.artPlanning.directed && !run.usage.voicePending) {
+    return t("正在设计插画和运镜","Planning illustrations and camera moves");
+  }
   if (phase==="review") return t("检查关键帧与文字排版", "Reviewing frames and type");
   if (phase==="script") return t("编写脚本与设计镜头", "Writing the storyboard");
   if (phase==="check") return t("核对画面与时间轴", "Checking timeline");

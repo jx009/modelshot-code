@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {useState} from "react";
 import {ArtEdit,ImageBudget,useArtQuote} from "../../src/components/video/IllustrationControls.jsx";
@@ -12,7 +12,6 @@ vi.mock("@/lib/client-api", () => ({ api, requestKey: () => "request" }));
 vi.mock("@/lib/studio/project-list", () => ({ invalidateProjectLists: vi.fn() }));
 vi.mock("@/hooks/useNavigationRouter", () => ({ useNavigationRouter: () => ({ push }) }));
 vi.mock("@/components/auth/AuthProvider", () => ({ useAuth: () => ({}) }));
-vi.mock("@/components/video/VideoModes", () => ({ default: () => null }));
 vi.mock("@/components/video/LauncherVoices", () => ({ default: () => null }));
 vi.mock("@/components/animation/AnimationStyles", () => ({
   default: ({ styles, onChange, allowGroup }) =>
@@ -216,14 +215,23 @@ it("leaves mixed paste, separators and trailing instructions intact and waits fo
 it("switches visual formats without losing the manuscript, and quotes art only at review",async()=>{
   const {editor,start}=await open();
   const before=editor.value;
-  fireEvent.click(screen.getByRole("button",{name:"Illustrated"}));
-  expect(screen.getByRole("button",{name:"Illustrated"}).getAttribute("aria-pressed")).toBe("true");
+  const modes=within(screen.getByRole("group",{name:"Video mode"}));
+  const choose=name=>fireEvent.click(modes.getByRole("button",{name}));
+  choose("Illustrated");
+  expect(modes.getByRole("button",{pressed:true}).textContent).toContain("Illustrated");
   expect(screen.queryByText("Pick template")).toBeNull();
-  fireEvent.click(screen.getByRole("button",{name:"Animation"}));
+  const styles=()=>within(screen.getByRole("group",{name:"Art style"}));
+  const density=()=>within(screen.getByRole("group",{name:"Image frequency"}));
+  expect(styles().getAllByRole("button")).toHaveLength(8);
+  expect(density().getAllByRole("button")).toHaveLength(3);
+  fireEvent.click(styles().getByRole("button",{name:"Ink wash"}));
+  fireEvent.click(density().getByRole("button",{name:/Economy/}));
+  choose("HTML video");
   expect(screen.getByText("Pick template")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button",{name:"Illustrated"}));
-  fireEvent.change(screen.getByRole("combobox",{name:/Art style/}),{target:{value:"wash"}});
-  fireEvent.change(screen.getByRole("combobox",{name:/Image frequency/}),{target:{value:"economy"}});
+  expect(screen.queryByRole("group",{name:"Art style"})).toBeNull();
+  choose("Illustrated");
+  expect(styles().getByRole("button",{pressed:true}).textContent).toBe("Ink wash");
+  expect(density().getByRole("button",{pressed:true}).textContent).toContain("Economy");
   expect(editor.value).toBe(before);
   expect(api).toHaveBeenCalledOnce();
   fireEvent.click(start);

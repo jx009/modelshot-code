@@ -5,18 +5,22 @@ import {animationStudy} from "@/components/animation/animation-study";
 import Image from "@/components/studio/AssetImage";
 import { sceneImage } from "@/components/discover/hero-wall";
 import { Check } from "lucide-react";
+import { useVideoMode } from "./VideoDrafts";
+import { artCovers } from "./illustration-covers";
 import "./video-modes.css";
 
 export const VIDEO_LABELS = {
   html: ["HTML 视频", "HTML video", "多镜头讲解、产品演示", "Explainers & demos"],
+  illustration: ["插画视频", "Illustrated", "绘本故事、图文解说", "Illustrated stories"],
   svg: ["SVG 动画", "SVG animation", "矢量插画、循环动效", "Vector art & loops"],
   video: ["单镜头视频", "Single shot", "文生视频、图生视频", "Text or image to video"],
   motion: ["分镜成片", "Storyboard", "分镜规划、剪辑合成", "Plan & edit shots"],
 };
 
-// Cropped from the original local demo frames, not a remote gallery or model call.
+// Only local demo frames and artwork are needed to show the choices.
 const covers = {
   html: "/video/studies/sound.webp",
+  illustration: artCovers.ink,
   svg: "/video/studies/orbit.webp",
   video: sceneImage("midnight-train.6fb4b8359f5b"),
   motion: sceneImage("film-morning-market.4ce00a57e01e"),
@@ -44,17 +48,26 @@ function ModeClip({kind,zh}) {
 
 export default function VideoModes({ mode, modes, onMode, disabled, zh }) {
   const [active,preview]=useState("");
+  const selection = useVideoMode();
+  const choices = modes.flatMap(key => key === "html" && selection ? ["html", "illustration"] : [key]);
+  const selected = mode === "html" && selection?.illustrated ? "illustration" : mode;
+  function choose(key) {
+    if (selected === key) return;
+    const next = key === "illustration" ? "html" : key;
+    if (next === "html") selection?.setIllustrated(key === "illustration");
+    onMode?.(next);
+  }
   function start(kind) {
-    if (["html","svg"].includes(kind) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) preview(kind);
+    if (["html","svg"].includes(kind) && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData && typeof ResizeObserver !== "undefined") preview(kind);
   }
   return <div className="vx-modes" role="group" aria-label={zh ? "视频创作方式" : "Video mode"}>
-    <div className="vx-options" data-count={modes.length}>
-      {modes.map(key => {
+    <div className="vx-options" data-count={choices.length}>
+      {choices.map(key => {
         const [cn, en, desc, detail] = VIDEO_LABELS[key];
-        return <button key={key} type="button" onMouseEnter={()=>start(key)} onFocus={()=>start(key)} onMouseLeave={()=>preview("")} onBlur={()=>preview("")} aria-label={zh ? cn : en} title={zh ? desc : detail} disabled={disabled} aria-pressed={mode === key} onClick={() => { if (mode !== key) onMode?.(key); }}>
+        return <button key={key} type="button" onMouseEnter={()=>start(key)} onFocus={()=>start(key)} onMouseLeave={()=>preview("")} onBlur={()=>preview("")} aria-label={zh ? cn : en} title={zh ? desc : detail} disabled={disabled} aria-pressed={selected === key} onClick={() => choose(key)}>
           <span className="vx-art" aria-hidden="true"><Image src={covers[key]} width={336} height={200} unoptimized alt=""/>{active===key && !disabled && <ModeClip kind={key} zh={zh}/>}</span>
           <span className="vx-label"><strong>{zh ? cn : en}</strong><small>{zh ? desc : detail}</small></span>
-          {mode === key && <i aria-hidden="true"><Check size={10} strokeWidth={3}/></i>}
+          {selected === key && <i aria-hidden="true"><Check size={10} strokeWidth={3}/></i>}
         </button>;
       })}
     </div>

@@ -120,6 +120,13 @@ const writingReasons={
 export function animationMessage(code, zh, usage) {
   // Older projects reported all four writing steps as artwork failures.
   const stage=usage?.writingStage;
+  if (code==="ANIMATION_RETRIES_EXHAUSTED" && usage?.artPlanning && !usage.artPlanning.directed && !usage.voicePending) {
+    if (stage==="board") return zh?"分镜规划已暂停。定稿已保存，继续制作会沿用这份稿件。":
+      "Storyboarding paused. Resume to continue with the approved script.";
+    const next=usage.artPlanning.planned+1;
+    return zh?`第 ${next} 张插画规划未完成。进度已保存，继续制作会从这张开始。`:
+      `Planning paused at picture ${next}. Progress is saved. Resume from this picture.`;
+  }
   if (["ANIMATION_PLAN_REVIEW","ANIMATION_ART_REVIEW","ANIMATION_NO_PROGRESS"].includes(code) && Object.hasOwn(writingPauses,stage)) {
     const i=zh?0:1;
     const reason=writingReasons[usage.writingIssue]?.[i] || (zh?"多次自动修正仍未取得进展":"Automatic repairs made no further progress");

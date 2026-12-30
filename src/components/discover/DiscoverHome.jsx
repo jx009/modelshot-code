@@ -75,7 +75,7 @@ export default function DiscoverHome() {
   const { status, data: session } = useSession(), uploadInput = useRef(null);
   const guestPrompt = useContext(HomeGuestPromptContext);
   const [mode, setMode] = useState("chat"), [prompt, setPrompt] = useState(() => session?.user?.id ? guestPrompt?.text || "" : "");
-  const {mode:preferredMode,setMode:selectVideoMode,resume,consume}=useVideoMode() || {};
+  const {mode:preferredMode,setMode:selectVideoMode,illustrated,resume,consume}=useVideoMode() || {};
   const [creationTypeState,setCreationType]=useState(()=>resume?.origin==="home"?"video":"image");
   const [creationDrafts, setCreationDrafts] = useState({});
   const { items: uploads, start: startUploads, dismiss: dismissUpload } = useUploadFeedback(session?.user?.id || status);
@@ -227,6 +227,7 @@ export default function DiscoverHome() {
   const commerce = mode === "commerce";
   const activeKind = commerce ? "commerce" : creationType;
   const videoHome = activeKind === "video";
+  const artHome = videoHome && videoMode === "html" && illustrated;
   const videoStyles = channelLibrary?.account === session?.user?.id ? channelLibrary?.styles : undefined;
   useEffect(()=>{if (visible && resume?.origin==="home") consume("home");},[visible,resume,consume]);
   const chooseKind = kind => {
@@ -246,7 +247,7 @@ export default function DiscoverHome() {
   const kinds = [...HOME_KINDS.filter(([kind]) => kindVisible(kind)), ["commerce", ShoppingBag, "电商套图", "Commerce"]];
   return <>
   <section className="cr-creation-hero lh-hero" ref={hero.ref} onPointerMove={hero.onPointerMove} onPointerLeave={hero.onPointerLeave}>
-    <HeroWall video={videoHome} styles={videoStyles} paused={!visible} />
+    <HeroWall video={videoHome} illustrated={artHome} styles={videoStyles} paused={!visible} />
     <div className="lh-veil" aria-hidden="true" />
     <div className="lh-hero-inner">
       <p className="lh-eyebrow"><Sparkles size={13} />{zh ? (videoVisible ? "图像 · 视频 · 演示文稿 · 电商套图" : "图像 · 演示文稿 · 电商套图") : (videoVisible ? "Images · Video · Slides · Commerce" : "Images · Slides · Commerce")}</p>
@@ -299,7 +300,7 @@ export default function DiscoverHome() {
       </button>)}</div>}
       </div>
     </div>
-    {(!videoHome || videoStyles?.length !== 0) && <div className="lh-scroll-hint" aria-hidden="true"><span>{videoHome ? (zh ? "浏览模板" : "Browse templates") : (zh ? "更多灵感" : "More inspiration")}</span><ChevronDown size={16} /></div>}
+    {(!videoHome || artHome || videoStyles?.length !== 0) && <div className="lh-scroll-hint" aria-hidden="true"><span>{artHome ? (zh ? "浏览画风" : "Browse art styles") : videoHome ? (zh ? "浏览模板" : "Browse templates") : (zh ? "更多灵感" : "More inspiration")}</span><ChevronDown size={16} /></div>}
   </section>
   {videoHome && isAnimationMode(videoMode) && <VideoTemplates key={videoMode} kind={videoMode} zh={zh}
     styles={videoStyles} disabled={busy} composer={composer} />}

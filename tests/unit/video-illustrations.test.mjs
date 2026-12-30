@@ -77,14 +77,17 @@ it.each(moves.map(m=>[m[0]]))("validates the generated %s camera and keeps the f
     expect(Math.abs(f.y)).toBeLessThanOrEqual((f.scale-1)*640);
   }
 });
-it("recovers malformed direction without an unbounded repair turn or foreign references",()=>{
+it("only accepts a contiguous prefix of actual picture directions and never imports foreign references",()=>{
   const plan=draft(),order=makeOrder();
   const {frames}=artBoard(plan,order);
-  const result=applyArtTurn(order,frames,{shots:[{number:1,reuse:3,imageId:"injected",x:-50,move:"arbitrary"}]});
+  expect(applyArtTurn(order,frames,{shots:[{number:1,picture:"  "},{number:2,picture:"out of order"}]})).toBe(order);
+  const result=applyArtTurn(order,frames,{shots:[{number:1,picture:"一扇亮着灯的窗",reuse:3,imageId:"injected",x:-50,move:"arbitrary"},
+    {number:3,picture:"out of order"}]});
   expect(result.shots[0]).toMatchObject({x:0,move:"still",reuse:0});
-  expect(result.shots[0].picture).toContain("回家");
+  expect(result.shots[0].picture).toBe("一扇亮着灯的窗");
   expect(result.shots[0].imageId).toBeUndefined();
-  expect(drawingList(result)).toHaveLength(3);
+  expect(result.shots).toHaveLength(1);
+  expect(artTurn(plan,result,frames,"16:9").batch.map(b=>b.number)).toEqual([2,3]);
 });
 it("reconciles existing tasks before submitting, stops on unknown outcomes and does not double bill reuse",async()=>{
   const {next:order}=story();

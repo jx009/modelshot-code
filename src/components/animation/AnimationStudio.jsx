@@ -82,6 +82,7 @@ const TOOL_LABELS = {
   review_frames: ["关键帧自查", "Visual review"],
   plan_narration:["通读输入，梳理要点","Read the brief and plan"],write_narration:["撰写完整口播稿","Write the narration"],
   review_narration:["核对内容与口播节奏","Review content and delivery"],stage_narration:["按定稿设计分镜","Storyboard approved narration"],
+  plan_illustrations:["设计插画和运镜","Plan illustrations and camera moves"],
   write_story: ["策划内容与案例", "Plan story and examples"], confirm_script: ["规划全片脚本", "Plan film"], write_film: ["编排连续画面", "Animate shared stage"], read_scene: ["读取分镜", "Read scene"], write_scene: ["制作分镜", "Compose scene"],
   edit_file: ["局部编辑", "Edit"], contract_check: ["结构检查", "Check structure"],
   write_file: ["写入文件", "Wrote file"], write_svg: ["写入 SVG", "Wrote SVG"], read_file: ["读取文件", "Read file"], read_svg: ["读取 SVG", "Read SVG"],
@@ -1280,6 +1281,7 @@ export default function AnimationStudio({ sessionId }) {
     openMixer(editIndex || (frame && !frameIssue && frame.index) || Math.min(mixIndex+1,file.scenes.length),lanes[id],{fromRail:true});
   }
   return <AnimationWorkspace tool={activeTool} closeTool={closePanel} views={mobileViews} actions={actions} {...{ zh, mobilePreview, setMobilePreview }} kind={session.kind} title={session.name} version={run?.version} collapsed={collapsed} setCollapsed={setCollapsed} locked={recording}
+    illustrated={!!(file?.illustration || run?.usage?.illustration)}
     onProjects={projects.show} projectsOpen={projects.open} projectsDisabled={sending || mediaBusy || !!conflict}>
     {projects.open && <VideoProjectManager {...{ projects, router, zh, session, run, deliverable }} account={catalog?.account}
       draftPending={!!(dirty || unsavedShots || workingDraft)} legacy={file?.mode === "legacy"} disabled={sending || mediaBusy || !!hold?.wait}

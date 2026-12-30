@@ -1,6 +1,6 @@
 "use client";
 
-import {PictureType,ArtSettings} from "./IllustrationControls";
+import {ArtSettings} from "./IllustrationStyles";
 import {artName} from "@/lib/video/illustrations";
 import { sendOnEnter } from "@/lib/video/composer-keys";
 import {styleName} from "@/lib/video/style-catalog";
@@ -114,18 +114,19 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     }
   }
   return <div className="vx-launch">
-    <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); onMode(next); }} />
-    {!svg && <PictureType value={draft.illustration} {...{zh,edit}} disabled={busy || reading}/>}
+    <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); if (next !== mode) onMode(next); }} />
     <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading,draftError}} disabled={busy}>
       <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={svg?4000:MIXED_INPUT_LIMIT} value={prompt} disabled={busy}
-      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…") : t("描述想做的视频，也可以把创作要求和文章一起粘贴进来…", "Describe your video or paste your instructions and article together…")}
+      placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…")
+        : draft.illustration ? t("写下想讲的故事，描述人物和场景，也可以直接粘贴原稿…", "Describe your story, characters and setting, or paste your script…")
+        : t("描述想做的视频，也可以把创作要求和文章一起粘贴进来…", "Describe your video or paste your instructions and article together…")}
       onChange={event=>edit({prompt:event.target.value})} onKeyDown={event => sendOnEnter(event,create)} />
     </ManuscriptInput>
     <div className="vx-tools">
       <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
-      {!svg && draft.illustration?<FilmParameter disabled={busy} icon={Palette} title={t("插画设置","Illustration settings")} highlighted label={artName(draft.illustration.style,zh)} width={320}>
-        {()=><ArtSettings value={draft.illustration} {...{zh,edit}} disabled={busy}/>}
+      {!svg && draft.illustration?<FilmParameter key="illustration" disabled={busy} icon={Palette} variant="styles" title={t("插画设置","Illustration settings")} highlighted label={artName(draft.illustration.style,zh)} width={556}>
+        {close=><ArtSettings value={draft.illustration} {...{zh,edit}} disabled={busy} done={close}/>}
       </FilmParameter>:<FilmParameter disabled={busy} icon={Palette} title={t("视觉风格","Visual style")} variant="styles" width={752}
         highlighted={brief.styles.some(item => item.id === brief.style)}
         label={chosenStyle || (direction?t("自定义风格","Custom"):t("自动风格","Style"))}>
@@ -137,7 +138,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
         </FilmParameter>
       }
       {!manuscript && !prompt && <button type="button" className="vx-try" title={t("使用示例提示词", "Use example prompt")} aria-label={t("使用示例提示词", "Use example prompt")} onClick={() => {
-        edit({ prompt: animationExample(mode, subject, zh) }); editor.current?.focus();
+        edit({ prompt: animationExample(mode, draft.illustration ? "illustration" : subject, zh) }); editor.current?.focus();
       }}><WandSparkles size={15}/><span>{t("试试示例", "Try example")}</span></button>}
       <button type="button" className="vx-open" onClick={create} disabled={blocked}>
         {busy ? <><LoaderCircle size={16} className="animate-spin"/>{t("创建中…","Creating…")}</> : <>{t("开始创作","Start creating")}<ArrowUpRight size={16} strokeWidth={2.4}/></>}

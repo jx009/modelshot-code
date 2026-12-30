@@ -57,7 +57,7 @@
 .vr-page .vr-query { background: var(--primary); color: var(--primary-btn-text); border-color: transparent; font-weight: 600; }
 .vr-page .vr-query:enabled:hover { background: var(--primary-hover); border-color: transparent; color: var(--primary-btn-text); }
 .vr-toolbar { border-bottom: 1px solid var(--divider); gap: 10px; }
-.vr-types { gap: 26px; }
+.vr-types { gap: 26px; overflow-x: auto; }
 .vr-types button {
   position: relative;
   color: var(--secondary-text);

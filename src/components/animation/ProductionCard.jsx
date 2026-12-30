@@ -77,7 +77,7 @@ export default function ProductionCard({file,run,session,zh,status,preview,revie
     state==="held" ? t("结果已保存，等待结算","Result held for settlement") :
     fill && (legacyStop || run.usage.awaitingShots) ? (fill.shots.length===1?t(`只差第 ${fill.shots[0].index} 镜画面`,`Only shot ${fill.shots[0].index} is missing`):t(`还有 ${fill.shots.length} 镜待生成`,`${fill.shots.length} visuals remaining`)) : status;
   return <div className="an-production an-state-card" data-state={state} role="status">
-    <div>{running || (state==="loading" && !previewFailed)?<LoaderCircle size={15} className="animate-spin"/>:<CircleAlert size={15}/>}<small>{session.kind.toUpperCase()} · V{run.version} · {session.ratio} · {duration}s</small></div>
+    <div>{running || (state==="loading" && !previewFailed)?<LoaderCircle size={15} className="animate-spin"/>:<CircleAlert size={15}/>}<small>{run.usage.illustration || file?.illustration ? t("插画视频","Illustrated film") : session.kind.toUpperCase()} · V{run.version} · {session.ratio} · {duration}s</small></div>
     <strong>{running && run.usage.artPlanning?.directed?t("正在生成插画","Generating illustrations"):title}</strong>
     {run.usage.artPlanning?.directed && run.usage.artProgress && <progress className="w-full" aria-label={t("插画进度","Image progress")} max={run.usage.artProgress.total} value={run.usage.artProgress.done}/>}
     {run.usage.artProgress && <p>{t("插画与参考图","Illustrations & references")} {run.usage.artProgress.done}/{run.usage.artProgress.total} · {run.usage.artProgress.spent} {t("积分","credits")}</p>}

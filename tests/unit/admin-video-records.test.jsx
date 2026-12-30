@@ -183,6 +183,25 @@ it("queries cost only in details and keeps copy, event IDs and independent audit
   expect(mock.api.mock.calls.map(([url]) => params(url))).toContainEqual({q:"sample-id",page:"1",samples:"1"});
 });
 
+it("filters illustrated films and shows the actual planning range and failure without expanding a row",async()=>{
+  render(<VideoRecords/>);
+  await loaded();
+  const item={...record,kind:"illustration",status:"paused",error:"ANIMATION_RETRIES_EXHAUSTED"};
+  mock.api.mockResolvedValueOnce({items:[item],more:false});
+  click("插画视频");
+  await screen.findByText("插画视频 · V2");
+  expect(latest().type).toBe("illustration");
+  mock.api.mockResolvedValueOnce({...detail,item,events:[{id:"failed",stage:"visual",status:"failed",errorCode:"ANIMATION_MODEL_TIMEOUT",
+    submittedAt:record.created,endedAt:record.updated,agentTrace:{source:"worker",strategy:"illustrations",firstPicture:7,lastPicture:9,retry:1}}]});
+  click(/查看明细/);
+  const dialog=within(await screen.findByRole("dialog"));
+  await dialog.findByText("¥1.50");
+  const operations=within(dialog.getByRole("columnheader",{name:"用量"}).closest("table"));
+  expect(operations.getByText("插画规划")).toBeTruthy();
+  expect(operations.getByText("第 7–9 张")).toBeTruthy();
+  expect(operations.getByText("ANIMATION_MODEL_TIMEOUT")).toBeTruthy();
+});
+
 it("identifies the two isolated drawing attempts in the operation details",async()=>{
   render(<VideoRecords/>);
   await loaded();

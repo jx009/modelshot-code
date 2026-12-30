@@ -22,7 +22,7 @@ const operations = {
   revoice:"重新配音", mix:"素材混剪", restore:"恢复副本", reframe:"调整画幅", restyle:"重绘风格", arrange:"调整编排",
   track:"调整轨道", split:"拆分", merge:"合并",
 };
-const types = {"":"全部记录", html:"HTML 动画", svg:"SVG 动画", video:"普通视频"};
+const types = {"":"全部记录", html:"HTML 动画", illustration:"插画视频", svg:"SVG 动画", video:"普通视频"};
 const tools = [
   ["limits", "并发设置", SlidersHorizontal, "查看运行中的视频步骤，调整全站与每个账号的并发上限"],
   ["readiness", "配置检查", ShieldCheck, "上线配置检查"],
@@ -191,7 +191,7 @@ function RecordRow({record:r, project, account, open, play}) {
           {r.project ? <button type="button" className="vr-title" title={name + " · 查看本项目全部记录"} aria-label={name + " · 查看本项目全部记录"}
             onClick={() => project(r.project)}>{name}</button> : <span className="vr-title">{name}</span>}
           <div className="vr-subline">
-            <span>{r.kind === "video" ? "普通视频" : r.kind.toUpperCase()}{r.version ? " · V" + r.version : ""}</span>
+            <span>{["video","illustration"].includes(r.kind) ? types[r.kind] : r.kind.toUpperCase()}{r.version ? " · V" + r.version : ""}</span>
             {r.owner && <button type="button" title={"查看用户 " + (r.email || r.owner) + " 的记录"} aria-label={"查看用户 " + (r.email || r.owner) + " 的记录"} onClick={() => account(r.owner)}>
               <UserRound size={12} aria-hidden="true"/><bdi>{r.email || shortId(r.owner)}</bdi>
             </button>}

@@ -8,7 +8,7 @@
   padding: 7px; border: 1px solid var(--divider); border-radius: 13px; background: var(--bg-elevated); color: var(--secondary-text);
   text-align: left; cursor: pointer; transition: border-color .18s, background .18s, color .18s;
 }
-.cr-shell.ls .vx-modes .vx-options > button:hover:not(:disabled) { color: var(--primary-text); border-color: var(--divider-strong); background: var(--bg-card-hover); }
+.cr-shell.ls .vx-modes .vx-options > button:hover:not(:disabled,[aria-pressed=true]) { color: var(--primary-text); border-color: var(--divider-strong); background: var(--bg-card-hover); }
 .cr-shell.ls .vx-modes .vx-options > button[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--bg-card)); color: var(--primary-text); }
 .vx-options .vx-art { display: block; width: clamp(62px, 14cqi, 104px); flex-shrink: 0; aspect-ratio: 5/3; border-radius: 8px; overflow: hidden; }
 .vx-options .vx-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -16,16 +16,24 @@
 .vx-options strong { font-size: 14px; font-weight: 600; }
 .vx-options small { font-size: 12px; color: var(--secondary-text); }
 .vx-options i { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 15px; height: 15px; color: var(--primary-btn-text); background: var(--primary); border-radius: 50%; }
-.vx-options[data-count="3"] .vx-art { width: 10cqi; }
-.vx-options[data-count="3"] small { font-size: 11px; }
+.vx-options[data-count="3"] .vx-art { width: clamp(54px, 9cqi, 78px); }
+.vx-options[data-count="3"] .vx-label { text-align: left; }
+.vx-options[data-count="3"] strong { white-space: nowrap; }
+.vx-options[data-count="3"] small { white-space: nowrap; font-size: clamp(11px, 1.5cqi, 12px); }
 .cr-shell.ls .vx-options button:focus-visible, .cr-shell.ls .vx-tools :is(button:focus-visible,label:focus-within) { outline: 2px solid var(--primary); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
   .vx-art img { transition: transform .5s cubic-bezier(.2,.65,.3,1); }
-  .vx-options button:is(:hover,:focus-visible) .vx-art img { transform: scale(1.09); }
+  .vx-options button:is(:hover,:focus-visible) .vx-art img { transform: scale(1.03); }
 }
-@container (max-width: 610px) {
+@container (min-width: 621px) and (max-width: 760px) {
+  .cr-shell.ls .vx-modes .vx-options[data-count="3"] > button { gap: 8px; }
+  .cr-shell.ls :is(.vs-brief, .lh-composer .vx-launch) .vx-options[data-count="3"] .vx-art {width: 8.8cqi; height: 40px;}
+  .vx-options[data-count="3"] strong { font-size: 13px; }
+}
+@container (max-width: 620px) {
   .cr-shell.ls .vx-modes .vx-options[data-count="3"] > button { flex-direction: column; gap: 6px; padding: 5px 5px 8px; text-align: center; }
-  .vx-options[data-count="3"] .vx-art { width: 100%; height: clamp(50px, 16cqi, 78px); }
+  .cr-shell.ls .vx-options[data-count="3"] .vx-art { width: 100%; height: clamp(48px, 16cqi, 78px); }
+  .vx-options[data-count="3"] .vx-label { text-align: center; }
   .vx-options[data-count="3"] small { display: none; }
   .vx-options[data-count="3"] strong { font-size: 12px; }
 }
@@ -124,4 +132,26 @@
   .cr-shell.ls .lh-composer .vx-launch .vx-options .vx-art {width:38px;height:32px;}
   .cr-shell.ls .lh-composer .vx-launch .vx-tools button {min-height:40px;}
   .cr-shell.ls .lh-composer .vx-launch .vx-param svg:last-child {display:none;}
+}
+/* The homepage shares its limited height with the creation tabs and manuscript. */
+@container (max-width:620px) {
+  .cr-shell.ls .lh-composer .vx-launch .vx-options[data-count="3"] > button {
+    flex-direction:row; justify-content:center; min-height:44px; gap:5px; padding:5px;
+  }
+  .cr-shell.ls .lh-composer .vx-launch .vx-options[data-count="3"] .vx-art {width:36px; height:30px;}
+  .cr-shell.ls .lh-composer .vx-launch .vx-options[data-count="3"] i {position:static; flex:none; margin:0;}
+}
+@container (max-width:455px) {
+  .cr-shell.ls .lh-composer .vx-launch .vx-options[data-count="3"] .vx-art {display:none;}
+}
+@container (max-width:335px) {
+  .cr-shell.ls .lh-composer .vx-launch .vx-options[data-count="3"] i {display:none;}
+  .cr-shell.ls .lh-composer .vx-launch .vx-options[data-count="3"] > button[aria-pressed=true] {color:var(--primary);}
+}
+@media (max-width:820px) and (max-height:620px) {
+  .cr-shell.ls .vs-brief .vx-modes .vx-options[data-count="3"] > button {
+    min-height:44px;flex-direction:row;justify-content:center;gap:4px;padding:4px;
+  }
+  .vs-brief .vx-options[data-count="3"] :is(.vx-art,small) {display:none;}
+  .vs-brief .vx-options[data-count="3"] i {position:static;flex:none;width:13px;height:13px;}
 }

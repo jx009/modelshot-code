@@ -9,6 +9,7 @@ import {animationCatalog,createAnimationSession,controlAnimation,narrateAnimatio
 import {illustrationChannels} from "../../src/lib/domain/studio/illustration-jobs.js";
 import {artEstimate} from "../../src/lib/video/illustrations.js";
 import {studioRequestId} from "../../src/lib/domain/studio/jobs.js";
+import {imagePreview} from "../../src/lib/domain/assets/preview.js";
 import {editableShots} from "../../src/lib/video/shot-plan.js";
 import {applySuggestions} from "../../src/lib/video/script-editor.js";
 
@@ -229,7 +230,11 @@ async function reviewSession() {
     transcript:[{role:"assistant",tool_calls:[{id:"pending",function:{name:"confirm_script",arguments:"{}"}}]}]};
   const files=filesFor({...proposal.plan,draft:true});
   const db=fake.db;
-  const save=({data})=>{Object.assign(run,data,{updatedAt:new Date(run.updatedAt.getTime()+1)});return {count:1};};
+  const save=({data})=>{
+    if (data.eventSequence?.increment) data={...data,eventSequence:run.eventSequence+data.eventSequence.increment};
+    Object.assign(run,data,{updatedAt:new Date(run.updatedAt.getTime()+1)});
+    return {count:1};
+  };
   Object.assign(db,{
     $transaction:fn=>fn(db),
     $queryRaw:async()=>[],systemConfig:{findMany:async()=>[]},
@@ -988,8 +993,9 @@ describe("server-directed narration before visual production",()=>{
     await answer({approve:true,text:"按这份稿子制作",sound:{...sound,voice},script,voiceAmount:6,
       artApproval:{terms:offer.terms,density:"economy",max}});
     expect(run.tokenUsage.artOrder).toMatchObject({max,count,density:"economy"});
-    await step("stage_narration",{style:"水墨",scenes:[art(1),art(2),art(3)]});
-    expect(run.tokenUsage.voicePending).toBe(true);
+    expect(run.tokenUsage).toMatchObject({voicePending:true,boardApproved:true,writingStage:"done"});
+    expect(readPlan(files).writing.stage).toBe("done");
+    expect(fake.provider).toHaveBeenCalledTimes(3);
     const advance=()=>stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:+run.updatedAt});
     db.asset={create:vi.fn()};
     db.assetReference={createMany:vi.fn()};
@@ -1015,7 +1021,176 @@ describe("server-directed narration before visual production",()=>{
     expect(final.scenes.map(s=>s.narration)).toEqual(script.map(s=>s.narration));
     expect(final.scenes.every(s=>s.panels.length && s.imageId)).toBe(true);
     expect(fake.sound).toHaveBeenCalledTimes(script.length);
-    expect(fake.provider).toHaveBeenCalledTimes(5);
+    expect(fake.provider).toHaveBeenCalledTimes(4);
+  });
+  async function approvedIllustration(sound=voiced,reference) {
+    const original=Array.from({length:12},(_,i)=>"第"+(i+1)+"次观察，河岸边的水位发生了变化。我们沿着河道记录水流经过石块的方向。").join("\n");
+    const state=await start(instruction+original,{autoApprove:false,sound,reference,illustration:{style:"ink",density:"standard"}});
+    const {step,run,project,answer,sessionId}=state;
+    await step("plan_narration",{...verbatim,title:"河流观测",intent:"在河岸连续观察",genre:"explainer"});
+    const script=editableShots(project.messages.at(-1).plan.scenes);
+    expect(script).toHaveLength(12);
+    script[0].description="剖面近景，水从两石之间穿过";
+    const {offer}=await illustrationChannels("author","16:9");
+    const {max}=artEstimate(script,run.tokenUsage.illustration,offer);
+    await answer({approve:true,text:"确认制作",sound,script,artApproval:{terms:offer.terms,max}});
+    const advance=()=>stepAnimationSession("author",{sessionId,runId:run.id,steps:run.eventSequence,workerRevision:+run.updatedAt});
+    return {...state,script,original,advance};
+  }
+  it("records a twelve-part illustrated manuscript immediately, without staging the HTML animation first",async()=>{
+    vi.useFakeTimers();
+    const {advance,files,db,run,original,script,step}=await approvedIllustration();
+    db.asset={create:vi.fn()};
+    db.assetReference={createMany:vi.fn()};
+    fake.sound.mockResolvedValueOnce({bytes:Buffer.from("fixture"),duration:script[0].duration,fixedCost:2,speechProvider:"test",
+      tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}});
+    await advance();
+    expect(db.videoOperation.create.mock.calls.map(([{data}])=>data.stage)).toEqual(["script","voice"]);
+    expect(fake.provider).toHaveBeenCalledTimes(1);
+    expect(fake.sound).toHaveBeenCalledTimes(1);
+    expect(readPlan(files).scenes.map(s=>s.narration).join("")).toBe(original);
+    expect(run.tokenUsage.speechProgress).toMatchObject({ready:1,requested:12});
+    for (const row of script.slice(1)) {
+      fake.sound.mockResolvedValueOnce({bytes:Buffer.from("fixture"),duration:row.duration,fixedCost:2,speechProvider:"test",
+        tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}});
+      await advance();
+    }
+    const voices=readPlan(files).scenes.map(s=>s.voiceId);
+    expect(new Set(voices).size).toBe(12);
+    expect(fake.provider).toHaveBeenCalledTimes(1);
+    const {count,max}=run.tokenUsage.artOrder;
+    const pictures=Array.from({length:count},(_,i)=>({number:i+1,picture:"河岸第"+(i+1)+"处观察点",move:"in"}));
+    for (let index=0;index<count;index+=6) {
+      const shots=pictures.slice(index,index+6);
+      const request=await step("plan_illustrations",{shots});
+      expect(request.tools.map(t=>t.function.name)).toEqual(["plan_illustrations"]);
+      const {requested,brief}=JSON.parse(request.messages[1].content);
+      expect(requested.map(r=>r.number)).toEqual(shots.map(s=>s.number));
+      expect(brief).toBe(instruction);
+      expect(request.messages[1].content).not.toContain(JSON.stringify(original).slice(1,-1));
+    }
+    expect(run.tokenUsage.artOrder.directed).toBe(true);
+    db.$queryRaw=async strings=>strings.join("").includes("DISTINCT ON")?[...files].map(([path,content])=>({path,content})):[];
+    const jobs=pictures.map(({number})=>({status:"succeeded",creditCost:3,requestId:studioRequestId("author","film-art-"+run.id+"-art"+number+"-0"),
+      resultData:{assets:[{id:"river-"+number}]}}));
+    db.tryOn={findMany:vi.fn(async({where})=>jobs.filter(j=>where.requestId.in.includes(j.requestId)))};
+    for (let i=0;i<count;i+=3) {
+      if (run.tokenUsage.retryAt) await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+      await advance();
+    }
+    expect(run.status,run.errorCode).toBe("completed");
+    const finished=readPlan(files);
+    expect(finished.scenes.map(s=>s.narration).join("")).toBe(original);
+    expect(finished.scenes.map(s=>s.voiceId)).toEqual(voices);
+    expect(finished.scenes.flatMap(s=>s.panels.map(p=>p.imageId))).toEqual(pictures.map(s=>"river-"+s.number));
+    expect(finished.scenes.every((_,i)=>files.has("scenes/"+(i+1)+".json"))).toBe(true);
+    expect(run.tokenUsage.artProgress).toEqual({done:count,total:count,spent:count*3});
+    expect(run.tokenUsage.artProgress.spent).toBeLessThanOrEqual(max);
+    expect(fake.sound).toHaveBeenCalledTimes(12);
+    expect(fake.provider).toHaveBeenCalledTimes(1+Math.ceil(count/6));
+  });
+  it("moves an old paused illustrated storyboard to speech without rebilling or replacing its approved script and budget",async()=>{
+    const {advance,files,run,sessionId,original,db}=await approvedIllustration();
+    const plan=readPlan(files);
+    plan.writing.stage="board";
+    plan.writing.next=2;
+    files.set(MANIFEST,JSON.stringify(filmSpec(plan)));
+    Object.assign(run,{status:"paused",errorCode:"ANIMATION_RETRIES_EXHAUSTED",pausedAt:new Date()});
+    Object.assign(run.tokenUsage,{background:false,boardApproved:false,writingStage:"board",voicePending:false,
+      manuscriptChannel:"editor",lostAttempts:4});
+    const order=structuredClone(run.tokenUsage.artOrder);
+    await controlAnimation("author",{runId:run.id,sessionId,steps:run.eventSequence,revision:+run.updatedAt,background:true},"resume");
+    await advance();
+    expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{artOrder:order,voicePending:true,writingStage:"done",boardApproved:true,credits:1}});
+    expect(readPlan(files).writing.stage).toBe("done");
+    expect(readPlan(files).writing.next).toBeUndefined();
+    expect(readPlan(files).scenes.map(s=>s.narration).join("")).toBe(original);
+    expect(fake.provider).toHaveBeenCalledTimes(1);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+  it("shrinks interrupted illustration requests, keeps visual notes and continues at the first missing picture",async()=>{
+    vi.useFakeTimers();
+    const {step,run,advance,db}=await approvedIllustration({...voiced,voice:{mode:"off"}});
+    const pictures=()=>JSON.parse(fake.provider.mock.calls.at(-1)[0].messages[1].content);
+    for (const size of [6,3]) {
+      fake.provider.mockRejectedValueOnce({status:504});
+      await advance();
+      expect(pictures().requested).toHaveLength(size);
+      expect(pictures().requested[0].beats[0]).toMatchObject({visual:"剖面近景，水从两石之间穿过",authorNote:true});
+      expect(run.tokenUsage.artOrder.shots).toEqual([]);
+      expect(run.tokenUsage.credits).toBe(1);
+      expect(run.tokenUsage.retryAt).toBeGreaterThan(Date.now());
+      await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+    }
+    const shot=number=>({number,picture:"河道不同位置的水流"+number});
+    await step("plan_illustrations",{place:"河湾",shots:[shot(1)]});
+    expect(pictures().requested.map(r=>r.number)).toEqual([1]);
+    expect(run.tokenUsage.lostAttempts).toBe(0);
+    expect(run.tokenUsage.retryAt).toBeUndefined();
+    expect(run.tokenUsage.credits).toBe(2);
+    await step("plan_illustrations",{shots:[shot(2),shot(3),shot(5)]});
+    expect(pictures().requested).toHaveLength(3);
+    expect(pictures().requested[0].number).toBe(2);
+    expect(pictures().continuity.place).toBe("河湾");
+    expect(run.tokenUsage.artOrder.shots.map(s=>s.number)).toEqual([1,2,3]);
+    await step("plan_illustrations",{shots:[shot(4)]});
+    expect(pictures().requested[0].number).toBe(4);
+    expect(run.tokenUsage.artOrder.directed).toBe(false);
+    expect(db.videoOperation.create.mock.calls.at(-1)[0].data.agentTrace).toMatchObject({strategy:"illustrations",firstPicture:4,retry:0});
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+  it("counts lost and unusable illustration replies together, then resumes with one picture and no duplicate charge",async()=>{
+    vi.useFakeTimers();
+    const {step,run,advance,sessionId,db}=await approvedIllustration({...voiced,voice:{mode:"off"}});
+    const images=vi.fn();
+    db.tryOn={findMany:images};
+    await step("plan_illustrations",{shots:[]},"length");
+    fake.provider.mockRejectedValueOnce({status:504});
+    await advance();
+    await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+    await step("plan_illustrations",{shots:[{number:2,picture:"missing first"}]});
+    expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_RETRIES_EXHAUSTED",tokenUsage:{credits:1,artOrder:{shots:[],spent:0}}});
+    await advance();
+    expect(fake.provider).toHaveBeenCalledTimes(4);
+    expect(images).not.toHaveBeenCalled();
+    expect(db.animationCharge.create.mock.calls.map(([{data}])=>data.creditsCharged)).toEqual([1,0,0]);
+    expect(db.videoOperation.update.mock.calls.at(-1)[0].data).toMatchObject({status:"failed",saved:false,credits:0,errorCode:"ILLUSTRATION_PLAN_INCOMPLETE"});
+    await controlAnimation("author",{runId:run.id,sessionId,steps:run.eventSequence,revision:+run.updatedAt,background:true},"resume");
+    const request=await step("plan_illustrations",{shots:[{number:1,picture:"河水绕过石块"}]});
+    expect(JSON.parse(request.messages[1].content).requested.map(r=>r.number)).toEqual([1]);
+    expect(run).toMatchObject({status:"running",tokenUsage:{credits:2,stepAttempts:0,lostAttempts:0}});
+    expect(run.tokenUsage.artOrder.focusNext).toBeUndefined();
+    expect(images).not.toHaveBeenCalled();
+  });
+  it("stops after three lost illustration calls without opening any image order",async()=>{
+    vi.useFakeTimers();
+    const {run,db,advance}=await approvedIllustration({...voiced,voice:{mode:"off"}});
+    db.tryOn={findMany:vi.fn()};
+    for (let i=0;i<3;i++) {
+      fake.provider.mockRejectedValueOnce({status:504});
+      await advance();
+      if (run.tokenUsage.retryAt) await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+    }
+    await advance();
+    expect(run).toMatchObject({status:"paused",errorCode:"ANIMATION_RETRIES_EXHAUSTED",tokenUsage:{credits:1,lostAttempts:3}});
+    expect(fake.provider).toHaveBeenCalledTimes(4);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+    expect(db.tryOn.findMany).not.toHaveBeenCalled();
+  });
+  it("passes a consented preview only to the first illustration batch, separately from permission to send the original",async()=>{
+    const reference={id:"ref-asset",role:"subject",consent:true};
+    fake.db.asset={findFirst:vi.fn(async()=>({id:reference.id}))};
+    fake.db.assetReference={createMany:vi.fn()};
+    imagePreview.mockResolvedValue(Buffer.from("local-preview"));
+    const {step,run,project}=await approvedIllustration({...voiced,voice:{mode:"off"}},reference);
+    const first=await step("plan_illustrations",{cast:"戴帽子的观察员",shots:[{number:1,picture:"观察员走向河滩"}]});
+    expect(first.messages.at(-1).content[1].image_url.url).toMatch(/^data:image\/webp;base64,/);
+    expect(run.tokenUsage.reference).toBeUndefined();
+    expect(run.tokenUsage.artOrder.supplied).toBeNull();
+    const second=await step("plan_illustrations",{shots:[{number:2,picture:"观察员记录水位"}]});
+    expect(JSON.stringify([second.messages,run,project])).not.toContain("data:image");
+    expect(JSON.parse(second.messages[1].content).continuity.cast).toBe("戴帽子的观察员");
   });
   it("holds recording through a rejected storyboard and uses the approved wording once",async()=>{
     const {step,run,project,files,sound,answer,db,sessionId}=await start();

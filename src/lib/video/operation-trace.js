@@ -7,6 +7,10 @@ export function videoTrace({events=[],attempts=[],transactions=[],jobs=[],charge
   }
   for (const e of events) {
     const meta={stage:e.stage,provider:e.provider,step:e.step,shots:e.shots?.length?e.shots:e.shot?[e.shot]:[]};
+    if (e.agentTrace?.strategy==="illustrations") {
+      meta.firstPicture=e.agentTrace.firstPicture;
+      meta.lastPicture=e.agentTrace.lastPicture;
+    }
     if (e.submittedAt) add(e.submittedAt,'dispatch',e.id,meta);
     if (e.respondedAt) add(e.respondedAt,'response',e.id,{...meta,request:e.requestId});
     add(e.endedAt || e.createdAt,'operation',e.id,{...meta,status:e.status,request:e.requestId,error:e.errorCode});

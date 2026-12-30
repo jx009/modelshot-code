@@ -64,7 +64,7 @@ export function Flyout({ label, icon, children, align = "right", up, primary, cl
   </details>;
 }
 
-export default function AnimationWorkspace({ tool,closeTool,creating,zh, title, kind, version, children, mobilePreview, setMobilePreview, actions, locked, collapsed, setCollapsed,views, onProjects, projectsOpen, projectsDisabled }) {
+export default function AnimationWorkspace({ tool,closeTool,creating,zh, title, kind, illustrated, version, children, mobilePreview, setMobilePreview, actions, locked, collapsed, setCollapsed,views, onProjects, projectsOpen, projectsDisabled }) {
   const t = (cn, en) => zh ? cn : en;
   const projects = t("我的项目", "Your projects");
   const toggle = collapsed ? t("展开对话", "Show chat") : t("收起对话", "Hide chat");
@@ -91,7 +91,7 @@ export default function AnimationWorkspace({ tool,closeTool,creating,zh, title, 
     <WorkspaceHeader title={<>
       <button type="button" className="an-project" aria-label={`${title} · ${projects}`} title={projects}
         aria-haspopup="dialog" aria-expanded={projectsOpen} disabled={locked || projectsDisabled} onClick={onProjects}>
-        <Clapperboard size={17} /><span><strong>{title}</strong><small>{kind.toUpperCase()} · {version ? `V${version}` : t("新项目", "New project")}</small></span><ChevronDown size={14}/>
+        <Clapperboard size={17} /><span><strong>{title}</strong><small>{illustrated ? t("插画视频", "Illustrated") : kind.toUpperCase()} · {version ? `V${version}` : t("新项目", "New project")}</small></span><ChevronDown size={14}/>
       </button>
       {version && <Link href={`/video?mode=${kind}`} className="an-history" title={t("新建动画", "New animation")} aria-label={t("新建动画", "New animation")}><Plus size={17}/></Link>}
     </>} actions={actions} />

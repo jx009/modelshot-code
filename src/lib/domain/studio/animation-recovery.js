@@ -13,6 +13,14 @@ export function stepAttempts(usage={}) {
     + (usage.retryAttempts ?? usage.busyAttempts ?? 0));
 }
 
+// A dropped connection and a reply without usable pictures spend the same
+// budget at the first missing picture. Voice takes have their own policy.
+export const ART_PLAN_LIMIT = 3;
+export function artPlanAttempts(usage) {
+  return usage?.artOrder && !usage.artOrder.directed && !usage.voicePending && usage.writingStage!=="board"
+    ? lostAttempts(usage)+stepAttempts(usage) : 0;
+}
+
 // Preserve both diagnostics, but never let alternating bad drawings and
 // disconnects stack two retry budgets on the same missing shot. A successful
 // first context lookup is a separate operation, not a failed drawing.
@@ -48,6 +56,7 @@ export function retryLocal(usage, now=Date.now(), pageLimit=delays.length) {
 }
 
 export function retryUsage(usage, now=Date.now(), strategy) {
+  if (artPlanAttempts(usage)+1>=ART_PLAN_LIMIT) return null;
   if ((strategy || usage.visualRecovery) && drawingFailures(usage)+1>=STALL_THRESHOLD) return null;
   const lost=lostAttempts(usage)+1;
   const limit=strategy==="rebuild" ? VISUAL_LOST_LIMIT : LOST_LIMIT;

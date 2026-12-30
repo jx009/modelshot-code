@@ -246,7 +246,7 @@
   .an-work .an-toolbar>button,.an-work .an-toolbar>.an-fly>summary {padding-inline:6px;}
 }
 /* Tool sheets retain their draft and transports when closed. */
-.an-work[data-creating=false] .vs-inspector>header strong {display:flex;align-items:center;gap:9px;font-weight:600;}
+.an-work .vs-inspector>header strong {display:flex;align-items:center;gap:9px;font-weight:600;}
 .an-work .vs-inspector>header strong svg {color:var(--secondary-text);}
 .an-work .vs-inspector .an-mixer {padding:10px 14px 0;line-height:1.6;scroll-padding:12px 0 85px;}
 .an-work .vs-inspector :is(fieldset,.an-mix-options,.an-shot-fields,.an-sound-grid,.vs-fields,.an-shot-tools) {min-width:0;}

@@ -1,34 +1,10 @@
 "use client";
 import {useEffect,useState} from "react";
 import Image from "next/image";
-import {Clapperboard,Brush,RefreshCw} from "lucide-react";
+import {RefreshCw} from "lucide-react";
 import {api} from "@/lib/client-api";
-import {artName,illustrationStyles,densities,defaultArt,artEstimate,moves} from "@/lib/video/illustrations";
+import {artName,densities,artEstimate,moves} from "@/lib/video/illustrations";
 import "./illustrations.css";
-
-export function PictureType({zh,value,edit,disabled}) {
-  return <div className="ia-type" role="group" aria-label={zh?"画面类型":"Visual format"}>
-    <button type="button" disabled={disabled} aria-pressed={!value} onClick={()=>edit({illustration:null})}>
-      <Clapperboard size={15}/>{zh?"动画视频":"Animation"}</button>
-    <button type="button" disabled={disabled} aria-pressed={!!value} onClick={()=>edit({illustration:value || {...defaultArt}})}>
-      <Brush size={15}/>{zh?"插画视频":"Illustrated"}</button>
-  </div>;
-}
-export function ArtSettings({zh,value,edit,disabled}) {
-  return <fieldset disabled={disabled} className="ia-settings">
-    <label>{zh?"插画画风":"Art style"}
-      <select value={value.style} onChange={e=>edit({illustration:{...value,style:e.target.value}})}>
-        {illustrationStyles.map(item=><option key={item[0]} value={item[0]}>{item[zh?1:2]}</option>)}
-      </select>
-    </label>
-    <label>{zh?"画面密度":"Image frequency"}
-      <select value={value.density} onChange={e=>edit({illustration:{...value,density:e.target.value}})}>
-        {densities.map(item=><option key={item[0]} value={item[0]}>{item[zh?1:2]} · {zh?"约 "+item[3]+" 秒一幅":"~"+item[3]+"s per image"}</option>)}
-      </select>
-    </label>
-    <small>{zh?"先审稿，再按张确认生图预算。人物和场景参考图也计入预算。":"Review your script and image budget first. Reference art is included."}</small>
-  </fieldset>;
-}
 
 export function useArtQuote(ratio,enabled) {
   const [result,setResult]=useState(null);
@@ -91,12 +67,12 @@ export function ArtEdit({scene,file,quote,zh,disabled,save,seek,index,choose,cur
       {moves.map(m=><option value={m[0]} key={m[0]}>{m[zh?1:2]}</option>)}</select></label>
     {values.move!=="still" && <label>{zh?"幅度":"Amount"} · {values.amount}%<input type="range" min="1" max="32" value={values.amount} onChange={e=>update("amount",+e.target.value)}/></label>}
     {["in","out"].includes(values.move) && ["x","y"].map(k=><label key={k}>{zh?"焦点":"Focus"} {k.toUpperCase()} · {values[k]}%<input type="range" min="0" max="100" value={values[k]} onChange={e=>update(k,+e.target.value)}/></label>)}
-    <button type="button" className="ia-action" disabled={["move","x","y","amount"].every(field=>panel.illustration[field]===values[field])} onClick={()=>save(payload)}>{zh?"保存运镜 · 免费":"Save camera · Free"}</button>
+    <button type="button" className="an-primary-action" disabled={["move","x","y","amount"].every(field=>panel.illustration[field]===values[field])} onClick={()=>save(payload)}>{zh?"保存运镜 · 免费":"Save camera · Free"}</button>
     <label>{zh?"画面描述":"Picture description"}<textarea rows={4} value={values.picture} maxLength={450} onChange={e=>update("picture",e.target.value)}/></label>
     <button type="button" className="ia-refresh" onClick={quote.reload}>
       <RefreshCw size={14}/>{offer?(zh?"刷新生图报价":"Refresh image rates"):<Waiting {...{quote,zh}}/>}
     </button>
-    <button className="ia-action" type="button" disabled={!offer || !values.picture.trim()} onClick={()=>save({...payload,redraw:{price,terms:offer.terms,picture:values.picture.trim()}})}>
+    <button className="an-primary-action" type="button" disabled={!offer || !values.picture.trim()} onClick={()=>save({...payload,redraw:{price,terms:offer.terms,picture:values.picture.trim()}})}>
       {zh?"只重绘这一幅":"Redraw only this picture"}{offer && (zh?` · ${price} 积分`:` · ${price} credits`)}</button>
     <small>{zh?"重绘只替换选中的这一幅。旁白、字幕和其他画面都会保留。":"Only the selected picture changes. Speech, captions and the other images stay intact."}</small>
   </fieldset>;

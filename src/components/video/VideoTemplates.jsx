@@ -1,6 +1,7 @@
 "use client";
 
 import { useVideoDrafts } from "./VideoDrafts";
+import { IllustrationStyles } from "./IllustrationStyles";
 import AnimationStyles from "@/components/animation/AnimationStyles";
 import Modal from "@/components/ui/Modal";
 import { X } from "lucide-react";
@@ -10,15 +11,19 @@ import { X } from "lucide-react";
 export default function VideoTemplates({ kind, zh, styles, disabled, composer, onApply }) {
   const drafts = useVideoDrafts();
   const draft = drafts.draft(kind);
-  if (styles?.length === 0) return null;
-  return <section className="lt-templates" aria-label={zh ? "模板库" : "Templates"}>
+  const art = kind === "html" && draft.illustration;
+  if (!art && styles?.length === 0) return null;
+  function apply(patch) {
+    drafts.edit(kind, patch);
+    onApply?.();
+    focusComposer(composer);
+  }
+  return <section className="lt-templates" aria-label={art ? (zh ? "插画风格" : "Illustration styles") : (zh ? "模板库" : "Templates")}>
+    {art ? <IllustrationStyles gallery zh={zh} disabled={disabled} value={art.style}
+      onChange={style => apply({ illustration: { ...art, style } })} /> :
     <AnimationStyles gallery allowGroup={kind === "html"} {...{ kind, zh, styles, disabled }}
       value={draft.style || (draft.direction ? "custom" : "")}
-      onChange={style => {
-        drafts.edit(kind, { style, direction: "" });
-        onApply?.();
-        focusComposer(composer);
-      }} />
+      onChange={style => apply({ style, direction: "" })} />}
   </section>;
 }
 

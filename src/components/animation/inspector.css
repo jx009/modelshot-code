@@ -54,6 +54,7 @@
 .vs-pills {display:flex; align-items:center; flex-wrap:wrap; gap:7px;}
 .vs-pills>button,.vs-pills>label,.vs-pills .vx-param {display:inline-flex; align-items:center; gap:6px; line-height:1.2; font-size:12px; font-weight:500; background:var(--bg-card); color:var(--primary-text); border-radius:99px; min-height:36px; padding:0 11px; border:1px solid var(--divider); white-space:nowrap; max-width:178px; overflow:hidden;}
 .vs-pills>button svg,.vs-pills>label svg {color:var(--secondary-text);}
+.vs-pills>button span {min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .vs-pills .an-submit {margin:0 0 0 auto;}
 .vs-pills .an-submit button {height:40px; padding-inline:18px; border-radius:24px;}
 .vs-review-link {display:block; text-align:left; color:var(--primary); min-height:32px;}
@@ -61,7 +62,7 @@
 .vs-brief {max-width:920px; margin:auto;}
 .vs-brief h1 {font-size:clamp(26px,2.5vw,42px); font-weight:700; letter-spacing:-.04em; text-align:center; margin-bottom:24px;}
 .vs-brief h1 em {font-style:normal; color:var(--primary);}
-.vs-brief .vx-modes {width:min(100%,650px); margin:0 auto 18px;}
+.vs-brief .vx-modes {width:100%; margin:0 auto 18px;}
 .vs-brief .vx-options .vx-art {width:72px; height:44px;}
 .vs-brief .an-composer {border-radius:23px; padding:16px; background:var(--bg-elevated); box-shadow:0 12px 34px #0000000a;}
 .vs-brief .an-composer textarea {font-size:16px; min-height:110px; max-height:35dvh; padding:4px; margin:0 0 16px;}

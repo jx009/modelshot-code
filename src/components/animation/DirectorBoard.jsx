@@ -1,6 +1,7 @@
 "use client";
 
 import ManuscriptReview from "./ManuscriptReview";
+import ScreenReview from "./ScreenReview";
 import ScriptEditor from "./ScriptEditor";
 import {lockedPart,usesEditorialPlan} from "@/lib/video/manuscript";
 import {scoreLabel} from "@/lib/video/score-styles";
@@ -43,10 +44,18 @@ export function productionPhase(run, session, zh) {
   if (writingStage==="write" && run.usage.writingIssue) return t("从已保存的位置继续补写口播稿","Continuing the narration from the saved draft");
   if (writingStage==="review" && run.usage.writingIssue==="script_numbers") return t("对照原文核对并修正稿件数字","Checking and correcting figures against the source");
   if (writingStage==="review" && run.usage.writingIssue==="script_evidence") return t("核对稿件要点和引用","Checking claims and citations");
+  if (writingStage==="look") return t("逐张查看操作截图","Reading the screenshots");
+  if (writingStage==="match") return t("给每段旁白配上截图和操作","Matching screenshots to the script");
   if (writingStage==="plan") return t("通读要求与原稿，梳理要点","Reading the brief and planning the script");
   if (writingStage==="write") return t("撰写完整口播稿","Writing the narration");
   if (writingStage==="review") return t("核对原意、细节与口播节奏","Reviewing the script and pacing");
   if (writingStage==="board") return t("按定稿设计连续分镜","Storyboarding the approved script");
+  if (writingStage==="rebuild") {
+    // 几张截图同时画，所以报的是画完了几张。
+    const pages=run.usage.pageProgress;
+    return pages ? t(`把操作截图重画成页面（已完成 ${pages.done} / ${pages.total} 张）`,`Rebuilding the screenshots as live pages (${pages.done} of ${pages.total} done)`)
+      : t("把操作截图重画成页面","Rebuilding the screenshots as live pages");
+  }
   if (phase==="voice") return numbers ? t(`正在为第 ${numbers} 镜配音`, `Recording shot ${numbers}`) : t("正在录制解说词", "Recording narration");
   if (run.status==="running" && run.usage?.artPlanning && !run.usage.artPlanning.directed && !run.usage.voicePending) {
     return t("正在设计插画和运镜","Planning illustrations and camera moves");
@@ -147,6 +156,7 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
         <small>{t("审校针对初稿，个人经历和数字请对照原文确认。","Review applies to the initial draft. Check personal accounts and figures against the source.")}</small>
       </details>}
       {source && <ManuscriptReview plan={brief} {...{scenes,edits,zh}}/>}
+      {writing && (brief?.writing?.screens || brief?.scenes.some(scene=>scene.replay)) && <ScreenReview plan={brief} {...{scenes,edits,zh}}/>}
       {brief?.story && <details className="an-board-style" open={!ready && !transcript}>
         <summary>{t("内容编排","Story")} · {brief.story.question}</summary>
         {brief.partial && <p role="status">{t(`已保存 ${brief.scenes.length} 镜草稿`,`${brief.scenes.length} draft shots saved`)}</p>}

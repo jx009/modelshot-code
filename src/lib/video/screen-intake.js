@@ -1,0 +1,112 @@
+// 把用户交来的东西（选的文件、拖进来的文件夹、压缩包、剪贴板）摊平成一份文件清单，
+// 再分成“截图”和“文档”两类。只在浏览器里运行，任何内容都不离开用户电脑。
+import {SCREEN_TYPES} from "./screens.js";
+import {manuscriptTypes} from "./manuscript-import.js";
+
+const FILE_LIMIT = 400;
+const ZIP_LIMIT = 300 * 1024 * 1024;
+const IMAGE_LIMIT = 50 * 1024 * 1024;
+const types = {png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp"};
+const extension = name => name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || "";
+const documents = new Set(manuscriptTypes.split(",").map(type => type.slice(1)));
+const hidden = path => path.split("/").some(part => part.startsWith(".") || part === "__MACOSX");
+
+export const isScreen = file => SCREEN_TYPES.includes(file.type) || (!file.type && !!types[extension(file.name)]);
+
+function readEntries(reader) {
+  return new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+}
+async function walk(entry, path, out) {
+  if (out.length >= FILE_LIMIT) return;
+  if (entry.isFile) {
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    out.push({file, path: path + entry.name});
+    return;
+  }
+  if (!entry.isDirectory) return;
+  const reader = entry.createReader();
+  // 浏览器一次最多给 100 项，要读到空为止。
+  for (;;) {
+    const batch = await readEntries(reader);
+    if (!batch.length) break;
+    for (const child of batch) await walk(child, path + entry.name + "/", out);
+  }
+}
+
+// 拖拽事件里的条目只在事件处理期间有效，必须同步取走，之后才能慢慢读。
+export function grab(source) {
+  if (Array.isArray(source?.entries)) return source;
+  if (Array.isArray(source)) return source.map(file => file.file ? file : {file, path: file.webkitRelativePath || file.name});
+  const items = source.items ? [...source.items].filter(item => item.kind === "file") : [];
+  const entries = items.map(item => item.webkitGetAsEntry?.() || null);
+  if (entries.some(entry => entry?.isDirectory)) return {entries, files: items.map(item => item.getAsFile())};
+  return [...(source.files || source)].map(file => ({file, path: file.webkitRelativePath || file.name}));
+}
+
+async function unzip(file, out) {
+  const {default: JSZip} = await import("jszip");
+  const zip = await JSZip.loadAsync(file);
+  let total = 0;
+  const names = Object.keys(zip.files).filter(name => !zip.files[name].dir && !hidden(name)).sort();
+  for (const name of names) {
+    if (out.length >= FILE_LIMIT) break;
+    const ext = extension(name);
+    if (!types[ext] && !documents.has(ext)) continue;
+    // 以真正解压出来的字节数为准，压缩包里写的大小不可信。
+    const bytes = await zip.files[name].async("uint8array");
+    total += bytes.byteLength;
+    if (total > ZIP_LIMIT) throw new Error("archive");
+    if (bytes.byteLength > IMAGE_LIMIT) continue;
+    out.push({file: new File([bytes], name.slice(name.lastIndexOf("/") + 1), {type: types[ext] || "text/plain"}), path: name});
+  }
+}
+
+// 返回 {images, documents, skipped}。images 和 documents 都是 [{file, path}]。
+export async function collect(source) {
+  const grabbed = grab(source);
+  let list = [];
+  if (Array.isArray(grabbed)) list = grabbed;
+  else {
+    for (let i = 0; i < grabbed.entries.length; i++) {
+      const entry = grabbed.entries[i];
+      if (entry) await walk(entry, "", list);
+      else if (grabbed.files[i]) list.push({file: grabbed.files[i], path: grabbed.files[i].name});
+    }
+  }
+  const flat = [];
+  for (const item of list) {
+    if (extension(item.file.name) === "zip") {
+      if (item.file.size > ZIP_LIMIT) throw new Error("archive");
+      try { await unzip(item.file, flat); }
+      catch (error) { throw new Error(error.message === "archive" ? "archive" : "zip"); }
+    } else flat.push(item);
+  }
+  const images = [], docs = [];
+  let skipped = 0;
+  for (const item of flat.slice(0, FILE_LIMIT)) {
+    if (hidden(item.path)) continue;
+    if (isScreen(item.file)) {
+      if (item.file.size > IMAGE_LIMIT || !item.file.size) { skipped++; continue; }
+      const type = item.file.type || types[extension(item.file.name)];
+      images.push(item.file.type ? item : {...item, file: new File([item.file], item.file.name, {type})});
+    } else if (documents.has(extension(item.file.name))) docs.push(item);
+    else skipped++;
+  }
+  // 文件名里的数字按大小排：step2 在 step10 前面。
+  const order = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
+  images.sort((a, b) => order.compare(a.path, b.path));
+  return {images, documents: docs, skipped};
+}
+
+// 文档里直接嵌着的图片（data:image/png;base64,…）还原成文件。
+export function embeddedImage(ref, name) {
+  const match = ref.match(/^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/i);
+  if (!match) return null;
+  try {
+    const text = atob(match[2].replace(/\s+/g, ""));
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    const type = match[1].toLowerCase();
+    return new File([bytes], `${name}.${type === "image/jpeg" ? "jpg" : type.slice(6)}`, {type});
+  } catch { return null; }
+}

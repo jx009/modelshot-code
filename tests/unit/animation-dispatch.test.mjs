@@ -9,7 +9,7 @@ import { visualTurn, patchDrawing, rejectedDrawing } from "../../src/lib/domain/
 import { resultTrace } from "../../src/lib/domain/studio/animation-agent-trace.js";
 import { productionStats } from "../../src/lib/video/operation-trace.js";
 import { serverProduction, startAnimation } from "../../src/components/video/animation-creation.js";
-import { directorWatch } from "../../src/lib/domain/studio/animation-recovery.js";
+import { directorWatch, sideCalls } from "../../src/lib/domain/studio/animation-recovery.js";
 
 const { candidates, settings, leases, step, api } = vi.hoisted(() => ({
   candidates:vi.fn(), settings:vi.fn(async()=>[]), leases:vi.fn(async()=>[]), step:vi.fn(), api:vi.fn()
@@ -375,4 +375,47 @@ it("discards late progress after leaving the page", async () => {
   await vi.advanceTimersByTimeAsync(15000);
   expect(update).not.toHaveBeenCalled();
   expect(api).toHaveBeenCalledTimes(1);
+});
+
+// 同一步里一起重画的其他截图。
+it("runs the side calls together, keeps the lease while they are out and lets one failure stand alone",async()=>{
+  vi.useFakeTimers();
+  try {
+    const open={},started=[];
+    const send=(row,signal)=>new Promise((resolve,reject)=>{
+      started.push(row);
+      open[row]={resolve,reject};
+      signal.addEventListener("abort",()=>reject(new Error("aborted")));
+    });
+    const renew=vi.fn(async()=>{});
+    const side=sideCalls(["b","c","d"],send,renew);
+    // 三个调用同时发出，不等前一个回来。
+    expect(started).toEqual(["b","c","d"]);
+    expect(renew).not.toHaveBeenCalled();
+    const settled=side.settle();
+    // 主调用回来以后立刻续一次，之后每分钟续一次。
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renew).toHaveBeenCalledTimes(1);
+    open.c.resolve("page c");
+    open.b.reject(Object.assign(new Error("limited"),{code:"ANIMATION_MODEL_LIMITED"}));
+    await vi.advanceTimersByTimeAsync(125000);
+    expect(renew).toHaveBeenCalledTimes(3);
+    open.d.resolve("page d");
+    const results=await settled;
+    expect(results.map(item=>[item.row,item.reply,item.error?.code])).toEqual([["b",undefined,"ANIMATION_MODEL_LIMITED"],["c","page c",undefined],["d","page d",undefined]]);
+    // 都回来以后不再续。
+    await vi.advanceTimersByTimeAsync(180000);
+    expect(renew).toHaveBeenCalledTimes(3);
+
+    // 租约续不上：还没回来的调用一起停掉，已经回来的结果照样交出去。
+    const lost=sideCalls(["e","f"],send,vi.fn(async()=>{ throw new Error("busy"); }));
+    open.e.resolve("page e");
+    expect((await lost.settle()).map(item=>[item.row,item.reply,item.error?.message])).toEqual([["e","page e",undefined],["f",undefined,"aborted"]]);
+    // 主调用没成：全部停掉，不留下没人接的错误。
+    const stopped=sideCalls(["g"],send,renew);
+    stopped.stop();
+    expect((await stopped.settle())[0].error.message).toBe("aborted");
+  } finally {
+    vi.useRealTimers();
+  }
 });

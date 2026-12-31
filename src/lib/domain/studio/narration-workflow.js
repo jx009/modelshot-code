@@ -22,11 +22,30 @@ import {MAX_FILM_SECONDS,planSeconds,validFilmSeconds,TIMELINE_SLOTS} from "../.
 const extendable=(stage,ctx)=>!ctx.flexible && !ctx.fixed && ctx.sound?.voice?.mode!=="upload" &&
   (stage==="review" || stage==="write");
 import {recognizeTour} from "../../video/tour-scene.js";
+import {applyLook,applyMatch,screenSummary,screensOf,screensPending,skipLook,spreadScreens,wantsMatch} from "./screen-reading.js";
+import {applyRebuild,rebuildDone,rebuildProgress,startRebuild} from "./page-rebuild.js";
+
+// 看图每一批最多试两次，配图最多试三次。再不行就跳过这一步，影片照常往下做。
+const SCREEN_ATTEMPTS={look:2,match:3,rebuild:2};
+// 分镜设计完以后，如果有值得重画的操作截图、渲染服务也开着，先把截图重画成页面，再开始配音和画图。
+function afterBoard(plan,ctx) {
+  const {screens,...writing}=plan.writing;
+  const rebuild=ctx.canRebuild && screens?startRebuild(plan,screens):null;
+  return rebuild?{...plan,writing:{...writing,screens,stage:"rebuild",rebuild}}:{...plan,writing:{...writing,stage:"done"}};
+}
+// 重画全部结束：只留下每张截图的结果，看图清单和中间稿不再需要。
+function closeRebuild(plan) {
+  const {screens:_,rebuild,...writing}=plan.writing;
+  return {...plan,writing:{...writing,stage:"done",...(rebuild?.results?{rebuilt:rebuild.results}:{})}};
+}
+// 带了操作截图的项目，先把截图看一遍再开始写稿。
+const firstStage=input=>screensPending(input?.screens)?"look":"plan";
 
 export const pendingScript=call=>["confirm_script","plan_narration","review_narration"].includes(call?.function?.name);
 
 export function writingStart(raw,source,options) {
-  return {stage:"plan",input:{raw,...(source?{source:untimedSource(raw,source)}:{}),...options}};
+  const input={raw,...(source?{source:untimedSource(raw,source)}:{}),...options};
+  return {stage:firstStage(input),input};
 }
 // "Read my script" with only a storyboard attached. Ask instead of inventing
 // the words, then plan again with the answer as part of the author's input.
@@ -53,14 +72,16 @@ export function replanWriting(plan,resolution) {
   if (resolution==="automatic") Object.assign(input,{flexible:true,autoTiming:true});
   if (resolution==="verbatimAuto") Object.assign(input,{flexible:true,autoTiming:true,keepWords:true});
   if (resolution==="condense") input.condense=true;
-  return {draft:true,scenes:[],orientation:plan.orientation,...(plan.styleTemplate?{styleTemplate:plan.styleTemplate}:{}),writing:{stage:"plan",input}};
+  return {draft:true,scenes:[],orientation:plan.orientation,...(plan.styleTemplate?{styleTemplate:plan.styleTemplate}:{}),writing:{stage:firstStage(input),input}};
 }
 // Keep only what the editor needs in the conversation. Submission and
 // rewrites always reload the authoritative private draft from spec.json.
 export function scriptCard(plan) {
   if (!plan.writing) return plan;
   const {stage,meta,review,input}=plan.writing;
-  return {...plan,writing:{stage,meta,review,limit:input?.limit}};
+  // 确认页要知道每张截图用没用上，但看图得到的控件清单留在服务器。
+  const screens=screenSummary(plan);
+  return {...plan,writing:{stage,meta,review,limit:input?.limit,...(screens?{screens}:{})}};
 }
 
 export function approveWriting(plan) {
@@ -68,7 +89,9 @@ export function approveWriting(plan) {
   // Neither extracted evidence nor the original paste goes into art direction.
   // Keep raw input on the private owner record for future comparisons.
   const {meta,review,input}=plan.writing;
-  const approved={...plan,writing:{stage:"board",meta,review,...(!input.source && plan.manuscript?{original:input.raw}:{})}};
+  // 重画页面要用到看图时记下的控件清单，所以带着走到那一步为止。
+  const screens=plan.scenes.some(scene=>scene.replay && !scene.replay.off) && input.screens;
+  const approved={...plan,writing:{stage:"board",meta,review,...(!input.source && plan.manuscript?{original:input.raw}:{}),...(screens?{screens}:{})}};
   // Never ask the illustrator to restore a discarded idea from an old outline.
   if (plan.story && (plan.scenes.at(-1)?.beat!==plan.story.beats.length || plan.scenes.some((row,i)=>{
     const prior=plan.scenes[i-1]?.beat || 0;
@@ -488,8 +511,8 @@ function stageBoard(plan,args,ctx) {
     }
   }
   const done=next>scenes.length;
-  staged.writing={...writing,stage:done?"done":"board",next:done?undefined:next};
-  return staged;
+  staged.writing={...writing,stage:"board",next:done?undefined:next};
+  return done?afterBoard(staged,ctx):staged;
 }
 
 // The approved spec already contains a visual proof or an author note for
@@ -501,10 +524,11 @@ function directBoard(plan,ctx) {
   if (!remaining.length || ctx.hasReference && first===1 ||
       remaining.some(row=>!validCopy(row.description,SHOT_TEXT_LIMIT) || !validCopy(row.narration,400))) return null;
   const scenes=plan.scenes.map((row,i)=>i+1<first?row:interfaceShot({...row,composition:compositionFor(row)},ctx));
-  const staged={...plan,scenes,writing:{...plan.writing,stage:"done",next:undefined,directFrom:first}};
+  const staged=afterBoard({...plan,scenes,writing:{...plan.writing,next:undefined,directFrom:first}},ctx);
+  const done=staged.writing.stage==="done";
   return {status:"running",errorCode:null,planned:true,localRecovery:true,names:["stage_narration"],results:[],
-    changes:new Map([[SPEC_FILE,JSON.stringify(staged)]]),usagePatch:{writingStage:"done",writingProblem:null,
-      voicePending:!!ctx.voiceLead,manuscriptChannel:null}};
+    changes:new Map([[SPEC_FILE,JSON.stringify(staged)]]),usagePatch:{writingStage:staged.writing.stage,writingProblem:null,
+      ...(done?{voicePending:!!ctx.voiceLead,manuscriptChannel:null}:{pageProgress:rebuildProgress(staged)})}};
 }
 
 const stageOf={plan_narration:"plan",write_narration:"write",review_narration:"review",stage_narration:"board"};
@@ -515,7 +539,14 @@ export function applyNarration(plan,turn,args,ctx) {
   const {input}=writing;
   const out={status:"running",errorCode:null,names:[turn],changes:new Map(),results:[],planned:true,usagePatch:{}};
   let next,final;
-  if (turn==="plan_narration") {
+  if (turn==="describe_screens") {
+    const screens=ctx.skipScreens?skipLook(input.screens,ctx.lookBatch):applyLook(input.screens,ctx.lookBatch,args);
+    next={...plan,writing:{...writing,stage:firstStage({screens}),input:{...input,screens}}};
+  } else if (turn==="assign_screens") {
+    // 稿子在上一步已经定了，这里只给各段配上截图和操作，然后照常交给作者确认。
+    const {draft:_,...matched}=ctx.skipScreens?spreadScreens(plan):applyMatch(plan,args);
+    final={...matched,writing:{...writing,stage:"approval"}};
+  } else if (turn==="plan_narration") {
     const {meta,typed,source,story,facts,pendingBlocks}=planWriting(input,args,ctx,ctx.followups);
     const styleTemplate=plan.styleTemplate || chooseStyle(ctx.templateRequest,args.templateId,ctx.availableStyles);
     if (pendingBlocks?.length) {
@@ -569,10 +600,21 @@ export function applyNarration(plan,turn,args,ctx) {
       next={...plan,writing:{...writing,reviewDraft:checkpoint}};
       out.problem=problem;
     } else final=proposal({...plan,manuscript},revised,review,ctx);
+  } else if (turn==="rebuild_screen") {
+    next=applyRebuild(plan,ctx.pageCheck,{skip:!!ctx.skipScreens,change:ctx.pageChange,screen:ctx.pageScreen});
+    if (rebuildDone(next)) {
+      next=closeRebuild(next);
+      Object.assign(out.usagePatch,{voicePending:!!ctx.voiceLead,manuscriptChannel:null});
+    }
   } else if (turn==="stage_narration") {
     next=stageBoard(plan,args,ctx);
     if (next.writing.stage==="done") Object.assign(out.usagePatch,{voicePending:!!ctx.voiceLead,manuscriptChannel:null});
   } else throw new Error("Unknown writing stage.");
+  // 定稿以后、给作者确认之前，先把操作截图配到各段上。
+  if (final && turn!=="assign_screens" && wantsMatch(final)) {
+    next={...final,draft:true,writing:{...final.writing,stage:"match"}};
+    final=null;
+  }
   // The length the author first picked, once the words needed more.
   const extended=ctx.extended || writing.extended;
   if (extended && next?.writing) next={...next,writing:{...next.writing,extended}};
@@ -585,6 +627,8 @@ export function applyNarration(plan,turn,args,ctx) {
       text:final.writing.review?.note || final.premise};
   } else out.changes.set(SPEC_FILE,JSON.stringify(next));
   out.usagePatch.writingStage=final?"approval":next.writing?.stage || null;
+  // 重画到第几张了，给进度条用。
+  if (next?.writing?.rebuild) out.usagePatch.pageProgress=rebuildProgress(next);
   out.usagePatch.writingProblem=out.problem || null;
   out.usagePatch.planDraft=null;
   // The narrower request format lasts for its own stage only.
@@ -647,6 +691,9 @@ function replyShape(stage,args) {
     first:whole(Number(rows[0]?.beat))};
   if (stage==="review") return {ideas:count(args.ideas),changes:count(args.changes)+(args.ideas?0:Number(rows.length>0)),
     checks:count(args.checks)+(Array.isArray(args.ideas)?args.ideas.reduce((n,idea)=>n+count(idea?.checks),0):0),restored:count(args.restored)};
+  if (stage==="rebuild") return {html:typeof args.html==="string"?Math.min(args.html.length,999999):0,crops:count(args.crops)};
+  if (stage==="look") return {screens:count(args.screens)};
+  if (stage==="match") return {shots:count(args.shots)};
   if (stage==="plan") return {beats:count(args.beats)+count(args.appendBeats),
     facts:[...(Array.isArray(args.beats)?args.beats:[]),...(Array.isArray(args.appendBeats)?args.appendBeats:[])].reduce((n,beat)=>n+count(beat?.facts),0)};
   return {scenes:Array.isArray(args.scenes)?count(args.scenes):Number(typeof args.visualSummary==="string"),first:whole(args.scenes?.[0]?.number)};
@@ -747,7 +794,7 @@ export function narrationResult(plan,turn,reply,ctx,parseArgs) {
     } else if (turn.focus?.number && !args.scenes) {
       args={style:args.style,scenes:[{number:turn.focus.number,visualSummary:args.visualSummary,animation:args.animation,handoff:args.handoff}]};
     }
-    const apply=context=>applyNarration(plan,name,args,{...context,rebalance:turn.rebalance});
+    const apply=context=>applyNarration(plan,name,args,{...context,rebalance:turn.rebalance,lookBatch:turn.batch});
     let result;
     try {result=apply(ctx);}
     catch (error) {
@@ -776,6 +823,11 @@ export function narrationResult(plan,turn,reply,ctx,parseArgs) {
       return {...out,status:"waiting_input",question:{kind:"question",wants:"manuscript",...ask},usagePatch:{writingProblem:null,planDraft:null}};
     }
     const problem=error instanceof TypeError?"Check all required fields and arrays for "+expected+".":error.message.slice(0,FEEDBACK_LIMIT);
+    // 截图看不出来或配不上，都不该拦住影片：没看成的截图只展示不演示，没配上的按顺序展示。
+    if (SCREEN_ATTEMPTS[turn.stage] && (ctx.stalled || 0)+1>=SCREEN_ATTEMPTS[turn.stage]) {
+      const skipped=applyNarration(plan,expected,null,{...ctx,lookBatch:turn.batch,skipScreens:true});
+      return {...skipped,noCharge:true,shape};
+    }
     // A request format that just failed is not offered again in this stage.
     // Capacity is repaired by rebalancing, not by a narrower format.
     const narrow=!(error instanceof DraftCapacityError) && (turn.stage==="write" || turn.stage==="review" && !!turn.focus)?turn.stage:null;

@@ -720,9 +720,10 @@ export function publicUsage(usage = {}) {
     ? drawingList(art).filter(item=>!item.key.startsWith("art") && !art.assets[item.key]).length:0;
   return {...(usage?.illustration?{illustration:usage.illustration,artReference:usage.reference?.role || null}:{}),
     ...(usage?.artProgress?{artProgress:usage.artProgress}:{}),
+    ...(usage?.writingStage==="rebuild" && usage.pageProgress?.total>0?{pageProgress:{done:usage.pageProgress.done,total:usage.pageProgress.total}}:{}),
     ...(art?{artPlanning:{planned:art.shots.length,count:art.count,max:art.max,directed:!!art.directed,pendingStudies}}:{}),
     ...(ref?{frameRef:{time:ref.time,index:ref.index,transition:ref.transition,mode:ref.mode,...(ref.unchanged?{unchanged:true}:{})}}:{}),recording,awaitingShots:!!usage?.awaitingShots,reusedShots:usage?.reusedShots || [],recordingEnabled:!!usage?.nativeVoice && !usage.waived,pendingVisuals:pendingVisuals(usage),borrowed:usage?.borrowed || 0,retryAt:usage?.retryAt || null,timing,scoped:Array.isArray(usage?.onlyScene)?usage.onlyScene.length>0:!!usage?.onlyScene,waived:!!usage?.waived,operation:usage?.operation,fromVersion:usage?.fromVersion,voiceTargets:usage?.voiceTargets,
-    ...(["plan","write","review","approval","board"].includes(usage?.writingStage)?{writingStage:usage.writingStage}:{}),
+    ...(["look","plan","write","review","match","approval","board","rebuild"].includes(usage?.writingStage)?{writingStage:usage.writingStage}:{}),
     ...(issue?{writingIssue:issue}:{}),
     ...(usage?.pendingSettlement?{pendingSave:true}:{}),
     ...(usage?.copyRequest?{suggesting:true}:{}),

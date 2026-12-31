@@ -6,6 +6,12 @@ export function sourceDraft(draft,text,notes=draft.prompt || "",name="",writing=
   }};
 }
 
+// 移除原稿：创作要求回到输入框，被移除的原稿留一份可以恢复。截图清单不受影响。
+export function withoutManuscript(draft,manuscript) {
+  return {removed:manuscript?.text?{manuscript,writing:draft.writing,lockedRanges:draft.lockedRanges}:null,
+    manuscript:null,writing:"auto",prompt:manuscript?draft.scriptNotes || "":draft.prompt,scriptNotes:"",lockedRanges:[]};
+}
+
 // Leave the browser in charge of selection, undo and IME. Guard against
 // maxlength silently clipping a long paste. The server reads the whole text.
 export function pasteBrief(event,report,zh) {

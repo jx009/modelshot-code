@@ -32,6 +32,7 @@ import { api, requestKey, terminalStatus } from "@/lib/client-api";
 import { uploadImage } from "@/lib/upload-image";
 import { animationMessage } from "./messages";
 import { tourLabel } from "@/lib/video/tour-scene";
+import { replayLabel } from "@/lib/video/replay-scene";
 
 const field = "min-w-0 rounded-lg border border-divider bg-bg-page px-3 py-2 text-primary-text";
 const button = "rounded-lg border border-divider px-3 py-2 text-primary disabled:opacity-40";
@@ -354,6 +355,12 @@ export default function AnimationMixer({ saveArt,ratio,ref,openVoices,library:vo
         <Choice zh={zh} aria-label={t("画面来源","Picture")} value={scene.screenDemo===false?"drawing":"screen"} disabled={clip.locked}
           title={tourLabel(file.scenes[index].tour)} onChange={event=>patch({screenDemo:event.target.value==="screen"})}>
           <option value="screen">{t("本站真实页面","Real interface")}</option>
+          <option value="drawing">{t("示意图","Illustration")}</option>
+        </Choice></div>}
+      {section==="assets" && file.scenes[index].replay && <div className="vt-field"><span>{t("画面来源","Picture")}</span>
+        <Choice zh={zh} aria-label={t("画面来源","Picture")} value={(scene.screenDemo ?? !file.scenes[index].replay.off)?"screen":"drawing"} disabled={clip.locked}
+          title={replayLabel(file.scenes[index].replay,zh)} onChange={event=>patch({screenDemo:event.target.value==="screen"})}>
+          <option value="screen">{t("我的操作截图","My screenshots")}</option>
           <option value="drawing">{t("示意图","Illustration")}</option>
         </Choice></div>}
       {section==="assets" && scenes.length>1 && <div>

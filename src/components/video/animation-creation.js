@@ -9,7 +9,15 @@ import { filmSeconds, MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot
 import { chooseSpeech, speechReady, speechTotal } from "@/lib/video/speech-selection";
 
 import {readingTime} from "@/lib/video/film-pacing";
+import {trayRequest} from "@/lib/video/screens";
 export {pasteBrief as pasteLongManuscript} from "@/lib/video/writing-brief";
+
+// 只交了截图、一个字没写：按截图顺序做一部操作教程。这句话会如实显示在项目的第一条消息里。
+export function screensDraft(draft, zh) {
+  if (draft.manuscript?.mode || draft.prompt?.trim() || !(draft.screens || []).some(item => item.status !== "missing")) return draft;
+  return {...draft, prompt: zh ? "根据这些操作截图，按顺序做一部操作教程视频，讲清楚每一步点哪里、会出现什么。"
+    : "Make a step-by-step tutorial from these screenshots, in order. Explain where to click in each step and what happens."};
+}
 
 // Both entry points must quote and submit the same model, voice and timing.
 export function animationBrief(kind, draft, model, library, zh, storyChoice) {
@@ -105,6 +113,10 @@ export function animationDraftError({ tooLong, draft, model, prepared, manuscrip
     : `Requested duration exceeds the current ${MAX_FILM_SECONDS}s rendering capacity. Split the film or choose a duration.`;
   if (draft.material && !draft.material.text.trim()) return zh ? "资料内容为空，请补充或移除。" : "Add content to your notes or remove the empty file.";
   if (draft.reference && model && !model.vision) return zh ? "当前导演模型不支持参考图，请更换模型或移除参考图。" : "Choose a visual director or remove the reference.";
+  if (draft.screens?.length && model && !model.vision) return zh ? "当前导演模型看不了图片，请更换模型或移除截图。" : "Choose a visual director or remove the screenshots.";
+  // 看图和配图在智能写稿里做。照念原稿、润色、扩写这几种写法没有这两步。
+  if (draft.screens?.length && !writing) return zh ? "带操作截图的视频需要用“智能创作”或“总结改编”来写稿。请把原稿的处理方式改成其中一种，或移除截图。"
+    : "A video with screenshots needs Smart writing or Adaptation. Switch the manuscript mode, or remove the screenshots.";
   return "";
 }
 
@@ -127,9 +139,10 @@ export async function startAnimation(brief, request, account, options = {}) {
   const { prompt, manuscript } = brief;
   const { ratio, design, autoSound = true, material, reference, referenceRole = "style" } = draft;
   const { svg, shareSources, research, autoApprove, background, pauseAt } = options;
-  if ((brief.writing || material || manuscript || reference || svg) && !shareSources) throw new Error("INVALID_INPUT");
-  if (manuscript && (!brief.prepared?.source || brief.prepared.error)) throw new Error("ANIMATION_MANUSCRIPT_INVALID");
   const html = kind === "html";
+  const screens = html ? trayRequest(draft.screens || []) : [];
+  if ((brief.writing || material || manuscript || reference || svg || screens.length) && !shareSources) throw new Error("INVALID_INPUT");
+  if (manuscript && (!brief.prepared?.source || brief.prepared.error)) throw new Error("ANIMATION_MANUSCRIPT_INVALID");
   const body = {
     kind, ratio, design, storyPass, svg,
     writing: brief.writing ? {
@@ -139,6 +152,7 @@ export async function startAnimation(brief, request, account, options = {}) {
     manuscript: manuscript ? {...manuscript,ranges:lockedRanges(brief.prepared.source),consent:true} : undefined,
     material: material ? { ...material, consent: true } : undefined,
     reference: reference ? { id: reference.id, role: referenceRole, consent: true } : undefined,
+    screens: screens.length ? { consent: true, items: screens } : undefined,
     recommended: html && preferredSound.voice.mode === "auto" && sound.voice.mode === "library",
     flexible: automatic, direction: draft.illustration && html ? undefined : direction.trim() || undefined,
     style: html && !draft.illustration ? style : undefined,

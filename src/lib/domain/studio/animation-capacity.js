@@ -52,7 +52,7 @@ export function videoLane(usage, kind) {
   if (usage?.voicePending) return "voice";
   if (usage?.copyRequest || usage?.researchPending) return "script";
   if (["script","visual"].includes(usage?.nextLane)) return usage.nextLane;
-  if (["plan","write","review","approval","board"].includes(usage?.writingStage)) return "script";
+  if (["look","plan","write","review","match","approval","board","rebuild"].includes(usage?.writingStage)) return "script";
   if (kind === "svg" || usage?.writingStage === "done" || usage?.boardApproved ||
       usage?.reviewPending || usage?.operation || usage?.onlyScene || usage?.written ||
       usage?.speechProgress?.requested || usage?.reusedShots?.length || usage?.visualRecovery) return "visual";

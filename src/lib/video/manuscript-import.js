@@ -1,4 +1,5 @@
 import {MANUSCRIPT_LIMIT} from "./manuscript.js";
+import {readDocumentImages} from "./screens.js";
 
 export const manuscriptTypes=".txt,.text,.md,.markdown,.mdown,.pdf,.docx,.odt,.srt,.vtt";
 const documentLimit=10*1024*1024;
@@ -118,6 +119,18 @@ export async function importManuscript(file,{reference=false}={}) {
   return checked(!reference && [".srt",".vtt"].includes(ext)?subtitleText(raw):raw);
 }
 
+// Markdown 文档里的图片不是正文：把图片引用单独取出来交给截图清单，正文只留文字。
+// 只有图片、没有文字的文档也算有效，这时 text 为空。
+export const markdownFile=name=>/\.(?:md|markdown|mdown)$/i.test(name);
+export async function importDocument(file) {
+  if (!markdownFile(file.name)) return {text:await importManuscript(file),images:[],skipped:0,dropped:0};
+  // 文档里可能直接嵌着图片数据，体积比纯文字大得多。
+  if (file.size>24*1024*1024) fail("size");
+  const parsed=readDocumentImages(decode(new Uint8Array(await file.arrayBuffer())));
+  if (!parsed.text && parsed.images.length) return parsed;
+  return {...parsed,text:checked(parsed.text)};
+}
+
 export function importError(error,zh) {
   const messages={
     size:["文档最多 10 MB，文本与字幕最多 512 KB。","Documents up to 10 MB, text and subtitles up to 512 KB."],
@@ -127,6 +140,8 @@ export function importError(error,zh) {
     pages:["PDF 最多 100 页，请拆分文件。","Split the PDF into files of up to 100 pages."],
     password:["请先解除 PDF 密码保护。","Please unlock the PDF first."],
     format:["请选择 TXT、Markdown、PDF、DOCX、ODT、SRT 或 VTT 文件。","Choose TXT, Markdown, PDF, DOCX, ODT, SRT or VTT."],
+    archive:["压缩包解压后超过 300 MB，请只打包文档和截图。","The archive expands beyond 300 MB. Pack only the document and screenshots."],
+    zip:["压缩包打不开，请重新打包或直接选择里面的文件。","Could not open the archive. Repack it or choose the files directly."],
     invalid:["未能提取文字，请检查文件或粘贴正文。","Could not read text. Check the file or paste the script."],
   };
   return (messages[error?.message] || messages.invalid)[zh?0:1]+(zh?"原内容未改动。":" Your previous text is unchanged.");

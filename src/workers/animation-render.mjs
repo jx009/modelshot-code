@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { chromium } from "playwright-core";
+import {MEASURE_PAGE} from "../lib/video/page-measure.mjs";
 
 const key = process.env.ANIMATION_RENDER_KEY;
 if (process.env.ANIMATION_RENDER_ISOLATED !== "true" || !key || key.length < 32) throw new Error("Isolated rendering host and private key required");
@@ -169,16 +170,44 @@ async function render(project, frames, res, signal, pictures) {
   } finally { signal.removeEventListener("abort", abort); await browser.close(); }
 }
 
+// One still of a rebuilt screenshot page, plus where its marked controls ended up.
+// The document comes from the application after its own markup checks. It is
+// still loaded in a script-less sandbox, offline, like every film.
+async function snapshot(project, res, signal) {
+  const {width, height, html} = project;
+  if (![width, height].every(Number.isInteger) || width < 16 || height < 16 || Math.max(width, height) > 1280 || typeof html !== "string" || !html.length || html.length > 3000000) throw new Error("Invalid page");
+  const browser = await chromium.launch({ chromiumSandbox: true, timeout: 10000, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  const abort = () => { void browser.close().catch(() => {}); };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    signal.throwIfAborted();
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: "block", offline: true, acceptDownloads: false });
+    await context.route("**/*", route => route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.setContent('<style>body{margin:0}iframe{border:0;display:block;width:100vw;height:100vh}</style><iframe sandbox="allow-scripts"></iframe>');
+    await page.evaluate(source => new Promise(resolve => {
+      const frame = document.querySelector("iframe");
+      frame.onload = () => resolve(); frame.srcdoc = source;
+    }), html);
+    const frame = page.frames()[1];
+    await frame.evaluate(async () => { await document.fonts.ready; });
+    const measure = await frame.evaluate(MEASURE_PAGE);
+    const image = (await page.screenshot({ type: "jpeg", quality: 90 })).toString("base64");
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ image, measure }));
+  } finally { signal.removeEventListener("abort", abort); await browser.close(); }
+}
+
 createServer({ requestTimeout: 180000, headersTimeout: 10000 }, async (req, res) => {
   if (req.headers.authorization !== `Bearer ${key}`) return res.writeHead(403).end();
   if (req.method==="GET" && req.url==="/ready") return res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"})
-    .end(JSON.stringify({mix:3,review:2,indexedAudio:true,frames:true,busy}));
+    .end(JSON.stringify({mix:3,review:2,indexedAudio:true,frames:true,pages:true,busy}));
   const job=req.headers["x-export-id"];
   if (req.method==="GET" && req.url==="/progress") {
     if (!job || job!==activeJob?.id) return res.writeHead(404).end();
     return res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify({progress:activeJob.progress}));
   }
-  if (req.method!=="POST" || !["/frames","/mp4"].includes(req.url)) return res.writeHead(403).end();
+  if (req.method!=="POST" || !["/frames","/mp4","/page"].includes(req.url)) return res.writeHead(403).end();
   const maxBytes=renderRequestBytes(MAX_FILM_SECONDS);
   if (Number(req.headers["content-length"])>maxBytes) return res.writeHead(413).end();
   if (busy) return res.writeHead(503).end();
@@ -206,6 +235,10 @@ createServer({ requestTimeout: 180000, headersTimeout: 10000 }, async (req, res)
       controller.signal.throwIfAborted();
       project=JSON.parse(Buffer.concat(chunks).toString("utf8"));
       chunks.length=0;
+    }
+    if (req.url==="/page") {
+      await snapshot(project,res,controller.signal);
+      return;
     }
     if (size>renderRequestBytes(project.duration)) return res.writeHead(413).end();
     if (req.url==="/mp4") {

@@ -6,6 +6,8 @@ import {figureChecks} from "./narration-figures.js";
 import {selectionPrompt,styleInstruction} from "./style-direction.js";
 import {writingTools} from "./animation-tools.js";
 import {STALL_THRESHOLD} from "./animation-recovery.js";
+import {lookTurn,matchTurn,screenCatalogue,WRITING_WITH_SCREENS} from "./screen-reading.js";
+import {rebuildTurn} from "./page-rebuild.js";
 
 const craft=[
   "Choose the narrative structure that best serves the requested scope. Combine these techniques only when useful.",
@@ -136,6 +138,11 @@ function writingBoard({cues,beats},story) {
 export function narrationTurn(plan,ctx) {
   const {writing,manuscript,story}=plan;
   const {stage,input,meta,reviewDraft}=writing;
+  // 操作截图的两步有自己的题目：先看图，定稿后再配图。
+  if (stage==="look") return lookTurn(input.screens,{problem:ctx.problem});
+  if (stage==="match") return matchTurn(plan,{problem:ctx.problem});
+  if (stage==="rebuild") return rebuildTurn(plan,{problem:ctx.problem,pageSize:ctx.pageSize,screen:ctx.pageScreen});
+  const screenshots=!(stage==="board") && input?.screens?screenCatalogue(input.screens):undefined;
   const paragraphs=reviewDraft?.paragraphs || writing.paragraphs;
   const board=stage==="board";
   const task={plan:planTask,write:writeTask,review:reviewTask,board:boardTask}[stage];
@@ -247,10 +254,11 @@ export function narrationTurn(plan,ctx) {
       stage==="plan" && input.keepWords && "Keep the full manuscript verbatim. Only the timing constraint changed.",
       stage==="plan" && input.condense && "The author explicitly permits condensing the source. Adapt the substance within the available time. Do not use verbatim.",
       stage==="plan" && !plan.styleTemplate && selectionPrompt(ctx.templateRequest),
+      screenshots && WRITING_WITH_SCREENS,
       board && boardSizes,
       board && styleInstruction(plan.styleTemplate,ctx.ratio),
       repairInstructions(stage,ctx,focus),repair,
       ctx.problem?"Previous validation feedback: "+ctx.problem:""].filter(Boolean).join("\n")},
-    {role:"user",content:JSON.stringify({...context,authorFollowups:board?undefined:ctx.followups,clarifications:board?undefined:ctx.clarifications,research:board?undefined:ctx.research})}
+    {role:"user",content:JSON.stringify({...context,screenshots,authorFollowups:board?undefined:ctx.followups,clarifications:board?undefined:ctx.clarifications,research:board?undefined:ctx.research})}
   ]};
 }

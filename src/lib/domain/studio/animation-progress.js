@@ -65,7 +65,7 @@ export function studioProgress(run, kind, board, op) {
     phase = usage.artOrder?.directed ? "illustrating" : usage.retryAt > Date.now() ? (usage.capacityWait ? "queued" : "retry") :
       !op && usage.background && !run.lockedUntil ? "queued" : op?.stage ||
       (usage.researchPending ? "research" :
-        ["plan","write","review","board"].includes(usage.writingStage) ? "script" : usage.voicePending || usage.voiceLead ? "voice" :
+        ["look","plan","write","review","match","board","rebuild"].includes(usage.writingStage) ? "script" : usage.voicePending || usage.voiceLead ? "voice" :
         usage.reviewPending ? "review" : kind === "svg" ? "visual" :
           !board ? (run.eventSequence ? "syncing" : "script") : board.ready === board.total ? "check" : "preparing");
     if (phase === "visual" && op?.agentTrace?.strategy === "repair") phase = "repair";

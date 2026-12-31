@@ -17,7 +17,7 @@ export function stepAttempts(usage={}) {
 // budget at the first missing picture. Voice takes have their own policy.
 export const ART_PLAN_LIMIT = 3;
 export function artPlanAttempts(usage) {
-  return usage?.artOrder && !usage.artOrder.directed && !usage.voicePending && usage.writingStage!=="board"
+  return usage?.artOrder && !usage.artOrder.directed && !usage.voicePending && !["board","rebuild"].includes(usage.writingStage)
     ? lostAttempts(usage)+stepAttempts(usage) : 0;
 }
 
@@ -92,6 +92,28 @@ export const DIRECTOR_IDLE_MS = 10 * 60 * 1000;
 
 // Long streams can outlive many leases. Only a silent connection expires.
 // Await the last renewal before settling under the latest lease token.
+// 一步里除主调用以外、同时发出去的调用（一起重画的其他截图）。send(row, signal) 发出一次调用。
+// 续租的心跳只能有一个，由主调用带着，所以这些调用自己不续；主调用先回来以后，由 settle() 接着续，直到它们都有了结果。
+// 每个调用各有各的结果：{row, reply} 或 {row, error}，一个没成不影响别的。
+export function sideCalls(rows,send,renew) {
+  const control=new AbortController();
+  const calls=rows.map(row=>send(row,control.signal).then(reply=>({row,reply}),error=>({row,error})));
+  return {
+    // 主调用没成，这一步整个重来：其他的也不用等了。
+    stop:()=>control.abort(),
+    async settle() {
+      // 租约续不上（任务被取消或被别处接走）：结果存不进去，也不必再等。
+      let renewing=renew().catch(()=>control.abort());
+      const beat=setInterval(()=>{ renewing=renewing.then(()=>control.signal.aborted || renew()).catch(()=>control.abort()); },60000);
+      try { return await Promise.all(calls); }
+      finally {
+        clearInterval(beat);
+        await renewing;
+      }
+    },
+  };
+}
+
 export function directorWatch(renew,onGatewayId) {
   const controller = new AbortController();
   const idle = setTimeout(() => controller.abort(), DIRECTOR_IDLE_MS);

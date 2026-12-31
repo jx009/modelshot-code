@@ -18,7 +18,10 @@ import DirectionPicker from "./DirectionPicker";
 import DirectorSound from "./DirectorSound";
 import { narrationCapacity } from "@/lib/video/animation-director";
 import { MIXED_INPUT_LIMIT } from "@/lib/video/manuscript";
-import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, serverProduction, startAnimation } from "@/components/video/animation-creation";
+import { pasteLongManuscript, animationBrief, animationDraftError, animationQuote, readAnimationSvg, screensDraft, serverProduction, startAnimation } from "@/components/video/animation-creation";
+import { withoutManuscript } from "@/lib/video/writing-brief";
+import { useScreens } from "@/components/video/useScreens";
+import ScreenTray from "@/components/video/ScreenTray";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "next-intl";
 import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
@@ -56,7 +59,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const [previewStyle, setPreviewStyle] = useState(false);
   const editor = useRef(null);
   const auth = useAuth(), drafts = useVideoDrafts();
-  const draft = drafts.draft(kind);
+  const typed = drafts.draft(kind);
+  const draft = kind === "svg" ? typed : screensDraft(typed, zh);
   const { ratio, autoSound = true, subject:exampleChoice } = draft;
   const update = patch => { setError(""); drafts.edit(kind, patch); };
   const { upload } = drafts.draft("svg");
@@ -73,7 +77,10 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const brief = animationBrief(kind, draft, selected, library, zh, storyChoice);
   const { preferredSound, sound, intent, automatic, seconds, storyPass, styles, style, direction, voiceUnavailable } = brief;
   const {manuscript,prompt}=brief;
-  const draftError = animationDraftError(brief, zh);
+  const [busy, setBusy] = useState(false);
+  const screens = useScreens({ account, active: kind !== "svg" && !busy });
+  const shots = kind === "svg" ? 0 : screens.ready.length;
+  const draftError = animationDraftError(brief, zh) || (kind !== "svg" && screens.failed.length ? t("有截图没传上去，请在截图上点「重试」，或移除后再开始。", "Some screenshots failed to upload. Retry or remove them first.") : "");
   const autoApprove=!manuscript && !draft.illustration && allowAuto;
   const setStyle = value => update({ style:value });
   const subject = exampleChoice || (intent.history || ["archive","scroll","atlas"].includes(preset) ? "history" : "sound");
@@ -115,7 +122,6 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
   const [panel,setPanel]=useState("");
   const closePanel=useCallback(()=>setPanel(""),[setPanel]);
   const submitting = useRef(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   async function create(event) {
@@ -145,6 +151,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
           manuscript && t(`把原稿的 ${manuscript.text.length} 个字符发送给 ${selected.label}，按用量计费。先审稿，确认后再录音和制作。`,`Send ${manuscript.text.length} manuscript characters to ${selected.label}. Usage charges apply. Review before recording and production.`),
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
+          !!shots && t(`把 ${shots} 张操作截图按能看清文字的清晰度发送给 ${selected.label}，用来还原界面和安排操作演示，按输入用量计费。不发送给调研和配音服务。`,`Send ${shots} screenshot${shots>1?"s":""} at a readable resolution to ${selected.label} to rebuild the screens and stage each step. Not sent to search or speech providers.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
           autoApprove && t("仅创意可自动制作并持续计费。识别到原稿时会等待你审稿。","Topics can continue billing automatically. Source-based drafts wait for review."),
           background && !worker.backgroundReady && t("后台正在重连，关页后将等待服务恢复。","Queued work will resume when the worker reconnects."),
@@ -279,13 +286,16 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           setError(""); setAutoApprove(false);
           if (next !== kind) { closePanel(); setResearch(false); onMode(next); }
         }} />
-        <form className="an-composer" ref={composer} onSubmit={create}>
-        <ManuscriptInput key={kind} {...{brief,zh,draftError}} reading={uploading} setReading={setUploading} edit={update} disabled={busy || processing}>
-          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest} value={draft.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})}
+        <form className="an-composer sc-host" ref={node=>{composer.current=node;screens.setRoot(node);}} onSubmit={create} {...screens.drop}>
+        {screens.dragging && <div className="sc-drop" aria-hidden="true"><span>{t("松手添加","Drop to add")}<small>{t("截图、带截图的文档、文件夹或压缩包都可以","Screenshots, documents with screenshots, folders or archives")}</small></span></div>}
+        <ManuscriptInput key={kind} {...{brief,zh,draftError}} reading={uploading} setReading={setUploading} edit={update} screens={svg?undefined:screens} disabled={busy || processing}>
+          <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest && !shots} value={typed.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})}
             placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…")
               : art ? t("写下想讲的故事，描述人物和场景，也可以直接粘贴原稿…", "Describe your story, characters and setting, or paste your script…")
-              : t("描述你想做的视频，也可以把要求和文章一起粘贴进来…", "Describe the video or paste your instructions and article together…")} />
+              : t("描述你想做的视频，也可以把文章、操作截图一起粘贴或拖进来…", "Describe the video, or paste or drop your article and screenshots…")} />
         </ManuscriptInput>
+        {!svg && <ScreenTray screens={screens} zh={zh} disabled={busy || processing || uploading} guest={guest} manuscript={manuscript}
+          onlyScreens={()=>update(withoutManuscript(typed,manuscript))}/>}
           <div className="vs-pills">
             <button type="button" aria-label={t("素材","Media")} onClick={()=>setPanel("assets")}><FileUp size={15}/>{[material,reference,svg && upload].filter(Boolean).length || ""}</button>
             <ManuscriptParameter {...{brief,zh}} edit={update} disabled={busy || processing || uploading}/>
@@ -296,7 +306,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
               aria-expanded={panel==="style"} onClick={()=>setPanel("style")}><Palette size={15}/><span>{art?artName(art.style,zh):styleName(style,styles,zh) || (direction?t("自定义","Custom"):t("风格","Style"))}</span></button>
             <button type="button" data-parameter="settings" onClick={()=>setPanel("settings")}><SlidersHorizontal size={15}/><span>{art?t("高级设置","Settings"):selected?.label || t("高级","Settings")}</span></button>
             <span className="an-submit">
-          <button disabled={processing || uploading || busy || (!guest && (!selected || !prompt.trim()))} type="submit">{busy ? <LoaderCircle size={15} className="animate-spin"/> : <ArrowUp size={16}/>}{guest ? t("登录后创作", "Sign in to create") : t("开始创作", "Create")}</button>
+          <button disabled={processing || uploading || busy || (!guest && (!selected || !prompt.trim() || (!svg && screens.busy)))} type="submit">{busy ? <LoaderCircle size={15} className="animate-spin"/> : <ArrowUp size={16}/>}{guest ? t("登录后创作", "Sign in to create") : t("开始创作", "Create")}</button>
             </span>
           </div>
         </form>

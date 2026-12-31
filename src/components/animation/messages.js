@@ -104,6 +104,7 @@ const writingPauses={
   write:["口播稿撰写暂停","Writing paused"],
   review:["口播稿审校暂停","Script review paused"],
   board:["分镜规划暂停","Storyboarding paused"],
+  rebuild:["操作页面重画暂停","Page rebuilding paused"],
 };
 const writingReasons={
   script_length:["模型多次未能在单次输出上限内返回完整内容","The model repeatedly ran out of output space"],

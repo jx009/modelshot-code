@@ -1,4 +1,5 @@
 import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,usesEditorialPlan} from "@/lib/video/manuscript";
+import {SCREEN_LIMIT} from "@/lib/video/screens";
 import {scoreStyleIds} from "@/lib/video/score-styles";
 import {validFilmSeconds,HANDOFF_LIMIT,MAX_FILM_SECONDS,MAX_SVG_SECONDS,MIN_SHOT_SECONDS,SHOT_TEXT_LIMIT,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {openFilms} from "@/lib/video/open-films";
@@ -21,6 +22,11 @@ import {illustrationStyles,densities,moves} from "@/lib/video/illustrations";
 import {illustrationChannels} from "@/lib/domain/studio/illustration-jobs";
 
 const sessionId = z.string().min(1).max(64);
+// 操作截图：图片本身已经上传成用户的素材，这里只带素材编号和它在文档里的文字线索。
+const screens = z.object({consent:z.literal(true),items:z.array(z.object({
+  id:z.string().regex(/^[a-zA-Z0-9_-]{16,64}$/),name:z.string().max(120),alt:z.string().max(80).optional(),heading:z.string().max(80).optional(),
+  before:z.string().max(140).optional(),after:z.string().max(80).optional(),prefix:z.string().max(40).optional(),suffix:z.string().max(40).optional()
+}).strict()).min(1).max(SCREEN_LIMIT).refine(items=>new Set(items.map(item=>item.id)).size===items.length)}).strict();
 const terms = z.string().regex(/^[a-f0-9]{64}$/);
 const cursor = { sessionId, runId: sessionId, steps: z.number().int().nonnegative() };
 const step = z.object(cursor).strict();
@@ -30,7 +36,12 @@ const shotId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 const shot = z.object({shotId,title:z.string().trim().min(1).max(80),duration:z.number().min(MIN_SHOT_SECONDS).max(MAX_FILM_SECONDS),transition:z.enum(["slide","fade","cut"])}).strict();
 const composition=z.enum(compositions.map(([key])=>key)).optional();
 const guidance={intent:z.string().trim().max(120).optional(),handoff:z.string().trim().max(HANDOFF_LIMIT).optional(),sources:z.array(z.number().int().min(1).max(6)).max(6).optional()};
-const scriptRow = shot.extend({...guidance,composition,description:z.string().trim().min(1).max(SHOT_TEXT_LIMIT),narration:z.string().trim().max(400)}).strict();
+const unit=z.number().min(0).max(1);
+// 确认页对操作演示的修改，每项都和步骤一一对应，没改的位置是 null。能换的截图只有作者这次交来的那些，由服务器核对。
+const perStep=item=>z.array(item.nullable()).max(8).optional();
+const replayEdit=z.object({off:z.boolean().optional(),boxes:perStep(z.tuple([unit,unit,unit,unit])),images:perStep(z.string().regex(/^[a-zA-Z0-9_-]{16,64}$/)),
+  actions:perStep(z.enum(["click","type","point","show"])),texts:perStep(z.string().trim().max(120))}).strict().optional();
+const scriptRow = shot.extend({...guidance,composition,description:z.string().trim().min(1).max(SHOT_TEXT_LIMIT),narration:z.string().trim().max(400),replay:replayEdit}).strict();
 const script = z.array(scriptRow).min(1).max(TIMELINE_SLOTS);
 const captionStyle=z.object({font:z.enum(["system-ui","serif","monospace","sans-serif"]),size:z.number().int().min(16).max(80),bottom:z.number().min(2).max(86),
   color:z.string().regex(/^#[0-9a-f]{6}$/i),background:z.enum(["transparent","#000000aa","#000000","#ffffffcc"]),stroke:z.number().min(0).max(5)}).strict();
@@ -137,11 +148,11 @@ const schemas = {
   create: z.object({illustration:z.object({style:z.enum(illustrationStyles.map(s=>s[0])),density:z.enum(densities.map(d=>d[0]))}).strict().optional(),writing:z.object({
     consent:z.literal(true),manual:z.array(z.enum(["voice","music","effects","captions"])).max(4),
     pace:z.enum(["calm","brisk"]).optional()
-  }).strict().optional(),manuscript:manuscript.optional(),storyPass:z.boolean().optional(),recommended:z.boolean().optional(),material:z.object({text:z.string().trim().min(1).max(12000),name:z.string().max(100),consent:z.literal(true)}).strict().optional(),design:design.optional(),reference:z.object({id:sessionId,consent:z.literal(true),role:z.enum(["style","subject"])}).strict().optional(), flexible:z.boolean().optional(), sound:sound.optional(), kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().refine(validFilmSeconds), prompt: z.string().min(1).max(MIXED_INPUT_LIMIT).refine(s=>!!s.trim() && !/[\0\uD800-\uDFFF]/u.test(s)),
+  }).strict().optional(),manuscript:manuscript.optional(),storyPass:z.boolean().optional(),recommended:z.boolean().optional(),material:z.object({text:z.string().trim().min(1).max(12000),name:z.string().max(100),consent:z.literal(true)}).strict().optional(),design:design.optional(),reference:z.object({id:sessionId,consent:z.literal(true),role:z.enum(["style","subject"])}).strict().optional(), screens:screens.optional(), flexible:z.boolean().optional(), sound:sound.optional(), kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().refine(validFilmSeconds), prompt: z.string().min(1).max(MIXED_INPUT_LIMIT).refine(s=>!!s.trim() && !/[\0\uD800-\uDFFF]/u.test(s)),
     direction: z.string().trim().max(360).optional(), style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), autoSound: z.boolean().optional(), nativeVoice: z.literal(false).optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
     .strict().refine(value=>value.writing ? value.kind==="html" && !!value.sound && (!value.manuscript || (usesEditorialPlan(value.manuscript) && value.prompt.length<=4000))
       : value.prompt.length<=4000)
-    .refine(value => value.kind === "svg" ? !value.manuscript && !value.storyPass && Number.isInteger(value.duration) && value.duration<=MAX_SVG_SECONDS
+    .refine(value => value.kind === "svg" ? !value.screens && !value.manuscript && !value.storyPass && Number.isInteger(value.duration) && value.duration<=MAX_SVG_SECONDS
       : !value.svg && (!value.manuscript || (!value.autoApprove && Boolean(value.storyPass)===usesEditorialPlan(value.manuscript) && !value.research))),
   vector:z.object({...control,score:z.boolean().optional(),checkOnly:z.boolean().optional(),source:z.string().min(1).max(300000),ratio:z.enum(ANIMATION_RATIOS),duration:z.number().int().min(1).max(MAX_SVG_SECONDS)}).strict(),
   legacyCopy:z.object({...control,zh:z.boolean(),previewOnly:z.boolean().optional()}).strict(),

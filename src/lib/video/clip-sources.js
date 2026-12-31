@@ -1,5 +1,8 @@
+import {replayImages} from "./replay-scene.js";
+
+// 操作演示镜头里的截图也是这一镜的图片素材：和其他图片一样核对归属、计入容量、随成片下发。
 export function visualSources(scene) {
-  return [scene,...(scene.panels || []),...(scene.layers || [])];
+  return [scene,...(scene.panels || []),...(scene.layers || []),...replayImages(scene).map(imageId=>({imageId}))];
 }
 export function speechSlices(scene) {
   if (!scene.voiceId) return [];

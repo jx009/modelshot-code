@@ -46,6 +46,11 @@ export function useVideoDrafts() {
   return {
     draft: kind => state[kind],
     edit: (kind, patch) => setState(current => ({ ...current, [kind]: { ...current[kind], ...(patch.style?{illustration:null}:{}), ...patch } })),
+    // 并发的更新（比如几张截图同时传完）要基于最新的草稿来改，不能用渲染时的旧值。
+    change: (kind, update) => setState(current => {
+      const next = update(current[kind]);
+      return next === current[kind] ? current : { ...current, [kind]: next };
+    }),
     clear: kind => setState(current => current[kind] === state[kind] ? { ...current, [kind]: empty[kind] } : current),
   };
 }

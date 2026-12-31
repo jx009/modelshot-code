@@ -6,6 +6,7 @@ import { cameraLayout } from "../../video/reframe.js";
 import { shotCaptions } from "../../video/animation-director.js";
 import { filmWatermark, filmWatermarkStyle } from "../../video/film-watermark.js";
 import { clearLeftovers, tourScene } from "../../video/tour-scene.js";
+import { replayScene } from "../../video/replay-scene.js";
 /**
  * 动画工程的起始文件与预览文档。
  *
@@ -328,13 +329,14 @@ const shots = data.map(({html,css,tracks,start,duration,imageId,imageLayout,laye
     animatedVector.pauseAnimations();
   }
   for (const [slot, key] of Object.entries(layers || {})) {
-    const box = stage.querySelector('[data-film="'+slot+'"]');
-    if (!box) continue;
-    const layer = new Image();
     const replacement=imageId && ((imageLayout?.layer==='background' && slot==='art') || (imageLayout?.layer==='icon' && slot==='icon'));
-    attachPicture(layer,pictures[replacement ? imageId : key],frameIndex);
-    if (replacement) layer.style.objectFit=imageLayout.fit;
-    box.append(layer);
+    // A rebuilt screenshot page shows the same picture through several windows.
+    for (const box of stage.querySelectorAll('[data-film="'+slot+'"]')) {
+      const layer = new Image();
+      attachPicture(layer,pictures[replacement ? imageId : key],frameIndex);
+      if (replacement) layer.style.objectFit=imageLayout.fit;
+      box.append(layer);
+    }
   }
   let overlay=null;
   if (imageId && pictures[imageId] && (!imageLayout || imageLayout.layer==='overlay' || !stage.querySelector(imageLayout.layer==='background'?'[data-film="art"]':'[data-film="icon"]'))) {
@@ -608,7 +610,9 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
   // whenever the captures are not loaded.
   let covered=false;
   scenes=scenes.map(scene=>{
-    const tour=scene.tour && tourScene(scene,width,height,pictures,shotCaptions(scene,width));
+    // 用户交来的操作截图同理：截图到齐就播放真实界面，否则用这一镜原本的画。
+    const tour=scene.tour && tourScene(scene,width,height,pictures,shotCaptions(scene,width)) ||
+      scene.replay && replayScene(scene,width,height,pictures,shotCaptions(scene,width));
     const after=covered && !tour && Array.isArray(scene.tracks);
     covered=!!tour;
     if (after) return {...scene,tracks:clearLeftovers(scene.tracks)};

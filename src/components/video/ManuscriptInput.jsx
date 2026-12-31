@@ -1,11 +1,11 @@
 "use client";
 
-import {useId,useMemo,useRef,useState} from "react";
-import {FileUp,LockKeyhole,Check,PenLine,FileText,ListTree,Sparkles,AlignLeft,Plus,X} from "lucide-react";
+import {useEffect,useId,useMemo,useRef,useState} from "react";
+import {ImagePlus,FileUp,LockKeyhole,Check,PenLine,FileText,ListTree,Sparkles,AlignLeft,Plus,X} from "lucide-react";
 import {FilmParameter} from "./FrameParameters";
 import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
 import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,sourceText,lockedRanges} from "@/lib/video/manuscript";
-import {sourceDraft} from "@/lib/video/writing-brief";
+import {sourceDraft,withoutManuscript} from "@/lib/video/writing-brief";
 import {readTimedScript} from "@/lib/video/timed-script";
 import "./manuscript.css";
 
@@ -73,11 +73,11 @@ function StoryboardNote({text,literal,zh,change}) {
     {literal && change && <button type="button" onClick={change}>{zh?"改用智能创作":"Use automatic mode"}</button>}</p>;
 }
 
-export default function ManuscriptInput({brief,zh,edit,disabled,children,reading,setReading,draftError}) {
+export default function ManuscriptInput({brief,zh,edit,disabled,children,reading,setReading,draftError,screens}) {
   const {draft,manuscript,prepared}=brief;
   const t=(cn,en)=>zh?cn:en;
   const id=useId();
-  const picker=useRef(null);
+  const picker=useRef(null),shots=useRef(null);
   const [error,setError]=useState("");
   const mode=manuscript?.mode || "";
   const source=prepared?.source;
@@ -89,30 +89,49 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
   const notes=manuscript?draft.scriptNotes || "":draft.prompt;
   const unbound=manuscript && !manuscript.name && !manuscript.locks.length && mode!=="exact";
   const combined=[notes,manuscript?.text].filter(Boolean).join("\n\n");
-  async function importText(file) {
-    if (!file) return;
+  // 一个入口收下所有东西：文档变成原稿，截图进截图清单；带图的 Markdown 两样都有。
+  // source 可以是选中的文件、拖进来的内容（含文件夹、压缩包）或剪贴板里的图片。
+  // 连着粘贴几张图时一张一张排队处理，不能因为上一张还在读就把后面的丢掉。
+  const queue=useRef(Promise.resolve()),pending=useRef(0);
+  function importFiles(source,origin) {
+    if (disabled) return;
+    pending.current++;
     setReading(true);
+    queue.current=queue.current.then(()=>importNow(source,origin)).finally(()=>{
+      if (!--pending.current) setReading(false);
+    });
+    return queue.current;
+  }
+  async function importNow(source,origin) {
     setError("");
     try {
-      const text=await importManuscript(file);
-      edit({...sourceDraft(draft,text,notes,file.name.slice(0,100),draft.writing || currentStyle(manuscript)),
+      const result=screens?await screens.receive(source,origin):{document:[...source][0]};
+      const text=result.document?await importManuscript(result.document):result.text;
+      const name=(result.document?.name || result.name || "").slice(0,100);
+      if (text) edit({...sourceDraft(draft,text,notes,name,draft.writing || currentStyle(manuscript)),
         ...(manuscript?.text?{removed:{manuscript,writing:draft.writing,lockedRanges:draft.lockedRanges}}:{})});
     } catch (error) {
       setError(importError(error,zh));
-    } finally {setReading(false);}
+    }
   }
+  const register=brief.kind==="html"?screens?.register:null;
+  useEffect(()=>register?.(importFiles));
   if (brief.kind!=="html") return children;
-  const formats=t("支持 TXT、Markdown、DOCX、ODT、SRT、VTT 和文字版 PDF","TXT, Markdown, DOCX, ODT, SRT, VTT and text PDFs");
+  const formats=screens?t("支持带截图的 Markdown、TXT、DOCX、ODT、SRT、VTT、文字版 PDF，以及图片、文件夹和压缩包","Markdown with screenshots, TXT, DOCX, ODT, SRT, VTT, text PDFs, images, folders and archives")
+    :t("支持 TXT、Markdown、DOCX、ODT、SRT、VTT 和文字版 PDF","TXT, Markdown, DOCX, ODT, SRT, VTT and text PDFs");
+  const addShots=screens && <button type="button" className="ms-import ms-shots" title={t("也可以直接 Ctrl+V 粘贴截图，或把图片拖进来","You can also paste with Ctrl+V or drop images here")} disabled={disabled || reading} onClick={()=>shots.current?.click()}><ImagePlus size={15}/>{t("添加截图","Add screenshots")}</button>;
   const loadFile=<button type="button" className="ms-import" title={formats} disabled={disabled || reading} onClick={()=>picker.current?.click()}><FileUp size={15}/>{reading?t("读取中…","Reading…"):t("导入文件","Import file")}</button>;
   const exact=mode==="exact";
   const outline=manuscript?.level==="expand";
   const notesError=!!manuscript && brief.prompt?.length>4000;
   const sourceError=!notesError && !!manuscript?.text && !!prepared?.error;
   return <>
-    <input hidden ref={picker} type="file" accept={manuscriptTypes} onChange={e=>{importText(e.target.files?.[0]);e.target.value="";}}/>
+    <input hidden ref={picker} type="file" multiple={!!screens} accept={screens?manuscriptTypes+",.zip,image/png,image/jpeg,image/webp":manuscriptTypes} onChange={e=>{const files=[...e.target.files];e.target.value="";if (files.length) importFiles(files,"file");}}/>
+    {screens && <input hidden ref={shots} type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=[...e.target.files];e.target.value="";if (files.length) importFiles(files,"file");}}/>}
     {!manuscript ? <div className="ms-request">{children}<div className="ms-add">
       <button type="button" disabled={disabled || reading} onClick={()=>edit(notes.length>4000 && notes.length<=MANUSCRIPT_LIMIT?sourceDraft(draft,notes,""):sourceDraft(draft,""))}><Plus size={14}/>{t("添加原稿","Add script")}</button>
       {loadFile}
+      {addShots}
       {draft.removed && <button type="button" disabled={disabled || reading} onClick={()=>edit({...draft.removed,removed:null,scriptNotes:draft.prompt})}>{t("恢复原稿","Restore text")}</button>}
       {error && <span role="alert">{error}</span>}
     </div>
@@ -144,6 +163,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
             <option value="polish">{t("轻度润色","Proofread")}</option>
             <option value="rewrite">{t("优化表达","Improve flow")}</option>
           </select>}
+          {addShots}
           {loadFile}
         </div>
         <textarea id={id+"-source"} aria-describedby={id+"-source-hint"} aria-required="true" aria-invalid={sourceError} aria-errormessage={sourceError?id+"-error":undefined} className="ms-text" rows={5} value={manuscript.text}
@@ -164,7 +184,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
         {source && <span>{automatic?t("提交后 AI 通读原稿，先出稿供你审核","AI reads the source after submission · review first")
           :summary?t("允许合并、删减和重排，先审稿","Condense and reorder · review first"):t(source.parts.length+" 段 · 预计 "+Math.ceil(brief.seconds)+" 秒",source.parts.length+" parts · ~"+Math.ceil(brief.seconds)+"s")}</span>}
         <span className="ms-count">{manuscript.text.length.toLocaleString("en-US")} / {MANUSCRIPT_LIMIT.toLocaleString("en-US")}</span>
-        <button type="button" onClick={()=>edit({removed:manuscript.text?{manuscript,writing:draft.writing,lockedRanges:draft.lockedRanges}:null,manuscript:null,writing:"auto",prompt:notes,scriptNotes:"",lockedRanges:[]})}><X size={13}/>{t("移除原稿","Remove script")}</button>
+        <button type="button" onClick={()=>edit(withoutManuscript(draft,manuscript))}><X size={13}/>{t("移除原稿","Remove script")}</button>
       </div>
       <div className="ms-line ms-actions">
         {unbound && automatic && manuscript.text && combined.length<=MIXED_INPUT_LIMIT && <button type="button" onClick={()=>edit({

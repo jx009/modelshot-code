@@ -176,6 +176,34 @@ function requestVideo(url, body, headers, signal, readers) {
   }).catch(error => { if (["ANIMATION_RENDER_BUSY","ANIMATION_MIX_MISMATCH"].includes(error?.code)) throw error; throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503); });
 }
 
+// 给重画的页面拍一张，并量出标记过的控件的位置。渲染服务一次只做一件事，正忙时稍等再试。
+// 返回 null 表示这台渲染服务还不支持（旧版本），调用方按“无法核对”处理。
+export async function renderPage(html, width, height, signal) {
+  if (!rendererEnabled()) return null;
+  const url = new URL("/page", process.env.ANIMATION_RENDER_URL);
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${process.env.ANIMATION_RENDER_KEY}` };
+  const body = JSON.stringify({ html, width, height });
+  for (let attempt = 0; ; attempt++) {
+    const timeout = AbortSignal.timeout(20000);
+    const response = await fetch(url, { method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers, body })
+      .catch(() => { throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503); });
+    if (response.status === 403 || response.status === 404) { await response.body?.cancel(); return null; }
+    if (response.status === 503 && attempt < 5) {
+      await response.body?.cancel();
+      await new Promise(resolve => setTimeout(resolve, 2500 + attempt * 1500));
+      signal?.throwIfAborted();
+      continue;
+    }
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("application/json")) {
+      await response.body?.cancel();
+      throw new AppError(response.status === 503 ? "ANIMATION_RENDER_BUSY" : "ANIMATION_RENDER_UNAVAILABLE", 503);
+    }
+    const { image, measure } = JSON.parse((await readBytes(response, 6000000)).toString("utf8"));
+    if (typeof image !== "string" || !image.startsWith("/9j/") || !measure || !Array.isArray(measure.controls)) throw new AppError("ANIMATION_INVALID_FILE", 422);
+    return { image: Buffer.from(image, "base64"), measure };
+  }
+}
+
 export async function renderProgress(id) {
   const response=await fetch(new URL("/progress",process.env.ANIMATION_RENDER_URL),{redirect:"error",cache:"no-store",signal:AbortSignal.timeout(2500),
     headers:{Authorization:`Bearer ${process.env.ANIMATION_RENDER_KEY}`,"X-Export-Id":id}});

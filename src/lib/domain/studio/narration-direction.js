@@ -6,7 +6,7 @@ import {figureChecks} from "./narration-figures.js";
 import {selectionPrompt,styleInstruction} from "./style-direction.js";
 import {writingTools} from "./animation-tools.js";
 import {STALL_THRESHOLD} from "./animation-recovery.js";
-import {lookTurn,matchTurn,screenCatalogue,WRITING_WITH_SCREENS} from "./screen-reading.js";
+import {lookTurn,matchTurn,screenCatalogue,writingScreensNote} from "./screen-reading.js";
 import {rebuildTurn} from "./page-rebuild.js";
 
 const craft=[
@@ -254,7 +254,7 @@ export function narrationTurn(plan,ctx) {
       stage==="plan" && input.keepWords && "Keep the full manuscript verbatim. Only the timing constraint changed.",
       stage==="plan" && input.condense && "The author explicitly permits condensing the source. Adapt the substance within the available time. Do not use verbatim.",
       stage==="plan" && !plan.styleTemplate && selectionPrompt(ctx.templateRequest),
-      screenshots && WRITING_WITH_SCREENS,
+      screenshots && writingScreensNote(input.screens),
       board && boardSizes,
       board && styleInstruction(plan.styleTemplate,ctx.ratio),
       repairInstructions(stage,ctx,focus),repair,

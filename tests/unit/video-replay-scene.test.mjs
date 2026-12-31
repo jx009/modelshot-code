@@ -167,3 +167,30 @@ it("pops the opened menu out of the control that was clicked, then settles on th
   expect(cleanReplay({screens: {[A]: screens[A], [B]: {...screens[B], change: {...change, box: [.9, .9, .5, .5]}}}, steps}).screens[B].change).toBeUndefined();
   expect(cleanReplay({screens: {[A]: screens[A], [B]: {...screens[B], change}}, steps}).screens[B].change).toEqual(change);
 });
+
+it("draws no second pointer over a picture from a recording, and brings ours back on a rebuilt page", () => {
+  const own = {[A]: {...screens[A], pointer: true}, [B]: screens[B]};
+  expect(cleanReplay({screens: own, steps: [{image: A, box: [.5, .25, .1, .04]}]}).screens[A]).toEqual({w: 1280, h: 800, device: "desktop", pointer: true});
+  // 只有录屏原画面：推近和高亮框照常，没有演示鼠标的移动和按下。
+  const alone = replayScene({duration: 8, narration: "先点击合同类型。", replay: {screens: own, steps: [{image: A, box: [.5, .25, .1, .04], label: "合同类型", say: "合同类型"}]}}, 1280, 720, pictures, cues);
+  expect(at(alone.tracks, "#cursor")).toEqual([]);
+  expect(alone.html).toContain('class="mark"');
+  expect(at(alone.tracks, "#cam").some(track => track.to.scale > 1.2)).toBe(true);
+  expect(alone.tracks.some(track => /^#r\d$/.test(track.target))).toBe(true);
+  // 第一步是录屏原画面，第二步是普通截图：演示鼠标先藏着，到第二步才出现并移过去。
+  const mixed = replayScene({duration: 8, narration: "先点击合同类型，再选择类型B。", replay: {screens: own, steps: [
+    {image: A, box: [.5, .25, .1, .04], label: "合同类型", say: "合同类型"}, {image: B, box: [.5, .4, .1, .04], label: "类型B", say: "类型B"}]}}, 1280, 720, pictures, cues);
+  const [hidden, ...cursor] = at(mixed.tracks, "#cursor");
+  expect(hidden).toMatchObject({start: 0, to: {opacity: 0}});
+  const appear = cursor.find(track => track.to.opacity === 1), move = cursor.find(track => track.to.x !== undefined);
+  expect(appear.start).toBeGreaterThan(3);
+  expect(move.start).toBeGreaterThanOrEqual(appear.start);
+  expect(cursor.some(track => track.to.opacity === 0)).toBe(false);
+  // 反过来：先在普通截图上点，再到录屏原画面，演示鼠标在那张画面出现时淡出。
+  const back = replayScene({duration: 8, narration: "先点击合同类型，再选择类型B。", replay: {screens: {[B]: screens[B], [A]: own[A]}, steps: [
+    {image: B, box: [.5, .25, .1, .04], label: "合同类型", say: "合同类型"}, {image: A, box: [.5, .4, .1, .04], label: "类型B", say: "类型B"}]}}, 1280, 720, pictures, cues);
+  expect(at(back.tracks, "#cursor")[0].to.opacity).toBeUndefined();
+  const gone = at(back.tracks, "#cursor").filter(track => track.to.opacity === 0);
+  expect(gone).toHaveLength(1);
+  expect(gone[0].start).toBeGreaterThan(1);
+});

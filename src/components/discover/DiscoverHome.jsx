@@ -75,7 +75,7 @@ export default function DiscoverHome() {
   const { status, data: session } = useSession(), uploadInput = useRef(null);
   const guestPrompt = useContext(HomeGuestPromptContext);
   const [mode, setMode] = useState("chat"), [prompt, setPrompt] = useState(() => session?.user?.id ? guestPrompt?.text || "" : "");
-  const {mode:preferredMode,setMode:selectVideoMode,illustrated,resume,consume}=useVideoMode() || {};
+  const {mode:preferredMode,setMode:selectVideoMode,illustrated,resume,consume,askDemo}=useVideoMode() || {};
   const [creationTypeState,setCreationType]=useState(()=>resume?.origin==="home"?"video":"image");
   const [creationDrafts, setCreationDrafts] = useState({});
   const { items: uploads, start: startUploads, dismiss: dismissUpload } = useUploadFeedback(session?.user?.id || status);
@@ -241,6 +241,8 @@ export default function DiscoverHome() {
   };
   const openScene = scene => {
     if (scene.kind === "video") { if (videoVisible) router.push("/video"); return; }
+    // 软件操作教程：回到上面的输入框，切到讲解视频，并打开“操作演示”的说明。
+    if (scene.kind === "demo") { chooseKind("video"); askDemo?.(); composer.current?.scrollIntoView?.({block: "center"}); return; }
     if (scene.kind === "image") { chooseKind("image"); applyIdea(scene.prompt); return; }
     chooseKind(scene.kind);
   };
@@ -309,10 +311,10 @@ export default function DiscoverHome() {
       <div><p className="lh-kicker">{zh ? "快速上手" : "Start here"}</p><h2 id="lh-scenes-title">{zh ? "从这些场景开始" : "Pick a starting point"}</h2></div>
       <Link href="/#inspiration" className="lh-more">{zh ? "浏览全部作品" : "Browse all works"}<ArrowUpRight size={14} /></Link>
     </header>
-    <div className="lh-scene-row">{HOME_SCENES.filter(scene => scene.kind !== "video" || videoVisible).map((scene, index) => <button type="button" key={scene.id} className="lh-scene" onClick={() => openScene(scene)} style={{ "--i": index }}>
+    <div className="lh-scene-row">{HOME_SCENES.filter(scene => scene.kind === "demo" ? videoModes.includes("html") && !!askDemo : scene.kind !== "video" || videoVisible).map((scene, index) => <button type="button" key={scene.id} className="lh-scene" onClick={() => openScene(scene)} style={{ "--i": index }}>
       <span className="lh-scene-art">
         <Image src={sceneImage(scene.image)} width={640} height={640} unoptimized alt={zh ? scene.label : scene.labelEn} sizes="(max-width: 700px) 72vw, 320px" />
-        <span className="lh-scene-go">{zh ? "做同款" : "Remix"}<ArrowUpRight size={13} /></span>
+        <span className="lh-scene-go">{scene.kind === "demo" ? (zh ? "用截图或录屏做" : "From screenshots or a recording") : zh ? "做同款" : "Remix"}<ArrowUpRight size={13} /></span>
       </span>
       <span className="lh-scene-label"><scene.Icon size={15} />{zh ? scene.label : scene.labelEn}</span>
     </button>)}</div>

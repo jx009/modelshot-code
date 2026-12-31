@@ -26,7 +26,7 @@ const liveSteps = plan => plan.scenes.filter(replayOn).flatMap(scene => scene.re
 // 值得重画的截图：成片里真的会播、看图那一步认出是软件界面、不是特别长的长图（缩小以后字看不清，画不准）。
 export function rebuildQueue(plan, screens) {
   const used = new Set(liveSteps(plan).map(step => step.image));
-  return (screens?.items || []).filter(item => used.has(item.id) && item.read?.kind === "interface" && item.w > 0 && item.h > 0 && item.h / item.w <= 2.4).map(item => item.id);
+  return (screens?.items || []).filter(item => used.has(item.id) && item.read?.kind === "interface" && !item.read.plain && item.w > 0 && item.h > 0 && item.h / item.w <= 2.4).map(item => item.id);
 }
 export const rebuildProgress = plan => {
   const state = plan?.writing?.rebuild;

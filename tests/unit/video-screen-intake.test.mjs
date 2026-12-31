@@ -55,3 +55,12 @@ it("walks dropped folders and restores embedded images", async () => {
   expect(restored).toMatchObject({name: "image-1.jpg", type: "image/jpeg", size: 6});
   expect(embeddedImage("data:text/html;base64,AAAA", "x")).toBeNull();
 });
+
+it("sets screen recordings apart from screenshots and documents", async () => {
+  const video = (name, type = "video/mp4") => new File([new Uint8Array([0, 0, 0, 24])], name, {type});
+  const {images, documents, clips, skipped} = await collect([png("step1.png"), video("demo.mp4"), video("capture.MOV", ""), new File(["# 文档"], "guide.md"), new File(["x"], "notes.xlsx")]);
+  expect(images.map(item => item.path)).toEqual(["step1.png"]);
+  expect(documents.map(item => item.file.name)).toEqual(["guide.md"]);
+  expect(clips.map(item => item.file.name)).toEqual(["demo.mp4", "capture.MOV"]);
+  expect(skipped).toBe(1);
+});

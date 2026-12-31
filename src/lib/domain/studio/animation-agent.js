@@ -629,7 +629,9 @@ export async function createAnimationSession(userId, { kind, name, ratio, durati
     if (owned.length!==screens.items.length) throw new AppError("INVALID_SOURCE",422);
     const sizes=new Map(owned.map(asset=>[asset.id,asset]));
     // 只留看图和配图用得上的：文件名、图片说明，以及这张图在作者文档里前后的文字。
-    screenList={items:screens.items.map(({id,name,alt,heading,before,after})=>({id,name,alt,heading,before,after,w:sizes.get(id).width,h:sizes.get(id).height}))};
+    // 录屏画面多带三样：第几段录屏、第几秒、和上一张比变了哪一块。看图时靠它们认出每一步做了什么。
+    screenList={items:screens.items.map(({id,name,alt,heading,before,after,clip,at,change,cam})=>({id,name,alt,heading,before,after,w:sizes.get(id).width,h:sizes.get(id).height,
+      ...(clip?{clip,at,...(change?{change}:{}),...(cam?{cam}:{})}:{})}))};
   }
   if (writing && (!writing.consent || kind!=="html" || !sound || (manuscript && !usesEditorialPlan(manuscript)))) throw new AppError("INVALID_INPUT",422);
   const intent = directBrief(writing?"":prompt);

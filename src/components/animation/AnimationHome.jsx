@@ -151,7 +151,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
           manuscript && t(`把原稿的 ${manuscript.text.length} 个字符发送给 ${selected.label}，按用量计费。先审稿，确认后再录音和制作。`,`Send ${manuscript.text.length} manuscript characters to ${selected.label}. Usage charges apply. Review before recording and production.`),
           material && t(`把「${material.name}」的 ${material.text.length} 字符作为参考资料发给 ${selected.label}，按输入用量计费。不向联网搜索发送原文件；生成的讲稿可能包含资料内容。`,`Send ${material.text.length} characters of ${material.name} to ${selected.label} as billed context. Search does not receive the original. The script can contain this information.`),
-          !!shots && t(`把 ${shots} 张操作截图按能看清文字的清晰度发送给 ${selected.label}，用来还原界面和安排操作演示，按输入用量计费。不发送给调研和配音服务。`,`Send ${shots} screenshot${shots>1?"s":""} at a readable resolution to ${selected.label} to rebuild the screens and stage each step. Not sent to search or speech providers.`),
+          !!shots && t(`把 ${shots} 张操作画面（截图和从录屏里挑出的画面）按能看清文字的清晰度发送给 ${selected.label}，用来还原界面和安排操作演示，按输入用量计费。录屏本身不上传；画面不发送给调研和配音服务。`,`Send ${shots} picture${shots>1?"s":""} (screenshots and pictures taken from recordings) at a readable resolution to ${selected.label} to rebuild the screens and stage each step. Recordings themselves are never uploaded. Not sent to search or speech providers.`),
           reference && t(`将参考图的缩略图发送给 ${selected.label} 用于本次视觉设计，不发送给调研和配音服务。`,`Send a reduced image to ${selected.label} for visual direction only, not to search or speech providers.`),
           autoApprove && t("仅创意可自动制作并持续计费。识别到原稿时会等待你审稿。","Topics can continue billing automatically. Source-based drafts wait for review."),
           background && !worker.backgroundReady && t("后台正在重连，关页后将等待服务恢复。","Queued work will resume when the worker reconnects."),
@@ -208,7 +208,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
     <ToolRail zh={zh} tools={tools} active={panel} choose={setPanel} locked={busy}/>
     <Inspector zh={zh} active={panel} close={closePanel}>
       <div hidden={panel!=="assets"} className="vs-fields">
-        <p>{t("上传参考图或文字资料，作为这次创作的依据。","Add a reference image or notes for this film.")}</p>
+        <p>{t("上传参考图或文字资料，作为这次创作的依据。参考图只用来参考画面风格；要在视频里演示软件操作，请用输入框下的「操作演示」。","Add a reference image or notes for this film. A reference image only guides the look. To demonstrate a product, use Demonstrate under the prompt.")}</p>
         <div className="an-upload">
           <label><FileUp size={14}/>{uploading?t("上传中…","Uploading…"):t("参考图","Reference image")}<input type="file" className="sr-only" disabled={busy || uploading} accept="image/jpeg,image/png,image/webp" onChange={e=>{addReference(e.target.files?.[0]);e.target.value="";}}/></label>
           {reference && <><span className="an-ref-thumb" role="img" aria-label={reference.name} style={{backgroundImage:`url(/api/assets/${encodeURIComponent(reference.id)}?preview=320)`}}/>
@@ -287,12 +287,12 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           if (next !== kind) { closePanel(); setResearch(false); onMode(next); }
         }} />
         <form className="an-composer sc-host" ref={node=>{composer.current=node;screens.setRoot(node);}} onSubmit={create} {...screens.drop}>
-        {screens.dragging && <div className="sc-drop" aria-hidden="true"><span>{t("松手添加","Drop to add")}<small>{t("截图、带截图的文档、文件夹或压缩包都可以","Screenshots, documents with screenshots, folders or archives")}</small></span></div>}
+        {screens.dragging && <div className="sc-drop" aria-hidden="true"><span>{t("松手添加","Drop to add")}<small>{t("截图、操作录屏、带截图的文档、文件夹或压缩包都可以","Screenshots, screen recordings, documents with screenshots, folders or archives")}</small></span></div>}
         <ManuscriptInput key={kind} {...{brief,zh,draftError}} reading={uploading} setReading={setUploading} edit={update} screens={svg?undefined:screens} disabled={busy || processing}>
           <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest && !shots} value={typed.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})}
             placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…")
               : art ? t("写下想讲的故事，描述人物和场景，也可以直接粘贴原稿…", "Describe your story, characters and setting, or paste your script…")
-              : t("描述你想做的视频，也可以把文章、操作截图一起粘贴或拖进来…", "Describe the video, or paste or drop your article and screenshots…")} />
+              : t("描述你想做的视频。要演示软件或网站的操作，把截图或录屏粘贴、拖进来…", "Describe the video. To demonstrate a product, paste or drop screenshots or a screen recording…")} />
         </ManuscriptInput>
         {!svg && <ScreenTray screens={screens} zh={zh} disabled={busy || processing || uploading} guest={guest} manuscript={manuscript}
           onlyScreens={()=>update(withoutManuscript(typed,manuscript))}/>}

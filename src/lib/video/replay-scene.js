@@ -59,7 +59,7 @@ export function cleanReplay(replay) {
   for (const step of replay.steps) {
     const info = replay.screens?.[step?.image];
     if (typeof step?.image !== "string" || !/^[a-zA-Z0-9_-]{16,64}$/.test(step.image) || !(info?.w > 0) || !(info?.h > 0)) return null;
-    screens[step.image] = {w: Math.round(info.w), h: Math.round(info.h), device: REPLAY_DEVICES.includes(info.device) ? info.device : "desktop"};
+    screens[step.image] = {w: Math.round(info.w), h: Math.round(info.h), device: REPLAY_DEVICES.includes(info.device) ? info.device : "desktop", ...(info.pointer === true ? {pointer: true} : {})};
     const row = {image: step.image};
     if (step.box !== undefined && step.box !== null) {
       if (!validBox(step.box)) return null;
@@ -261,15 +261,28 @@ export function replayScene(scene, width, height, pictures, cues = []) {
     return clamp(middle - frame.viewH * .45, 0, frame.pageH - frame.viewH);
   };
 
-  let cursor = null, cursorEnd = 0, active = 0, lastAct = null;
+  let cursor = null, cursorEnd = 0, active = 0, lastAct = null, cursorOn = true;
   const acts = events.filter(event => event.kind === "act");
+  // 录屏里取的画面上已经有作者自己的鼠标。照原画面播放时不再叠一个演示用的鼠标，只推近、加高亮框；
+  // 重画成页面以后那个鼠标就没有了，照常用演示鼠标。
+  const ownPointer = shot => !shot.page && !!shot.info.pointer;
+  const fadeCursor = (time, on) => {
+    if (!cursor || cursorOn === on) return;
+    tracks.push({target: "#cursor", start: n(Math.max(0, time)), duration: .12, from: {opacity: on ? 0 : 1}, to: {opacity: on ? 1 : 0}, ease: "linear"});
+    cursorOn = on;
+  };
   if (acts.length) {
     // 第一次操作所在的界面如果很长，开场就停在那个控件附近，不让观众等滚动。
     const opening = acts[0];
     if (opening.shot === 0 && opening.time < 2.2) shots[0].scroll = scrollFor(shots[0], opening.step.at);
-    const {point} = place(shots[opening.shot], opening.step.at);
-    cursor = {x: n(clamp(point[0] + width * .24, 0, width * .94)), y: n(clamp(point[1] + height * .22, 0, height * .94))};
-    hide("#cursor", cursor);
+    const first = acts.find(event => !ownPointer(shots[event.shot]));
+    if (first) {
+      const {point} = place(shots[first.shot], first.step.at);
+      cursor = {x: n(clamp(point[0] + width * .24, 0, width * .94)), y: n(clamp(point[1] + height * .22, 0, height * .94))};
+      // 开场的画面自带鼠标时，演示鼠标先藏着，轮到它的那一步再出现。
+      cursorOn = !ownPointer(shots[0]);
+      hide("#cursor", cursorOn ? cursor : {...cursor, opacity: 0});
+    }
   }
   shots.forEach((shot, i) => { if (shot.scroll) hide("#g" + i, {y: n(-shot.scroll)}); });
 
@@ -287,10 +300,16 @@ export function replayScene(scene, width, height, pictures, cues = []) {
       const begin = Math.max(cameraEnd, time - .6);
       moveCamera(begin, time - .1 - begin, whole);
       show(event.shot, time);
+      if (ownPointer(shot)) fadeCursor(time, false);
       return;
     }
     // 上一步在另一张截图上点完，这一步的界面要先出现。
-    if (event.shot !== active) show(event.shot, lastAct ? lastAct.time + .08 : Math.max(.2, time - 1.2));
+    const own = ownPointer(shot);
+    if (event.shot !== active) {
+      const appears = lastAct ? lastAct.time + .08 : Math.max(.2, time - 1.2);
+      show(event.shot, appears);
+      if (own) fadeCursor(appears, false);
+    }
     const wanted = scrollFor(shot, event.step.at);
     if (wanted !== shot.scroll) {
       const begin = Math.max(cameraEnd, cursorEnd, time - 1.25);
@@ -309,9 +328,13 @@ export function replayScene(scene, width, height, pictures, cues = []) {
     const seen = lastAct && time - lastAct.time < 1.5 && lastAct.shot === event.shot && Math.abs(onScreen[0] - .5) < .38 && onScreen[1] > .12 && onScreen[1] < .74;
     const begin = Math.max(cameraEnd, time - .75);
     if (!seen) moveCamera(begin, time - .1 - begin, pose(centre[0], centre[1], zoom));
-    const from = Math.max(cursorEnd, time - .62), to = {x: n(point[0]), y: n(point[1])};
-    tracks.push({target: "#cursor", start: n(from), duration: n(Math.max(.12, time - .05 - from)), from: cursor, to, ease: "inOut"});
-    cursor = to; cursorEnd = time + .2;
+    if (own) fadeCursor(Math.max(cursorEnd, time - .62), false);
+    else {
+      const from = Math.max(cursorEnd, time - .62), to = {x: n(point[0]), y: n(point[1])};
+      fadeCursor(from - .06, true);
+      tracks.push({target: "#cursor", start: n(from), duration: n(Math.max(.12, time - .05 - from)), from: cursor, to, ease: "inOut"});
+      cursor = to; cursorEnd = time + .2;
+    }
 
     // 高亮框和点击波纹跟着页面一起滚动，所以放在页面里，用页面自己的坐标。
     const following = replay.steps[replay.steps.indexOf(event.step) + 1];
@@ -342,8 +365,8 @@ export function replayScene(scene, width, height, pictures, cues = []) {
     if (event.step.action !== "point") {
       rings.push(`<div class="ring" id="r${i}" style="left:${n(point[0])}px;top:${n(point[1])}px"></div>`);
       hide("#r" + i, {opacity: 0, scale: .3});
-      tracks.push({target: "#r" + i, start: n(time), duration: .5, from: {opacity: .9, scale: .3}, to: {opacity: 0, scale: 1.7}, ease: "out"},
-        {target: "#cursor", start: n(time - .03), duration: .09, from: {scale: 1}, to: {scale: .8}, ease: "out"},
+      tracks.push({target: "#r" + i, start: n(time), duration: .5, from: {opacity: .9, scale: .3}, to: {opacity: 0, scale: 1.7}, ease: "out"});
+      if (!own) tracks.push({target: "#cursor", start: n(time - .03), duration: .09, from: {scale: 1}, to: {scale: .8}, ease: "out"},
         {target: "#cursor", start: n(time + .07), duration: .13, from: {scale: .8}, to: {scale: 1}, ease: "out"});
     }
     lastAct = {...event, time: leave - .08};

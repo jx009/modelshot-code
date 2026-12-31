@@ -1,8 +1,9 @@
 "use client";
 
 import {useEffect,useId,useMemo,useRef,useState} from "react";
-import {ImagePlus,FileUp,LockKeyhole,Check,PenLine,FileText,ListTree,Sparkles,AlignLeft,Plus,X} from "lucide-react";
+import {FileUp,LockKeyhole,Check,PenLine,FileText,ListTree,Sparkles,AlignLeft,Plus,X} from "lucide-react";
 import {FilmParameter} from "./FrameParameters";
+import DemoEntry from "./DemoEntry";
 import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
 import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,sourceText,lockedRanges} from "@/lib/video/manuscript";
 import {sourceDraft,withoutManuscript} from "@/lib/video/writing-brief";
@@ -77,8 +78,10 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
   const {draft,manuscript,prepared}=brief;
   const t=(cn,en)=>zh?cn:en;
   const id=useId();
-  const picker=useRef(null),shots=useRef(null);
+  const picker=useRef(null),shots=useRef(null),clipPicker=useRef(null);
   const [error,setError]=useState("");
+  // 因为交来了截图或录屏，替作者把写稿方式换成了智能创作：记下原来的方式，可以改回去。
+  const [swapped,setSwapped]=useState("");
   const mode=manuscript?.mode || "";
   const source=prepared?.source;
   const patch=values=>edit({manuscript:{...manuscript,...values},...(values.locks ? {
@@ -108,8 +111,13 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
       const result=screens?await screens.receive(source,origin):{document:[...source][0]};
       const text=result.document?await importManuscript(result.document):result.text;
       const name=(result.document?.name || result.name || "").slice(0,100);
-      if (text) edit({...sourceDraft(draft,text,notes,name,draft.writing || currentStyle(manuscript)),
+      let style=draft.writing || currentStyle(manuscript);
+      // 看图和配图都在智能写稿里做。原来选的是照念、润色、扩写，就换成智能创作，不让作者到提交时才碰壁。
+      const swap=!!result.added && (text || manuscript) && !["auto","summary"].includes(style) && !manuscript?.locks.length;
+      if (swap) { setSwapped(style); style="auto"; }
+      if (text) edit({...sourceDraft(draft,text,notes,name,style),
         ...(manuscript?.text?{removed:{manuscript,writing:draft.writing,lockedRanges:draft.lockedRanges}}:{})});
+      else if (swap) edit(sourceDraft(draft,manuscript.text,notes,manuscript.name,"auto"));
     } catch (error) {
       setError(importError(error,zh));
     }
@@ -117,17 +125,22 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
   const register=brief.kind==="html"?screens?.register:null;
   useEffect(()=>register?.(importFiles));
   if (brief.kind!=="html") return children;
-  const formats=screens?t("支持带截图的 Markdown、TXT、DOCX、ODT、SRT、VTT、文字版 PDF，以及图片、文件夹和压缩包","Markdown with screenshots, TXT, DOCX, ODT, SRT, VTT, text PDFs, images, folders and archives")
+  const formats=screens?t("要讲的内容：带截图的 Markdown、TXT、DOCX、ODT、SRT、VTT、文字版 PDF。选了截图、录屏、文件夹或压缩包也会自动放到对的地方","What to say: Markdown with screenshots, TXT, DOCX, ODT, SRT, VTT or text PDFs. Screenshots, recordings, folders and archives are also sorted to the right place")
     :t("支持 TXT、Markdown、DOCX、ODT、SRT、VTT 和文字版 PDF","TXT, Markdown, DOCX, ODT, SRT, VTT and text PDFs");
-  const addShots=screens && <button type="button" className="ms-import ms-shots" title={t("也可以直接 Ctrl+V 粘贴截图，或把图片拖进来","You can also paste with Ctrl+V or drop images here")} disabled={disabled || reading} onClick={()=>shots.current?.click()}><ImagePlus size={15}/>{t("添加截图","Add screenshots")}</button>;
-  const loadFile=<button type="button" className="ms-import" title={formats} disabled={disabled || reading} onClick={()=>picker.current?.click()}><FileUp size={15}/>{reading?t("读取中…","Reading…"):t("导入文件","Import file")}</button>;
+  const addShots=screens && <DemoEntry zh={zh} disabled={disabled || reading} ask={!!draft.demoAsk} onAsked={()=>edit({demoAsk:false})}
+    onShots={()=>shots.current?.click()} onClip={()=>clipPicker.current?.click()}/>;
+  const loadFile=<button type="button" className="ms-import" title={formats} disabled={disabled || reading} onClick={()=>picker.current?.click()}><FileUp size={15}/>{reading?t("读取中…","Reading…"):t("导入文稿","Import script")}</button>;
+  const swappedNote=swapped && manuscript && automatic && <span className="ms-swapped" role="status">
+    {t("带操作演示的视频由 AI 对着画面写稿，已把创作方式换成「智能创作」。","A film with a demonstration is written by AI against the screens, so the writing mode is now Automatic.")}
+    <button type="button" onClick={()=>{edit(sourceDraft(draft,manuscript.text,notes,manuscript.name,swapped));setSwapped("");}}>{t("改回原来的方式","Switch back")}</button></span>;
   const exact=mode==="exact";
   const outline=manuscript?.level==="expand";
   const notesError=!!manuscript && brief.prompt?.length>4000;
   const sourceError=!notesError && !!manuscript?.text && !!prepared?.error;
   return <>
-    <input hidden ref={picker} type="file" multiple={!!screens} accept={screens?manuscriptTypes+",.zip,image/png,image/jpeg,image/webp":manuscriptTypes} onChange={e=>{const files=[...e.target.files];e.target.value="";if (files.length) importFiles(files,"file");}}/>
+    <input hidden ref={picker} type="file" multiple={!!screens} accept={screens?manuscriptTypes+",.zip,image/png,image/jpeg,image/webp,video/*":manuscriptTypes} onChange={e=>{const files=[...e.target.files];e.target.value="";if (files.length) importFiles(files,"file");}}/>
     {screens && <input hidden ref={shots} type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=[...e.target.files];e.target.value="";if (files.length) importFiles(files,"file");}}/>}
+    {screens && <input hidden ref={clipPicker} type="file" accept="video/*,.mp4,.mov,.webm,.mkv" onChange={e=>{const files=[...e.target.files];e.target.value="";if (files.length) importFiles(files,"file");}}/>}
     {!manuscript ? <div className="ms-request">{children}<div className="ms-add">
       <button type="button" disabled={disabled || reading} onClick={()=>edit(notes.length>4000 && notes.length<=MANUSCRIPT_LIMIT?sourceDraft(draft,notes,""):sourceDraft(draft,""))}><Plus size={14}/>{t("添加原稿","Add script")}</button>
       {loadFile}
@@ -194,6 +207,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
         {draft.removed && <button type="button" onClick={()=>edit({...draft.removed,removed:manuscript.text?{manuscript,writing:draft.writing,lockedRanges:draft.lockedRanges}:null})}>{t("换回上一份","Restore previous")}</button>}
       </div>
       {error && <span role="alert">{error}</span>}
+      {swappedNote}
       {prepared?.error==="locks" && <button type="button" onClick={()=>patch({locks:[]})}>{t("分段已变化，清除旧锁定","Segmentation changed. Clear previous locks")}</button>}
       {mode==="guided" && !automatic && !summary && source && !prepared.error && <details>
         <summary><LockKeyhole size={13}/>{t("锁定原文","Lock wording")} · {source.locks.length}/{source.parts.length}</summary>

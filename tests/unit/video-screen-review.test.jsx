@@ -127,3 +127,26 @@ it("swaps a step to another screenshot, changes what the step does and what is t
   fireEvent.change(screen.getAllByLabelText("这一步")[0], {target: {value: "show"}});
   expect(update).toHaveBeenLastCalledWith([expect.objectContaining({replay: expect.objectContaining({actions: ["show", null]})}), rows[1]]);
 });
+
+it("points out the steps of a recording the system was unsure about, until the author touches them", () => {
+  const recorded = {...plan, writing: {...plan.writing, screens: [
+    {...plan.writing.screens[0], clip: 1, at: 4.5, doubt: true}, {...plan.writing.screens[1], clip: 1, at: 9}, {...plan.writing.screens[2], clip: 1, at: 71}]}};
+  const view = render(<ScreenReview plan={recorded} scenes={rows} edits={edits(vi.fn())} zh/>);
+  expect(screen.getByText(/1 段旁白会演示你录屏里的操作/)).toBeTruthy();
+  expect(screen.getByText(/有 1 步系统拿不准/)).toBeTruthy();
+  expect(screen.getByRole("button", {name: "第 1 镜第 1 步"})).toBeTruthy();
+  expect(screen.getByText(/这一步系统拿不准，请看一眼/)).toBeTruthy();
+  expect(screen.getByText("1 个画面没有用上")).toBeTruthy();
+  expect(screen.getAllByRole("option", {name: /录屏 1:11/}).length).toBeGreaterThan(0);
+  view.unmount();
+  // 作者拖过这一步的框以后，就不再提醒。
+  const touched = [{...rows[0], replay: {boxes: [[.4, .2, .1, .05], null]}}, rows[1]];
+  render(<ScreenReview plan={recorded} scenes={touched} edits={edits(vi.fn(), {history: {rows: touched}})} zh/>);
+  expect(screen.queryByText(/系统拿不准/)).toBeNull();
+});
+
+it("says so when a recording shows no software screen", () => {
+  const photos = {...plan, scenes: [plan.scenes[1]], writing: {...plan.writing, screens: plan.writing.screens.map((item, i) => ({...item, kind: "picture", used: false, clip: 1, at: i * 5}))}};
+  render(<ScreenReview plan={photos} scenes={[rows[1]]} edits={edits(vi.fn(), {history: {rows: [rows[1]]}})} zh/>);
+  expect(screen.getByText(/没有认出软件或网站的界面/)).toBeTruthy();
+});

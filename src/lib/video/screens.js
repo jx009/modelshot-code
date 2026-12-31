@@ -123,7 +123,9 @@ export function matchFiles(images, files) {
 }
 
 // —— 截图清单 ——
-// 每项：{key, name, status, id?, file?, ref?, origin: "paste"|"file"|"doc", ...文档里的定位信息}
+// 每项：{key, name, status, id?, file?, ref?, origin: "paste"|"file"|"doc"|"clip", ...文档里的定位信息}
+// 从操作录屏里挑出来的画面（origin 是 clip）多三样：clip 是哪一段录屏、at 是录屏里的第几秒、
+// change 是它和上一张画面相比变了的那一块。它们和截图排在同一份清单里，之后的流程完全一样。
 // status：queued 等待上传（没登录时停在这里）、uploading 上传中、fetching 服务器正在取网络图片、
 //         ready 已就绪、failed 上传失败可重试、missing 文档引用了但还没拿到文件
 // 清单里的顺序就是截图的编号，也是没有任何文字线索时默认的讲解顺序。
@@ -176,13 +178,40 @@ export function trayReceive(items, {files = [], images = [], origin = "file"}) {
   const result = trayAdd(next, additions);
   return {items: result.items, refused: result.refused, filled: files.length - free.length - matched.filter(Boolean).length};
 }
+// 一段录屏挑出来的画面，按时间顺序接在清单后面。放不下的不加。
+export function trayFrames(items, clip, frames) {
+  return trayAdd(items, frames.map(frame => ({key: frame.key, origin: "clip", clip, at: frame.at, change: frame.change || null, cam: frame.cam || null,
+    name: frame.file.name, status: "queued", file: frame.file})));
+}
+// 作者自己从录屏里补的一张画面：插到同一段录屏里、时间在它前面的那张后面。
+export function trayInsertFrame(items, clip, frame) {
+  if (items.length >= SCREEN_LIMIT) return items;
+  const item = {key: frame.key, origin: "clip", clip, at: frame.at, change: null, name: frame.file.name, status: "queued", file: frame.file};
+  const own = items.map((entry, i) => entry.clip === clip ? i : -1).filter(i => i >= 0);
+  const earlier = own.filter(i => items[i].at <= frame.at);
+  const at = earlier.length ? earlier.at(-1) + 1 : own.length ? own[0] : items.length;
+  return [...items.slice(0, at), item, ...items.slice(at)];
+}
+export const trayClipFrames = (items, clip) => items.filter(item => item.clip === clip);
+
 export const trayReady = items => items.filter(item => item.status === "ready" && item.id);
 // 提交给服务端的内容：只带已上传好的截图，以及帮助配图的文字线索。
+// 录屏画面带上它是第几段录屏的第几秒、和上一张比变了哪一块（千分比），服务端靠这些认出每一步做了什么。
 export function trayRequest(items) {
-  return trayReady(items).map(({ id, name, alt, heading, before, after, prefix, suffix }) => {
+  const clips = [];
+  const box = value => Array.isArray(value) && value.length === 4 ? value.map(part => Math.round(Math.min(1, Math.max(0, part)) * 1000)) : null;
+  return trayReady(items).map(({ id, name, alt, heading, before, after, prefix, suffix, clip, at, change, cam }) => {
     const row = { id, name: (name || "").slice(0, 120) };
     for (const [field, value, limit] of [["alt", alt, 80], ["heading", heading, 80], ["before", before, 140], ["after", after, 80], ["prefix", prefix, QUOTE], ["suffix", suffix, QUOTE]]) {
       if (value) row[field] = value.slice(0, limit);
+    }
+    if (clip && Number.isFinite(at)) {
+      if (!clips.includes(clip)) clips.push(clip);
+      row.clip = clips.indexOf(clip) + 1;
+      row.at = Number(Math.max(0, at).toFixed(2));
+      if (box(change)) row.change = box(change);
+      // 画面里一直在动、读录屏时没看的那一块（多半是主讲人的摄像头小窗）。
+      if (box(cam)) row.cam = box(cam);
     }
     return row;
   });

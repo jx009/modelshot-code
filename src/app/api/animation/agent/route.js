@@ -1,5 +1,6 @@
 import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,usesEditorialPlan} from "@/lib/video/manuscript";
 import {SCREEN_LIMIT} from "@/lib/video/screens";
+import {CLIP_SECONDS} from "@/lib/video/recording";
 import {scoreStyleIds} from "@/lib/video/score-styles";
 import {validFilmSeconds,HANDOFF_LIMIT,MAX_FILM_SECONDS,MAX_SVG_SECONDS,MIN_SHOT_SECONDS,SHOT_TEXT_LIMIT,TIMELINE_SLOTS} from "@/lib/video/shot-plan";
 import {openFilms} from "@/lib/video/open-films";
@@ -25,8 +26,11 @@ const sessionId = z.string().min(1).max(64);
 // 操作截图：图片本身已经上传成用户的素材，这里只带素材编号和它在文档里的文字线索。
 const screens = z.object({consent:z.literal(true),items:z.array(z.object({
   id:z.string().regex(/^[a-zA-Z0-9_-]{16,64}$/),name:z.string().max(120),alt:z.string().max(80).optional(),heading:z.string().max(80).optional(),
-  before:z.string().max(140).optional(),after:z.string().max(80).optional(),prefix:z.string().max(40).optional(),suffix:z.string().max(40).optional()
-}).strict()).min(1).max(SCREEN_LIMIT).refine(items=>new Set(items.map(item=>item.id)).size===items.length)}).strict();
+  before:z.string().max(140).optional(),after:z.string().max(80).optional(),prefix:z.string().max(40).optional(),suffix:z.string().max(40).optional(),
+  // 从操作录屏里挑出的画面：第几段录屏、录屏里的第几秒、和上一张画面比变了哪一块、画面里一直在动的那一块（摄像头小窗）在哪（千分比）。录屏本身不上传。
+  clip:z.number().int().min(1).max(SCREEN_LIMIT).optional(),at:z.number().min(0).max(CLIP_SECONDS+5).optional(),
+  change:z.array(z.number().int().min(0).max(1000)).length(4).optional(),cam:z.array(z.number().int().min(0).max(1000)).length(4).optional()
+}).strict().refine(item=>(item.clip===undefined)===(item.at===undefined) && ((item.change===undefined && item.cam===undefined) || item.clip!==undefined))).min(1).max(SCREEN_LIMIT).refine(items=>new Set(items.map(item=>item.id)).size===items.length)}).strict();
 const terms = z.string().regex(/^[a-f0-9]{64}$/);
 const cursor = { sessionId, runId: sessionId, steps: z.number().int().nonnegative() };
 const step = z.object(cursor).strict();

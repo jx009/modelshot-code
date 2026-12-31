@@ -1,9 +1,11 @@
 "use client";
 
 import {useRef, useState} from "react";
-import {ChevronLeft, ChevronRight, ImagePlus, LoaderCircle, RotateCw, X} from "lucide-react";
+import {ChevronLeft, ChevronRight, Film, ImagePlus, LoaderCircle, Plus, RotateCw, X} from "lucide-react";
+import {clock, CLIP_SECONDS} from "@/lib/video/recording";
+import {currentFrame} from "@/lib/video/recording-reader";
 import {SCREEN_LIMIT} from "@/lib/video/screens";
-import {screenPreview} from "./useScreens";
+import {clipBusy, screenPreview} from "./useScreens";
 import "./screens.css";
 
 const names = (list, zh) => {
@@ -11,20 +13,124 @@ const names = (list, zh) => {
   return list.length > 3 ? shown + (zh ? ` 等 ${list.length} 张` : ` and ${list.length - 3} more`) : shown;
 };
 
-// 输入框下面的截图托盘。不管截图是粘贴、拖进来、选文件还是从文档里读出来的，都排在这里。
+const minutes = (seconds, zh) => {
+  const whole = Math.round(seconds), m = Math.floor(whole / 60), s = whole % 60;
+  return zh ? (m ? m + " 分 " : "") + s + " 秒" : (m ? m + " min " : "") + s + " s";
+};
+function clipProblem(clip, zh) {
+  const t = (cn, en) => zh ? cn : en;
+  return clip.error === "long" ? t(`这段录屏长 ${minutes(clip.seconds, true)}，最长支持 ${CLIP_SECONDS / 60} 分钟。请剪短，或只录要演示的那一段。`, `This recording is ${minutes(clip.seconds, false)} long. The limit is ${CLIP_SECONDS / 60} minutes. Trim it, or record only the part to demonstrate.`)
+    : clip.error === "still" ? (clip.skipping ? t("这段录屏里没有看到操作：除了一直在动的那一块（比如摄像头小窗），画面几乎没有变化。", "No operation was found in this recording: apart from the area that keeps moving, such as a camera picture, the screen hardly changes.")
+      : t("这段录屏里没有看到操作：画面从头到尾几乎没有变化。", "No operation was found in this recording: the picture hardly changes."))
+    : clip.error === "moving" ? t("这段录屏的画面一直在动，找不到停下来的时刻，分不出一步一步的操作。请在每一步之后停一两秒，再录一次。", "The picture in this recording never stops moving, so the steps cannot be told apart. Pause for a second or two after each step and record again.")
+    : clip.error === "full" ? t(`清单已经放满 ${SCREEN_LIMIT} 张，请先移除一些再加录屏。`, `The list already holds ${SCREEN_LIMIT} pictures. Remove some before adding a recording.`)
+    : clip.error === "stuck" ? t("这段录屏读到一半读不下去了。请换一个浏览器，或重新导出为 MP4 后再试。", "Reading stopped partway. Try another browser, or export the recording as MP4 again.")
+    : t("浏览器读不了这段录屏。请导出为 MP4（H.264 编码）后再试。", "The browser cannot read this recording. Export it as MP4 (H.264) and try again.");
+}
+
+// 一段操作录屏在清单上方的卡片：正在读的时候显示进度和已经找到的画面，读完以后可以补画面或移除。
+function ClipCard({clip, count, zh, disabled, onRemove, onRecover}) {
+  const t = (cn, en) => zh ? cn : en;
+  if (clip.status === "failed") return <div className="sc-clip" data-status="failed" role="alert">
+    <Film size={16} aria-hidden="true"/>
+    <div><strong>{clip.name}</strong><p>{clipProblem(clip, zh)}</p></div>
+    <button type="button" onClick={onRemove}>{t("知道了", "Dismiss")}</button>
+  </div>;
+  if (clip.status === "done") return <div className="sc-clip" data-status="done">
+    <Film size={16} aria-hidden="true"/>
+    <div><strong>{clip.name}</strong>
+      <p>{t(`挑出 ${count} 个步骤画面。只用它找出操作步骤，原视频和声音不会出现在成片里。`, `${count} step${count === 1 ? "" : "s"} picked. The recording only supplies the steps. Its video and sound never appear in the film.`)}
+        {clip.skipping && t(" 画面里一直在动的那一块（比如摄像头小窗）没有算作操作。", " The area that keeps moving, such as a camera picture, was not counted as an operation.")}
+        {clip.relaxed && t(` 录屏里的步骤较多，为了不超过 ${SCREEN_LIMIT} 张，只留了停留较久的画面。`, ` It holds more steps than fit in ${SCREEN_LIMIT} pictures, so only the ones that stayed longest were kept.`)}</p></div>
+    <button type="button" disabled={disabled} onClick={onRecover}><Plus size={13}/>{t("找回漏掉的画面", "Add a missed step")}</button>
+    <button type="button" disabled={disabled} onClick={onRemove}>{t("移除这段录屏", "Remove recording")}</button>
+  </div>;
+  const size = clip.w ? `${clock(clip.seconds)} · ${clip.w}×${clip.h} · ` : "";
+  const part = clip.status === "saving" ? (clip.total ? clip.saved / clip.total : 0) : clip.seconds ? Math.min(1, clip.time / clip.seconds) : 0;
+  const state = clip.status === "waiting" ? t("排队中，前一段读完就开始。", "Waiting for the recording before it.")
+    : clip.paused ? t("已暂停。回到这个页面会接着分析。", "Paused. It continues when you come back to this page.")
+    : clip.status === "reading" && clip.skipping && !clip.count ? t(`画面里有一块一直在动（比如摄像头小窗），正在不看它重新分析 ${clock(clip.time)} / ${clock(clip.seconds)}`, `An area keeps moving, such as a camera picture. Analysing again without it ${clock(clip.time)} / ${clock(clip.seconds)}`)
+    : clip.status === "saving" ? t(`正在保存画面 ${clip.saved} / ${clip.total}`, `Saving pictures ${clip.saved} / ${clip.total}`)
+    : t(`正在看画面 ${clock(clip.time)} / ${clock(clip.seconds)} · 已找到 ${clip.count} 个步骤画面`, `Watching ${clock(clip.time)} / ${clock(clip.seconds)} · ${clip.count} step${clip.count === 1 ? "" : "s"} found`);
+  return <div className="sc-clip" data-status={clip.status}>
+    <Film size={16} aria-hidden="true"/>
+    <div><strong>{clip.name}</strong>
+      <p>{size}{t("在你的电脑上分析，录屏不会上传，声音不使用。", "Analysed on your computer. The recording is never uploaded and its sound is not used.")}</p></div>
+    <button type="button" onClick={onRemove}>{t("取消", "Cancel")}</button>
+    <progress max={1} value={part} aria-label={t("分析进度", "Analysis progress")}/>
+    <p className="sc-clip-state" data-paused={clip.paused || undefined}>{state}</p>
+    {!!clip.found?.length && <ul aria-hidden="true">{clip.found.map(frame => <li key={frame.at}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={frame.src} alt="" draggable={false}/><span>{clock(frame.at)}</span></li>)}</ul>}
+  </div>;
+}
+
+// 找回漏掉的画面：作者自己把录屏拖到漏掉的那一步，加进清单。录屏只在本机播放。
+function Recover({clip, frames, full, zh, onAdd, onClose}) {
+  const t = (cn, en) => zh ? cn : en;
+  const video = useRef(null);
+  const [time, setTime] = useState(0);
+  const [length, setLength] = useState(clip.seconds || 0);
+  const [state, setState] = useState("");
+  const [busy, setBusy] = useState(false);
+  const jump = at => { if (video.current) { video.current.pause(); video.current.currentTime = at; } };
+  async function add() {
+    const player = video.current;
+    if (!player || busy) return;
+    if (full) { setState(t(`清单已经放满 ${SCREEN_LIMIT} 张，先移除一张再加。`, `The list is full at ${SCREEN_LIMIT}. Remove one first.`)); return; }
+    if (frames.some(frame => Math.abs(frame.at - player.currentTime) < .3)) { setState(t("这一刻的画面已经在清单里了。", "This moment is already in the list.")); return; }
+    setBusy(true);
+    player.pause();
+    try {
+      const at = player.currentTime;
+      onAdd(await currentFrame(player, clip.name), at);
+      setState(t(`已加入 ${clock(at)} 的画面。`, `Added the picture at ${clock(at)}.`));
+    } catch {
+      setState(t("这一刻的画面没取到，请稍微挪一下再试。", "Could not take this picture. Move slightly and try again."));
+    }
+    setBusy(false);
+  }
+  return <div className="sc-recover">
+    <header><strong>{t("找回漏掉的画面", "Add a missed step")}</strong><span>{clip.name}</span>
+      <button type="button" onClick={onClose} aria-label={t("关闭", "Close")}><X size={15}/></button></header>
+    <video ref={video} src={screenPreview(clip)} controls muted playsInline preload="auto"
+      onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) setLength(event.currentTarget.duration); }}
+      onTimeUpdate={event => setTime(event.currentTarget.currentTime)} onSeeked={event => setTime(event.currentTarget.currentTime)}/>
+    <div className="sc-marks" role="group" aria-label={t("已经挑出的画面", "Pictures already picked")}>
+      {length > 0 && frames.map(frame => <button type="button" key={frame.key} style={{left: Math.min(100, frame.at / length * 100) + "%"}} onClick={() => jump(frame.at)}
+        title={clock(frame.at)} aria-label={t(`跳到 ${clock(frame.at)} 的画面`, `Go to the picture at ${clock(frame.at)}`)}/>)}
+      {length > 0 && <i aria-hidden="true" style={{left: Math.min(100, time / length * 100) + "%"}}/>}
+    </div>
+    <p>{t("把进度条拖到漏掉的那一步，停在操作之前的画面上，再点「加入这一帧」。下面的竖线是已经挑出的画面，点一下可以跳过去。", "Drag to the step that was missed, stop on the picture just before the action, then add it. The marks below are the pictures already picked. Click one to jump there.")}</p>
+    <footer>
+      <span role="status">{state}</span>
+      <button type="button" className="sc-add" disabled={busy} onClick={add}><Plus size={14}/>{t(`加入这一帧（${clock(time)}）`, `Add this frame (${clock(time)})`)}</button>
+      <button type="button" onClick={onClose}>{t("完成", "Done")}</button>
+    </footer>
+  </div>;
+}
+
+// 输入框下面的截图托盘。不管截图是粘贴、拖进来、选文件还是从文档里读出来的，都排在这里；
+// 从操作录屏里挑出来的画面也排在这里，带着它在录屏里的时间。
 // 这里的顺序就是截图的编号；没有文字线索时，视频按这个顺序讲。
 export default function ScreenTray({screens, zh, disabled, guest, manuscript, onlyScreens}) {
   const t = (cn, en) => zh ? cn : en;
-  const {items, note, missing, failed} = screens;
+  const {items, clips = [], note, missing, failed} = screens;
   const [open, setOpen] = useState(null);
   const [over, setOver] = useState(null);
-  const dialog = useRef(null), slot = useRef(null), picker = useRef(null);
-  if (!items.length && !note) return null;
+  const [recover, setRecover] = useState(null);
+  const dialog = useRef(null), slot = useRef(null), picker = useRef(null), recovery = useRef(null);
+  if (!items.length && !clips.length && !note) return null;
   const waiting = items.filter(item => ["queued", "uploading", "fetching"].includes(item.status)).length;
   const viewed = items.find(item => item.key === open);
+  const recovered = clips.find(clip => clip.key === recover && clip.status === "done");
   function view(item) {
     setOpen(item.key);
     requestAnimationFrame(() => dialog.current?.showModal?.());
+  }
+  function findMissed(clip) {
+    setRecover(clip.key);
+    requestAnimationFrame(() => recovery.current?.showModal?.());
   }
   function label(item) {
     return item.status === "missing" ? (item.remote ? t("网络图片取不到", "Could not fetch") : t("缺图", "Missing"))
@@ -33,8 +139,11 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
       : item.status === "ready" ? "" : guest ? t("登录后上传", "Uploads after sign-in") : t("上传中", "Uploading");
   }
   return <section className="sc-tray" aria-label={t("操作截图", "Screenshots")}>
+    {clips.map(clip => <ClipCard key={clip.key} clip={clip} zh={zh} disabled={disabled} count={items.filter(item => item.clip === clip.key).length}
+      onRemove={() => screens.removeClip(clip.key)} onRecover={() => findMissed(clip)}/>)}
     {!!items.length && <header>
-      <strong>{t(`操作截图 ${items.length} 张`, `${items.length} screenshot${items.length > 1 ? "s" : ""}`)}</strong>
+      <strong>{clips.some(clip => clip.status === "done") ? t(`操作演示素材 · ${items.length} 个画面`, `${items.length} picture${items.length > 1 ? "s" : ""} to demonstrate`)
+        : t(`操作截图 ${items.length} 张`, `${items.length} screenshot${items.length > 1 ? "s" : ""}`)}</strong>
       <span>{t("视频会把这些界面还原出来演示操作。编号就是默认的讲解顺序，可以拖动调整。", "The film rebuilds these screens and demonstrates each step. Numbers set the default order. Drag to reorder.")}</span>
       <button type="button" disabled={disabled} onClick={screens.clear}>{t("清空", "Clear")}</button>
     </header>}
@@ -61,6 +170,7 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
               aria-label={t(`为第 ${index + 1} 张补上图片：${item.name}`, `Add the file for screenshot ${index + 1}: ${item.name}`)}>
               <ImagePlus size={16}/><span>{item.name}</span></button>}
           <b aria-hidden="true">{index + 1}</b>
+          {item.clip && <i title={t("来自录屏，这是它在录屏里的时间", "From a recording, at this time")}><Film size={10} aria-hidden="true"/>{clock(item.at)}</i>}
           {state && <em role="status">{["queued", "uploading", "fetching"].includes(item.status) && !guest && <LoaderCircle size={12} className="animate-spin"/>}{state}
             {item.status === "failed" && <button type="button" disabled={disabled} onClick={() => screens.retry(item.key)}><RotateCw size={12}/>{t("重试", "Retry")}</button>}</em>}
           <span className="sc-actions">
@@ -92,7 +202,13 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
       {!!note?.dropped && <p className="sc-warn">{t(`文档里的图片超过 ${SCREEN_LIMIT} 张，只取了前 ${SCREEN_LIMIT} 张。`, `The document has more than ${SCREEN_LIMIT} images. Only the first ${SCREEN_LIMIT} were taken.`)}</p>}
       {!!note?.skipped && <p>{t(`有 ${note.skipped} 个文件不是 PNG、JPG、WebP 图片或文档，已跳过。`, `${note.skipped} file${note.skipped > 1 ? "s were" : " was"} skipped. Use PNG, JPG or WebP images.`)}</p>}
       {!!note?.documents && <p>{t(`一次只读一份文档，另外 ${note.documents} 份没有读。`, `Only one document is read at a time. ${note.documents} more were ignored.`)}</p>}
+      {note?.clipPhone && <p className="sc-warn">{t("录屏要在电脑浏览器里添加：手机读不动。手机上录的视频，传到电脑后就可以用。", "Add recordings from a desktop browser. A recording made on a phone works once you move it to a computer.")}</p>}
+      {clips.some(clipBusy) && <p>{t("录屏分析完才能开始创作。", "Start becomes available when the recording has been analysed.")}</p>}
     </div>
+    <dialog ref={recovery} className="sc-view" onClose={() => setRecover(null)} onClick={event => { if (event.target === recovery.current) recovery.current.close(); }}>
+      {recovered && <Recover key={recovered.key} clip={recovered} zh={zh} frames={items.filter(item => item.clip === recovered.key)} full={items.length >= SCREEN_LIMIT}
+        onAdd={(file, at) => screens.addFrame(recovered.key, file, at)} onClose={() => recovery.current?.close()}/>}
+    </dialog>
     <dialog ref={dialog} className="sc-view" onClose={() => setOpen(null)} onClick={event => { if (event.target === dialog.current) dialog.current.close(); }}>
       {viewed && <figure>
         {/* 这里要看清截图上的小字，用原图而不是缩略图。 */}

@@ -59,22 +59,25 @@ function Target({box, label, disabled, onChange, zh}) {
   </div>;
 }
 
-function Step({step, number, size, choices, disabled, editable, onEdit, zh}) {
+const minute = seconds => Math.floor(Math.round(seconds) / 60) + ":" + String(Math.round(seconds) % 60).padStart(2, "0");
+
+function Step({step, number, size, choices, disabled, editable, onEdit, zh, doubt, anchor}) {
   const t = (cn, en) => zh ? cn : en;
   // 缩略图按截图的真实比例缩小，位置才对得上。
   const scale = Math.min(340 / size.w, 230 / size.h);
   const verb = verbs[step.action]?.[zh ? 0 : 1];
   const said = step.box ? <>{verb}{step.label ? (zh ? `「${step.label}」` : ` “${step.label}”`) : zh ? "这里" : " here"}{step.text ? (zh ? `，输入“${step.text}”` : `, enter “${step.text}”`) : ""}</>
     : t("展示这个画面", "Show this screen");
-  return <li>
+  return <li id={anchor} data-doubt={doubt || undefined}>
     <div className="sr-shot" style={{width: Math.round(size.w * scale), height: Math.round(size.h * scale), backgroundImage: `url("${preview(step.image, 640)}")`}}>
       {step.box && <Target box={step.box} label={step.label} disabled={disabled} onChange={box => onEdit({box})} zh={zh}/>}
     </div>
     <p><b>{number}</b><span>{said}</span></p>
+    {doubt && <em className="sr-doubt">{t("这一步系统拿不准，请看一眼：位置或动作不对就改一下。", "The system is not sure about this step. Check the position and the action.")}</em>}
     {editable && <div className="sr-edit">
       <label><span>{t("截图", "Screenshot")}</span>
         <select value={step.image} disabled={disabled} onChange={event => onEdit({image: event.target.value})}>
-          {choices.map(item => <option key={item.id} value={item.id}>{t(`第 ${item.image} 张`, `No. ${item.image}`)}{item.page ? ` · ${item.page}` : item.name ? ` · ${item.name}` : ""}</option>)}
+          {choices.map(item => <option key={item.id} value={item.id}>{t(`第 ${item.image} 张`, `No. ${item.image}`)}{item.clip ? t(` · 录屏 ${minute(item.at)}`, ` · recording ${minute(item.at)}`) : ""}{item.page ? ` · ${item.page}` : item.name ? ` · ${item.name}` : ""}</option>)}
         </select></label>
       <label><span>{t("这一步", "This step")}</span>
         <select value={step.action} disabled={disabled} onChange={event => onEdit({action: event.target.value})}>
@@ -125,12 +128,28 @@ export default function ScreenReview({plan, scenes, edits, zh}) {
   const live = shots.filter(shot => !off(shot));
   const used = new Set(live.flatMap(shot => shot.replay.steps.map((_, i) => stepOf(shot, i).image)));
   const idle = list.filter(item => !used.has(item.id));
+  // 录屏里系统拿不准的步骤：作者还没动过的才提醒，改过任何一样就算看过了。
+  const recorded = list.filter(item => item.clip);
+  const doubtful = new Set(recorded.filter(item => item.doubt).map(item => item.id));
+  const touched = (shot, i) => ["boxes", "images", "actions", "texts"].some(key => shot.row.replay?.[key]?.[i] != null);
+  const doubts = live.flatMap(shot => shot.replay.steps.map((_, i) => doubtful.has(stepOf(shot, i).image) && !!shot.replay.steps[i].box && !touched(shot, i) ? {shot, i} : null).filter(Boolean));
+  const anchorOf = (shot, i) => `sr-${shot.row.shotId}-${i}`;
+  const noInterface = recorded.length > 0 && recorded.every(item => item.kind === "picture");
   return <details className="sr-review" open={editable}>
     <summary><MousePointerClick size={14} aria-hidden/>{t("操作演示", "Screen demos")} · {live.length
-      ? t(`${live.length} 段旁白会播放你的真实截图`, `${live.length} ${live.length === 1 ? "shot plays" : "shots play"} your real screenshots`)
+      ? recorded.length ? t(`${live.length} 段旁白会演示你录屏里的操作`, `${live.length} ${live.length === 1 ? "shot demonstrates" : "shots demonstrate"} the steps from your recording`)
+      : t(`${live.length} 段旁白会播放你的真实截图`, `${live.length} ${live.length === 1 ? "shot plays" : "shots play"} your real screenshots`)
       : t("这一版没有播放截图的段落", "No shot plays a screenshot in this version")}</summary>
     {editable && shots.length > 0 && <p className="sr-hint">{t("橙色框是鼠标会点的位置：不对就直接拖过去，拖右下角可以改大小。每一步用哪张截图、做什么动作都可以在下面改；不想演示的段落可以改回普通画面。",
       "The orange frame is where the pointer goes: drag it into place, or drag its corner to resize. Each step's screenshot and action can be changed below, and a shot can be switched back to a drawn picture.")}</p>}
+    {editable && recorded.length > 0 && shots.length > 0 && <p className="sr-hint">{t("这些步骤是从你的录屏里按先后顺序认出来的。录屏里只是挪窗口、悬停这类和教程无关的画面没有用上，列在最下面。",
+      "These steps were recognised from your recording, in order. Pictures that only show a window being moved or a hover were left out and are listed at the bottom.")}</p>}
+    {noInterface && <p className="sr-hint">{t("这段录屏里没有认出软件或网站的界面，所以没有安排操作演示。", "No software or website screen was recognised in this recording, so no demonstration was staged.")}</p>}
+    {editable && doubts.length > 0 && <p className="sr-doubts" role="status">
+      <b>{t(`有 ${doubts.length} 步系统拿不准，请先看一眼：`, `${doubts.length} ${doubts.length === 1 ? "step needs" : "steps need"} a look:`)}</b>
+      {doubts.map(({shot, i}) => <button type="button" key={anchorOf(shot, i)} onClick={() => document.getElementById(anchorOf(shot, i))?.scrollIntoView?.({block: "center", behavior: "smooth"})}>
+        {t(`第 ${shot.index + 1} 镜第 ${i + 1} 步`, `Shot ${shot.index + 1}, step ${i + 1}`)}</button>)}
+    </p>}
     {shots.map(shot => <section key={shot.row.shotId} data-off={off(shot) ? "" : undefined}>
       <header>
         <strong>{t(`第 ${shot.index + 1} 镜`, `Shot ${shot.index + 1}`)}</strong>
@@ -140,11 +159,13 @@ export default function ScreenReview({plan, scenes, edits, zh}) {
       {!off(shot) && <ol>{shot.replay.steps.map((_, i) => {
         const step = stepOf(shot, i);
         return <Step key={i} step={step} number={i + 1} size={sizeOf(shot, step.image)} choices={choices.some(item => item.id === step.image) ? choices : []}
+          anchor={anchorOf(shot, i)} doubt={editable && doubts.some(entry => entry.shot === shot && entry.i === i)}
           disabled={disabled} editable={editable && choices.some(item => item.id === step.image)} onEdit={patch => editStep(shot, i, patch)} zh={zh}/>;
       })}</ol>}
     </section>)}
     {idle.length > 0 && <div className="sr-idle">
-      <b>{t(`${idle.length} 张截图没有用上`, `${idle.length} ${idle.length === 1 ? "screenshot is" : "screenshots are"} not used`)}</b>
+      <b>{recorded.length ? t(`${idle.length} 个画面没有用上`, `${idle.length} ${idle.length === 1 ? "picture is" : "pictures are"} not used`)
+        : t(`${idle.length} 张截图没有用上`, `${idle.length} ${idle.length === 1 ? "screenshot is" : "screenshots are"} not used`)}</b>
       <span>{t("稿子里没有讲到这些画面，所以没有硬塞进去。想用上的话，可以在上面把某一步换成它，或者在稿子里加一段讲它的话，再重新生成脚本。",
         "The script never talks about these screens, so they were left out. To use one, switch a step above to it, or add a line about it and regenerate the script.")}</span>
       <ul>{idle.map(item => <li key={item.id} title={item.name || item.page} style={{backgroundImage: `url("${preview(item.id, 320)}")`}}><i>{item.image}</i></li>)}</ul>

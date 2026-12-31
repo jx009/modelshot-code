@@ -43,6 +43,95 @@
 .sc-view figcaption button {display:inline-flex;align-items:center;gap:4px;margin-inline-start:auto;min-height:32px;padding:4px 10px;border-radius:8px;cursor:pointer;}
 .sc-view figcaption button:is(:hover,:focus-visible) {color:var(--primary);background:var(--bg-card-hover);}
 
+/* 操作录屏：分析时的进度卡片、读完后的说明，以及清单里录屏画面上的时间。 */
+.sc-clip {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:start;gap:4px 10px;margin:0 0 8px;padding:9px 12px;
+  border:1px solid var(--divider-strong);border-radius:10px;background:var(--bg-card);}
+.sc-clip>svg {margin-top:3px;color:var(--primary);}
+.sc-clip strong {display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.sc-clip p {margin:0;color:var(--secondary-text);font-size:12px;overflow-wrap:anywhere;}
+.sc-clip>button {display:inline-flex;align-items:center;gap:3px;min-height:28px;padding:2px 8px;border:1px solid var(--divider-strong);border-radius:8px;font-size:12px;white-space:nowrap;}
+.sc-clip>button:is(:hover,:focus-visible):enabled {border-color:var(--primary);color:var(--primary);}
+.sc-clip[data-status="failed"] {border-color:var(--primary);}
+.sc-clip[data-status="failed"] p {color:var(--primary-text);}
+.sc-clip progress {grid-column:1/-1;width:100%;height:4px;margin-top:4px;border:0;border-radius:2px;background:var(--divider-strong);overflow:hidden;appearance:none;}
+.sc-clip progress::-webkit-progress-bar {background:var(--divider-strong);}
+.sc-clip progress::-webkit-progress-value {background:var(--primary);transition:width .2s linear;}
+.sc-clip progress::-moz-progress-bar {background:var(--primary);}
+.sc-clip .sc-clip-state {grid-column:1/-1;font-variant-numeric:tabular-nums;}
+.sc-clip .sc-clip-state[data-paused] {color:var(--primary-text);}
+.sc-clip ul {grid-column:1/-1;display:flex;flex-direction:row-reverse;justify-content:flex-end;gap:6px;margin:4px 0 0;padding:0;list-style:none;overflow:hidden;}
+.sc-clip li {position:relative;flex:0 0 84px;height:52px;border:1px solid var(--divider-strong);border-radius:7px;background:var(--bg-card-hover);overflow:hidden;animation:sc-found .25s ease-out;}
+.sc-clip li img {display:block;width:100%;height:100%;object-fit:cover;object-position:center top;}
+.sc-clip li span {position:absolute;right:3px;bottom:3px;padding:0 4px;border-radius:5px;background:color-mix(in srgb,var(--bg-elevated) 88%,transparent);font-size:11px;line-height:1.5;font-variant-numeric:tabular-nums;}
+@keyframes sc-found {from {opacity:0;transform:scale(.92);}}
+.sc-tray li>i {position:absolute;top:4px;left:28px;display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 5px;border-radius:9px;
+  background:color-mix(in srgb,var(--bg-elevated) 90%,transparent);color:var(--primary-text);font-size:11px;font-style:normal;line-height:18px;font-variant-numeric:tabular-nums;pointer-events:none;}
+.sc-recover {display:flex;flex-direction:column;width:min(92vw,980px);max-height:92vh;}
+.sc-recover header {display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:13px;}
+.sc-recover header strong {font-weight:600;white-space:nowrap;}
+.sc-recover header span {flex:1;min-width:0;color:var(--secondary-text);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.sc-recover header button {display:grid;place-items:center;width:30px;height:30px;border-radius:8px;cursor:pointer;}
+.sc-recover video {display:block;min-height:0;width:100%;max-height:calc(92vh - 190px);background:#000;}
+.sc-marks {position:relative;height:22px;margin:6px 14px 0;border-radius:4px;background:var(--bg-card-hover);}
+.sc-marks button {position:absolute;top:2px;width:10px;height:18px;margin-left:-5px;padding:0;cursor:pointer;}
+.sc-marks button::after {content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;border-radius:1px;background:var(--secondary-text);}
+.sc-marks button:is(:hover,:focus-visible)::after {background:var(--primary);width:4px;left:3px;}
+.sc-marks i {position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--primary);pointer-events:none;}
+.sc-recover>p {margin:8px 14px 0;color:var(--secondary-text);font-size:12px;line-height:1.6;}
+.sc-recover footer {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px 12px;}
+.sc-recover footer span {flex:1 1 180px;min-height:1.5em;font-size:12px;}
+.sc-recover footer button {display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:4px 12px;border:1px solid var(--divider-strong);border-radius:9px;font-size:13px;cursor:pointer;}
+.sc-recover footer button:is(:hover,:focus-visible):enabled {border-color:var(--primary);color:var(--primary);}
+.sc-recover footer .sc-add {border-color:var(--primary);background:var(--primary);color:var(--bg-elevated);font-weight:600;}
+.sc-recover footer .sc-add:is(:hover,:focus-visible):enabled {color:var(--bg-elevated);opacity:.9;}
+@media (max-width:560px) {.sc-clip {grid-template-columns:auto minmax(0,1fr);} .sc-clip>button {grid-column:2;justify-self:start;}}
+@media (prefers-reduced-motion:reduce) {.sc-clip li {animation:none;} .sc-clip progress::-webkit-progress-value {transition:none;}}
+
+/* “操作演示”入口：点开先讲清楚用途，再选截图还是录屏。 */
+.de-open {color:var(--primary);}
+.de-panel {width:min(94vw,560px);max-height:92vh;padding:18px 20px 16px;border:1px solid var(--divider-strong);border-radius:16px;background:var(--bg-elevated);color:var(--primary-text);font-size:13px;line-height:1.65;text-align:left;overflow-y:auto;}
+.de-panel::backdrop {background:rgb(0 0 0 / .5);}
+.de-panel header {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.de-panel h2 {margin:0;font-size:17px;font-weight:600;}
+.de-panel header button {display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--secondary-text);cursor:pointer;}
+.de-panel header button:is(:hover,:focus-visible) {color:var(--primary);background:var(--bg-card-hover);}
+.de-panel>p {margin:6px 0 0;color:var(--secondary-text);}
+.de-show {display:flex;align-items:center;justify-content:center;gap:12px;margin:14px 0;color:var(--secondary-text);}
+.de-show figure {flex:1 1 0;min-width:0;margin:0;}
+.de-show figcaption {margin-top:6px;font-size:12px;text-align:center;}
+.de-ui {display:block;aspect-ratio:16/10;border:1px solid var(--divider-strong);border-radius:9px;background:var(--bg-card);overflow:hidden;}
+.de-page {position:relative;display:block;width:100%;height:100%;transform-origin:68% 72%;}
+.de-page i {position:absolute;left:8%;height:7%;border-radius:3px;background:var(--divider-strong);}
+.de-page i:nth-child(1) {top:0;left:0;width:100%;height:13%;border-radius:0;background:var(--bg-card-hover);}
+.de-page i:nth-child(2) {top:26%;width:54%;}
+.de-page i:nth-child(3) {top:42%;width:38%;}
+.de-page b {position:absolute;left:56%;top:64%;width:26%;height:17%;border-radius:5px;background:var(--primary);opacity:.85;}
+.de-page em {position:absolute;left:53%;top:59%;width:32%;height:27%;border:2px solid var(--primary);border-radius:8px;opacity:0;}
+.de-page u {position:absolute;left:69%;top:72%;width:0;height:0;border-style:solid;border-width:0 5px 13px 5px;border-color:transparent transparent var(--primary-text) transparent;
+  transform:rotate(-28deg);transform-origin:50% 0;filter:drop-shadow(0 0 1px var(--bg-elevated));}
+.de-ui[data-live] .de-page {animation:de-zoom 4.2s ease-in-out infinite;}
+.de-ui[data-live] u {animation:de-move 4.2s ease-in-out infinite;}
+.de-ui[data-live] em {animation:de-ring 4.2s ease-out infinite;}
+@keyframes de-move {0%,8% {left:92%;top:96%;} 34%,100% {left:69%;top:72%;}}
+@keyframes de-ring {0%,36% {opacity:0;transform:scale(.8);} 44% {opacity:1;transform:scale(1);} 78% {opacity:1;transform:scale(1);} 92%,100% {opacity:0;transform:scale(1.12);}}
+@keyframes de-zoom {0%,30% {transform:scale(1);} 48%,82% {transform:scale(1.32);} 100% {transform:scale(1);}}
+.de-options {display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+.de-options button {display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--divider-strong);border-radius:12px;background:var(--bg-card);color:inherit;text-align:left;cursor:pointer;}
+.de-options button:is(:hover,:focus-visible) {border-color:var(--primary);}
+.de-options button>svg {flex:none;margin-top:2px;color:var(--primary);}
+.de-options strong {display:block;font-size:14px;font-weight:600;}
+.de-options small {display:block;margin-top:2px;color:var(--secondary-text);font-size:12px;line-height:1.6;}
+.de-panel .de-note {margin-top:12px;font-size:12px;}
+.ms-swapped {display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;color:var(--secondary-text);font-size:12px;}
+.ms-swapped button {min-height:28px;padding:2px 8px;border:1px solid var(--divider-strong);border-radius:8px;color:var(--primary-text);font-size:12px;cursor:pointer;}
+.ms-swapped button:is(:hover,:focus-visible) {border-color:var(--primary);color:var(--primary);}
+@media (max-width:520px) {.de-options {grid-template-columns:1fr;}}
+@media (prefers-reduced-motion:reduce) {
+  .de-ui[data-live] .de-page,.de-ui[data-live] u {animation:none;}
+  .de-ui[data-live] .de-page {transform:scale(1.32);}
+  .de-ui[data-live] em {animation:none;opacity:1;}
+}
+
 /* 拖文件进来时，整个输入区变成一个投放区。 */
 .sc-host {position:relative;}
 .sc-drop {position:absolute;inset:0;z-index:5;display:grid;place-items:center;padding:16px;border:2px dashed var(--primary);border-radius:14px;
@@ -56,7 +145,13 @@
 }
 @media (prefers-reduced-motion:reduce) {.sc-actions {transition:none;}}
 
-/* 确认页的操作演示：每一段用了哪张截图、鼠标点在哪里。 */
+/* 确认页的操作演示：每一段用了哪张截图、鼠标点在哪里。录屏里系统拿不准的步骤会标出来。 */
+.sr-doubts {display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:8px 0 2px;padding:8px 10px;border:1px solid var(--primary);border-radius:9px;font-size:12px;}
+.sr-doubts b {font-weight:600;}
+.sr-doubts button {min-height:26px;padding:1px 8px;border:1px solid var(--divider-strong);border-radius:8px;color:var(--primary-text);font-size:12px;cursor:pointer;}
+.sr-doubts button:is(:hover,:focus-visible) {border-color:var(--primary);color:var(--primary);}
+.sr-review ol>li[data-doubt] .sr-shot {outline:2px solid var(--primary);outline-offset:2px;}
+.sr-doubt {display:block;max-width:340px;margin-top:4px;color:var(--primary);font-size:12px;font-style:normal;}
 .sr-review {max-width:100%;margin:10px 0;color:var(--primary-text);font-size:13px;line-height:1.6;}
 .sr-review>summary {display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--secondary-text);font-size:12px;}
 .sr-review>summary svg {flex:none;color:var(--primary);}

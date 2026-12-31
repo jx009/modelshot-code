@@ -359,3 +359,90 @@ it("asks about the batch it was given",()=>{
   expect(turn.batch).toEqual([1]);
   expect(turn.images).toEqual([{number:2,id:B}]);
 });
+
+describe("pictures taken from a screen recording",()=>{
+  // 一段录屏里挑出的三张画面，加一张作者另外给的截图。
+  const frames=[{id:A,name:"demo 0:04.jpg",clip:1,at:4.25,w:1366,h:768},{id:B,name:"demo 0:09.jpg",clip:1,at:9,change:[600,340,260,220],w:1366,h:768},
+    {id:C,name:"demo 0:15.jpg",clip:1,at:15.5,change:[0,0,1000,1000],w:1366,h:768}];
+  const looked=[
+    {image:1,kind:"interface",device:"desktop",app:"合同系统",page:"新建合同",summary:"空白的合同表单",pointer:[700,320],
+      controls:[{label:"合同名称",role:"input",box:[360,300,250,45]},{label:"合同类型",role:"select",box:[620,300,250,45]}],
+      next:{action:"click",control:2,label:"合同类型"}},
+    {image:2,kind:"interface",device:"desktop",app:"合同系统",page:"新建合同",state:"下拉菜单已展开",summary:"下拉菜单展开",sameScreenAs:1,pointer:[500,500],
+      controls:[{label:"类型B",role:"option",box:[620,390,250,40]}],next:{action:"click",label:"不清楚",sure:true}},
+    {image:3,kind:"interface",device:"desktop",app:"桌面",page:"整个桌面",summary:"几个窗口叠在一起",redraw:false,controls:[],next:{action:"key",text:"Enter",minor:true}},
+  ];
+
+  it("shows each picture with the one that follows and asks what was done in between",()=>{
+    const six=Array.from({length:LOOK_BATCH+1},(_,i)=>({id:"asset_"+String(i).padStart(16,"0"),name:`${i}.jpg`,clip:1,at:i*3,w:1366,h:768}));
+    const turn=lookTurn({items:six});
+    // 这一批最后一张的后一张也附上，只看不描述。
+    expect(turn.batch).toEqual([0,1,2,3,4]);
+    expect(turn.images.map(image=>image.number)).toEqual([1,2,3,4,5,6]);
+    const sent=JSON.parse(turn.messages[1].content);
+    expect(sent.peek).toEqual([6]);
+    expect(sent.images[4].recording).toEqual({clip:1,time:"0:12",next:6});
+    expect(turn.messages[0].content).toContain("recording.next");
+    // 普通截图不加这些说明；另一段录屏的画面不算“后一张”。
+    expect(lookTurn({items}).messages[0].content).not.toContain("recording.next");
+    const two=lookTurn({items:[{...frames[0]},{...frames[1],clip:2}]});
+    expect(JSON.parse(two.messages[1].content).images[0].recording).toEqual({clip:1,time:"0:04"});
+    expect(JSON.parse(lookTurn({items:frames}).messages[1].content).images[1].recording).toEqual({clip:1,time:"0:09",changedFromPrevious:[600,340,260,220],next:3});
+    // 画面里一直在动的那一块（摄像头小窗）告诉模型：那不是软件的一部分。
+    const filmed=lookTurn({items:[{...frames[0],cam:[675,620,300,380]},frames[1]]});
+    expect(JSON.parse(filmed.messages[1].content).images[0].recording).toEqual({clip:1,time:"0:04",alwaysMoving:[675,620,300,380],next:2});
+    expect(filmed.messages[0].content).toContain("recording.alwaysMoving");
+  });
+
+  it("keeps the recognised step with each picture and marks the unsure ones",()=>{
+    const saved=applyLook({items:frames},[0,1,2],{screens:looked});
+    const [first,second,third]=saved.items.map(item=>item.read);
+    expect(first.next).toEqual({action:"click",c:2});
+    expect(first.pointer).toEqual([.7,.32]);
+    // 说是点击却没指出控件：用鼠标停着的位置，并记成拿不准。
+    expect(second.next).toEqual({action:"click",c:2,sure:false});
+    expect(second.controls[1]).toEqual({label:"不清楚",role:"other",box:[.47,.465,.06,.07]});
+    expect(third).toMatchObject({plain:true,next:{action:"key",text:"Enter",minor:true}});
+    // 普通截图不记这些。
+    expect(applyLook({items},[0],{screens:[{...looked[0]}]}).items[0].read.next).toBeUndefined();
+    const shown=screenCatalogue(saved);
+    expect(shown[0]).toMatchObject({image:1,recording:1,time:"0:04",recordedStep:{action:"click",control:"合同类型"}});
+    expect(shown[1].recordedStep).toEqual({action:"click",control:"不清楚",uncertain:true});
+    expect(shown[2]).toMatchObject({recordedStep:{action:"key",text:"Enter"},incidental:true});
+  });
+
+  it("tells the writer and the matcher to follow the recorded steps, and leaves a whole desktop as it is",()=>{
+    const first={draft:true,scenes:[],orientation:"landscape",
+      writing:writingStart(order+article,undefined,{seconds:60,flexible:true,manual:[],quick:false,research:false,style:"",limit:400,screens:{items:frames}})};
+    let plan=read(reply(first,"describe_screens",{screens:looked}).result);
+    const writer=narrationTurn(plan,context());
+    expect(writer.messages[0].content).toContain("recordedStep is what the author did");
+    expect(narrationTurn(read(reply(start(),"describe_screens",{screens:seen}).result),context()).messages[0].content).not.toContain("recordedStep");
+    plan=read(reply(plan,"plan_narration",planning).result);
+    plan=read(reply(plan,"write_narration",{paragraphs:lines.map((text,i)=>({beat:i+1,text}))}).result);
+    plan=read(reply(plan,"review_narration",{changes:[],checks,note:"核对完成"}).result);
+    const {turn,result}=reply(plan,"assign_screens",{shots:[
+      {paragraph:1,steps:[{image:1,control:2,action:"click",say:"去年开始"},{image:2,control:2,action:"click",say:"5 天下雨"}]},{paragraph:2,steps:[{image:3}]}]});
+    expect(turn.messages[0].content).toContain("its step uses the recorded control");
+    const sent=JSON.parse(turn.messages[1].content).screenshots;
+    expect(sent[0]).toMatchObject({recording:1,time:"0:04",recordedStep:{action:"click",control:2}});
+    const final=result.question.plan;
+    // 录屏画面自带鼠标：照原画面播放时不再叠一个。
+    expect(final.scenes[0].replay.screens[A]).toEqual({w:1366,h:768,device:"desktop",pointer:true});
+    expect(final.scenes[1].replay.screens[C]).toEqual({w:1366,h:768,device:"desktop"});
+    const card=scriptCard(final).writing.screens;
+    expect(card[0]).toMatchObject({clip:1,at:4.25});
+    expect(card[0].doubt).toBeUndefined();
+    expect(card[1]).toMatchObject({clip:1,at:9,doubt:true});
+    // 与教程无关的步骤拿不准也不提醒。
+    expect(card[2].doubt).toBeUndefined();
+  });
+});
+
+it("does not redraw a screen the reader said cannot be drawn as a page",async()=>{
+  const {rebuildQueue}=await import("../../src/lib/domain/studio/page-rebuild.js");
+  const read={kind:"interface",device:"desktop",controls:[],marks:[]};
+  const screens={items:[{id:A,w:1366,h:768,read},{id:B,w:1920,h:1080,read:{...read,plain:true}}]};
+  const plan={scenes:[{replay:{screens:{},steps:[{image:A},{image:B}]}}]};
+  expect(rebuildQueue(plan,screens)).toEqual([A]);
+});

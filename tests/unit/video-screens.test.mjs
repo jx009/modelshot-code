@@ -100,3 +100,28 @@ it("receives a mixed batch: fills earlier gaps, keeps document order, appends lo
   expect(items[2].file).toBe(files[1].file);
   expect(items[1]).toMatchObject({ref: "a.png", prefix: "前"});
 });
+
+it("keeps the pictures of a recording in the list and tells the server where each came from", async () => {
+  const {trayFrames, trayInsertFrame, trayPatch, trayReceive} = await import("../../src/lib/video/screens.js");
+  const file = name => ({name});
+  let items = trayReceive([], {files: [{key: "s1", name: "shot.png", file: file("shot.png")}]}).items;
+  const added = trayFrames(items, "clipA", [{key: "f1", at: 2.75, file: file("demo 0:03.jpg"), change: null}, {key: "f2", at: 9.5, file: file("demo 0:10.jpg"), change: [.5, .25, .2, .1], cam: [.675, .62, .3, .38]}]);
+  expect(added.refused).toBe(0);
+  items = added.items;
+  expect(items.map(item => [item.key, item.origin, item.clip, item.at])).toEqual([["s1", "file", undefined, undefined], ["f1", "clip", "clipA", 2.75], ["f2", "clip", "clipA", 9.5]]);
+  // 作者自己补的一张，按时间插进同一段录屏的画面中间。
+  items = trayInsertFrame(items, "clipA", {key: "f3", at: 6, file: file("demo 0:06.jpg")});
+  expect(items.map(item => item.key)).toEqual(["s1", "f1", "f3", "f2"]);
+  expect(trayInsertFrame(items, "clipA", {key: "f0", at: 1, file: file("x.jpg")}).map(item => item.key)).toEqual(["s1", "f0", "f1", "f3", "f2"]);
+  // 放满以后不再加。
+  const full = Array.from({length: SCREEN_LIMIT}, (_, i) => ({key: "k" + i, status: "ready", id: "asset_" + String(i).padStart(16, "0")}));
+  expect(trayInsertFrame(full, "clipA", {key: "f9", at: 1, file: file("x.jpg")})).toBe(full);
+  expect(trayFrames(full.slice(1), "clipA", [{key: "a", at: 1, file: file("a.jpg")}, {key: "b", at: 2, file: file("b.jpg")}]).refused).toBe(1);
+  items = items.map((item, i) => trayPatch([item], item.key, {status: "ready", id: "asset_" + String(i).padStart(16, "0")})[0]);
+  expect(trayRequest(items)).toEqual([
+    {id: "asset_0000000000000000", name: "shot.png"},
+    {id: "asset_0000000000000001", name: "demo 0:03.jpg", clip: 1, at: 2.75},
+    {id: "asset_0000000000000002", name: "demo 0:06.jpg", clip: 1, at: 6},
+    {id: "asset_0000000000000003", name: "demo 0:10.jpg", clip: 1, at: 9.5, change: [500, 250, 200, 100], cam: [675, 620, 300, 380]},
+  ]);
+});

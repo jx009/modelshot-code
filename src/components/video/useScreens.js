@@ -5,7 +5,9 @@ import {api} from "@/lib/client-api";
 import {uploadImage} from "@/lib/upload-image";
 import {collect, embeddedImage, grab} from "@/lib/video/screen-intake";
 import {importDocument, markdownFile} from "@/lib/video/manuscript-import";
-import {SCREEN_TYPES, trayBusy, trayFailed, trayMissing, trayMove, trayPatch, trayReady, trayReceive, trayRemove} from "@/lib/video/screens";
+import {isClip, pickFrames} from "@/lib/video/recording";
+import {ClipError, exportFrames, openClip, readClip} from "@/lib/video/recording-reader";
+import {SCREEN_LIMIT, SCREEN_TYPES, trayBusy, trayFailed, trayFrames, trayInsertFrame, trayMissing, trayMove, trayPatch, trayReady, trayReceive, trayRemove} from "@/lib/video/screens";
 import {useVideoDrafts} from "./VideoDrafts";
 
 const NONE = [];
@@ -27,15 +29,76 @@ function release(item) {
 }
 const hasFiles = transfer => [...(transfer?.types || [])].includes("Files") && ![...transfer.types].includes("application/x-screen");
 
+// —— 操作录屏 ——
+// 录屏在用户自己的浏览器里读，读完只留下挑出来的画面，像截图一样进清单；录屏本身不上传。
+// 读一段要几十秒，期间用户可能从首页输入框走到高级创作页，所以读的过程不跟着哪个页面走：
+// 进度写在创作草稿里（两个页面看到的是同一份），这里只记着“现在哪个页面的草稿是活的”。
+// 草稿里每段录屏一项：{key, name, file, status, seconds, w, h, time, count, found, paused, saved, total, steps, relaxed, error, skipping}
+// skipping：画面里有一块一直在动（多半是摄像头小窗），读的时候没看它。
+// status：waiting 排队、reading 正在看画面、saving 正在保存画面、done 完成、failed 没读成（error 是原因）
+const shelf = {drafts: null};
+const reading = new Map();
+let line = Promise.resolve();
+const editDraft = update => shelf.drafts?.change("html", update);
+const patchClip = (key, values) => editDraft(current => {
+  const clips = current.clips || NONE;
+  if (!clips.some(clip => clip.key === key)) return current;
+  return {...current, clips: clips.map(clip => clip.key === key ? {...clip, ...(typeof values === "function" ? values(clip) : values)} : clip)};
+});
+const dropClip = key => editDraft(current => current.clips?.some(clip => clip.key === key) ? {...current, clips: current.clips.filter(clip => clip.key !== key)} : current);
+export const clipBusy = clip => ["waiting", "reading", "saving"].includes(clip.status);
+export const onPhone = () => typeof navigator !== "undefined" && (navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ""));
+
+// 几段录屏一段一段读：同时读会互相拖慢，画面也更容易漏。
+function readRecording(key, file) {
+  const control = new AbortController();
+  reading.set(key, control);
+  line = line.then(async () => {
+    if (control.signal.aborted) return;
+    let clip;
+    try {
+      patchClip(key, {status: "reading"});
+      clip = await openClip(file);
+      patchClip(key, {seconds: clip.seconds, w: clip.w, h: clip.h});
+      // again：发现画面里有一块一直在动（摄像头小窗），不看它从头再读一遍，之前找到的画面作废。
+      const read = await readClip(clip, {signal: control.signal, onProgress: step => patchClip(key, current => ({
+        time: step.time, count: step.found, paused: !!step.paused, ...(step.again ? {found: NONE, skipping: true} : {}),
+        ...(step.frame ? {found: [...(current.found || NONE), step.frame].slice(-24)} : {})}))});
+      // 清单里还剩几个位置，就最多挑几张。
+      const room = SCREEN_LIMIT - (shelf.drafts?.draft("html").screens || NONE).length;
+      if (room <= 0) throw new ClipError("full");
+      const picked = pickFrames(read.runs, room);
+      // 挑不出两张：要么画面几乎没变过，要么一直在动、从来没停下来。两种情况要说清楚是哪一种。
+      if (picked.frames.length < 2) throw new ClipError(read.restless >= .5 ? "moving" : "still", {skipped: !!read.ignored});
+      patchClip(key, {status: "saving", saved: 0, total: picked.frames.length, paused: false});
+      const frames = (await exportFrames(clip, picked.frames, read, {signal: control.signal, onProgress: step => patchClip(key, {saved: step.saved})}))
+        .map(frame => ({...frame, key: newKey()}));
+      editDraft(current => {
+        if (!current.clips?.some(entry => entry.key === key)) return current;
+        const added = trayFrames(current.screens || NONE, key, frames);
+        return {...current, screens: added.items, clips: current.clips.map(entry => entry.key === key
+          ? {...entry, status: "done", found: NONE, steps: picked.found, relaxed: picked.relaxed || added.refused > 0, skipping: !!read.ignored} : entry)};
+      });
+    } catch (error) {
+      if (error?.code === "stopped") dropClip(key);
+      else patchClip(key, {status: "failed", error: error?.code || "format", found: NONE, paused: false, skipping: !!error?.skipped, ...(error?.seconds ? {seconds: error.seconds} : {})});
+    } finally {
+      clip?.close();
+      reading.delete(key);
+    }
+  });
+}
+
 // 截图清单的全部动作：收文件、上传、取网络图片、排序、删除。
 // 清单存在创作草稿里，首页输入框和高级创作页看到的是同一份。
 export function useScreens({account, active = true}) {
   const drafts = useVideoDrafts();
   const draft = drafts.draft("html");
   const items = draft.screens || NONE;
+  const clips = draft.clips || NONE;
   const note = draft.screenNote || null;
   const latest = useRef(drafts);
-  useEffect(() => { latest.current = drafts; });
+  useEffect(() => { latest.current = drafts; shelf.drafts = drafts; });
   const change = useCallback(update => latest.current.change("html", current => {
     const next = update(current.screens || NONE);
     return next === (current.screens || NONE) ? current : {...current, screens: next};
@@ -64,7 +127,7 @@ export function useScreens({account, active = true}) {
 
   // —— 收东西 —— 返回要当作文稿的内容：{document} 是非 Markdown 的文档，{text, name} 是 Markdown 去掉图片后的正文。
   const receive = useCallback(async (source, origin = "file") => {
-    const {images, documents, skipped} = await collect(source);
+    const {images, documents, clips: recordings, skipped} = await collect(source);
     const first = documents[0]?.file;
     const parsed = first && markdownFile(first.name) ? await importDocument(first) : null;
     const files = images.map(item => ({key: newKey(), name: item.file.name, path: item.path, file: item.file}));
@@ -74,14 +137,44 @@ export function useScreens({account, active = true}) {
     }).filter(image => image.kind !== "data" || image.file);
     change(current => trayReceive(current, {files, images: pictures, origin}).items);
     // 更新函数稍后才执行，这里用同样的输入先算一遍，只为了给出提示。
-    const {refused} = trayReceive(latest.current.draft("html").screens || NONE, {files, images: pictures, origin}).refused;
-    const report = {refused, skipped: skipped + (parsed?.skipped || 0), dropped: parsed?.dropped || 0,
+    const {refused} = trayReceive(latest.current.draft("html").screens || NONE, {files, images: pictures, origin});
+    // 录屏：手机浏览器读不动，直接说明；电脑上排队去读。
+    const phone = recordings.length > 0 && onPhone();
+    if (recordings.length && !phone) {
+      const entries = recordings.map(item => ({key: newKey(), name: item.file.name, file: item.file, status: "waiting", seconds: 0, time: 0, count: 0, found: NONE}));
+      shelf.drafts = latest.current;
+      latest.current.change("html", current => ({...current, clips: [...(current.clips || NONE), ...entries]}));
+      for (const entry of entries) readRecording(entry.key, entry.file);
+    }
+    const report = {refused, skipped: skipped + (parsed?.skipped || 0), dropped: parsed?.dropped || 0, clipPhone: phone,
       documents: Math.max(0, documents.length - 1), document: parsed && parsed.text && pictures.length ? first.name : ""};
     setNote(Object.values(report).some(Boolean) ? report : null);
-    return parsed ? {text: parsed.text, name: first.name} : first ? {document: first} : {};
+    // added：这次有没有交来截图或录屏。输入框据此决定要不要把写稿方式换成能配图的那种。
+    const added = files.length + pictures.length + (phone ? 0 : recordings.length) > 0;
+    return {added, ...(parsed ? {text: parsed.text, name: first.name} : first ? {document: first} : {})};
   }, [change, setNote]);
 
-  const remove = useCallback(key => change(current => { release(current.find(item => item.key === key)); return trayRemove(current, key); }), [change]);
+  // 移除一张。一段录屏的画面全移除了，这段录屏也跟着从清单上拿掉。
+  const remove = useCallback(key => latest.current.change("html", current => {
+    const list = current.screens || NONE, item = list.find(entry => entry.key === key);
+    if (!item) return current;
+    release(item);
+    const screens = trayRemove(list, key);
+    const gone = item.clip && !screens.some(entry => entry.clip === item.clip);
+    return {...current, screens, ...(gone ? {clips: (current.clips || NONE).filter(clip => clip.key !== item.clip)} : {})};
+  }), []);
+  // 取消正在读的录屏，或者把读完的录屏连同它的画面一起移除。
+  const removeClip = useCallback(key => {
+    reading.get(key)?.abort();
+    latest.current.change("html", current => {
+      const list = current.screens || NONE;
+      release((current.clips || NONE).find(clip => clip.key === key));
+      list.filter(item => item.clip === key).forEach(release);
+      return {...current, screens: list.filter(item => item.clip !== key), clips: (current.clips || NONE).filter(clip => clip.key !== key)};
+    });
+  }, []);
+  // 作者自己从录屏里补一张画面。
+  const addFrame = useCallback((clip, file, at) => change(current => trayInsertFrame(current, clip, {key: newKey(), file, at})), [change]);
   const move = useCallback((key, to) => change(current => trayMove(current, key, to)), [change]);
   const retry = useCallback(key => change(current => trayPatch(current, key, {status: "queued"})), [change]);
   // 给缺图的位置单独指定一张图。
@@ -90,7 +183,13 @@ export function useScreens({account, active = true}) {
     started.current.delete(key);
     change(current => trayPatch(current, key, {status: "queued", file, remote: false}));
   }, [change]);
-  const clear = useCallback(() => { change(current => { current.forEach(release); return NONE; }); setNote(null); }, [change, setNote]);
+  const clear = useCallback(() => {
+    latest.current.change("html", current => {
+      (current.clips || NONE).forEach(clip => reading.get(clip.key)?.abort());
+      (current.screens || NONE).forEach(release);
+      return {...current, screens: NONE, clips: NONE, screenNote: null};
+    });
+  }, []);
 
   // —— 粘贴和拖拽 —— 输入框组件把自己的导入函数登记进来：文档进文稿，截图进清单，走同一个入口。
   const importer = useRef(null);
@@ -107,7 +206,7 @@ export function useScreens({account, active = true}) {
     if (!active) return;
     function paste(event) {
       if (event.defaultPrevented) return;
-      const files = [...(event.clipboardData?.files || [])].filter(file => SCREEN_TYPES.includes(file.type));
+      const files = [...(event.clipboardData?.files || [])].filter(file => SCREEN_TYPES.includes(file.type) || isClip(file));
       // 从表格、文档里复制文字时剪贴板里也会带一张图，这时用户要的是文字。
       if (!files.length || event.clipboardData.getData("text/plain").trim()) return;
       const target = event.target instanceof Element ? event.target : null;
@@ -131,6 +230,6 @@ export function useScreens({account, active = true}) {
     },
   } : {}, [active, send]);
 
-  return {items, note, setNote, receive, remove, move, retry, fill, clear, register, send, setRoot, drop, dragging,
-    ready: trayReady(items), busy: !!account && trayBusy(items), failed: trayFailed(items), missing: trayMissing(items)};
+  return {items, clips, note, setNote, receive, remove, removeClip, addFrame, move, retry, fill, clear, register, send, setRoot, drop, dragging,
+    ready: trayReady(items), busy: (!!account && trayBusy(items)) || clips.some(clipBusy), failed: trayFailed(items), missing: trayMissing(items)};
 }

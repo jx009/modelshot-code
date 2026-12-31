@@ -29,9 +29,11 @@ export function VideoDraftProvider({ userId, children }) {
     return {...current,mode:kind,resume:{origin,kind,template}};
   }),[]);
   const consume=useCallback(origin=>setState(current=>current.resume?.origin===origin?{...current,resume:null}:current),[]);
+  // 首页的“软件操作教程”场景：切到讲解视频，并请输入框把“操作演示”的说明面板打开。
+  const askDemo=useCallback(()=>setState(current=>({...current,mode:"html",html:{...current.html,demoAsk:true}})),[]);
   const resume=state.userId?state.resume:null;
-  const selection = useMemo(() => ({ mode: state.mode, setMode, illustrated, setIllustrated, handoff, resume, consume }),
-    [state.mode, setMode, illustrated, setIllustrated, handoff, resume, consume]);
+  const selection = useMemo(() => ({ mode: state.mode, setMode, illustrated, setIllustrated, handoff, resume, consume, askDemo }),
+    [state.mode, setMode, illustrated, setIllustrated, handoff, resume, consume, askDemo]);
   return <Selection.Provider value={selection}>
     <Drafts.Provider value={{ state, setState }}>{children}</Drafts.Provider>
   </Selection.Provider>;

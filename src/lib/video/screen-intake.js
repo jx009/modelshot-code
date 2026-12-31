@@ -1,6 +1,7 @@
 // 把用户交来的东西（选的文件、拖进来的文件夹、压缩包、剪贴板）摊平成一份文件清单，
-// 再分成“截图”和“文档”两类。只在浏览器里运行，任何内容都不离开用户电脑。
+// 再分成“截图”“文档”“录屏”三类。只在浏览器里运行，任何内容都不离开用户电脑。
 import {SCREEN_TYPES} from "./screens.js";
+import {isClip} from "./recording.js";
 import {manuscriptTypes} from "./manuscript-import.js";
 
 const FILE_LIMIT = 400;
@@ -61,7 +62,7 @@ async function unzip(file, out) {
   }
 }
 
-// 返回 {images, documents, skipped}。images 和 documents 都是 [{file, path}]。
+// 返回 {images, documents, clips, skipped}。三样都是 [{file, path}]。录屏只认直接交来的，压缩包里的不取。
 export async function collect(source) {
   const grabbed = grab(source);
   let list = [];
@@ -81,7 +82,7 @@ export async function collect(source) {
       catch (error) { throw new Error(error.message === "archive" ? "archive" : "zip"); }
     } else flat.push(item);
   }
-  const images = [], docs = [];
+  const images = [], docs = [], clips = [];
   let skipped = 0;
   for (const item of flat.slice(0, FILE_LIMIT)) {
     if (hidden(item.path)) continue;
@@ -90,12 +91,13 @@ export async function collect(source) {
       const type = item.file.type || types[extension(item.file.name)];
       images.push(item.file.type ? item : {...item, file: new File([item.file], item.file.name, {type})});
     } else if (documents.has(extension(item.file.name))) docs.push(item);
+    else if (isClip(item.file) && item.file.size) clips.push(item);
     else skipped++;
   }
   // 文件名里的数字按大小排：step2 在 step10 前面。
   const order = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
   images.sort((a, b) => order.compare(a.path, b.path));
-  return {images, documents: docs, skipped};
+  return {images, documents: docs, clips, skipped};
 }
 
 // 文档里直接嵌着的图片（data:image/png;base64,…）还原成文件。

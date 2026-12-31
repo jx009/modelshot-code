@@ -1,10 +1,11 @@
-import { Package, Megaphone, Cookie, Palette, UserRound, Shirt, Brush, Box, BookOpen, Building2, Clapperboard, Presentation } from "lucide-react";
+import { Package, Megaphone, Cookie, Palette, UserRound, Shirt, Brush, Box, BookOpen, Building2, Clapperboard, MousePointerClick, Presentation } from "lucide-react";
 
 // 存文件名，路径统一由 hero-wall.js 的 sceneImage 生成
 const art = file => file;
 
 // 首页“快速上手”场景：一张真实作品 + 一句可直接生成的提示词。
 // kind 决定点击后切换到哪个创作入口；image 类会把 prompt 填入输入框。
+// demo 是“用截图或录屏演示真实操作”：切到讲解视频，并打开操作演示的说明面板。
 export const HOME_SCENES = [
   { id: "product", kind: "image", Icon: Package, label: "电商主图", labelEn: "Product shots", image: art("sneaker-chrome.209c06fb2093"),
     prompt: "一双银色运动鞋悬浮在深色背景中，霓虹轮廓光，镜面倒影，商业产品摄影，超清细节" },
@@ -27,6 +28,7 @@ export const HOME_SCENES = [
   { id: "space", kind: "image", Icon: Building2, label: "空间概念", labelEn: "Spaces", image: art("cloud-cafe.d40868d92a64"),
     prompt: "漂浮在云端的玻璃咖啡馆，清晨柔光，建筑概念设计，电影感广角" },
   { id: "video", kind: "video", Icon: Clapperboard, label: "视频创作", labelEn: "Create video", image: art("film-morning-market.4ce00a57e01e") },
+  { id: "demo", kind: "demo", Icon: MousePointerClick, label: "软件操作教程", labelEn: "Product tutorials", image: art("operation-demo.88ff3bfcd1fc") },
   { id: "slides", kind: "slides", Icon: Presentation, label: "一键 PPT", labelEn: "Slides", image: art("architecture-blueprint.052952081a77") },
 ];
 

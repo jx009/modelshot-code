@@ -46,7 +46,9 @@
 .ms-actions:empty {display:none;}
 .ms-editor summary,.ms-review summary {cursor:pointer;color:var(--primary-text);padding-block:6px;overflow-wrap:anywhere;}
 .ms-editor summary svg {display:inline-block;margin-right:6px;vertical-align:-2px;}
-.ms-editor p,.ms-review small {font-size:12px;color:var(--secondary-text);}
+.ms-editor p,.ms-review small,.ms-storyboard {font-size:12px;color:var(--secondary-text);}
+.ms-storyboard {display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;text-align:left;line-height:1.55;}
+.ms-editor .ms-storyboard button {min-height:28px;padding-inline:6px;color:var(--primary);}
 .ms-parts {overflow-y:auto;max-height:24dvh;}
 .ms-parts label {display:flex;align-items:flex-start;gap:8px;padding:8px 0;overflow-wrap:anywhere;}
 .ms-parts input {margin-top:4px;accent-color:var(--primary);}

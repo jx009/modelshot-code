@@ -89,10 +89,9 @@ export async function confirmResume(ask, {zh,ready,model,capabilities=false,writ
     : writingStage ? t("从已保存的进度继续，后续请求按实际用量计费。","Resume from the last saved step. Further requests are billed by usage.")
       : t("保留已完成的画面和配音，后续请求按实际用量计费。","Saved artwork and narration are kept. Further requests are billed by usage.");
   if (model) return confirmProduction(ask,{zh,model,price,notes:[],title,accept:t("继续制作","Resume"),ready,capabilities});
-  const notice=ready?t("制作在后台进行，关页后会继续并计费。","Production continues and bills in the background after you leave."):
-    t("后台制作暂不可用，请保持本页可见。","Background production is unavailable. Keep this tab visible.");
-  const choice=await ask(price+"\n"+notice,title,t("继续制作","Resume"));
-  return choice?{background:!!ready}:null;
+  // Pressing Resume is the decision. Nothing about the price or the plan has
+  // changed since it was confirmed, so there is nothing more to ask.
+  return {background:!!ready};
 }
 
 export function PauseLimit({ zh, value, change, spent, disabled }) {

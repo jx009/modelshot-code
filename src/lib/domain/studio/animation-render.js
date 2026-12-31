@@ -6,6 +6,7 @@ import {filmNotices} from "./film-notices.js";
 import {visualSources} from "../../video/clip-sources.js";
 import {mixPlan,publicTrack,playbackTracks,sourceKey} from "../../video/audio-plan.js";
 import { filmImage } from "../../video/film-templates.js";
+import { tourPictures } from "../../video/tour-scene.js";
 import { captionMode } from "../../video/animation-director.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -76,6 +77,9 @@ async function renderInputs(userId, session, files, times,signal,compact=true, d
       const asset = await ownedAsset(userId, imageId);
       pictures[imageId] = `data:image/webp;base64,${encode(await imagePreview(asset, 1280, objectStorage()))}`;
     }
+  }
+  for (const {key,path} of tourPictures(scenes,width,height)) {
+    if (!pictures[key]) pictures[key]=`data:image/webp;base64,${encode(await readFile(join(process.cwd(),"public",path)))}`;
   }
   for (const {key,src,bytes} of usedStickers(scenes)) {
     const image=await readFile(join(process.cwd(),"public",src));

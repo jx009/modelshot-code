@@ -14,14 +14,15 @@ beforeEach(() => {
 it("selects the image-only catalog and reports server stages without public caching", async () => {
   const response = await GET(new Request("https://app.test/api/studio/capabilities?scope=images&imageProvider=model-a"));
   expect(response.status).toBe(200);
-  expect(mocks.capabilities).toHaveBeenCalledExactlyOnceWith(undefined, undefined, "model-a", { imageOnly: true });
+  // The catalogue is read for the signed-in user: a narration channel can be rolled out to a share of accounts.
+  expect(mocks.capabilities).toHaveBeenCalledExactlyOnceWith(undefined, undefined, "model-a", { imageOnly: true, userId: "user-a" });
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(response.headers.get("server-timing")).toMatch(/auth;dur=[\d.]+, catalogue;dur=[\d.]+, total;dur=[\d.]+/);
 });
 
 it("keeps the existing full capability endpoint for the canvas", async () => {
   await GET(new Request("https://app.test/api/studio/capabilities"));
-  expect(mocks.capabilities).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined, { imageOnly: false });
+  expect(mocks.capabilities).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined, { imageOnly: false, userId: "user-a" });
 });
 
 it("does not read configuration before authorization", async () => {

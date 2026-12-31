@@ -118,9 +118,8 @@ it('V06/V11/V12: racing redemptions settle once; reuse links the original debit 
   expect(await db.animationCharge.count({where:{runId:candidate.id}})).toBe(0);
   const take=await db.animationFile.findFirstOrThrow({where:{runId:candidate.id,path:MANIFEST}});
   expect(editorPlan(JSON.parse(take.content)).scenes[0]).toMatchObject({voiceId:id,voiceTiming:{kind:'sentence'},voiceReview:{reason:'audition'}});
-  await expect(controlAnimation(userId,{...address(candidate),apply:true},'candidate')).rejects.toMatchObject({code:'ANIMATION_LISTEN_REQUIRED'});
-  await controlAnimation(userId,{...address(candidate),confirmed:true,shotId:'s0'},'heard');
-  await controlAnimation(userId,{...address(await find()),apply:true},'candidate');
+  // A take the author already chose at the audition can be applied at once.
+  await controlAnimation(userId,{...address(candidate),apply:true},'candidate');
   const receipt=await animationEvidence(userId,cursor.sessionId,2);
   expect(receipt).toMatchObject({status:'completed',reviewPending:0,ledgerNet:0,reconciled:true,operations:[{stage:'reuse',originalSettled:true}]});
   expect(JSON.stringify(receipt)).not.toContain(id);

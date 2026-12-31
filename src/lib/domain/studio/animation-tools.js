@@ -97,6 +97,9 @@ const id={type:"integer",minimum:1};
 const paragraph=object({beat:id,text:string,sources:array(id)},["beat","text"]);
 const outlineFields=outline.function.parameters.properties;
 const {role,point,proof}=outlineFields.beats.items.properties;
+const idea={role,point,proof,facts:array(object({
+  blocks:array(id),meaning:string,kind:{type:"string",enum:["fact","experience","claim","estimate","comparison","example","qualification","definition","reason"]}
+}))};
 const planning=tool("plan_narration","Interpret the input and plan the substance of the spoken script.",{
   kind:{type:"string",enum:["topic","source","mixed"]},
   instructions:array(object({block:id,text:string})),
@@ -104,20 +107,27 @@ const planning=tool("plan_narration","Interpret the input and plan the substance
   basis:string,title:string,intent:string,audience:string,voice:string,language:string,genre:string,templateId:string,
   controls:object({duration:string,shots:string,mute:string,noMusic:string,noVoice:string,noEffects:string,noCaptions:string},[]),
   seconds:number,count:id,question:string,takeaway:string,thread:string,
-  beats:array(object({role,point,proof,facts:array(object({
-    blocks:array(id),meaning:string,kind:{type:"string",enum:["fact","experience","claim","estimate","comparison","example","qualification","definition","reason"]}
-  }))})),
+  beats:array(object(idea)),
   omissions:array(object({blocks:array(id),reason:string})),quick:array(paragraph),
   more:{type:"boolean",description:"Only when the remaining source blocks require another planning batch."}
 },["kind","instructions","treatment","basis","title","intent","audience","voice","language","genre","beats","omissions"]);
+// Offered only when the author's text holds a timed storyboard.
+function storyboardPlanning(settled) {
+  const {name,description,parameters}=planning.function;
+  return tool(name,description,{...parameters.properties,...(settled?{treatment:{type:"string",enum:["verbatim"]}}:{}),
+    storyboard:{type:"string",enum:["visual","spoken","none"],description:"What the marked lines are: pictures to show, words to say, or neither."},
+    cues:{...array(object({cue:id,block:id})),description:"For verbatim only. For every storyboard cue in order, the source block where its narration begins."},
+    beats:array(object({...idea,cue:{...id,description:"The first storyboard cue shown during this idea."}},Object.keys(idea)))
+  },[...parameters.required,"storyboard"]);
+}
 const writing=tool("write_narration","Write continuous spoken paragraphs. No design fields.",{
   paragraphs:array(paragraph),more:{type:"boolean"}
 });
 const review=tool("review_narration","Review and correct the spoken draft against its sources. Return only changed ideas and checks.",{
   changes:array(object({beat:id,paragraphs:array(string),reason:string})),
-  restored:{type:"array",description:"Additional source passages for callbacks or restored details. For each give its source part, final paragraph number and a short exact quote from the corrected narration.",items:object({part:id,paragraph:id,excerpt:string})},
+  restored:{type:"array",description:"Additional source passages for callbacks or restored details. For each give its source part and a short exact quote from the corrected narration. The final paragraph number is optional.",items:object({part:id,paragraph:id,excerpt:string},["part","excerpt"])},
   references:array(object({paragraph:id,sources:array(id)})),
-  checks:array(object({facts:array(id),paragraph:id,excerpt:string})),note:string,coverage:array(string)
+  checks:array(object({facts:array(id),paragraph:id,excerpt:string},["facts","excerpt"])),note:string,coverage:array(string)
 },["changes","checks","note"]);
 const board=script.function.parameters.properties;
 const drawing=board.scenes.items.properties;
@@ -126,22 +136,26 @@ const storyboard=tool("stage_narration","Illustrate approved paragraphs in order
   scenes:array(object({number:id,visualSummary:string,layout:string,animation:string,composition:drawing.composition,
     focusPhrase:string,acceptance:drawing.acceptance,handoff:string,imagePlan:drawing.imagePlan},["number","visualSummary","animation","handoff"]))
 },["scenes"]);
-export function writingTools(stage,focus) {
+export function writingTools(stage,focus,timed=false,settled=false) {
+  const planner=timed?storyboardPlanning(settled):planning;
   // For repairs the server knows the destination. Don't ask the model to
   // reconstruct stable fields, paragraph offsets or continuation flags.
   if (focus && stage==="plan") {
-    const fields=planning.function.parameters.properties;
+    const fields=planner.function.parameters.properties;
     return [tool("plan_narration","Return only new or corrected fields. Continue with appendBeats or appendOmissions, or correct one idea via replaceBeat.",
       {...fields,appendBeats:fields.beats,appendOmissions:fields.omissions,replaceBeat:object({number:id,beat:fields.beats.items})},[])];
   }
   if (focus && stage==="write") return [tool("write_narration","Write one spoken paragraph for idea "+focus.beat+".",
     {text:string,sources:array(id)},["text"])];
+  if (focus?.reviewBeats && stage==="review") return [tool("review_narration","Verify the listed ideas only. Quote the final words of each idea. Never give paragraph numbers.",
+    {ideas:array(object({beat:id,paragraphs:array(string),reason:string,checks:array(object({facts:array(id),excerpt:string})),
+      restored:array(object({part:id,excerpt:string}))},["beat","checks"]))})];
   if (focus && stage==="review") return [tool("review_narration","Verify only idea "+focus.reviewBeat+". Quote its final words. Use a unique excerpt instead of a paragraph number.",
     {paragraphs:array(string),reason:string,checks:array(object({facts:array(id),excerpt:string})),
       restored:array(object({part:id,excerpt:string}))},["checks"])];
   if (focus && stage==="board") return [tool("stage_narration","Direct only approved paragraph "+focus.number+".",
     {style:string,visualSummary:string,animation:string,handoff:string},[...(focus.needsStyle?["style"]:[]),"visualSummary","animation","handoff"])];
-  if (stage==="plan") return [planning,question];
+  if (stage==="plan") return [planner,question];
   return [{write:writing,review,board:storyboard}[stage]];
 }
 const score = { type: "array", maxItems: 64,

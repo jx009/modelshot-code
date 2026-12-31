@@ -1,11 +1,12 @@
 "use client";
 
-import {useId,useRef,useState} from "react";
+import {useId,useMemo,useRef,useState} from "react";
 import {FileUp,LockKeyhole,Check,PenLine,FileText,ListTree,Sparkles,AlignLeft,Plus,X} from "lucide-react";
 import {FilmParameter} from "./FrameParameters";
 import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
 import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,sourceText,lockedRanges} from "@/lib/video/manuscript";
 import {sourceDraft} from "@/lib/video/writing-brief";
+import {readTimedScript} from "@/lib/video/timed-script";
 import "./manuscript.css";
 
 function choices(zh) {
@@ -59,6 +60,19 @@ export function ManuscriptParameter({brief,zh,edit,disabled}) {
   </FilmParameter>;
 }
 
+// Tell the author right away that the storyboard was understood. Only the
+// automatic modes can separate its pictures and times from the words to read.
+function StoryboardNote({text,literal,zh,change}) {
+  const script=useMemo(()=>readTimedScript(text),[text]);
+  if (!script || script.kind==="none") return null;
+  const {timed,cues:{length:count}}=script;
+  return <p className="ms-storyboard" role="status">{literal
+    ? (zh?`原稿里有 ${count} 段分镜，当前方式会把画面说明${timed?"和时间":""}也念出来。`:`This script holds ${count} storyboard cues. In this mode their pictures${timed?" and times":""} are read aloud.`)
+    : (zh?`已识别 ${count} 段分镜。AI 会分清画面和旁白，画面说明不会念出来。${timed?"时间只作参考，镜头长度跟着配音走。":""}`
+      :`${count} storyboard cues found. AI tells pictures from narration and never reads pictures aloud.${timed?" Times are a guide, and speech sets the shot lengths.":""}`)}
+    {literal && change && <button type="button" onClick={change}>{zh?"改用智能创作":"Use automatic mode"}</button>}</p>;
+}
+
 export default function ManuscriptInput({brief,zh,edit,disabled,children,reading,setReading,draftError}) {
   const {draft,manuscript,prepared}=brief;
   const t=(cn,en)=>zh?cn:en;
@@ -105,6 +119,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
       {notes.length>MANUSCRIPT_LIMIT && notes.length<=MIXED_INPUT_LIMIT && <small className="ms-limit-hint" role="status">
         {t(`智能创作会分别核对要求和正文。正文最多 ${MANUSCRIPT_LIMIT} 字符，创作要求另计 4000 字符。`,`AI checks the two limits separately. Up to ${MANUSCRIPT_LIMIT} characters of source text and 4000 characters of instructions.`)}
       </small>}
+      <StoryboardNote text={notes} zh={zh}/>
     </div> : <fieldset disabled={disabled || reading} className="ms-editor ms-writing">
       <div className="ms-field ms-requirements">
         <div className="ms-caption">
@@ -116,6 +131,7 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
             : summary ? t("例如，提炼成两分钟口播","For example, write a two-minute summary")
             : t("例如，多举例子，语气轻松","For example, use a friendly tone and everyday examples")}
           onChange={e=>edit({scriptNotes:e.target.value,prompt:e.target.value})}/>
+        <StoryboardNote text={notes} zh={zh}/>
       </div>
       <div className="ms-field ms-source">
         <div className="ms-field-head">
@@ -138,6 +154,8 @@ export default function ManuscriptInput({brief,zh,edit,disabled,children,reading
             setError("");
             patch({text:e.target.value,name:"",locks:[]});
           }}/>
+        <StoryboardNote text={manuscript.text} literal={!automatic && !summary} zh={zh} change={manuscript.locks.length?null:()=>edit(sourceDraft(draft,manuscript.text,
+          [notes,exact && t("旁白逐字照原稿念，不改字。","Read my narration word for word.")].filter(Boolean).join("\n"),manuscript.name))}/>
       </div>
       {draftError && (manuscript.text || notesError) && <div id={id+"-error"} className="ms-input-error" role="alert">{draftError}</div>}
       <div className="ms-line ms-meta">

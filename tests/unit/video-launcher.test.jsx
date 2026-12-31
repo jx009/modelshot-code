@@ -27,12 +27,14 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it.each(["video", "motion"])("uses the shared composer with collapsed settings for %s", mode => {
+it.each(["video", "motion"])("uses the shared composer with collapsed settings for %s", async mode => {
+  // 单镜头的比例块来自所选模型给出的可选比例，要等能力加载完才出现；分镜成片的比例是固定下拉框。
+  mocks.api.mockResolvedValue({ videoProvider: "model_1", videoModels: [{ id: "model_1", label: "Video One", available: true, cost: 10, durations: [5], ratios: ["16:9", "9:16"] }], tools: [{ id: "video", available: true, cost: 10 }, { id: "motion-plan", available: true, cost: 2 }] });
   render(<VideoLauncher mode={mode} userId="user_1" zh={false} />);
   const form = screen.getByRole("textbox", { name: "Video prompt" }).closest("form");
   expect(form.className).toBe("cr-creation-launcher");
   expect(form.querySelector(".cr-creation-options>.cr-send")).not.toBeNull();
-  expect(screen.getByLabelText("Aspect ratio").closest("details").open).toBe(false);
+  expect((await screen.findByLabelText("Aspect ratio")).closest("details").open).toBe(false);
   expect(screen.getByText("Open video workspace").closest("details")).not.toBeNull();
   expect(document.querySelector(".vm-launcher")).toBeNull();
 });
@@ -101,8 +103,9 @@ it("submits the selected video model and its quote, keeping it in the project dr
   render(<VideoLauncher mode="video" userId="user_1" zh={false} initialDraft={{ prompt: "A scene" }} />);
   const submit = screen.getByRole("button", { name: "Generate video" });
   await waitFor(() => expect(submit.disabled).toBe(false));
-  fireEvent.click(screen.getByText("Settings"));
-  expect(screen.getByLabelText("Video model").value).toBe("selected");
+  // 模型选择在工具行的模型面板里，参数浮层不再有模型下拉框；浮层标题写的是当前比例与时长。
+  expect(screen.getByRole("button", { name: /^Video model/ }).textContent).toContain("Video Pro");
+  expect(screen.getByText("16:9 · 5s").closest("summary")).not.toBeNull();
   fireEvent.click(submit);
   await waitFor(() => expect(mocks.project.submit).toHaveBeenCalledWith("video", "A scene", expect.objectContaining({ provider: "selected", cost: 24 })));
 });

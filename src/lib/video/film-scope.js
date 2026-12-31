@@ -41,18 +41,15 @@ export function editorialScope(messages,hasMaterial=false) {
   return hasMaterial ? {kind:scope.kind,sourced:true} : scope;
 }
 
+// The same guidance for every brief. Which of these a request is, a survey,
+// a journey through time or one focused question, is read from the author's
+// words by the model. Matching keywords to pick a rule misread too many briefs.
 export function scopeDirection(scope) {
   const rules=[
     "Keep the user's subject, question, time span, requested parts and level of detail. Apply explicit revisions first. Before choosing a hook, identify what a viewer must learn to answer that exact brief. Check the title, opening, body and conclusion against it. Never substitute a more dramatic subtopic.",
     "For a survey, cover its major parts in the body. For a journey through time, connect changes across the requested span. For a focused question, stay within its boundaries. Examples and visual motifs serve that scope. Compress detail before dropping breadth."
   ];
-  if (scope.kind==="focus") rules.push("Respect the requested case, lens or limit. Explain it in depth without expanding to a general survey.");
-  if (scope.kind==="compare") rules.push("Give each requested subject substantive treatment under the same comparison criteria.");
-  if (scope.kind==="overview") rules.push("Build a map of the whole subject. Group related parts, explain what distinguishes them, and show how they fit together.");
-  if (scope.kind==="timeline") rules.push("Trace the period from its beginning through meaningful intermediate changes to its endpoint. Show what changed between stages and what carried over. Keep the chronology visible even if the opening jumps ahead.");
-  if (scope.dynasticSurvey) rules.push("The request covers Chinese dynastic succession across eras. Span early dynasties, the cycles of division and reunification in the middle, and the final imperial dynasties. Explain representative transitions and overlapping regimes. A single succession, region or household cannot carry the entire film.");
-  if (scope.sourced || scope.kind==="source") rules.push("Honor the supplied text and its boundaries. Do not fill gaps with invented material.");
-  if (scope.survey) rules.push("In write_story (or the final confirm_script without an outline), supply coverage as an array of at least two distinct short names of major periods or branches, in presentation order. Copy each name verbatim from a spoken line (proof or visualSummary for silent passages). Explain them across the body. Several can share a shot. Retain these key terms from the outline in the final script.");
+  if (scope?.sourced || scope?.kind==="source") rules.push("Honor the supplied text and its boundaries. Do not fill gaps with invented material.");
   return rules.join(" ");
 }
 
@@ -64,43 +61,12 @@ export function scriptOutline(draft,scope) {
   return draft.story;
 }
 
-// A period named in the title, an intent or the final takeaway alone does
-// not establish coverage. Inspect the content the viewer will actually get.
-const normalize=value=>value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
-const eraFamilies=[
-  /夏商|商周|商朝|周朝|西周|东周|先秦|春秋|战国|秦|汉朝|汉代|西汉|东汉|两汉|汉初|汉末|\b(?:shang|zhou|qin|han|warring states)\b/i,
-  /三国|两晋|魏晋|南北朝|北魏|隋|唐朝|唐代|唐末|盛唐|大唐|唐宋|五代|十国|两宋|北宋|南宋|宋朝|宋代|宋辽|宋金|辽宋|西夏|\b(?:three kingdoms|jin|sui|tang|song|liao|five dynasties)\b/i,
-  /元朝|元代|元、?明|蒙元|元灭|明朝|明代|明、?清|明末|清朝|清代|大清|晚清|清末|清帝|清军|清廷|辛亥|\b(?:yuan|ming|qing)\b/i
-];
-
-export function checkCoverage(scope,labels,rows) {
-  if (!scope?.survey) return;
-  // Ignore a roll call spanning all eras in a single opening or closing.
-  // A continuous shot can still teach several stages in separate clauses.
-  const units=rows.length===1?rows[0].split(/[。！？；，.!?;,]/u).filter(Boolean):rows;
-  if (scope.dynasticSurvey) {
-    const mentions=units.map(text=>eraFamilies.filter(pattern=>pattern.test(text)));
-    const evidence=mentions.filter(group=>group.length && (units.length<=2 || group.length<eraFamilies.length));
-    const eras=new Set(evidence.flat());
-    const knownLanguage=mentions.some(group=>group.length) || units.some(text=>/\p{Script=Han}/u.test(text));
-    if (knownLanguage && (eras.size<2 || (units.length>2 && evidence.length<2))) {
-      throw new Error("Scope mismatch: this is a survey of Chinese dynastic succession. Explain transitions across early, middle and late eras in the body. Do not concentrate on a single episode or append a list of names.");
-    }
-    // Accept a complete, independently recognizable arc from an older tool
-    // client. A missing metadata field alone should not cost another turn.
-    if (labels==null && eras.size===eraFamilies.length) {
-      labels=eraFamilies.map(pattern=>units.find(text=>pattern.test(text)).match(pattern)[0]);
-    }
-  }
-  const names=Array.isArray(labels)?labels.filter(s=>typeof s==="string").map(s=>s.trim()).filter(Boolean):[];
-  const keys=[...new Set(names.map(normalize).filter(Boolean))];
-  if (keys.length<2 || names.length!==keys.length || names.some(name=>name.length>80)) {
-    throw new Error("Scope mismatch: provide coverage as distinct short names of the major periods or branches in the user's overview. Use each name verbatim in the body.");
-  }
-  const body=units.map(normalize);
-  const missing=keys.find(key=>!body.some(unit=>unit.includes(key)));
-  if (missing) throw new Error("Scope mismatch: explain the missing coverage item in the actual narration or silent action: "+missing);
-  const sections=body.filter(unit=>keys.some(key=>unit.includes(key)));
-  if (units.length>1 && sections.length<2) throw new Error("Spread coverage through the body. Explain the major parts separately rather than listing them together.");
-  return names;
+// Coverage names are kept as the author of the script wrote them. Whether a
+// script covers its subject well is an editorial judgement. Comparing words,
+// or a fixed list of periods for one particular topic, cannot make it and
+// sent sound scripts back, so nothing is rejected here.
+export function checkCoverage(scope,labels) {
+  if (!scope?.survey || !Array.isArray(labels)) return;
+  const names=[...new Set(labels.filter(s=>typeof s==="string").map(s=>s.trim()).filter(s=>s && s.length<=80))];
+  return names.length?names:undefined;
 }

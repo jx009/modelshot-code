@@ -16,7 +16,12 @@ const actions={
   cast:["talk","point","react","walk","gap"],layers:["assemble","separate"],
   board:["triangle","compass"],motion:["city","field"]
 };
+// A fixed program draws the same picture for every film and only swaps its
+// labels, which is the look of a style preview card. An open brief is always
+// drawn by the illustrator. The programs stay for the preview cards and for a
+// future fixed template, which opts in with session.fixedTemplate.
 export function drawingProgram(template,session,scene) {
+  if (!session?.fixedTemplate) return null;
   if (!hasSceneProgram(template) || session.direction?.noText || session.frameRef ||
       session.design?.subject || session.design?.color || session.visualTurn?.recovery?.quality) return null;
   const {id,renderer}=template;
@@ -63,7 +68,7 @@ export function shotIllustration(template,args,scene,prior,session,captions) {
   if (args.html?.includes?.("#cast-kit-")) throw new DrawingIssue(scene,"Preview symbols are unavailable.");
   if (!args.design || args.html?.trim?.()) return null;
   const rendered=composeStyle(template,args.design,scene,prior,session,captions);
-  if (!rendered) throw new DrawingIssue(scene,"This design cannot show the approved subject and action.");
+  if (!rendered) throw new DrawingIssue(scene,"A design alone is not a drawing. Draw this shot yourself with html, css and tracks.");
   return rendered;
 }
 

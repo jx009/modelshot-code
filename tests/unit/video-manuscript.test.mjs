@@ -161,8 +161,15 @@ describe("server source extraction",()=>{
   it("keeps an attributed percentage and distinguishes a real rewrite from dropping the figure",()=>{
     const fact={id:1,beat:1,parts:[1],meaning:"作者个人估计约 90.5%"};
     const check=[{paragraph:1,facts:[1],excerpt:"我个人"}];
-    expect(auditEvidence([fact],[{beat:1,text:"我个人没把握。"}],check)).toMatchObject({checks:[],pendingFacts:[1],problem:expect.stringContaining("90.5%")});
-    expect(auditEvidence([fact],[{beat:1,text:"我个人估计，比例在 90.5% 左右。"}],check)).toMatchObject({checks:check,pendingFacts:[]});
+    // The audit reports a dropped figure instead of throwing: the fact stays
+    // pending and the review step decides whether the edit made progress.
+    const dropped=auditEvidence([fact],[{beat:1,text:"我个人没把握。"}],check);
+    expect(dropped.problem).toMatch(/figures/);
+    expect(dropped.problem).toContain("90.5%");
+    expect(dropped).toMatchObject({checks:[],pendingFacts:[1]});
+    const kept=auditEvidence([fact],[{beat:1,text:"我个人估计，比例在 90.5% 左右。"}],check);
+    expect(kept.problem).toBeUndefined();
+    expect(kept).toMatchObject({checks:[{facts:[1],paragraph:1,excerpt:"我个人"}],pendingFacts:[]});
   });
 });
 

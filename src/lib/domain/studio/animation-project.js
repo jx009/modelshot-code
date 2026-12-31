@@ -27,7 +27,7 @@ import { cleanScore } from "../../video/animation-score.js";
 import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation-checks.js";
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
-import { fitDrawingTracks,patchDrawing,preferredDrawing,rejectedDrawing } from "./animation-visual-turn.js";
+import { fitDrawingTracks,patchDrawing,preferredDrawing,rejectedDrawing,tidyTracks } from "./animation-visual-turn.js";
 import {intactManuscript,MANUSCRIPT_LIMIT,narrationLength} from "../../video/manuscript.js";
 import {bindManuscript,attachManuscript,planAdaptation} from "./manuscript-plan.js";
 import {writingIssue} from "./animation-agent-trace.js";
@@ -249,10 +249,12 @@ export function applyToolCalls(session, message, files, truncated, alreadyWritte
   const shots=timeline(files);
   const shot=shots[index-1];
   if (!shot || shot.ready || shot.locked) return outcome;
-  // A film made largely of stand-ins is not worth finishing unattended. Past
-  // a quarter of its shots (two at least), stop and let the author decide.
+  // A film made largely of stand-ins is a sign of a wider failure. Past a
+  // quarter of its shots (two at least), the shot is first attempted again
+  // from scratch after a delay. An approved film is still always finished, so
+  // after two such rounds the best available picture is kept here too.
   const standIns=shots.filter(s=>files.get(scenePath(s.index))?.includes('"visualFallback":true')).length;
-  if (standIns>=Math.max(2,Math.ceil(shots.length/4))) return outcome;
+  if (standIns>=Math.max(2,Math.ceil(shots.length/4)) && !session.standInsAllowed) return outcome;
   const issue=preferredDrawing(prior?.quality,outcome.visualIssue);
 
   // The final attempt may itself be truncated or unsafe. Replay only the
@@ -437,7 +439,8 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
           JSON.parse(current.get(scenePath(scene.index-1)) || "null"),session,plan.captions);
         const carryStage=!session.restyling && !local && !layer.film && layer.imageLayout?.layer!=="background" && !(piece || existing)?.vector;
         const value = name === "write_score" ? existing : rendered || {
-          html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css,scenes:shots,restyling:session.restyling}),css:args.css,tracks:args.tracks
+          html:reuseDrawings(current,args.html,carryStage,{index:scene.index,pieceIndex,css:args.css,scenes:shots,restyling:session.restyling}),css:args.css,
+          tracks:name==="write_scene"?tidyTracks(args.tracks):args.tracks
         };
         // Motion that runs a little past the end of a new shot is squeezed
         // to fit on the spot. It is not worth a rejected drawing and a retry.
@@ -612,6 +615,13 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
             ? proposalProblem(plan.scenes.filter(s=>!s.verbatim),{})
             : proposalProblem(plan.scenes,story || partial || prior.length ? {} : session.direction || {});
           requireValue(!issue,issue);
+          // Each narrated shot is one audio input of the mix. The count is
+          // exact, so the director merges shots here. The author is never
+          // asked to rework a storyboard for it at approval.
+          const spokenShots=session.nativeVoice?plan.scenes.filter(scene=>scene.narration).length:0;
+          const voiceInputs=session.direction?.voiceInputs;
+          requireValue(!voiceInputs || spokenShots<=voiceInputs,"This storyboard has "+spokenShots+" narrated shots. The mix holds "+voiceInputs+
+            ". Merge neighbouring shots into longer ones until at most "+voiceInputs+" carry narration. Keep every sentence.");
           if (partial) {
             write(MANIFEST,JSON.stringify({...plan,draft:true,partial:true}));
             out.planned=true;
@@ -622,7 +632,7 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
           // direct scripts that never had a write_story turn.
           checkCoverage(session.direction?.subjectScope,story?.coverage ?? args.coverage,
             plan.scenes.map(scene=>scene.narration || scene.description));
-          const voiceSteps = session.nativeVoice ? plan.scenes.filter(scene => scene.narration).length : 0;
+          const voiceSteps = spokenShots;
           if (session.nativeVoice && (session.sound || session.direction?.spoken)) requireValue(voiceSteps > 0, "Add the requested spoken narration");
           if (session.direction?.noCaptions) plan.captions = "off";
           else if (plan.scenes.some(scene => scene.narration)) plan.captions = "outline";

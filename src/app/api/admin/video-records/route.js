@@ -192,7 +192,7 @@ export async function GET(request) {
   } catch(error) {return errorResponse(error);}
 }
 
-const action=z.object({action:z.enum(["refund","retryExport"]),id:z.string().min(1).max(128),runId:z.string().min(1).max(128),reason:z.string().trim().min(3).max(500),confirm:z.literal(true)}).strict();
+const action=z.object({action:z.enum(["refund","retryExport","resume"]),id:z.string().min(1).max(128),runId:z.string().min(1).max(128),reason:z.string().trim().min(3).max(500),confirm:z.literal(true)}).strict();
 export async function POST(request) {
   try {
     const auth=await requireAdmin(request,"root");

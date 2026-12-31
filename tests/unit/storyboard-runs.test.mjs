@@ -35,11 +35,13 @@ it("plans first frame → video per shot, narration, and a final render that dep
   expect(plan.lines).toHaveLength(5);
 });
 
-it("skips the first frame for text-only video models and snaps durations to the model", async () => {
+it("skips the first frame for text-only video models and rejects durations the model does not offer", async () => {
   configs.video = { videoProvider: "video-t", videoOptions: { inputMode: "text", durations: [8], ratios: ["16:9"] } };
-  const plan = await planStoryboard(video([scene("a", { duration: 4 })]), ["a"], {});
+  const plan = await planStoryboard(video([scene("a", { duration: 8 })]), ["a"], {});
   expect(plan.steps.map(step => step.tool)).toEqual(["video", "motion-render"]);
   expect(plan.steps[0].params.params.duration).toBe(8);
+  // 时长不再向上吸附到模型档位：吸附会让报价与实际产出不符，不支持的时长直接拒绝。
+  await expect(planStoryboard(video([scene("a", { duration: 4 })]), ["a"], {})).rejects.toMatchObject({ code: "VIDEO_DURATION_UNSUPPORTED" });
 });
 
 it("rejects unknown shots, empty AI shots and voices the admin did not configure", async () => {
@@ -95,7 +97,7 @@ it("keeps generated assets when a revised plan leaves a shot unchanged and drops
 const billedVideo = () => ({ videoProvider: "video-a", videoPricing: { creditPerSecondByResolution: { "480p": 10, "720p": 20 } },
   videoOptions: { inputMode: "both", durations: [5, 10], ratios: ["16:9", "9:16"] } });
 function settlement({ committed, max, adjusted = false }) {
-  const seen = { adjust: [], tryOn: [], run: [], transaction: 0 };
+  const seen = { adjust: [], tryOn: [], run: [], keys: [], transaction: 0 };
   const tx = {
     $queryRaw: async () => [],
     creationRun: {
@@ -104,6 +106,8 @@ function settlement({ committed, max, adjusted = false }) {
     },
     creditTransaction: {
       findFirst: async () => adjusted ? { id: "tx-old" } : null,
+      // adjustOutputCharge 先按 businessKey 查重；这里没有同额的历史差账。
+      findUnique: async ({ where }) => { seen.keys.push(where.businessKey); return null; },
       create: async ({ data }) => { seen.adjust.push(data.amount); return { id: "tx", ...data }; },
     },
     creditReservation: { findFirst: async () => ({ id: "res-1", state: "captured", channel: "credits", cycleId: null, allocations: [{ lotId: "lot-1", amount: 400 }] }) },
@@ -139,6 +143,8 @@ it("charges the difference only up to the remaining budget", async () => {
   expect(seen.adjust).toEqual([-28]);
   expect(seen.tryOn).toEqual([-28]);
   expect(seen.run).toEqual([-28]);
+  // 差账按「预留单 + 差额」查重，同一笔不会重复入账。
+  expect(seen.keys).toEqual(["adjust:res-1:-28"]);
 });
 
 it("refunds when the provider returns a shorter clip", async () => {
@@ -147,6 +153,7 @@ it("refunds when the provider returns a shorter clip", async () => {
   await applyStoryboardResults(billedRun(), { db, inspect: async () => ({ id: "j-v_studio_video", duration: 2, width: 854, height: 480 }) });
   expect(seen.adjust).toEqual([20]);
   expect(seen.run).toEqual([20]);
+  expect(seen.keys).toEqual(["adjust:res-1:20"]);
 });
 
 it("does not settle the same shot twice when a retry follows a successful adjustment", async () => {

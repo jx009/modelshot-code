@@ -3,6 +3,7 @@
 import {editableShots} from "@/lib/video/shot-plan";
 import {downloadBlob} from "@/lib/video/export";
 import {intactManuscript,lockedPart,manuscriptGroups,restorePart,usesEditorialPlan} from "@/lib/video/manuscript";
+import {recognizeTour,tourLabel} from "@/lib/video/tour-scene";
 import "../video/manuscript.css";
 
 export default function ManuscriptReview({plan,scenes,edits,zh}) {
@@ -29,6 +30,14 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
       {plan.writing?.meta?.brief && <div className="ms-pair">
         <b>{t("创作要求 · 不朗读","Instructions · excluded from narration")}</b>
         <p className="ms-original">{plan.writing.meta.brief}</p>
+      </div>}
+      {plan.writing?.meta?.storyboard && <div className="ms-pair">
+        <b>{t("分镜说明 · 只用于画面，不朗读","Storyboard · visuals only, never read aloud")}</b>
+        {plan.writing.meta.storyboard.cues.map(cue=>cue.picture && <p key={cue.id} className="ms-original">{cue.at} · {cue.picture}</p>)}
+        {scenes.map((row,i)=>{
+          const tour=recognizeTour({direction:row.description,narration:row.narration,request:[plan.writing.meta.brief,plan.writing.input?.raw].filter(Boolean).join("\n")});
+          return tour && <p key={row.shotId} className="ms-original">{t(`第 ${i+1} 镜会播放本站的真实页面，鼠标按旁白依次点击：`,`Shot ${i+1} plays this site's real interface, clicking through: `)}{tourLabel(tour)}</p>;
+        })}
       </div>}
       {source.editorial?.intent && <p>{source.editorial.intent}</p>}
       {!!source.editorial?.omissions?.length && <details>

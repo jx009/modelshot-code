@@ -109,6 +109,40 @@ export function fitDrawingTracks(tracks,seconds,slack=Infinity) {
   return tracks.map(t=>({...t,start:t.start*scale,duration:t.duration*scale}));
 }
 
+// Mistakes in how tracks are written down, which have one obvious reading,
+// are corrected on the spot instead of sending the drawing back. A target
+// that lists several elements becomes one track for each. Two moves of the
+// same property on the same element that run into each other are played one
+// after the other. Everything else is still left to the validator.
+const simpleTarget=/^[.#][A-Za-z_][\w-]*$/;
+export function tidyTracks(tracks) {
+  if (!Array.isArray(tracks) || !tracks.length || tracks.length>80) return tracks;
+  const split=[];
+  for (const track of tracks) {
+    const names=typeof track?.target==="string" && track.target.includes(",")?track.target.split(",").map(name=>name.trim()):null;
+    if (names && names.length<=12 && names.every(name=>simpleTarget.test(name))) for (const target of new Set(names)) split.push({...track,target});
+    else split.push(track);
+  }
+  if (split.length>80) return tracks;
+  const timed=track=>track && typeof track.target==="string" && Number.isFinite(track.start) && Number.isFinite(track.duration) && track.duration>0 && !track.stagger;
+  const properties=track=>new Set([...Object.keys(track.from || {}),...Object.keys(track.to || {})]);
+  const order=split.map((track,i)=>i).filter(i=>timed(split[i])).sort((a,b)=>split[a].start-split[b].start || a-b);
+  const result=split.slice();
+  for (let i=0;i<order.length;i++) for (let j=i+1;j<order.length;j++) {
+    const first=result[order[i]],next=result[order[j]];
+    if (first.target!==next.target || next.start>=first.start+first.duration-1e-8) continue;
+    const shared=[...properties(first)].some(key=>properties(next).has(key));
+    const room=next.start-first.start;
+    // Only a move that still has time to be seen is shortened.
+    if (shared && room>=.1) result[order[i]]={...first,duration:room};
+  }
+  return result;
+}
+
+// What the editor verifies on every drawn shot, told before the first
+// drawing rather than discovered one rejection at a time.
+export const DRAWING_CHECKS="The editor checks each shot before saving it. Keep html within 40000 characters and css within 16000, with no < in css. Supply 1 to 80 tracks. Each track target is exactly one #id or one .class that exists in this shot's html, never a descendant, comma or pseudo selector. Every id is unique within the shot. Each track starts and ends inside the shot, and no two tracks change the same property of the same element at the same time. At least one track must move, rotate, scale or trace a drawn shape, not only fade it and not only move text. In a shot of 4 seconds or longer a drawn shape must still be moving after the first third. A shot must not repeat the shapes and positions of another shot with only its labels changed.";
+
 // Keep a single bounded, private draft. It never enters the timeline or the
 // public usage projection. A replacement must pass the regular write checks.
 export function rejectedDrawing(args) {

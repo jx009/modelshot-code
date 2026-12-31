@@ -37,13 +37,20 @@ it("keeps project wall time across interrupted versions and freezes on delivery"
   expect(productionHistory(messages,{...latest,completedAt:null,status:"running",serverAt:end+1000}).timing.projectElapsed).toBe(5662000);
 });
 
-it.each([true,false])("resumes on the server with a single action, with or without a refreshed quote (%s)",async withModel=>{
-  const options={zh:true,ready:true,model:withModel?{label:"fixture"}:null};
+it("asks again before resuming only when the quote was refreshed",async()=>{
+  const options={zh:true,ready:true,model:{label:"fixture"}};
   const ask=vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   expect(await confirmResume(ask,options)).toBeNull();
   expect(ask.mock.calls[0].slice(2)).toEqual(["继续制作"]);
   expect(await confirmResume(ask,options)).toEqual({background:true});
   expect(await confirmResume(ask,{...options,ready:false})).toEqual({background:false});
+});
+
+it("resumes at once when nothing about the price changed",async()=>{
+  const ask=vi.fn();
+  expect(await confirmResume(ask,{zh:true,ready:true,model:null})).toEqual({background:true});
+  expect(await confirmResume(ask,{zh:true,ready:false,model:null})).toEqual({background:false});
+  expect(ask).not.toHaveBeenCalled();
 });
 
 it("plans consecutive writes within the actual budget and avoids existing, deferred and locked shots",()=>{
@@ -87,7 +94,9 @@ it("limits admin diagnostics to safe tool identifiers, shot numbers and reason c
   const text="private-prompt";
   const reply={message:{tool_calls:[{function:{name:text,arguments:text}},{function:{name:"write_scene",arguments:JSON.stringify({index:8,html:text})}}]}};
   const trace=resultTrace({source:"worker",retry:1},reply,{names:[],results:[{}, {content:JSON.stringify({ok:false,error:"Missing or invalid target: "+text})}],problem:"Missing or invalid target: "+text},{stalled:1});
-  expect(trace.calls).toEqual([{name:"unknown",skipped:true},{name:"write_scene",shot:8,issue:"target"}]);
+  // A rejected drawing is described by sizes and counts, never by its content.
+  expect(trace.calls).toEqual([{name:"unknown",skipped:true},{name:"write_scene",shot:8,issue:"target",
+    drawing:{html:text.length,css:0,tracks:0,compoundTargets:0,symbols:0,uses:0,castSymbols:0,castOther:0,castUses:0}}]);
   expect(JSON.stringify(trace)).not.toContain(text);
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetAllMocks(); });

@@ -261,7 +261,9 @@ test("keeps HTML and SVG briefs and opens the created SVG session without puttin
   open("HTML 视频");
   expect(editor().value).toBe("private HTML script");
   expect(mocks.api.mock.calls.filter(([url]) => url === catalogUrl)).toHaveLength(1);
-});
+// About fifty role lookups against the whole home page take close to the
+// default five seconds on their own, so this walk-through gets a longer limit.
+}, 20000);
 
 test("sends a single HTML brief directly from home, preserving the selected style, narration and script review", async () => {
   let finish;
@@ -283,9 +285,13 @@ test("sends a single HTML brief directly from home, preserving the selected styl
   fireEvent.click(start);
   expect(start.disabled).toBe(true);
   expect(submit).toHaveBeenCalledTimes(1);
+  // The server reads the whole prompt, so it arrives exactly as typed, with the
+  // list of sound options the user set by hand (none here). Production carries
+  // on after the page closes whenever the background worker is ready.
   expect(submit.mock.calls[0][0].body).toMatchObject({
     kind: "html", prompt: `  ${prompt}  `, ratio: "16:9", flexible: true, style: "scroll", model: "director", terms: "terms-1",
     storyPass: true, recommended: true, sound: { voice: { mode: "library", id: "zh-1", quote: "voice-1" } },
+    writing: { consent: true, manual: [] },
     autoApprove: false, background: true, research: false,
   });
   expect(mocks.push).not.toHaveBeenCalled();
@@ -310,21 +316,25 @@ test("preserves the prompt and reuses the request key after a lost creation resp
   // Auto writing sends the full request to the director instead of parsing keywords on the client.
   expect(submit.mock.calls[1][0].body.prompt).toBe("星空，无旁白");
   expect(submit.mock.calls[1][0].body).toEqual(submit.mock.calls[0][0].body);
+  const [first, retry] = submit.mock.calls.map(([options]) => options.body);
+  expect(retry).toEqual(first);
+  expect(retry.writing).toEqual({ consent: true, manual: [] });
 });
 
-test("requires explicit consent for attached notes before sending a home brief directly", async () => {
+test("names attached notes in the consent line and sends nothing once consent is withdrawn", async () => {
   const submit = vi.fn().mockResolvedValue({ sessionId: "with-notes" });
   const editor = await openVideo(submit, <AttachNotes />);
   fireEvent.change(editor, { target: { value: "讲解资料" } });
   fireEvent.click(screen.getByRole("button", { name: "添加资料" }));
   const start = screen.getByRole("button", { name: "开始创作" });
+  // The consent box has started ticked since 2026-12-19. It lists what will be sent.
   const consent = screen.getByRole("checkbox", { name: /notes.txt/ });
   expect(consent.checked).toBe(true);
   fireEvent.click(consent);
   expect(start.disabled).toBe(true);
   fireEvent.keyDown(editor, { key: "Enter" });
   expect(submit).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("checkbox", { name: /notes.txt/ }));
+  fireEvent.click(consent);
   fireEvent.click(start);
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/animation/with-notes"));
   expect(submit.mock.calls[0][0].body.material).toEqual({ name: "notes.txt", text: "资料正文", consent: true });

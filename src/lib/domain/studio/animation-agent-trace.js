@@ -25,6 +25,18 @@ const writingIssues=[
 export function writingIssue(problem) {
   return typeof problem==="string" ? writingIssues.find(([pattern])=>pattern.test(problem))?.[1] : undefined;
 }
+// One reply can fail several checks. The feedback names all of them, and so
+// does the trace. Anchored patterns describe a whole reply, not one part.
+const partIssues=writingIssues.filter(([pattern])=>!pattern.source.startsWith("^"));
+const writingParts=problem=>typeof problem==="string" ? partIssues.filter(([pattern])=>pattern.test(problem)).map(([,code])=>code) : [];
+// What a rejected write contained, and what a reply held, as counts only.
+const faults=new Set(["empty","replayed","text","order"]);
+const shapeKeys=["paragraphs","numbered","first","ideas","changes","checks","restored","beats","facts","scenes"];
+function replyCounts(shape) {
+  const counts={};
+  for (const key of shapeKeys) if (Number.isSafeInteger(shape?.[key]) && shape[key]>=0 && shape[key]<=9999) counts[key]=shape[key];
+  return counts;
+}
 
 const issues=[
   [/No drawing submitted/i,"no_drawing"],
@@ -38,6 +50,23 @@ const issues=[
   [/script|beat|narration|outline/i,"script"],
 ];
 const issueCode=value=>writingIssue(value) || issues.find(([pattern])=>pattern.test(value))?.[1] || "validation";
+
+// What a rejected drawing was made of, as sizes and counts only. Without it
+// the cause of a rejection can only be guessed from the saved result, which
+// is by then a later, corrected drawing.
+function drawingCounts(source) {
+  if (typeof source!=="string" || source.length>200000) return undefined;
+  try {
+    const {html,css,tracks,design}=JSON.parse(source) || {};
+    const count=pattern=>typeof html==="string"?(html.match(pattern) || []).length:0;
+    const list=Array.isArray(tracks)?tracks:[];
+    return {html:typeof html==="string"?html.length:0,css:typeof css==="string"?css.length:0,tracks:list.length,
+      compoundTargets:list.filter(t=>typeof t?.target!=="string" || !/^[.#][A-Za-z_][\w-]*$/.test(t.target)).length,
+      symbols:count(/<symbol\b/gi),uses:count(/<use\b/gi),castSymbols:count(/<symbol\b[^>]*\sid=["']cast-/gi),
+      castOther:count(/<(?!symbol\b|use\b)[a-z]+\b[^>]*\sid=["']cast-/gi),castUses:count(/<use\b[^>]*href=["']#cast-/gi),
+      ...(design?{design:true}:{})};
+  } catch { return undefined; }
+}
 
 export function dispatchTrace(run,worker) {
   const usage=run.tokenUsage;
@@ -66,10 +95,16 @@ export function resultTrace(dispatch,reply,outcome,usage) {
         else if (info?.ok===false) item.issue=issueCode(info.error);
       } catch { /* non-JSON tool output */ }
     }
+    if (item.issue && ["write_scene","repair_scene"].includes(name)) item.drawing=drawingCounts(call.function?.arguments);
     return item;
   });
   if (outcome.names.includes("web_research")) trace.calls.push({name:"web_research"});
   if (outcome.problem) trace.issue=issueCode(outcome.problem);
+  const parts=writingParts(outcome.problem);
+  if (parts.length>1) trace.issues=parts;
+  if (faults.has(outcome.fault)) trace.fault=outcome.fault;
+  if (outcome.shape) trace.shape=replyCounts(outcome.shape);
+  if (outcome.extended) trace.extended=true;
   if (outcome.visualFallback) trace.visualFallback=outcome.visualFallback;
   if (["length","duration","capacity","tracks","requested","draft","invalid"].includes(outcome.constraint)) {
     trace.constraint=outcome.constraint;

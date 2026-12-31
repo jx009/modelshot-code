@@ -122,6 +122,24 @@ it("stops hidden polling, refreshes immediately on return and keeps confirmed co
   expect(screen.getByText("画面 · 8/8")).toBeTruthy();
 });
 
+it.each([
+  ["a rough storyboard", { natural:true, target:50, cues:[{ id:1, start:0, end:4 }, { id:2, start:4, end:12 }, { id:0, start:12, end:50 }] },
+    /已识别 2 段分镜。.*不会念出来。你写的时间只作参考，配音保持正常语速，成片可能比 50 秒短或长。配音后按实录调整每镜时长。/],
+  ["a storyboard without times", { natural:true, cues:[{ id:1, start:null, end:null }, { id:2, start:null, end:null }] }, /已识别 2 段分镜。.*不会念出来。配音后按实录调整每镜时长。/],
+  ["an ordinary script", undefined, /配音后按实录调整每镜时长。/],
+])("explains pictures and timing before approval for %s", async (_, storyboard, expected) => {
+  const scenes=["一团面，怎么就变大了？", "先看这一秒。"].map((narration,i) => ({ shotId:`s${i}`, title:narration, description:"面团", narration, duration:4, transition:"cut" }));
+  const question={ id:"plan", role:"assistant", kind:"script", voiceSteps:2, options:[], sound:{ voice:{ mode:"native" }, effects:true, captions:"outline", music:"original", tone:"auto" },
+    plan:{ title:"面团", autoDuration:true, scenes, writing:{ stage:"approval", meta:{ brief:"", ...(storyboard ? { storyboard } : {}) } } } };
+  api.mockImplementation(async url => url.includes("open=1") ? { ...initial, session:{ ...initial.session, messages:[initial.session.messages[0], question] },
+    run:{ ...initial.run, busy:false, status:"waiting_input", progress:null } } : url.includes("catalog=1") ? { models:[], voices:[] } : new Promise(() => {}));
+  render(<AnimationStudio sessionId="s"/>);
+  await advance(1);
+  const text=screen.getByRole("region", { name:"制作前核对" }).textContent;
+  expect(text).toMatch(expected);
+  expect(text.includes("已识别")).toBe(!!storyboard);
+});
+
 it("does not infer a shot from the draft, missing targets, or a pending redraw", () => {
   const phase = progress => productionPhase({ usage:{ pendingVisuals:[1] }, progress }, initial.session, true);
   expect(phase(null)).toBe("正在同步制作进度");

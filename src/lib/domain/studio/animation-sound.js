@@ -23,7 +23,7 @@ import { activeTrack } from "./music-library.js";
 import { resolveStudioConfig } from "./providers.js";
 import {readSpeechProof} from "./speech-preview.js";
 import { currentProofs, speechPublished, visibleVoices,proofUrl } from "./speech-proof.js";
-import {synthesizeSpeech} from "./voice.js";
+import {synthesizeSpeech,VOICE_TEXT_MAX} from "./voice.js";
 import { validateNarration } from "./animation-voice.js";
 import { ANIMATION_MEDIA_BYTES } from "./animation-templates.js";
 
@@ -77,7 +77,30 @@ export async function personalChannel(userId) {
   return voiceChannel && {...voiceChannel,voiceOptions:JSON.parse(row.config).voiceOptions,updatedAt:row.updatedAt};
 }
 
-async function libraryChannel(voice,userId,inspectSample=false) {
+// Whether the chosen voice can still be recorded. A new film must match the
+// current offer exactly. A film already in production only needs its voice to
+// still be on offer: an administrator's later edit to the price, the limits or
+// any other setting of the voice service applies to new films, and this one
+// is finished, and billed, as it was approved.
+export function voiceStillOffered(voice,offered,approved=false) {
+  if (!offered) return false;
+  if (!voice.id?.startsWith("pv:") && !offered.voices.some(item=>item.id===voice.id)) return false;
+  if (approved) return true;
+  return offered.meter?.unit===voice.meter?.unit && offered.meter?.rate===voice.meter?.rate && offered.cost===voice.cost && offered.quote===voice.quote;
+}
+
+// What a recording for an approved film may use. The line and its speed were
+// accepted with the script, so a text limit lowered or a speed control turned
+// off afterwards does not apply to it. When the service itself refused the
+// approved speed, the next attempt records at normal speed and the shot
+// follows the recording.
+export function approvedRecording(options,voice,plainSpeed=false) {
+  const wanted=voice.speed ?? 1;
+  const speed=plainSpeed && !options.speed ? 1 : wanted;
+  return {speed,options:{...options,textLimit:Math.max(options.textLimit || VOICE_TEXT_MAX,VOICE_TEXT_MAX),speed:!!options.speed || speed!==1}};
+}
+
+async function libraryChannel(voice,userId,inspectSample=false,approved=false) {
   if (voice.backup) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   if (cosyModel(voice.provider)) throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
   if (voice.provider===REFERENCE_PROVIDER) {
@@ -91,7 +114,7 @@ async function libraryChannel(voice,userId,inspectSample=false) {
   ], { isolationLevel:"RepeatableRead" });
   const offered = row && tool?.isEnabled !== false && voiceOffer(row,userId);
   const personal=voice.id?.startsWith("pv:");
-  if (!offered || offered.meter?.unit!==voice.meter?.unit || offered.meter?.rate!==voice.meter?.rate || offered.cost !== voice.cost || offered.quote !== voice.quote || (!personal && !offered.voices.some(item => item.id === voice.id))) {
+  if (!voiceStillOffered(voice,offered,approved)) {
     throw new AppError("ANIMATION_LIBRARY_CHANGED", 409);
   }
   const { voiceChannel } = resolveStudioConfig([row],tool ? [tool] : [],voice.provider,"voice","tts",{ pinned:true });
@@ -174,20 +197,23 @@ export async function validateSound(userId, sound, duration,scenes) {
   if (bytes > ANIMATION_MEDIA_BYTES) throw new AppError("ANIMATION_MEDIA_LIMIT",413);
 }
 
-export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
+// production: set for a film whose script and voice were already approved.
+export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit,production) {
   if (voice?.mode!=="library") throw new AppError("ANIMATION_LIBRARY_CHANGED",409);
-  const provider=await libraryChannel(voice,userId);
+  const listed=await libraryChannel(voice,userId,false,!!production);
+  const take=production?approvedRecording(listed.voiceOptions,voice,production.plainSpeed):{speed:voice.speed ?? 1,options:listed.voiceOptions};
+  const provider=production?{...listed,voiceOptions:take.options}:listed;
   const model=provider.personalVoice && provider.voiceOptions.protocol==="volc"?"seed-icl-2.0":provider.model;
   let requestId=null,marks,timing,billedCharacters,billedMs,words,pauseIssue=false;
   const bytes=await withSpeechSlot(provider,scene.narration,()=>synthesizeSpeech(provider,{
     onWords:value=>{words=value;},
     onBillingMs:value=>{billedMs=value;},
-    onMarks:value=>{marks=value;},onReceipt:id=>{requestId=id;},onUsage:n=>{billedCharacters=n;},text:scene.narration,voice:voice.id,speed:voice.speed ?? 1,
+    onMarks:value=>{marks=value;},onReceipt:id=>{requestId=id;},onUsage:n=>{billedCharacters=n;},text:scene.narration,voice:voice.id,speed:take.speed,
     signal:AbortSignal.timeout(Math.min(timeout,(provider.voiceOptions.timeout||120)*1000)),
   }),undefined,async()=>{
     // Admission can queue: verify the selected channel and signed quote again
     // before recording a paid dispatch. No retry on a second model.
-    await libraryChannel(voice,userId);
+    await libraryChannel(voice,userId,false,!!production);
     await beforeSubmit?.(provider.name,model);
   });
   const duration=await validateNarration(bytes,scene.duration+allowance,undefined,info=>{
@@ -198,6 +224,6 @@ export async function speak(scene,voice,timeout,allowance,userId,beforeSubmit) {
   if (provider.voiceOptions.protocol==="cosyvoice" && !billedCharacters) {
     billedCharacters=Array.from(scene.narration.trim()).reduce((n,c)=>n+(/\p{Script=Han}/u.test(c)?2:1),0);
   }
-  return {bytes,duration,timing,pauseIssue,requestId,model,speechProvider:provider.name,costUsd,billedCharacters,billedMs,
+  return {bytes,duration,timing,pauseIssue,requestId,model,speechProvider:provider.name,costUsd,billedCharacters,billedMs,speed:take.speed,
     fixedCost:speechCredits(voice,scene.narration,billedMs?billedMs/1000:duration),tokens:{inputTokens:0,cachedInputTokens:0,outputTokens:0}};
 }

@@ -31,6 +31,7 @@ import { Music, Undo2, Redo2, Upload, ChevronDown, FileText, Eye, Save, Ban, Tra
 import { api, requestKey, terminalStatus } from "@/lib/client-api";
 import { uploadImage } from "@/lib/upload-image";
 import { animationMessage } from "./messages";
+import { tourLabel } from "@/lib/video/tour-scene";
 
 const field = "min-w-0 rounded-lg border border-divider bg-bg-page px-3 py-2 text-primary-text";
 const button = "rounded-lg border border-divider px-3 py-2 text-primary disabled:opacity-40";
@@ -53,7 +54,7 @@ export default function AnimationMixer({ saveArt,ratio,ref,openVoices,library:vo
   const [ask,decision] = useDecision(zh);
   const t = (cn, en) => zh ? cn : en;
   const section=mixerSection(targetLane?.lane);
-  const [original] = useState(() => file.scenes.map(scene => ({ labels:[],voiceFade:scene.voiceFade,panels:scene.panels?.map(p=>({imageId:p.imageId ?? null})),layers:scene.layers || [],imageLayout:scene.imageLayout,voiceOffset:scene.voiceOffset||0, voiceGain:scene.voiceGain??1,fx:scene.fx||[], subtitles:scene.subtitles ?? null,captionStyle:scene.captionStyle ?? null,captionsLocked:!!scene.captionsLocked,narration: scene.narration || "", imageId: scene.imageId || null, voiceId: scene.voiceId || null, transition: scene.transition || "cut" })));
+  const [original] = useState(() => file.scenes.map(scene => ({ labels:[],voiceFade:scene.voiceFade,panels:scene.panels?.map(p=>({imageId:p.imageId ?? null})),layers:scene.layers || [],imageLayout:scene.imageLayout,voiceOffset:scene.voiceOffset||0, voiceGain:scene.voiceGain??1,fx:scene.fx||[], subtitles:scene.subtitles ?? null,captionStyle:scene.captionStyle ?? null,captionsLocked:!!scene.captionsLocked,...(scene.tour?{screenDemo:!scene.tour.off}:{}),narration: scene.narration || "", imageId: scene.imageId || null, voiceId: scene.voiceId || null, transition: scene.transition || "cut" })));
   const [history,dispatch]=useReducer(mixReducer,null,()=>mixHistory({scenes:original,captions:file.captions,speechFade:file.speechFade,
     scoreVolume:file.scoreVolume ?? 1,bed:file.bed || defaultBed,fxVolume:file.fxVolume ?? 1,voiceVolume:file.voiceVolume ?? 1,
     musicDuration:file.musicDuration,musicAsset:file.musicAsset,speechAsset:file.speechAsset,effects:file.effects,
@@ -349,6 +350,12 @@ export default function AnimationMixer({ saveArt,ratio,ref,openVoices,library:vo
       </Choice></div>}
       {active && section==="voice" && <VoicePicker key={clip.shotId} library={voiceLibrary} {...{zh,onListen}} refresh={refreshVoices} speaker={clip.voiceId===original[index].voiceId?clip.speaker:null}
         reason={voiceReason} correction={canRecordEdit} review={key=>canRecordEdit?correct(key):openVoices(index+1,key)}/>}
+      {section==="assets" && file.scenes[index].tour && <div className="vt-field"><span>{t("画面来源","Picture")}</span>
+        <Choice zh={zh} aria-label={t("画面来源","Picture")} value={scene.screenDemo===false?"drawing":"screen"} disabled={clip.locked}
+          title={tourLabel(file.scenes[index].tour)} onChange={event=>patch({screenDemo:event.target.value==="screen"})}>
+          <option value="screen">{t("本站真实页面","Real interface")}</option>
+          <option value="drawing">{t("示意图","Illustration")}</option>
+        </Choice></div>}
       {section==="assets" && scenes.length>1 && <div>
         {index>0 && <div className="vt-field"><span>{t("画面转场", "Transition")}</span>
           <Choice zh={zh} aria-label={t("画面转场", "Transition")} value={scene.transition || "cut"} disabled={clip.locked} onChange={event=>patch({transition:event.target.value})}>

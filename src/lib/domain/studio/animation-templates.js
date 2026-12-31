@@ -5,6 +5,7 @@ import {playbackPieces} from "../../video/film-splice.js";
 import { cameraLayout } from "../../video/reframe.js";
 import { shotCaptions } from "../../video/animation-director.js";
 import { filmWatermark, filmWatermarkStyle } from "../../video/film-watermark.js";
+import { clearLeftovers, tourScene } from "../../video/tour-scene.js";
 /**
  * 动画工程的起始文件与预览文档。
  *
@@ -602,13 +603,29 @@ export function sceneDocument(scenes, width, height, seconds, captions = "off", 
   // 发布文档只保留播放所需数据，作品之外的脚本说明与素材 ID 不进入源码。
   // Read the parent shot before expanding its splice windows. The canvas
   // remains opaque on dissolves even when captions hide the chapter guide.
+  // A shot that walks through this site's own interface plays the captured
+  // pages. Its drawing stays in the project as the fallback, and is used
+  // whenever the captures are not loaded.
+  let covered=false;
+  scenes=scenes.map(scene=>{
+    const tour=scene.tour && tourScene(scene,width,height,pictures,shotCaptions(scene,width));
+    const after=covered && !tour && Array.isArray(scene.tracks);
+    covered=!!tour;
+    if (after) return {...scene,tracks:clearLeftovers(scene.tracks)};
+    return tour?{...scene,...tour,vector:undefined,imageId:undefined,imageLayout:undefined,film:undefined,camera:undefined,styleTemplate:undefined}:scene;
+  });
   const color=scenes[0]?.paper;
   const paper=typeof color==="string" && /^#[0-9a-f]{6}$/i.test(color)?"--film-paper:"+color+";":"";
   const images = {}, keys = new Map();
   let licensed = false;
-  const playback = scenes.flatMap(scene=>playbackPieces(scene,width)).map(({ index,from,rate,layers:stack,html, css, tracks, start, duration, transition, narration, ready, imageId, imageLayout, film, subtitles, phraseCaptions, phraseTiming, captionStyle,voiceReview,voiceTiming,voiceDuration, voiceOffset, voiceId, camera, vector,styleTemplate }) => {
+  const playback = scenes.flatMap(scene=>playbackPieces(scene,width)).map(({ index,from,rate,layers:stack,html, css, tracks, start, duration, transition, narration, ready, imageId, imageLayout, film, subtitles, phraseCaptions, phraseTiming, captionStyle,voiceReview,voiceTiming,voiceDuration, voiceOffset, voiceId, camera, vector,styleTemplate,tourLayers }) => {
     const localPaper=styleTemplate?.palette?.paper;
     const layers = {};
+    for (const [slot,id] of Object.entries(tourLayers || {})) {
+      if (!keys.has(id)) keys.set(id, `image${keys.size}`);
+      layers[slot] = keys.get(id);
+      images[layers[slot]] = pictures[id];
+    }
     for (const slot of ["art","icon"]) {
       const source = film && pictures[`film:${film}:${slot}`];
       if (!source) continue;

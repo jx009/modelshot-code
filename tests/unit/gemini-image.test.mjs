@@ -42,7 +42,8 @@ it("posts GenerateContent with inline references, aspect ratio and resolution", 
 });
 
 it("maps legacy sizes and auto aspect ratios onto protocol tiers", async () => {
-  mocks.fetch.mockResolvedValue(json({ candidates: [{ content: { parts: [{ inlineData: { data: png.toString("base64") } }] } }] }));
+  // A response body can be read once, so each of the two calls gets its own.
+  mocks.fetch.mockImplementation(async () => json({ candidates: [{ content: { parts: [{ inlineData: { data: png.toString("base64") } }] } }] }));
   await generateImage(config, { prompt: "A scene", size: "1024x1536" });
   expect(JSON.parse(mocks.fetch.mock.calls[0][1].body).generationConfig.imageConfig).toEqual({ aspectRatio: "2:3", imageSize: "1K" });
   await generateImage(config, { image: png, prompt: "A scene", size: "auto@4K" });

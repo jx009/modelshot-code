@@ -258,6 +258,9 @@ function ProductionStats({events,truncated}) {
     </span>}
   </div>;
 }
+const writeFaults={empty:"模型没有交出新段落",replayed:"模型只重复了已保存的段落",text:"新段落没有可用的文字",order:"新段落的编号接不上"};
+const shapeLabels={paragraphs:"段落",numbered:"带编号",first:"首个编号",ideas:"要点",changes:"改动",checks:"核对",restored:"补充引用",beats:"规划要点",facts:"事实",scenes:"分镜"};
+const shapeText=shape=>Object.keys(shapeLabels).filter(key=>shape[key]!=null).map(key=>shapeLabels[key]+" "+shape[key]).join("，");
 function AgentTrace({trace}) {
   if (!trace) return missing;
   const source=({worker:"后台",fallback:"页面接管",page:"仅本页"})[trace.source];
@@ -266,7 +269,9 @@ function AgentTrace({trace}) {
   return <details className="whitespace-normal leading-5">
     <summary className="cursor-pointer">
       {headline}
-      {trace.issue && <span className="block text-danger">{writingConstraints[trace.constraint] || traceIssues[trace.issue]}</span>}
+      {trace.issue && <span className="block text-danger">{writingConstraints[trace.constraint] ||
+        (trace.issues?.length?trace.issues.map(code=>traceIssues[code]).filter(Boolean).join("；"):traceIssues[trace.issue])}</span>}
+      {trace.fault && <span className="block text-danger">{writeFaults[trace.fault]}</span>}
       {trace.next && <span className="block text-secondary-text">下一步 · {strategies[trace.next]}</span>}
     </summary>
     <div className="text-secondary-text">
@@ -276,6 +281,8 @@ function AgentTrace({trace}) {
       {trace.context && <div>已读取衔接参考</div>}
       {!!trace.stalled && <div>连续未保存新成果 {trace.stalled} 轮</div>}
       {trace.noCharge && <div>本次未扣用户积分</div>}
+      {trace.shape && !!shapeText(trace.shape) && <div>模型本次交回：{shapeText(trace.shape)}</div>}
+      {trace.extended && <div>稿件超出所选时长，已按实际需要延长</div>}
     </div>
     <ol>{calls.map((call,i)=><li key={i}>
       <code>{call.name}</code>{call.shot?` · 镜 ${call.shot}`:""}
@@ -312,6 +319,12 @@ function OriginalInput({input,version}) {
   </details>;
 }
 
+// Why a film could not be restarted for its owner, in the operator's words.
+const refused={INSUFFICIENT_CREDITS:"用户可用积分不足，充值后再拉起。",ANIMATION_VOICE_LONG:"配音超出镜头时长，需要用户本人选择处理方式。",
+  ANIMATION_EDIT_PENDING:"有一项修改在等用户本人确认。",ANIMATION_REVISION_STALE:"这不是项目的当前版本，或没有可补画的镜头。",
+  ANIMATION_RUN_BUSY:"任务状态已变化或正在处理，请刷新后核对。",ANIMATION_NOT_CONFIGURED:"任务所用的模型通道未启用。",
+  ANIMATION_BACKGROUND_OFFLINE:"后台制作已关闭。",ANIMATION_RUN_NOT_FOUND:"找不到这个任务。"};
+
 function RecordDetails({id,close,project,changed,lookupSample}) {
   const [ask,dialog]=useDecision(true);
   const [reason,setReason]=useState(""),[working,setWorking]=useState(false),[result,notify]=useState("");
@@ -320,13 +333,17 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
   const r=data?.item;
   async function act(action,entry) {
     if (working || !reason.trim() || !data?.canManage) return;
-    const label=action==="refund"?`向账号 ${r.owner} 原路退回 ${entry.creditsCharged} 积分？原结算记录保留。`:`重新排队导出 V${r.version}？不重做镜头或配音，不扣用户积分。`;
+    const label=action==="resume"?`代账号 ${r.owner} 继续制作 V${r.version}？将按当前报价继续，费用从该用户积分扣除。`:action==="refund"?`向账号 ${r.owner} 原路退回 ${entry.creditsCharged} 积分？原结算记录保留。`:`重新排队导出 V${r.version}？不重做镜头或配音，不扣用户积分。`;
     if (!await ask(`${label}\n任务 ${r.id}\n原因：${reason.trim()}`,"确认运营操作","确认执行")) return;
     setWorking(true);notify("");
     try {
-      await api("/api/admin/video-records",{method:"POST",key:requestKey(),body:{id:entry.id,runId:id,reason:reason.trim(),action,confirm:true}});
-      notify("操作已记录。请核对下方记录。");setReason("");refresh();changed();
-    } catch {notify("操作未确认。请刷新并核对原记录、账单和导出服务状态。请勿重复提交。");}
+      const done=await api("/api/admin/video-records",{method:"POST",key:requestKey(),body:{id:entry.id,runId:id,reason:reason.trim(),action,confirm:true}});
+      notify(action!=="resume"?"操作已记录。请核对下方记录。":done?.did?.includes("fillShots")?"已开新版本补画剩余镜头。请回到列表查看最新版本。":"已拉起，后台会接手制作。");
+      setReason("");refresh();changed();
+    } catch (error) {
+      if (action==="resume") {notify(refused[error?.code] || `未能拉起（${error?.code || "未知错误"}）。请刷新后核对任务状态。`);refresh();}
+      else notify("操作未确认。请刷新并核对原记录、账单和导出服务状态。请勿重复提交。");
+    }
     finally {setWorking(false);}
   }
   const eligible=data?.canManage && !working && reason.trim().length>=3;
@@ -350,7 +367,8 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
         <summary>运营操作 · 需填写原因并二次确认</summary>
         <input value={reason} onChange={e=>setReason(e.target.value)} maxLength={500} className="vr-input" aria-label="原因或工单号" placeholder="原因或工单号（至少 3 个字符）"/>
         {lastExport?.status==="failed" && <button type="button" disabled={!eligible} className={button} onClick={()=>act("retryExport",lastExport)}>重试最后一次失败导出</button>}
-        <p>可在下方结算表按原积分批次退回单笔费用。运行中版本和缺少原批次的历史记录不可操作。不代用户重新发起付费调用。</p>
+        {["paused","held","failed"].includes(r.status) && <button type="button" disabled={!eligible} className={button} onClick={()=>act("resume",{id})}>拉起任务（代用户继续制作）</button>}
+        <p>可在下方结算表按原积分批次退回单笔费用。运行中版本和缺少原批次的历史记录不可操作。拉起任务会代用户接受当前报价并继续制作，费用从该用户积分扣除；配音超长、待确认的修改这类需要用户本人选择的情况不代办。</p>
       </details>}
       {result && <p role="status">{result}</p>}
       <h3>制作步骤及导出</h3>

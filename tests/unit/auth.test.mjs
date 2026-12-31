@@ -10,11 +10,16 @@ beforeEach(() => { findUnique.mockReset(); getSiteConfigs.mockReset().mockResolv
 describe("identity and session baseline", () => {
   it("uses a thirty-day JWT session and hides a disabled Google provider", async () => {
     getSiteConfigs.mockResolvedValue({ google_client_id: "id", google_client_secret: "secret", google_login_enabled: "false" });
-    const options = await buildAuthOptions();
+    const options = await buildAuthOptions({ providers: true });
     expect(options.session).toEqual({ strategy: "jwt", maxAge: 30 * 86400 });
     expect(options.providers.some(provider => provider.id === "google")).toBe(false);
     getSiteConfigs.mockResolvedValue({ google_client_id: "id", google_client_secret: "secret", google_login_enabled: "true" });
-    expect((await buildAuthOptions()).providers.some(provider => provider.id === "google")).toBe(true);
+    expect((await buildAuthOptions({ providers: true })).providers.some(provider => provider.id === "google")).toBe(true);
+    // Only the sign-in route asks for providers. Session checks skip the
+    // Google settings, so one failed settings read cannot sign anyone out.
+    getSiteConfigs.mockClear();
+    expect((await buildAuthOptions()).providers.some(provider => provider.id === "google")).toBe(false);
+    expect(getSiteConfigs).not.toHaveBeenCalled();
   });
   it("recovers a dropped database connection without losing a valid session", async () => {
     findUnique.mockRejectedValueOnce(new Error("connection reset")).mockResolvedValue({ credits: 18, role: "user", status: "active", sessionVersion: 0 });

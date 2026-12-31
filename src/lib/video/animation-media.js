@@ -6,6 +6,7 @@ import {readMention,mentionedImage} from "./image-references.js";
 import {visualSources} from "./clip-sources.js";
 import {mixPlan,publicTrack} from "./audio-plan.js";
 import { filmImage } from "./film-templates.js";
+import { tourPictures } from "./tour-scene.js";
 import { renderScore } from "./animation-score.js";
 import { ANIMATION_MEDIA_BYTES, previewDocument, sceneDocument, standaloneDocument } from "../domain/studio/animation-templates.js";
 import {filmMediaBytes} from "./film-capacity.mjs";
@@ -66,6 +67,16 @@ export async function filmPictures(id, signal, thumb=false, pictures={}, budget=
   return pictures;
 }
 
+// The captured pages of this site are optional. Without them the shot plays
+// its drawing, so a failed download never blocks the preview.
+async function interfacePictures(file,scenes,width,height,pictures,budget,signal) {
+  for (const {key,path} of tourPictures(scenes,width,height)) {
+    if (pictures[key]) continue;
+    try {pictures[key]=file.pictures?.[key] || await dataUrl(path,signal,budget,"image");}
+    catch (error) {signal?.throwIfAborted();if (error?.code==="ANIMATION_MEDIA_LIMIT") throw error;}
+  }
+}
+
 async function stickerPictures(file,scenes,pictures,budget,signal) {
   for (const {id,key,src} of usedStickers(scenes)) {
     try {
@@ -95,6 +106,7 @@ export async function layerDocument(file,scene,width,height,captions,signal) {
       await dataUrl(`/api/assets/${encodeURIComponent(imageId)}?delivery=proxy&preview=1280`,signal,budget,'image');
   }
   await stickerPictures(file,[shot],pictures,budget,signal);
+  await interfacePictures(file,[shot],width,height,pictures,budget,signal);
   return previewDocument('html',sceneDocument([shot],width,height,scene.duration,captions,pictures,true),false,'',scene.duration,0);
 }
 
@@ -162,6 +174,7 @@ export async function prepareAnimation(file, session, signal, onVisuals) {
     });
   }
   if (usedStickers(file.scenes).length) images.set("stickers:",linked=>stickerPictures(file,file.scenes,pictures,budget,linked));
+  if (tourPictures(file.scenes,width,height).length) images.set("tour:",linked=>interfacePictures(file,file.scenes,width,height,pictures,budget,linked));
   const specs=mixPlan(file,file.scenes,file.score || [],duration);
   let preview=file.preview,remaining=images.size;
   function showPicture() {

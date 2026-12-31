@@ -61,8 +61,11 @@ export function speechWarnings(plan,usage) {
   return (plan.scenes || []).flatMap((row,i)=>{
     const s=identified(row,i);
     const takes=speechSlices(s);
-    const warnings=takes.filter(t=>(t.review?.pauseIssue || ['review','unavailable'].includes(t.review?.status)) &&
-      !usage?.heard?.includes(listenKey(s,t)));
+    // Only a take the review actually heard as different is marked. A review
+    // service that did not answer, or a take reused from an audition, says
+    // nothing about the recording and is not the viewer's job to make up for.
+    const suspect=t=>t.review?.pauseIssue || t.review?.status==='review' && t.review.reason!=='audition';
+    const warnings=takes.filter(t=>suspect(t) && !usage?.heard?.includes(listenKey(s,t)));
     return warnings.length?[{index:i+1,scene:s,keys:warnings.map(t=>listenKey(s,t)),
       pauseIssue:warnings.some(t=>t.review.pauseIssue),manual:warnings.some(t=>t.review.reason==='manual'),audition:warnings.some(t=>t.review.reason==='audition'),unavailable:warnings.some(t=>t.review.status==='unavailable'),tail:warnings.some(t=>t.review.tail)}]:[];
   });

@@ -80,6 +80,7 @@ const mixSchema=z.object({ ...cursor,rows:arrangement.optional(), revision:z.num
       imageLayout:z.object({x:z.number().min(0).max(100),y:z.number().min(0).max(100),w:z.number().min(5).max(100),h:z.number().min(5).max(100),fit:z.enum(["cover","contain"]),layer:z.enum(["overlay","background","icon"])}).strict().optional(),
       voiceFade,voiceFit:fitChoice.optional(),voiceOffset:position.optional(),voiceGain:positiveLevel.optional(),fx:z.array(effect).max(12).optional(),
       subtitles:subtitles.nullable().optional(), captionStyle:captionStyle.nullable().optional(), captionsLocked:z.boolean().optional(),
+      screenDemo:z.boolean().optional(),
       narration: z.string().trim().max(400), voiceId: sessionId.nullable(), imageId: sessionId.nullable(),
       transition: z.enum(["slide", "fade", "cut"]),
     }).strict()).min(1).max(TIMELINE_SLOTS) }).strict();

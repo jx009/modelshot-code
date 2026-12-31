@@ -30,6 +30,7 @@ export default function ScriptEditor({edits,locked,zh,originals,source,hidden}) 
   const editable=rows.some(row=>!locked(row));
   const restructure=(!source || usesEditorialPlan(source)) && rows.every(row=>!locked(row));
   const byId=new Map(rows.map(row=>[row.shotId,row]));
+  const staged=[...originals?.values() || []].some(row=>row.storyCue);
   const proposals=(review?.changes || []).filter(item=>!dismissed.includes(item.shotId));
   const matches=item=>{
     const row=byId.get(item.shotId);
@@ -143,6 +144,8 @@ export default function ScriptEditor({edits,locked,zh,originals,source,hidden}) 
           toolbar.current?.scrollIntoView?.({block:"start"});
         }}><Sparkles size={13}/>{range?t("改选区","Edit selection"):t("改本段","Edit paragraph")}</button>}
       </small></span>
+      {staged && row.description?.trim() && row.description!==row.title && <p className="vs-script-picture"><b>{t("画面","Picture")}</b> · {
+        rows[i-1]?.description===row.description?t("接上一段，同一个画面","Same picture, continued"):row.description}</p>}
       <textarea ref={el=>{if (el) fields.current.set(row.shotId,el);else fields.current.delete(row.shotId);}}
         value={row.narration} aria-label={t("第 "+(i+1)+" 段旁白","Paragraph "+(i+1))} rows={2} maxLength={400}
         readOnly={busy || !!locked(row)} onSelect={e=>select(row,e.currentTarget)} onFocus={e=>select(row,e.currentTarget)}

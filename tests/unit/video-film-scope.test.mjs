@@ -61,11 +61,12 @@ describe("Scope follows the author's request",()=>{
     expect(animationMessage("ANIMATION_ART_REVIEW",true)).toMatch(/动效/);
     expect(animationMessage("ANIMATION_PLAN_REVIEW",false,{writingStage:"review"})).toMatch(/review/i);
   });
-  it("recognizes broad history across wording, duration, language and shot count",()=>{
-    for (const request of [prompt,"20秒一镜到底，给我讲中国历史朝代更替","中国历代王朝更替，不要只讲宋朝","An overview of Chinese dynasties"]) {
-      expect(scope(request)).toMatchObject({kind:"timeline",survey:true,dynasticSurvey:true});
+  it("gives every brief the same guidance, with no rule written for one topic",()=>{
+    const general="For a survey, cover its major parts in the body.";
+    for (const request of [prompt,"20秒一镜到底，给我讲中国历史朝代更替","An overview of Chinese dynasties","可再生能源概览","讲讲番茄炒蛋怎么做"]) {
       const instructions=storyInstruction(request,directBrief(request),20);
-      expect(instructions).toContain("dynastic succession across eras");
+      expect(instructions).toContain(general);
+      expect(instructions).not.toMatch(/dynast|early dynasties|imperial/i);
       expect(instructions).not.toMatch(/one dated turning point|one recurring case|same case|choose the scope/i);
     }
   });
@@ -94,20 +95,19 @@ describe("Scope follows the author's request",()=>{
     expect(fields("只讲靖康之变",true).properties.coverage).toBeUndefined();
   });
 
-  it("does not accept one episode as a national survey even when relabeled",()=>{
-    const wrong=outline(tax,["北宋","临安","宋金"]);
-    const result=call("write_story",wrong);
-    expect(result.problem).toMatch(/scope mismatch/i);
-    expect(result.changes.size).toBe(0);
-    expect(repairDecision({rejections:1},result).pause).toBe("ANIMATION_PLAN_REVIEW");
-    expect(call("write_story",wrong,new Map(),scope(prompt,"只讲北宋灭亡后宋金并立")).planned).toBe(true);
+  it("does not judge how well a script covers its subject by matching words",()=>{
+    // Whether one episode answers a broad brief is the writer's and the
+    // editor's call. No list of periods is compared against the script.
+    const narrow=outline(tax,["北宋","临安","宋金"]);
+    const result=call("write_story",narrow);
+    expect(result.problem).toBeUndefined();
+    expect(result.planned).toBe(true);
+    expect(readPlan(result.changes,true).story.coverage).toEqual(["北宋","临安","宋金"]);
     const padded=[...tax,"秦汉、隋唐、宋元明清。"];
-    expect(call("confirm_script",{title:"中国王朝更替",coverage:["北宋","明清"],scenes:shots(padded)}).problem).toMatch(/scope mismatch/i);
-    const disguised=shots(tax).map(s=>({...s,visualSummary:arc.join(""),intent:"秦汉到明清"}));
-    expect(call("confirm_script",{coverage,scenes:disguised}).question).toBeUndefined();
+    expect(call("confirm_script",{title:"中国王朝更替",coverage:["北宋","明清"],scenes:shots(padded)}).problem).toBeUndefined();
   });
 
-  it("checks the assembled script against the accepted outline, not replacement labels",()=>{
+  it("keeps the outline's coverage names through later batches without rejecting a batch for them",()=>{
     const result=call("write_story",outline(arc));
     const draft=readPlan(result.changes,true);
     expect(draft.story.coverage).toEqual(coverage);
@@ -117,9 +117,9 @@ describe("Scope follows the author's request",()=>{
     const partial=save(readPlan(batch.changes,true));
     expect(timeline(partial)).toEqual([]);
     const missing=scenes.slice(2).map(s=>s.beat===3?{...s,scriptText:"分开的线重新汇合。"}:s);
-    const rejected=call("confirm_script",{coverage:["秦","明清"],scenes:missing},partial);
-    expect(rejected.problem).toContain("隋朝");
-    expect(rejected.changes.size).toBe(0);
+    const reworded=call("confirm_script",{coverage:["秦","明清"],scenes:missing},partial);
+    expect(reworded.problem).toBeUndefined();
+    expect(reworded.status).toBe("waiting_input");
     const complete=call("confirm_script",{scenes:scenes.slice(2)},partial);
     expect(complete.status).toBe("waiting_input");
     expect(editorPlan(filmSpec(complete.question.plan,{portable:true})).story.coverage).toEqual(coverage);
@@ -136,11 +136,12 @@ describe("Scope follows the author's request",()=>{
     }
   });
 
-  it("requires real body coverage beyond history without applying survey rules to a specific case",()=>{
+  it("records coverage names as written and never rejects a script for them",()=>{
     const energy=scope("可再生能源概览");
-    expect(()=>checkCoverage(energy,["风能","光伏"],["风能推动叶轮","风能发电"])).toThrow(/光伏/);
-    expect(()=>checkCoverage(energy,["风能","光伏"],["介绍发电","风能和光伏"])).toThrow(/spread/i);
-    expect(checkCoverage(energy,["风能","光伏"],["风能推动叶轮","光伏把光能转化为电能"])).toEqual(["风能","光伏"]);
-    expect(checkCoverage(scope("只讲风能"),null,["风能"])).toBeUndefined();
+    expect(checkCoverage(energy,["风能","光伏"],["风能推动叶轮","风能发电"])).toEqual(["风能","光伏"]);
+    expect(checkCoverage(energy,[" 风能 ","风能",""],["介绍发电"])).toEqual(["风能"]);
+    expect(checkCoverage(energy,null,["介绍发电"])).toBeUndefined();
+    expect(checkCoverage(scope("只讲风能"),["风能"],["风能"])).toBeUndefined();
+    expect(checkCoverage(scope(prompt),["北宋"],tax)).toEqual(["北宋"]);
   });
 });

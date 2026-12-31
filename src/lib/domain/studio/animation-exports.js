@@ -46,7 +46,8 @@ export async function enqueueExport(userId,{sessionId,runId,steps,price},key) {
       files:{where:{path:{in:[SPEC_FILE,OLD_TIMELINE]}},orderBy:[{path:"asc"},{createdAt:"desc"},{id:"desc"}],take:1,select:{content:true}}}});
     if (!run) throw new AppError("ANIMATION_RUN_NOT_FOUND",404);
     const plan=run.files?.[0]?.content && editorPlan(JSON.parse(run.files[0].content));
-    if (speechWarnings(plan,run.tokenUsage).length) throw new AppError("ANIMATION_LISTEN_REQUIRED",422);
+    // Only a recording the author supplied still has to be heard first.
+    if (speechWarnings(plan,run.tokenUsage).some(warning=>warning.manual)) throw new AppError("ANIMATION_LISTEN_REQUIRED",422);
     if (narrationMissing(plan,run.tokenUsage)) throw new AppError("ANIMATION_VOICE_MISSING",422);
     const where={stage:"export",progress:{not:null},status:pending};
     const active=await tx.videoOperation.findFirst({where:{...where,runId},select:fields});

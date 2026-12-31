@@ -1,5 +1,6 @@
 import {MIN_SHOT_SECONDS, filmSeconds,planSeconds} from "./shot-plan.js";
 import {briefNumbers,requestedSeconds,readingTime,narrationWeight} from "./film-pacing.js";
+import {readTimedScript} from "./timed-script.js";
 import {sentenceChunks,wordAligned} from "./speech-timing.js";
 import {defaultBed,recordingWindow} from "./audio-plan.js";
 import {scoreStyles} from "./score-styles.js";
@@ -12,7 +13,8 @@ export function directBrief(text = "") {
   const noVoice = silent || /(?:不要|不需要|不加|不含|无需|无)(?:任何)?(?:配音|旁白|解说|人声)|(?:只要|只有|仅|纯)(?:背景)?(?:音乐|配乐)|仅(?:保留)?背景音乐|no (?:voice|narration)|music only/i.test(text);
   const noText = /(?:不要|不需要|不加|无需|无)(?:任何)?(?:文字|文本)|no text/i.test(text);
   const noCaptions = noText || /(?:不要|不需要|不加|无需|无)字幕|no (?:subtitles|captions)/i.test(text);
-  const requested=requestedSeconds(text);
+  // The seconds in a storyboard are a rough plan. Speech sets the real length.
+  const requested=readTimedScript(text)?null:requestedSeconds(text);
   const requestedShots=explicitShots(text);
   return { lesson, history, spoken, noVoice, silent, noCaptions, noText, requested,...(requestedShots?{requestedShots}:{}), seconds: filmSeconds(requested ?? (lesson ? 60 : 12)) };
 }
@@ -26,6 +28,9 @@ function explicitShots(text) {
   const input=briefNumbers(String(text));
   for (const match of input.matchAll(/(\d+)\s*(?:个\s*)?(?:分镜|镜头|镜(?!头)|shots?\b|scenes?\b)/gi)) {
     if (/(?:第|每|每隔|不要|不限|不限制|不要限制|不要固定|不固定|(?:shot|scene)\s*#?)(?:在|为|于)?\s*$/i.test(input.slice(0,match.index))) continue;
+    // "每段对应一个镜头" pairs shots with paragraphs. It is no total.
+    const pairs=/(?:[每各逐]|[\d一]\s*[段句点条项步])[^，,。；;！？!?\n]*$/u.test(input.slice(0,match.index)) || /^\s*(?:per|for (?:each|every))\b/iu.test(input.slice(match.index+match[0].length));
+    if (Number(match[1])===1 && pairs) continue;
     if (Number(match[1])) return Number(match[1]);
   }
 }

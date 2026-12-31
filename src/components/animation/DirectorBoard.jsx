@@ -4,7 +4,6 @@ import ManuscriptReview from "./ManuscriptReview";
 import ScriptEditor from "./ScriptEditor";
 import {lockedPart,usesEditorialPlan} from "@/lib/video/manuscript";
 import {scoreLabel} from "@/lib/video/score-styles";
-import {storyReview} from "@/lib/video/film-story.js";
 import {storyboardReview,actionClock,sourceNumbers} from "@/lib/video/storyboard-review";
 import Sketch from "./ShotSketch";
 import TakePlayer from "./TakePlayer";
@@ -68,21 +67,13 @@ export function productionPhase(run, session, zh) {
 
 function ReviewSummary({scenes,zh,references,story}) {
   const t=(cn,en)=>zh?cn:en;
-  const {layouts,issues}=storyboardReview(scenes);
+  // Counts only. Judgements about wording or framing are not shown: a word
+  // pattern cannot tell a weak opening from a deliberate one.
+  const {layouts}=storyboardReview(scenes);
   const cited=scenes.filter(s=>sourceNumbers(s.sources,references.length).length).length;
-  issues.push(...storyReview(scenes,story,!!references.length));
-  const labels={
-    opening:t("开头偏泛，试着直接展示问题发生的瞬间","Open on the problem itself"),
-    closing:t("结尾直接回答开场的问题","Answer the opening question in the conclusion"),
-    reprise:t("几处说法相同，检查是否有意重复","Check whether the repeated line is deliberate"),
-    uncued:t("关键动作缺少对应的旁白短语，请核对声画时点","Check which words should trigger the visual change"),
-    claims:t("这些具体数字或论断没有关联资料，建议先核实","Verify these claims or numbers against a source"),
-    citations:t("朗读稿含链接、引用或格式符号","Remove links and markup from speech"),framing:t("构图较单一，可增加特写或对照","Consider varying framing"),
-    art:t("画面说明重复","Repeated visual direction"),copy:t("朗读稿重复","Repeated narration"),labels:t("多镜直接朗读了标题","Several lines only repeat titles")};
   return <div className="an-board-review">
     <span>{t(`${layouts} 种已识别构图 · ${cited}/${scenes.length} 镜附核查资料`,`${layouts} identified compositions · ${cited}/${scenes.length} shots with references`)}</span>
     <small>{t("参考链接不代表事实已验证。请核对年代、名称和因果关系。","References are not verification. Check dates, names and causal claims.")}</small>
-    {issues.map(issue=><p key={issue.code}>{labels[issue.code]} {issue.indices.length?`· ${t("镜头","Shots")} ${issue.indices.join(", ")}`:""}</p>)}
   </div>;
 }
 

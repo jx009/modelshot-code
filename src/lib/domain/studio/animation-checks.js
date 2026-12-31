@@ -112,16 +112,39 @@ export function checkLegacyHtml(content) {
   inspectMarkup(content, true);
 }
 
+// A shared stage keeps every resting actor in place with a track of its own.
+// Those are written by the editor, so only the authored moves count.
+const resting = track => track?.start === 0 && track.from && track.to &&
+  Object.keys(track.from).length === Object.keys(track.to).length &&
+  Object.entries(track.from).every(([key, value]) => track.to[key] === value);
+
 export function checkScene(scene, duration, requireLabel = false, inspectMotion=false) {
-  if (typeof scene.html !== "string" || !scene.html.trim() || scene.html.length > 40000 || typeof scene.css !== "string" || scene.css.length > 16000 || unsafeStyle(scene.css) || /[<>]/.test(scene.css)) fail("Use a short HTML fragment and local CSS only");
+  // Say which limit was missed. One shared sentence for five different
+  // causes left the illustrator guessing. A child combinator is plain CSS:
+  // without < nothing in a style sheet can open or close an element.
+  if (typeof scene.html !== "string" || !scene.html.trim()) fail("Supply the HTML of this shot");
+  if (scene.html.length > 40000) fail(`The HTML has ${scene.html.length} characters. The limit is 40000. Simplify the drawing`);
+  if (typeof scene.css !== "string") fail("Supply css as text, or an empty string");
+  if (scene.css.length > 16000) fail(`The CSS has ${scene.css.length} characters. The limit is 16000`);
+  if (unsafeStyle(scene.css)) fail("The CSS loads an outside resource or uses an unsafe rule. Use local CSS only");
+  if (scene.css.includes("<")) fail("Remove < from the CSS");
   const pictures=inspectMotion?new Set():null;
   const selectors = inspectMarkup(scene.html, false, true, requireLabel,pictures);
   const movement=inspectMotion?new Map():null;
-  if (!Array.isArray(scene.tracks) || !scene.tracks.length || scene.tracks.length > 80) fail("Add 1–80 motion tracks");
+  const authored = Array.isArray(scene.tracks) && scene.sharedStage ? scene.tracks.filter(track => !resting(track)).length : scene.tracks?.length;
+  if (!Array.isArray(scene.tracks) || !scene.tracks.length) fail("This shot has no motion tracks. Add at least one");
+  if (authored > 80 || scene.tracks.length > 330) fail(`This shot has ${authored} motion tracks. The limit is 80`);
   const used = new Map();
   let targets = 0;
+  // Report every faulty track of a drawing together, so one correction can
+  // settle them all instead of meeting them one rejection at a time.
+  const problems = [];
   for (const track of scene.tracks) {
-    if (typeof track?.target !== "string" || !/^[.#][A-Za-z_][\w-]*$/.test(track.target) || !selectors.has(track.target)) fail(`Missing or invalid target: ${track.target}`);
+   try {
+    if (typeof track?.target !== "string" || !/^[.#][A-Za-z_][\w-]*$/.test(track.target)) {
+      fail(`Track target ${String(track?.target).slice(0,60)} must be exactly one #id or one .class, never a descendant or pseudo selector. Give the moving element its own id`);
+    }
+    if (!selectors.has(track.target)) fail(`Track target ${track.target.slice(0,60)} is not in the HTML of this shot. Add that id or class to the element`);
 
     const matched = selectors.get(track.target);
     targets += matched.length;
@@ -151,6 +174,11 @@ export function checkScene(scene, duration, requireLabel = false, inspectMotion=
         used.set(key, intervals);
       }
     }
+   } catch (error) {
+    if (!problems.includes(error.message)) problems.push(error.message);
+    if (problems.length >= 4) break;
+   }
   }
+  if (problems.length) fail(problems.join(". "));
   return movement;
 }

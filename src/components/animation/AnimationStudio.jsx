@@ -163,6 +163,8 @@ function ScriptApproval({ ratio,catalog,refreshCatalog,onPicks,panel,openPanel,o
   const scriptLength=narrationLength(rows);
   const tracksFull=!speechTracksFit(sound,clips);
   const drafting=question.plan.writing?.stage==="approval";
+  const storyboard=question.plan.writing?.meta?.storyboard;
+  const roughly=storyboard && (storyboard.target || storyboard.cues.some(cue=>cue.id && cue.start!==null));
   const incomplete = ((drafting || question.plan.manuscript) && narration.some(line=>!line.trim())) ||
     generatedSpeech(sound) && (!clips || (intent.lesson && clips !== narration.length));
   const estimate = model && animationEstimate({ animationPricing:model.pricing, animationMaxOutputTokens:model.maxOutputTokens }, narration.length,
@@ -197,7 +199,11 @@ function ScriptApproval({ ratio,catalog,refreshCatalog,onPicks,panel,openPanel,o
       ? (zh?"旁白与原稿逐字核对，确认后再制作。":"The narration matches the original. Review before production.")
       : usesEditorialPlan(question.plan.manuscript) ? (zh?"请对照原文核对旁白、个人观点和数字。内容有遗漏可以按原稿扩写。":"Check the script, opinions and numbers against the source. Expand from the original to recover details.")
       : (zh?"可在分镜板逐段对照原稿，换回原文或修改讲稿。":"Compare each part on the storyboard and keep, edit or revert the narration.")}</p>}
-    {question.plan.autoDuration && generatedSpeech(sound) && clips>0 && <p>{zh?"配音后按实录调整每镜时长。手动修改分镜时长可固定节奏。":"Recorded speech sets the final cuts. Edit shot lengths to keep your own timing."}</p>}
+    {storyboard && <p>{zh?`已识别 ${storyboard.cues.filter(cue=>cue.id).length} 段分镜。画面说明已放到对应段落，只用来画画面，不会念出来。`
+      :`${storyboard.cues.filter(cue=>cue.id).length} storyboard cues found. Each picture is matched to its paragraph and never read aloud.`}</p>}
+    {question.plan.autoDuration && generatedSpeech(sound) && clips>0 && <p>{roughly && (zh?"你写的时间只作参考，配音保持正常语速"+(storyboard.target?`，成片可能比 ${storyboard.target} 秒短或长。`:"。")
+      :"Your times are a guide. Speech keeps its natural pace"+(storyboard.target?`, so the film may be shorter or longer than ${storyboard.target}s. `:". "))}
+      {zh?"配音后按实录调整每镜时长。手动修改分镜时长可固定节奏。":"Recorded speech sets the final cuts. Edit shot lengths to keep your own timing."}</p>}
     {question.plan.arrangement && model?.reviewFrames>=6 && <p>{zh?"估价包含关键帧检查和修复后的一次复查，按实际调用计费。":"The estimate includes frame review and one follow-up if repairs are made. Only actual calls are billed."}</p>}
     <div className="vs-script-controls">
       {[["voice",zh?"音色":"Voice",spokenBy || (zh?"选择音色":"Choose voice")], ["music",zh?"配乐":"Music",soundtrack],

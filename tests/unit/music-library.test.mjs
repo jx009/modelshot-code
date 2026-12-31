@@ -33,7 +33,13 @@ it("parses older motion projects without storyboard fields", () => {
 });
 
 it("exposes a preview url but no storage details to users", () => {
-  expect(presentTrack(track)).toEqual({ id: "track_1", name: "轻快清晨", mood: "欢快", duration: 60, assetId: "track_asset", previewUrl: "/api/video/music/track_1/audio" });
+  expect(presentTrack(track)).toEqual({ id: "track_1", name: "轻快清晨", mood: "欢快", category: "music", attribution: "", duration: 60, assetId: "track_asset", previewUrl: "/api/video/music/track_1/audio" });
+  // 署名与节拍对用户可见；授权明细、响度分析和上架状态只给后台。
+  const rights = { author: "作者", source: "https://example.com/track", license: "CC BY 4.0", attribution: "作者 / CC BY 4.0" };
+  const listed = presentTrack({ ...track, rights, analysis: { bpm: 120, lufs: -14, truePeak: -1 } });
+  expect(listed).toMatchObject({ attribution: "作者 / CC BY 4.0", bpm: 120 });
+  for (const key of ["rights", "analysis", "isActive", "sortOrder", "createdAt", "asset"]) expect(listed).not.toHaveProperty(key);
+  expect(presentTrack({ ...track, rights }, { admin: true })).toMatchObject({ rights, isActive: true, sortOrder: 1 });
 });
 
 it('only publishes a valid loop window with two numeric fields',()=>{

@@ -446,6 +446,16 @@ describe("spoken explainer direction", () => {
     expect(propose(script, true).problem).toMatch(/spoken/);
     expect(propose(data, false).question.plan.captions).toBe("outline");
     expect(propose(data, true, true).question).toMatchObject({ voiceSteps: 2, plan: { captions: "off" } });
+    // More narrated shots than the mix can hold goes back to the director with
+    // both numbers. It is not passed on to the author at approval.
+    const crowded = (voiceInputs, nativeVoice = true) => applyToolCalls({ ...html, nativeVoice, direction: { ...direction, voiced: nativeVoice, voiceInputs } }, { tool_calls: [call("confirm_script", data)] }, files);
+    const refused = crowded(1);
+    expect(refused.question).toBeUndefined();
+    expect(refused.problem).toMatch(/2 narrated shots/);
+    expect(refused.problem).toMatch(/at most 1 carry narration/);
+    expect(crowded(2).question).toMatchObject({ voiceSteps: 2 });
+    // A film without generated speech has no such limit.
+    expect(crowded(1, false).question.kind).toBe("script");
     expect(captionMode(data)).toBe("outline");
     expect(captionMode({ ...data, captions: "off" })).toBe("off");
   });

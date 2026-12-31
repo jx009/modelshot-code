@@ -5,8 +5,8 @@ import { rechargeReturnPath } from "../../src/lib/billing-return.js";
 import RetiredPricingPage from "../../src/app/[locale]/(creative)/pricing/page.js";
 import { RechargeProvider } from "../../src/components/billing/RechargeProvider";
 
-const mocks = vi.hoisted(() => ({ query: "", auth: vi.fn(), redirect: vi.fn(), dynamicCount: 0 }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(mocks.query), usePathname: () => "/zh", redirect: (...args) => mocks.redirect(...args) }));
+const mocks = vi.hoisted(() => ({ query: "", auth: vi.fn(), redirect: vi.fn(), permanent: vi.fn(), dynamicCount: 0 }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(mocks.query), usePathname: () => "/zh", redirect: (...args) => mocks.redirect(...args), permanentRedirect: (...args) => mocks.permanent(...args) }));
 vi.mock("next-intl", () => ({ useLocale: () => "zh" }));
 vi.mock("../../src/components/auth/AuthProvider", () => ({ useAuth: () => ({ open: mocks.auth }) }));
 vi.mock("../../src/components/ui/Modal", () => ({ default: ({ children, onClose, label }) => <div role="dialog" aria-label={label}>{children}<button onClick={onClose}>Close</button></div> }));
@@ -17,7 +17,7 @@ vi.mock("next/dynamic", () => ({ default: () => {
   return function Invite() { return <div role="dialog" aria-label="Invite" />; };
 } }));
 
-beforeEach(() => { mocks.query = ""; mocks.redirect.mockReset(); window.history.replaceState(null, "", "/zh"); });
+beforeEach(() => { mocks.query = ""; mocks.redirect.mockReset(); mocks.permanent.mockReset(); window.history.replaceState(null, "", "/zh"); });
 afterEach(cleanup);
 
 it("builds a localized modal return with only validated payment parameters", () => {
@@ -28,7 +28,9 @@ it("builds a localized modal return with only validated payment parameters", () 
 
 it("keeps old pricing bookmarks and payment returns redirect-only", async () => {
   await RetiredPricingPage({ params: Promise.resolve({ locale: "en" }), searchParams: Promise.resolve({ orderId: "old_order", checkout: "success" }) });
-  expect(mocks.redirect).toHaveBeenCalledWith("/en?panel=recharge&orderId=old_order&checkout=success");
+  // The pricing page is retired for good, so search engines are told it moved.
+  expect(mocks.permanent).toHaveBeenCalledWith("/en?panel=recharge&orderId=old_order&checkout=success");
+  expect(mocks.redirect).not.toHaveBeenCalled();
 });
 
 it("opens recharge on payment return and removes consumed parameters on close", async () => {

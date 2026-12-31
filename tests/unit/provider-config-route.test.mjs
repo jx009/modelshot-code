@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), audit: vi.fn(), update: vi.fn(), create: vi.fn(), list: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), audit: vi.fn(), update: vi.fn(), create: vi.fn(), list: vi.fn(), replay: vi.fn(), stored: vi.fn() }));
 vi.mock("../../src/lib/admin-auth", () => ({ requireAdmin: mocks.auth }));
-vi.mock("../../src/lib/prisma", () => ({ prisma: { modelProvider: { findMany: mocks.list } } }));
+vi.mock("../../src/lib/prisma", () => ({ prisma: { adminAuditLog: { findUnique: mocks.replay }, modelProvider: { findMany: mocks.list, findUnique: mocks.stored } } }));
 vi.mock("../../src/lib/domain/identity/admin-operation.js", () => ({ auditedOperation: mocks.audit }));
 vi.mock("../../src/lib/domain/studio/providers", () => ({ vision: vi.fn(), studioConfig: vi.fn(), generateImage: vi.fn() }));
 vi.mock("../../src/lib/domain/studio/cloud", () => ({ segmentCloudImage: vi.fn(), splitCloudImage: vi.fn() }));
@@ -13,8 +13,12 @@ import { GET, PATCH, PUT } from "../../src/app/api/admin/providers/route.js";
 beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue([{ id: "model", name: "gateway", kind: "openai", config: JSON.stringify({ model: "image-model", apiKeyEnc: "" }) }]);
   mocks.auth.mockResolvedValue({ user: { id: "root", role: "root" } });
+  // A save first looks for a finished replay of the same request, then reads the
+  // stored channel to decide whether it must be probed before taking the lock.
+  mocks.replay.mockReset().mockResolvedValue(null);
+  mocks.stored.mockReset().mockImplementation(async () => ({ id: "model", name: "gateway", kind: "openai", config: JSON.stringify({ model: "gpt-image-2.5-flare", scope: "public", studioCapability: "image", baseURL: "http://152.53.36.159:3000/v1", apiKeyEnc: "existing-encrypted-key" }) }));
   const tx = { $queryRaw: vi.fn(), modelProvider: {
-    findUnique: vi.fn(async () => ({ id: "model", name: "gateway", kind: "openai", config: JSON.stringify({ model: "gpt-image-2.5-flare", scope: "public", studioCapability: "image", baseURL: "http://152.53.36.159:3000/v1", apiKeyEnc: "existing-encrypted-key" }) })),
+    findUnique: mocks.stored,
     update: mocks.update, create: mocks.create, aggregate: vi.fn(async () => ({ _max: { priority: 1 } })),
   } };
   mocks.create.mockResolvedValue({ id: "new", name: "gateway", kind: "openai", displayName: "Gateway" });
@@ -47,6 +51,7 @@ it("saves the screenshot's HTTP gateway, preserves its key and normalizes pasted
     expect(JSON.parse(mocks.update.mock.calls.at(-1)[0].data.config)).toMatchObject({ baseURL: "http://152.53.36.159:3000/v1", apiKeyEnc: "existing-encrypted-key" });
   }
   expect(mocks.auth).toHaveBeenCalledWith(expect.any(Request), "root");
+  expect(mocks.replay).toHaveBeenCalledWith({ where: { businessKey: "operation:root:provider-http-fixture-key" }, select: { businessKey: true } });
 });
 it("creates HTTP channels and keeps ordinary configuration edits working", async () => {
   expect((await PUT(request("PUT", { kind: "openai", displayName: "Gateway", model: "image-model", baseURL: "http://152.53.36.159:3000/v1" }))).status).toBe(201);

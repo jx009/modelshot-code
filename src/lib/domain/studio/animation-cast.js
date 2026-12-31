@@ -78,6 +78,11 @@ function canvasInfo(html) {
       insert=node.sourceCodeLocation.startTag.endOffset;
       if (node.parentNode.nodeName==="#document-fragment" && node.parentNode.childNodes.filter(n=>n.tagName).length===1) root=node;
     }
+    // SVG lets <use> show any element that has an id. A figure the shot
+    // defines as a group in defs is as present as one in a symbol, so it is
+    // never looked up in, or rejected against, the saved cast.
+    const named=node.tagName && node.tagName!=="use" && attr(node,"id");
+    if (named && castId.test(named)) local.add(named);
     if (node.tagName==="symbol") {
       const id=attr(node,"id");
       local.add(id);
@@ -149,10 +154,14 @@ export function reuseDrawings(files,html,carryStage=false,{index,pieceIndex,css,
   else if (restyling && missing.includes("cast-stage")) cast.set("cast-stage",{
     markup:'<symbol id="cast-stage" viewBox="0 0 160 90"></symbol>'
   });
-  const definitions=missing.map(id=>{
-    if (!cast.has(id)) throw new Error("Unknown reusable drawing #"+id+". Define it in a local SVG symbol first.");
-    return cast.get(id).markup;
-  });
+  // Name every missing figure at once, and say what can be reused instead.
+  const unknown=missing.filter(id=>!cast.has(id));
+  if (unknown.length) {
+    const saved=[...castLibrary(files).keys()].slice(-12).map(id=>"#"+id);
+    throw new Error("No saved drawing named "+unknown.map(id=>"#"+id).join(", ")+". Draw "+(unknown.length>1?"each":"it")+
+      " inside this shot as <symbol id=\"...\" viewBox=\"...\"> before the <use>"+(saved.length?", or reuse a saved one: "+saved.join(", "):"")+".");
+  }
+  const definitions=missing.map(id=>cast.get(id).markup);
   // The complete fragment still passes the standard scene sanitizer, motion
   // validation and size limits before any write takes place.
   const defs="<defs>"+definitions.join("")+"</defs>";

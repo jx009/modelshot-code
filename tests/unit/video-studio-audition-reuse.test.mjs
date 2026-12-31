@@ -90,7 +90,7 @@ describe('V06/V12 • reuse settled whole-shot audio',()=>{
     receipt.credits=0;
     expect(await auditionMatches(db,'owner',voice,shots)).toHaveLength(1);
   });
-  it('charges only the remaining scope and forces review before delivery',async()=>{
+  it('charges only the remaining scope and does not ask the author to listen to a reused take',async()=>{
     const {db,store,shots}=fixture();
     const matches=await auditionMatches(db,'owner',voice,shots);
     expect(auditionPlan(voice,shots,matches,[]).amount).toBe(16);
@@ -101,7 +101,8 @@ describe('V06/V12 • reuse settled whole-shot audio',()=>{
     expect(shots[1].voiceId).toBeUndefined();
     const usage={nativeVoice:true,sound:{voice},reusedShots:[1]};
     expect(speechProgress({scenes:shots},usage)).toMatchObject({requested:1,ready:0});
-    expect(speechWarnings({scenes:shots},usage)[0]).toMatchObject({audition:true,index:1});
+    // A take the author already chose at the audition is not a suspect recording.
+    expect(speechWarnings({scenes:shots},usage)).toEqual([]);
     const tx={videoOperation:{createMany:vi.fn()},$queryRaw:vi.fn(),asset:{count:vi.fn(async()=>1)}};
     await lockAuditionAssets(tx,'owner',rows);await recordReuse(tx,'run',rows,[1],voice);
     expect(tx.videoOperation.createMany.mock.calls[0][0].data[0]).toMatchObject({stage:'reuse',shot:1,credits:0,voice:'speaker',auditionId:rows[0].assetId});

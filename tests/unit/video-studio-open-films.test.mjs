@@ -80,7 +80,10 @@ describe('Open film adaptations',()=>{
       film.parts.forEach((p,i)=>{
         expect(narrationFits(draft.shots[i].narration,film.scenes[i].duration)).toBe(true);
         expect(JSON.parse(preview.sources[`scenes/${i+1}.json`])).toEqual(p);
-        expect(p.html).not.toMatch(/<script|<animate|<image|data-film=|NaN|Infinity/i);
+        expect(p.html).not.toMatch(/<script|<animate|<image|data-film=/i);
+        // Broken numbers print as exactly NaN / Infinity. Matching them without
+        // case also caught the class name "pennant" in the summit film.
+        expect(p.html).not.toMatch(/NaN|Infinity/);
         checkScene(p,film.scenes[i].duration,true);
       });
       expect(recipeDraft(item,zh,true).direction).not.toContain(item.title);

@@ -34,7 +34,7 @@ it("offers the same isolated ninth shot from the progress card and its draft wit
 it("selects a pending clip without seeking into a missing visual",()=>{
   const seek=vi.fn(),onSelectScene=vi.fn();
   render(<TimelineClips scenes={[{...scenes[8],fillable:true}]} total={60} zh seek={seek} onSelectScene={onSelectScene}/>);
-  fireEvent.click(screen.getByRole("button",{name:/选中补生成/}));
+  fireEvent.click(screen.getByRole("button",{name:/缺失，可补生成/}));
   expect(onSelectScene).toHaveBeenCalledWith(9,"pick");
   expect(seek).not.toHaveBeenCalled();
 });

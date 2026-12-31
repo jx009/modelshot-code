@@ -10,6 +10,8 @@ vi.mock("../../src/lib/studio/project-list", () => ({ invalidateProjectLists: vi
 vi.mock("../../src/components/creation/ReferenceAssets", () => ({ default: () => null, referenceAssetIds: value => value || [] }));
 
 beforeEach(() => {
+  // jsdom has no layout; the model picker scrolls its selected option into view.
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   sessionStorage.clear(); mocks.key = 0; mocks.push.mockReset(); mocks.api.mockReset().mockImplementation(async (url, options) => {
     if (url === "/api/creation/capabilities") return { poster: true, slides: true, document: true, sheet: true, web: true, languageUnitCost: 2 };
     if (url === "/api/creation/projects") return { id: "project_1", sessions: [{ id: "session_1" }] };
@@ -19,10 +21,10 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-async function submit(kind, prompt, configure) {
+async function submit(kind, prompt, configure, settings = "Settings") {
   render(<CreationLauncher kind={kind} userId="user_1" zh={false} />);
   fireEvent.change(await screen.findByLabelText("Creation request"), { target: { value: prompt } });
-  fireEvent.click(screen.getByText("Settings"));
+  fireEvent.click(screen.getByText(settings));
   configure?.();
   fireEvent.submit(screen.getByRole("button", { name: "Start creating" }).closest("form"));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(expect.stringContaining("/messages"), expect.objectContaining({ method: "POST" })));
@@ -35,9 +37,15 @@ it("keeps poster dimensions and a single page in the launch request", async () =
 });
 
 it("includes explicitly quoted AI artwork in the poster budget and request", async () => {
-  render(<CreationLauncher kind="poster" userId="user_1" zh={false} initialCaps={{ poster: true, languageUnitCost: 2, posterImage: { provider: "image-channel", prices: { "1024x1536": 4 } } }} />);
+  // The platform default is preselected, wherever it sits in the list, and
+  // artwork is priced by that model's own entry.
+  render(<CreationLauncher kind="poster" userId="user_1" zh={false} initialCaps={{ poster: true, languageUnitCost: 2, posterImage: { provider: "image-channel", prices: { "1024x1536": 4 } }, imageModels: [
+    { id: "other", provider: "other", label: "Other images", prices: { "1024x1536": 7 } },
+    { id: "image-channel", provider: "image-channel", label: "Platform images", prices: { "1024x1536": 4 } },
+  ] }} />);
   fireEvent.change(screen.getByLabelText("Creation request"), { target: { value: "Coffee opening" } });
   fireEvent.click(screen.getByText("Settings"));
+  expect(screen.getByLabelText("Image model").value).toBe("image-channel");
   expect(screen.getByRole("checkbox", { name: "AI artwork · 4 credits" }).checked).toBe(true);
   fireEvent.submit(screen.getByRole("button", { name: "Start creating" }).closest("form"));
   await waitFor(() => expect(mocks.push).toHaveBeenCalled());
@@ -67,10 +75,16 @@ it("quotes and submits the chosen poster image model rather than the default", a
 });
 
 it("carries the slide image model to outline review without charging for unapproved visuals", async () => {
-  render(<CreationLauncher kind="slides" userId="user_1" zh={false} initialCaps={{ slides: true, languageUnitCost: 2, imageModels: [{ id: "custom", provider: "custom", label: "Custom images", prices: { "1536x1024": 9 } }] }} />);
+  render(<CreationLauncher kind="slides" userId="user_1" zh={false} initialCaps={{ slides: true, languageUnitCost: 2, imageModels: [
+    { id: "first", provider: "first", label: "First images", prices: { "1536x1024": 5 } },
+    { id: "custom", provider: "custom", label: "Custom images", prices: { "1536x1024": 9 } },
+  ] }} />);
   fireEvent.change(screen.getByLabelText("Creation request"), { target: { value: "Pitch deck" } });
-  fireEvent.click(screen.getByText("Settings"));
-  fireEvent.change(screen.getByLabelText("Image model"), { target: { value: "custom" } });
+  // Slides choose the image model in the toolbar, with each model's price per illustration.
+  fireEvent.click(screen.getByRole("button", { name: /^Image model/ }));
+  const model = screen.getByRole("option", { name: /Custom images/ });
+  expect(model.textContent).toContain("9 credits/image");
+  fireEvent.click(model);
   fireEvent.submit(screen.getByRole("button", { name: "Start creating" }).closest("form"));
   await waitFor(() => expect(mocks.push).toHaveBeenCalled());
   const body = mocks.api.mock.calls.find(([url]) => url.includes("/messages"))[1].body;
@@ -93,7 +107,11 @@ it("replays the exact unconfirmed artwork request even when current quotes chang
 });
 
 it("prices slide generation by outline plus requested pages", async () => {
-  const body = await submit("slides", "Quarterly results", () => fireEvent.change(screen.getByLabelText("Slides"), { target: { value: "8" } }));
+  // The slides settings chip shows the current size and page count instead of "Settings".
+  const body = await submit("slides", "Quarterly results", () => {
+    fireEvent.change(screen.getByLabelText("Slides"), { target: { value: "8" } });
+    expect(screen.getByText("16:9 · 8p")).toBeTruthy();
+  }, "16:9 · 10p");
   expect(body).toMatchObject({ kind: "slides", pageCount: 8, width: 1920, height: 1080, maxCredits: 18 });
 });
 

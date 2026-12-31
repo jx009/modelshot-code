@@ -135,7 +135,7 @@ export default function MusicLibrarySettings() {
         <p className="max-w-xs break-all">{track.rights?[track.rights.author,track.rights.source,track.rights.license,track.rights.attribution].filter(Boolean).join(" · "):"旧记录未登记授权"}</p>
         {Number.isFinite(track.analysis?.truePeak)?<div className="text-xs">
           <p>综合响度 {Number.isFinite(track.analysis.lufs)?`${track.analysis.lufs} LUFS`:"未测得（短音效或低于门限）"} · 真峰值 {track.analysis.truePeak} dBTP</p>
-          {track.analysis.truePeak>=0 && <p className="text-amber-600">真峰值达到或超过 0 dBTP，请检查失真并考虑重新提交母带。</p>}
+          {track.analysis.truePeak>=0 && <p className="text-warning">真峰值达到或超过 0 dBTP，请检查失真并考虑重新提交母带。</p>}
         </div>:<small>旧版素材无响度记录，请人工复听。</small>}
         {track.analysis?.peaks && <svg viewBox="0 0 192 40" className="h-10 w-48 text-primary" aria-label="解码峰值"><path stroke="currentColor" d={track.analysis.peaks.map((h,i)=>`M${2*i} ${20-h/5}v${2*h/5}`).join("")}/></svg>}
         {canManage && valid && <button type="button" disabled={!!busy} onClick={async()=>{if(await ask(`用上方授权信息更新「${track.name}」？`))change(track,{rights});}}>应用上方授权信息</button>}

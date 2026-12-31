@@ -27,6 +27,8 @@
 .vs-script-actions input:focus { border-color: var(--primary); }
 .vs-script-line { display: block; padding: 15px 12px; border-bottom: 1px solid var(--divider); scroll-margin-top: 200px; }
 .vs-script-line > span { justify-content: space-between; margin-bottom: 4px; }
+.vs-script-picture { margin-bottom: 4px; color: var(--secondary-text); line-height: 1.6; white-space: pre-line; }
+.vs-script-picture b { font-weight: 600; }
 .vs-script-line[data-current=true], .vs-script-line:focus-within { box-shadow: inset 2px 0 var(--primary); background: color-mix(in srgb, var(--primary) 4%, transparent); }
 .vs-script-line textarea { width: 100%; display: block; resize: vertical; font-size: 16px; line-height: 1.85; field-sizing: content; min-height: 2lh; max-height: 36vh; scroll-margin-top: 220px; }
 .vs-script-review { margin-top: 10px; }

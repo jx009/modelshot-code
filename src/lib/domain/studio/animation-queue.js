@@ -5,6 +5,7 @@ import { prisma } from "../../prisma.js";
 import { getCreationEnv, assertCreationAccess } from "../../creation/access.js";
 import { stepAnimationSession } from "./animation-agent.js";
 import { temporaryConnectionIssue } from "./animation-recovery.js";
+import { autoResume } from "./auto-recovery.js";
 import { liveVideoSteps, videoCapacity, videoLane, videoLimits } from "./animation-capacity.js";
 
 const PAGE = 16;
@@ -77,9 +78,16 @@ export async function advanceAnimationQueue(candidate) {
     // turn a temporary DB outage into a permanent user-visible pause.
     if (temporaryConnectionIssue(error) || ["P2028","P2034"].includes(error.code)) throw error;
     console.error("[ANIMATION_BACKGROUND_FAILED]", { runId: run.id, code: error.code });
+    // Only a withdrawn permission waits for a person. Any other failure here
+    // is the platform's own and is scheduled again after a growing delay.
+    const withheld = ["CREATION_NOT_ENABLED", "ACCESS_DENIED"].includes(error.code) || [401, 403].includes(error.status);
+    const current = withheld ? null
+      : await prisma.animationRun.findFirst({ where: observed, select: { tokenUsage: true } });
+    const resumed = current && autoResume(current.tokenUsage, "ANIMATION_INTERRUPTED");
     await prisma.animationRun.updateMany({
       where: observed,
-      data: { status: "paused", pausedAt: new Date(), lockedUntil: null, errorCode: "ANIMATION_INTERRUPTED" },
+      data: resumed ? { lockedUntil: null, errorCode: null, tokenUsage: resumed }
+        : { status: "paused", pausedAt: new Date(), lockedUntil: null, errorCode: "ANIMATION_INTERRUPTED" },
     });
   }
 }

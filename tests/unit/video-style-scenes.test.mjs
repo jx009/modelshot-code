@@ -15,7 +15,7 @@ import {emergencyCaption} from "../../src/lib/domain/studio/drawing-review.js";
 
 const chosen=id=>styleRequest(id).template;
 const galleryOnly=["compare-fold","cut-zoom","lab","stamp","print","glass","tactile","peach"];
-const session={kind:"html",approvedProduction:true,version:1,requireIllustration:true,direction:{lesson:true},promptRatio:"16:9",promptDuration:10};
+const session={kind:"html",fixedTemplate:true,approvedProduction:true,version:1,requireIllustration:true,direction:{lesson:true},promptRatio:"16:9",promptDuration:10};
 const plan={title:"行程",styleTemplate:chosen("night-map"),arrangement:{mood:"warm",bpm:80,climax:1},
   scenes:[1,2].map(i=>({title:"地点"+i,narration:"一段新的旅程。",description:"沿线旅行",duration:5,transition:"cut"}))};
 const files=new Map([[MANIFEST,JSON.stringify(filmSpec(plan))]]);

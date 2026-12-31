@@ -253,6 +253,55 @@ it("keeps root-only refunds behind the reason and confirmation controls", async 
   expect(mock.api.mock.calls.some(([url,opts]) => url === "/api/admin/video-records" && opts.method === "POST")).toBe(false);
 });
 
+// A held film: the detail view reports it paused, and a POST answers as given.
+function heldFilm(answer) {
+  canManage = true;
+  const read = mock.api.getMockImplementation();
+  mock.api.mockImplementation(async (url,opts) => {
+    if (url === "/api/admin/video-records" && opts?.method === "POST") return answer();
+    const data = await read(url,opts);
+    return data.item ? {...data, item:{...data.item, status:"paused", error:"INSUFFICIENT_CREDITS"}} : data;
+  });
+}
+const posts = () => mock.api.mock.calls.filter(([url,opts]) => url === "/api/admin/video-records" && opts?.method === "POST").map(([,opts]) => opts.body);
+
+it("lets root restart a held film for its owner only after a reason and a confirmation", async () => {
+  heldFilm(async () => ({ok:true,version:2,did:["resume"]}));
+  render(<VideoRecords/>);
+  await loaded();
+  click(/查看明细/);
+  await screen.findByText("¥1.50");
+  expect(button(/拉起任务/).disabled).toBe(true);
+  change("原因或工单号","工单 123");
+  click(/拉起任务/);
+  await waitFor(() => expect(mock.ask).toHaveBeenCalledTimes(1));
+  expect(mock.ask.mock.calls[0][0]).toMatch(/代账号 owner-123456789012345 继续制作 V2.*从该用户积分扣除/);
+  expect(posts()).toEqual([]);
+  mock.ask.mockResolvedValue(true);
+  click(/拉起任务/);
+  await screen.findByText(/已拉起/);
+  expect(posts()).toEqual([{id:record.id,runId:record.id,reason:"工单 123",action:"resume",confirm:true}]);
+});
+
+it("says in plain words why a film could not be restarted and offers nothing for a finished one", async () => {
+  canManage = true;
+  render(<VideoRecords/>);
+  await loaded();
+  click(/查看明细/);
+  await screen.findByText("¥1.50");
+  expect(screen.queryByRole("button",{name:/拉起任务/})).toBeNull();
+  cleanup();
+  heldFilm(async () => {throw Object.assign(new Error("INSUFFICIENT_CREDITS"),{code:"INSUFFICIENT_CREDITS"});});
+  mock.ask.mockResolvedValue(true);
+  render(<VideoRecords/>);
+  await loaded();
+  click(/查看明细/);
+  await screen.findByText("¥1.50");
+  change("原因或工单号","工单 123");
+  click(/拉起任务/);
+  await screen.findByText("用户可用积分不足，充值后再拉起。");
+});
+
 it("drills into diagnostic failures and removes the bound channel with the time window", async () => {
   render(<VideoRecords/>);
   await loaded();

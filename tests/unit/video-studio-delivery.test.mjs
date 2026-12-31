@@ -149,14 +149,17 @@ it('isolates subsequent proposals made in the same run and rejects a superseded 
   await expect(filmDraft('owner',{...base,cursor,payload},db)).rejects.toMatchObject({code:'ANIMATION_EDIT_CONFLICT'});
 });
 
-it('does not expose a reused take as deliverable until the user hears its review window',async()=>{
+it('marks only a take the review heard as different, never a reused take or a review that did not answer',async()=>{
   const {deliveryState}=await import('../../src/components/animation/ProductionCard.jsx');
-  const run={status:'completed',version:2,usage:{reusedShots:[1],listenRequired:true,credits:0,speech:true}};
-  const file={mode:'scenes',preview:'x',content:'x',scenes:[{index:1,shotId:'s',duration:2,ready:true,narration:'x',voiceId:'a',voiceReview:{status:'review',reason:'audition'}}],captions:'outline'};
-  expect(deliveryState(run,file)).toBe('listen');
   const {speechWarnings}=await import('../../src/lib/video/clip-sources.js');
-  run.usage.heard=speechWarnings(file,run.usage)[0].keys;
-  expect(deliveryState(run,file)).toBe('ready');
+  const run={status:'completed',version:2,usage:{reusedShots:[1],credits:0,speech:true}};
+  const shot=voiceReview=>({mode:'scenes',preview:'x',content:'x',scenes:[{index:1,shotId:'s',duration:2,ready:true,narration:'x',voiceId:'a',voiceReview}],captions:'outline'});
+  expect(deliveryState(run,shot({status:'review',reason:'audition'}))).toBe('ready');
+  expect(deliveryState(run,shot({status:'unavailable'}))).toBe('ready');
+  const heard=shot({status:'review'});
+  expect(deliveryState(run,heard)).toBe('listen');
+  run.usage.heard=speechWarnings(heard,run.usage)[0].keys;
+  expect(deliveryState(run,heard)).toBe('ready');
 });
 
 it('checks decoded frame count, consecutive black ranges, loop discontinuity and silent buses',async()=>{

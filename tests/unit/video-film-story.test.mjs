@@ -121,6 +121,20 @@ describe("Editorial planning and multi-turn storyboards",()=>{
     expect(samples.some(s=>s.index===1 && s.time>=2.9)).toBe(true);
   });
 
+  it("does not count the actors a shared stage keeps still against the move limit",()=>{
+    const ids=Array.from({length:90},(_,i)=>"a"+i);
+    const html='<svg viewBox="0 0 100 100">'+ids.map(id=>`<circle id="${id}" r="1"/>`).join("")+"</svg>";
+    const scenes=[1,2].map(index=>({index,duration:3,narration:"看看纸船。"}));
+    const stage={html,initial:ids.slice(0,80).map(id=>({target:"#"+id,values:{opacity:0}})),
+      chapters:scenes.map(({index})=>({index,moves:ids.slice(80).map(id=>({target:"#"+id,start:0,duration:1,to:{x:index*10}}))}))};
+    const parts=compileStage(stage,scenes,null,{width:1280});
+    expect(parts).toHaveLength(2);
+    expect(parts.map(part=>part.tracks.length)).toEqual([90,90]);
+    const busy=Array.from({length:81},(_,i)=>({target:"#a"+i,start:0,duration:1,to:{x:5}}));
+    expect(()=>compileStage({...stage,chapters:[{index:1,moves:busy}]},scenes,null,{width:1280})).toThrow(/1–80/);
+    expect(()=>compileStage({html:stage.html,chapters:[{index:1,moves:busy.slice(0,80).map(move=>({...move,start:.5}))}]},scenes,null,{width:1280})).not.toThrow();
+  });
+
   it("surfaces generic lines, repeated copy and unlinked numbers as advice",()=>{
     const scenes=["大家好，今天来看纸船。","亮度提高了百分之十，约 10%。","亮度提高了百分之十，约 10%。","感谢观看！"].map(narration=>({narration}));
     expect(storyReview(scenes,outline,true).map(r=>r.code)).toEqual(["opening","closing","reprise","claims","uncued"]);

@@ -22,7 +22,7 @@ describe("shared drawings in a long film",()=>{
     expect(html).not.toContain("cast-icon0");
     expect(()=>checkScene({...defining(),html},2)).not.toThrow();
     // A name nobody drew is still an error the model has to correct.
-    expect(()=>reuseDrawings(files,canvas('<use href="#cast-never-drawn"/>'),false,{index:5})).toThrow("Unknown reusable drawing #cast-never-drawn");
+    expect(()=>reuseDrawings(files,canvas('<use href="#cast-never-drawn"/>'),false,{index:5})).toThrow("No saved drawing named #cast-never-drawn");
   });
 
   it("keeps the first portable drawing of a name and skips ones a later shot could not show",()=>{

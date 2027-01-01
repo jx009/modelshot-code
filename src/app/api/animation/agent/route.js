@@ -1,4 +1,4 @@
-import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,usesEditorialPlan} from "@/lib/video/manuscript";
+import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,usesNarrationWorkflow} from "@/lib/video/manuscript";
 import {SCREEN_LIMIT} from "@/lib/video/screens";
 import {CLIP_SECONDS} from "@/lib/video/recording";
 import {scoreStyleIds} from "@/lib/video/score-styles";
@@ -154,10 +154,10 @@ const schemas = {
     pace:z.enum(["calm","brisk"]).optional()
   }).strict().optional(),manuscript:manuscript.optional(),storyPass:z.boolean().optional(),recommended:z.boolean().optional(),material:z.object({text:z.string().trim().min(1).max(12000),name:z.string().max(100),consent:z.literal(true)}).strict().optional(),design:design.optional(),reference:z.object({id:sessionId,consent:z.literal(true),role:z.enum(["style","subject"])}).strict().optional(), screens:screens.optional(), flexible:z.boolean().optional(), sound:sound.optional(), kind: z.enum(["html", "svg"]), name: z.string().trim().max(60).optional(), ratio: z.enum(ANIMATION_RATIOS), duration: z.number().refine(validFilmSeconds), prompt: z.string().min(1).max(MIXED_INPUT_LIMIT).refine(s=>!!s.trim() && !/[\0\uD800-\uDFFF]/u.test(s)),
     direction: z.string().trim().max(360).optional(), style: z.string().max(64).optional(), model: z.string().min(1).max(128), terms, research: z.boolean().optional(), autoApprove: z.boolean().optional(), autoSound: z.boolean().optional(), nativeVoice: z.literal(false).optional(), background: z.boolean().optional(), svg: z.string().trim().min(1).max(100000).optional(), pauseAt: z.number().int().min(1).max(1000000).optional() })
-    .strict().refine(value=>value.writing ? value.kind==="html" && !!value.sound && (!value.manuscript || (usesEditorialPlan(value.manuscript) && value.prompt.length<=4000))
+    .strict().refine(value=>value.writing ? value.kind==="html" && !!value.sound && (!value.manuscript || (usesNarrationWorkflow(value.manuscript,value.screens) && value.prompt.length<=4000))
       : value.prompt.length<=4000)
     .refine(value => value.kind === "svg" ? !value.screens && !value.manuscript && !value.storyPass && Number.isInteger(value.duration) && value.duration<=MAX_SVG_SECONDS
-      : !value.svg && (!value.manuscript || (!value.autoApprove && Boolean(value.storyPass)===usesEditorialPlan(value.manuscript) && !value.research))),
+      : !value.svg && (!value.screens || !!value.writing) && (!value.manuscript || (!value.autoApprove && Boolean(value.storyPass)===usesNarrationWorkflow(value.manuscript,value.screens) && !value.research))),
   vector:z.object({...control,score:z.boolean().optional(),checkOnly:z.boolean().optional(),source:z.string().min(1).max(300000),ratio:z.enum(ANIMATION_RATIOS),duration:z.number().int().min(1).max(MAX_SVG_SECONDS)}).strict(),
   legacyCopy:z.object({...control,zh:z.boolean(),previewOnly:z.boolean().optional()}).strict(),
   vectorCopy:z.object({...control,narration:z.string().trim().min(1).max(400),zh:z.boolean()}).strict(),

@@ -135,7 +135,7 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
   function label(item) {
     return item.status === "missing" ? (item.remote ? t("网络图片取不到", "Could not fetch") : t("缺图", "Missing"))
       : item.status === "failed" ? t("没传上去", "Upload failed")
-      : item.status === "fetching" ? t("正在取图", "Fetching")
+      : item.status === "fetching" ? guest ? t("登录后取图", "Fetches after sign-in") : t("正在取图", "Fetching")
       : item.status === "ready" ? "" : guest ? t("登录后上传", "Uploads after sign-in") : t("上传中", "Uploading");
   }
   return <section className="sc-tray" aria-label={t("操作截图", "Screenshots")}>
@@ -192,6 +192,8 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
       else if (files.length) screens.send(files, "file");
     }}/>
     <div className="sc-notes" aria-live="polite">
+      {!!note?.pasted && manuscript && <p>{t(`已按原文顺序提取 ${note.pasted} 张截图，图片链接已从原稿中移除。`,
+        `Extracted ${note.pasted} screenshot${note.pasted === 1 ? "" : "s"} in article order and removed the image links from the manuscript.`)}</p>}
       {!!waiting && !guest && <p>{t(`正在上传 ${waiting} 张截图，传完才能开始创作。`, `Uploading ${waiting} screenshot${waiting > 1 ? "s" : ""}. Start becomes available when they finish.`)}</p>}
       {!!failed.length && <p className="sc-warn">{t(`有 ${failed.length} 张截图没传上去，请点「重试」或移除后再开始。`, `${failed.length} screenshot${failed.length > 1 ? "s" : ""} failed to upload. Retry or remove before starting.`)}</p>}
       {!!missing.length && <p className="sc-warn">{t(`文档里还有 ${missing.length} 张图没拿到：${names(missing, true)}。把图片、图片所在的文件夹或压缩包拖进来，会自动按文件名对上。不补也能开始，这几处会用普通画面代替。`,

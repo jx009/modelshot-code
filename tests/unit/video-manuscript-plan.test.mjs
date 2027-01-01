@@ -336,8 +336,9 @@ describe("server-directed narration before visual production",()=>{
     const {sessionId}=await createAnimationSession("author",input,"first");
     const cursor=()=>({sessionId,runId:run.id,steps:run.eventSequence});
     const step=async(name,args,finish_reason="tool_calls")=>{
+      const message=name?{tool_calls:[{id:name+run.eventSequence,function:{name,arguments:JSON.stringify(args)}}]}:{content:args};
       fake.provider.mockResolvedValueOnce({id:name,usage:{prompt_tokens:800,completion_tokens:100},
-        choices:[{finish_reason,message:{tool_calls:[{id:name+run.eventSequence,function:{name,arguments:JSON.stringify(args)}}]}}]});
+        choices:[{finish_reason,message}]});
       await stepAnimationSession("author",{...cursor(),workerRevision:run.updatedAt.getTime()});
       return fake.provider.mock.calls.at(-1)?.[0];
     };
@@ -424,6 +425,60 @@ describe("server-directed narration before visual production",()=>{
     expect(fake.sound).not.toHaveBeenCalled();
   });
   const voiced={voice:{mode:"library",provider:"test",id:"speaker",cost:2,quote:"offer"},effects:true,captions:"outline",music:"original",tone:"auto"};
+  it.each(["matched","text fallback","wrong tool fallback","exact"])("approves a screenshot script (%s) and begins storyboarding before recording",async mode=>{
+    const id="asset_calendar_00001";
+    fake.db.asset={findMany:async()=>[{id,width:1280,height:720}],findFirst:async()=>({id})};
+    fake.db.assetReference={createMany:vi.fn()};
+    imagePreview.mockResolvedValue(Buffer.from("local-preview"));
+    const screens={consent:true,items:[{id,name:"calendar.png"}]};
+    const matched=mode==="matched" || mode==="exact";
+    const manuscript=mode==="exact"?{mode:"exact",level:"rewrite",name:"",text:article,locks:[],ranges:[],consent:true}:undefined;
+    const {step,run,project,files,answer,db}=await start(manuscript?"按原文配图":raw,{screens,sound:voiced,autoApprove:false,manuscript});
+    await step("describe_screens",{screens:[{image:1,kind:"interface",device:"desktop",page:"日历",summary:"日记",
+      controls:[{label:"记录",role:"button",box:[200,300,100,60]}]}]});
+    await step("plan_narration",planning);
+    if (!manuscript) {
+      await step("write_narration",{paragraphs});
+      await step("review_narration",review);
+    }
+    expect(run.tokenUsage.writingStage).toBe("match");
+    if (matched) await step("assign_screens",{shots:[{paragraph:1,steps:[{image:1,control:1,action:"click"}]}]});
+    else {
+      for (let i=0;i<2;i++) await step(null,"无法匹配截图。","stop");
+      if (mode==="text fallback") await step(null,"无法匹配截图。","stop");
+      else await step("describe_screens",{screens:[]});
+    }
+    expect(run).toMatchObject({status:"waiting_input",tokenUsage:{writingStage:"approval"}});
+    const question=project.messages.at(-1);
+    expect(question).toMatchObject({kind:"script",tools:["assign_screens"]});
+    const pending=run.transcript.at(-1).tool_calls?.[0];
+    expect(question.plan.scenes[0].replay.steps[0].image).toBe(id);
+    const script=editableShots(question.plan.scenes);
+    const box=[.1,.2,.3,.1];
+    if (manuscript) expect(script.map(s=>s.narration).join("")).toBe(article);
+    if (matched) script[0].replay={boxes:[box]};
+    const approval={text:"确认脚本，开始制作",approve:true,sound:voiced,script,voiceAmount:script.length*2};
+    const charges=db.animationCharge.create.mock.calls.length;
+    await answer(approval);
+    if (matched) expect(run.transcript.at(-1)).toMatchObject({role:"tool",tool_call_id:pending.id});
+    else expect(run.transcript.at(-1)).toEqual({role:"user",content:approval.text});
+    expect(run).toMatchObject({status:"running",tokenUsage:{writingStage:"board",voicePending:false,voiceLead:true}});
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(charges);
+    await expect(answer(approval)).rejects.toMatchObject({code:"ANIMATION_RUN_BUSY"});
+    const next=await step("stage_narration",{style:"水墨",scenes:script.map((_,i)=>art(i+1))});
+    expect(next.tools[0].function.name).toBe("stage_narration");
+    expect(readPlan(files).scenes[0].replay.steps[0]).toMatchObject(matched?{image:id,action:"click",box}:{image:id});
+    if (manuscript) expect(readPlan(files).scenes.map(s=>s.narration).join("")).toBe(article);
+    expect(run.tokenUsage).toMatchObject({writingStage:"done",voicePending:true});
+    expect(fake.sound).not.toHaveBeenCalled();
+  });
+  it("rejects an ordinary script without an outstanding approval call",async()=>{
+    const {run,data:{rows,...request},db}=await reviewSession();
+    run.transcript=[];
+    await expect(postAnimationMessage("author",{...request,approve:true,script:rows})).rejects.toMatchObject({code:"ANIMATION_RUN_BUSY"});
+    expect(run.status).toBe("waiting_input");
+    expect(db.animationFile.createMany).not.toHaveBeenCalled();
+  });
   const instruction="标题可选，正文不要有任何更改：";
   const verbatim={...planning,instructions:[{block:1,text:instruction}],basis:"正文不要有任何更改",treatment:"verbatim",beats:[]};
   it("picks an exhausted old run up again by itself and then recovers its full long manuscript",async()=>{

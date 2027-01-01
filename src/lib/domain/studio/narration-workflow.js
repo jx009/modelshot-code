@@ -41,10 +41,16 @@ function closeRebuild(plan) {
 // 带了操作截图的项目，先把截图看一遍再开始写稿。
 const firstStage=input=>screensPending(input?.screens)?"look":"plan";
 
-export const pendingScript=call=>["confirm_script","plan_narration","review_narration"].includes(call?.function?.name);
+export function pendingScript(call,question) {
+  if (call) return ["confirm_script","plan_narration","review_narration","assign_screens"].includes(call.function?.name);
+  // 配图多次失败时，服务端按顺序分配截图。此时只有已保存的待确认稿，没有模型调用等着回答。
+  const writing=question?.plan?.writing;
+  return question?.kind==="script" && question.tools?.includes("assign_screens") &&
+    writing?.stage==="approval" && Array.isArray(writing.screens) && writing.screens.some(item=>item.used);
+}
 
 export function writingStart(raw,source,options) {
-  const input={raw,...(source?{source:untimedSource(raw,source)}:{}),...options};
+  const input={raw,...(source?{source:source.mode==="exact"?source:untimedSource(raw,source)}:{}),...options};
   return {stage:firstStage(input),input};
 }
 // "Read my script" with only a storyboard attached. Ask instead of inventing
@@ -71,7 +77,10 @@ export function replanWriting(plan,resolution) {
   delete input.keepWords;
   if (resolution==="automatic") Object.assign(input,{flexible:true,autoTiming:true});
   if (resolution==="verbatimAuto") Object.assign(input,{flexible:true,autoTiming:true,keepWords:true});
-  if (resolution==="condense") input.condense=true;
+  if (resolution==="condense") {
+    input.condense=true;
+    if (input.source?.mode==="exact") input.source={...input.source,mode:"guided",level:"auto",locks:[]};
+  }
   return {draft:true,scenes:[],orientation:plan.orientation,...(plan.styleTemplate?{styleTemplate:plan.styleTemplate}:{}),writing:{stage:firstStage(input),input}};
 }
 // Keep only what the editor needs in the conversation. Submission and
@@ -826,7 +835,8 @@ export function narrationResult(plan,turn,reply,ctx,parseArgs) {
     // 截图看不出来或配不上，都不该拦住影片：没看成的截图只展示不演示，没配上的按顺序展示。
     if (SCREEN_ATTEMPTS[turn.stage] && (ctx.stalled || 0)+1>=SCREEN_ATTEMPTS[turn.stage]) {
       const skipped=applyNarration(plan,expected,null,{...ctx,lookBatch:turn.batch,skipScreens:true});
-      return {...skipped,noCharge:true,shape};
+      // 已经改用兜底方案，不能让作者的确认答复落到被丢弃的调用上。
+      return {...skipped,noCharge:true,shape,results:calls.map(call=>answer(call,{ok:false,skipped:true}))};
     }
     // A request format that just failed is not offered again in this stage.
     // Capacity is repaired by rebalancing, not by a narrower format.

@@ -230,10 +230,14 @@ function Usage({entry:e,costs}) {
     {e.billingRate!=null && <div className="text-secondary-text">{e.billingRate} 积分 / {e.billingUnit==="minutes"?"分钟":e.billingUnit==="seconds"?"10秒":e.billingUnit==="characters"?"百字":"段"}</div>}</>;
 }
 const strategies={illustrations:"插画规划",shared:"共享舞台",batch:"相邻镜头合绘",draw:"绘制",focus:"单镜重试",repair:"修正草稿",fresh:"清空重画",restage:"换构图重画",minimal:"最简画面重画",direct:"按已确认的脚本直接制作",
+  svg_draw:"制作 SVG 动画",svg_patch:"局部修复 SVG 草稿",svg_retry:"重新提交完整 SVG",svg_redraw:"按原要求重画 SVG",svg_simple:"简化 SVG 动效重画",
   rebuild:"重组上下文，单镜绘制",compact:"精简上下文，单镜绘制",clarify:"等待用户选择",rebalance:"重新分配各段时长"};
 const writingConstraints={length:"原稿超过字数上限",duration:"指定时长不足以逐字朗读",capacity:"完整朗读超过单片时长",
   tracks:"配音分段超过可用音轨数",requested:"指定时长超过单片上限",draft:"多次调整后仍超出稿件容量",invalid:"稿件多次未通过校验"};
 const traceIssues={
+  svg_motion:"SVG 缺少可见图形或 SMIL 动画",svg_missing:"未提交有效的 SVG 画面",
+  svg_element:"SVG 含不支持的元素",svg_attribute:"SVG 属性缺失或不受支持",svg_resource:"SVG 含外部引用或不允许的样式",
+  svg_viewbox:"SVG 画布范围无效",svg_duration:"SVG 动画时长无效",svg_size:"SVG 大小或复杂度超限",svg_xml:"SVG 文档格式无效",
   no_drawing:"模型未提交画面",
   arguments:"工具参数无效",truncated:"输出被截断",patch:"草稿片段未匹配",timing:"动作超出镜头时长",overlap:"动效重叠",
   duplicate_id:"画面 ID 重复",target:"动画目标无效",motion:"运动轨迹不合规",duplicate_scene:"与已有画面重复",
@@ -261,7 +265,8 @@ function ProductionStats({events,truncated}) {
 const writeFaults={empty:"模型没有交出新段落",replayed:"模型只重复了已保存的段落",text:"新段落没有可用的文字",order:"新段落的编号接不上"};
 const shapeLabels={paragraphs:"段落",numbered:"带编号",first:"首个编号",ideas:"要点",changes:"改动",checks:"核对",restored:"补充引用",beats:"规划要点",facts:"事实",scenes:"分镜"};
 const shapeText=shape=>Object.keys(shapeLabels).filter(key=>shape[key]!=null).map(key=>shapeLabels[key]+" "+shape[key]).join("，");
-function AgentTrace({trace}) {
+const issueLabel=(issue,kind)=>kind==="svg" && issue==="scope"?"SVG 未通过完成检查":traceIssues[issue];
+function AgentTrace({trace,kind}) {
   if (!trace) return missing;
   const source=({worker:"后台",fallback:"页面接管",page:"仅本页"})[trace.source];
   const calls=trace.calls || [];
@@ -270,7 +275,7 @@ function AgentTrace({trace}) {
     <summary className="cursor-pointer">
       {headline}
       {trace.issue && <span className="block text-danger">{writingConstraints[trace.constraint] ||
-        (trace.issues?.length?trace.issues.map(code=>traceIssues[code]).filter(Boolean).join("；"):traceIssues[trace.issue])}</span>}
+        (trace.issues?.length?trace.issues.map(code=>issueLabel(code,kind)).filter(Boolean).join("；"):issueLabel(trace.issue,kind))}</span>}
       {trace.fault && <span className="block text-danger">{writeFaults[trace.fault]}</span>}
       {trace.next && <span className="block text-secondary-text">下一步 · {strategies[trace.next]}</span>}
     </summary>
@@ -278,7 +283,7 @@ function AgentTrace({trace}) {
       距上次更新 {(trace.waitMs/1000).toFixed(1)} 秒
       {trace.strategy==="illustrations" && trace.planned!=null && <div>本次规划 {trace.planned} 张插画</div>}
       {!!trace.targets?.length && <div>目标镜头 {trace.targets.join("、")}</div>}
-      {trace.context && <div>已读取衔接参考</div>}
+      {trace.context && <div>{kind==="svg"?"已准备 SVG 绘制信息":"已读取衔接参考"}</div>}
       {!!trace.stalled && <div>连续未保存新成果 {trace.stalled} 轮</div>}
       {trace.noCharge && <div>本次未扣用户积分</div>}
       {trace.shape && !!shapeText(trace.shape) && <div>模型本次交回：{shapeText(trace.shape)}</div>}
@@ -286,7 +291,7 @@ function AgentTrace({trace}) {
     </div>
     <ol>{calls.map((call,i)=><li key={i}>
       <code>{call.name}</code>{call.shot?` · 镜 ${call.shot}`:""}
-      {call.skipped?" · 跳过":call.issue?` · ${traceIssues[call.issue]}`:""}
+      {call.skipped?" · 跳过":call.issue?` · ${issueLabel(call.issue,kind)}`:""}
     </li>)}</ol>
   </details>;
 }
@@ -379,8 +384,8 @@ function RecordDetails({id,close,project,changed,lookupSample}) {
         <CostAmount key="cost" entry={e} costs={costs}/>,<Usage key="usage" entry={e} costs={costs}/>,
         <div key="model">{e.model || missing}<div className="text-secondary-text">{e.provider}</div></div>,
         <div key="status">{statuses[e.status]||e.status}{e.errorCode && <div className="text-danger break-all">{e.errorCode}</div>}
-          {e.agentTrace?.issue && <div className="text-danger">{traceIssues[e.agentTrace.issue]}</div>}</div>,
-        elapsed(e.submittedAt || e.createdAt,e.respondedAt || e.endedAt),<AgentTrace key="agent" trace={e.agentTrace}/>,date(e.createdAt),e.voice,
+          {e.agentTrace?.issue && <div className="text-danger">{issueLabel(e.agentTrace.issue,r.kind)}</div>}</div>,
+        elapsed(e.submittedAt || e.createdAt,e.respondedAt || e.endedAt),<AgentTrace key="agent" kind={r.kind} trace={e.agentTrace}/>,date(e.createdAt),e.voice,
         e.saved?"是":"否",e.credits,e.errorCode||"—",e.id,e.gatewayRequestId,e.requestId,
         e.auditionId?<button key="audition" type="button" className="text-primary" onClick={()=>lookupSample(e.auditionId)}>{e.auditionId} · 查原流水</button>:"—"])}/>
       <h3>视频及关联素材任务</h3>

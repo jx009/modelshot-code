@@ -74,8 +74,8 @@ export function actionClock(scene,width=1280) {
 
 const narrationTools=new Set(["plan_narration","write_narration","review_narration","stage_narration"]);
 
-// For films, rejection count selects the next tool set. Only the older
-// standalone SVG and single-file editor still use a two-strike pause.
+// Films use the count to select the next tool set. Standalone SVG uses its
+// own private repair checkpoint. The legacy editor keeps the two-strike pause.
 export function repairDecision(previous,outcome,truncated=false,continuous=false) {
   if (outcome.changes.size || outcome.question || outcome.status!=='running') return {rejections:0};
   // Narration has its own checkpoint and repair instructions.

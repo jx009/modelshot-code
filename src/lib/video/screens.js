@@ -1,3 +1,5 @@
+import {articleBlocks, articleImage} from "./article-text.js";
+
 // 操作截图：用户随文稿交上来的真实界面截图。
 // 这里只有纯逻辑，输入框、服务端和测试共用：从文档里找出图片、把补传的文件对上号、维护截图清单。
 // 截图在文稿里的位置不靠往正文里插记号，而是记下它前后的一小段原文，
@@ -35,8 +37,6 @@ function classify(ref) {
   return IMAGE_NAME.test(path) ? "local" : "other";
 }
 
-// 一处图片引用的几种写法：Markdown、引用式、Obsidian、HTML。
-const IMAGE = /!\[([^\]]*)\]\(\s*(?:<([^>]+)>|((?:data:[^)\s]+)|(?:[^()\s]|\([^()\s]*\))+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)|!\[([^\]]*)\]\[([^\]]*)\]|!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|<img\b[^>]*>/gi;
 const attribute = (tag, name) => {
   const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
   return match ? match[1] ?? match[2] ?? match[3] ?? "" : "";
@@ -44,7 +44,7 @@ const attribute = (tag, name) => {
 
 // 从 Markdown 文档里取出图片引用，返回去掉图片后的正文和按出现顺序排列的图片。
 // 每张图记下：引用地址、来源种类、图注、所在小节、前后文，以及用于定位的前后各一小段原文。
-export function readDocumentImages(raw) {
+export function readDocumentImages(raw, {clipboard = false, before: left = "", after: right = ""} = {}) {
   const source = String(raw).replace(/\r\n?/g, "\n");
   const definitions = new Map();
   for (const match of source.matchAll(/^[ ]{0,3}\[([^\]]+)\]:[ \t]*<?(\S+?)>?(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/gm)) {
@@ -53,12 +53,10 @@ export function readDocumentImages(raw) {
   const used = new Set();
   const found = [];
   let clean = "", skipped = 0;
-  // 代码块里的 ![]() 是示例，不是图片。
-  const blocks = source.split(/(^[ ]{0,3}(?:```|~~~)[^\n]*\n[\s\S]*?^[ ]{0,3}(?:```|~~~)[ \t]*$)/m);
-  blocks.forEach((block, index) => {
+  articleBlocks(source, clipboard).forEach((block, index) => {
     if (index % 2) { clean += block; return; }
     let cursor = 0;
-    for (const match of block.matchAll(IMAGE)) {
+    for (const match of block.matchAll(articleImage)) {
       let ref, alt = "";
       if (match[0][0] === "<") { ref = attribute(match[0], "src"); alt = attribute(match[0], "alt"); }
       else if (match[5] !== undefined) {
@@ -90,13 +88,14 @@ export function readDocumentImages(raw) {
       return "";
     });
   }
-  const seen = new Map();
+  const seen = new Set();
   const images = [];
   for (const image of found) {
     const key = image.kind === "local" ? screenPath(image.ref) : image.ref;
     if (seen.has(key)) continue;
-    seen.set(key, true);
-    const before = clean.slice(0, image.at), after = clean.slice(image.at);
+    seen.add(key);
+    if (images.length >= SCREEN_LIMIT) continue;
+    const before = left + clean.slice(0, image.at), after = clean.slice(image.at) + right;
     const heading = [...before.matchAll(/^#{1,6}[ \t]+(.+)$/gm)].at(-1)?.[1] || "";
     images.push({
       ref: image.ref, kind: image.kind, alt: image.alt,
@@ -108,8 +107,7 @@ export function readDocumentImages(raw) {
       suffix: squeeze(after.slice(0, 160)).slice(0, QUOTE),
     });
   }
-  const dropped = Math.max(0, images.length - SCREEN_LIMIT);
-  return { text: clean.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim(), images: images.slice(0, SCREEN_LIMIT), skipped, dropped };
+  return { text: clean.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim(), images, skipped, dropped: seen.size - images.length };
 }
 
 // 把用户补传的文件对到文档引用的图片上。files 的每一项要有 name，可以有 path（文件夹或压缩包里的相对路径）。

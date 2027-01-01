@@ -21,8 +21,9 @@ import { imagePreview } from "../assets/preview.js";
 import { ownedAsset } from "../assets/service.js";
 import { activeTrack } from "./music-library.js";
 import {frameScene,frameWindow,sourcePosition} from "../../video/frame-reference.js";
+import {checkScene} from "./animation-checks.js";
 import { canvasSize, previewDocument, sceneDocument, standaloneDocument } from "./animation-templates.js";
-import {filmMediaBytes,renderRequestBytes,renderTimeoutMs} from "../../video/film-capacity.mjs";
+import {FILM_FPS,filmMediaBytes,renderRequestBytes,renderTimeoutMs} from "../../video/film-capacity.mjs";
 import { playbackScore,renderScore } from "../../video/animation-score.js";
 import { streamFilm } from "../../video/film-stream.js";
 import { projectScore, checkProject, projectMode, readPlan, scenePath, timeline } from "./animation-project.js";
@@ -217,7 +218,40 @@ export async function renderProject(userId, session, files, times, signal, jobId
   const plates=times?null:[];
   const inputs = await renderInputs(userId, session, files, times,signal,true,null,plates);
   if(plates?.length) inputs.pictureCount=plates.length;
-  const timeout = AbortSignal.timeout(times ? 22000 : renderTimeoutMs(inputs.duration));
+  return sendRender(inputs,{userId,signal,jobId,plates});
+}
+
+// The film is unfinished. Validate just the saved drawing that will enter the
+// sandbox. Never send a user's screen recording, uploaded media or editor layers
+// as an automatic reference. Exports and reviews still require checkProject.
+export async function renderHandoffFrame(session,files,scenes,index) {
+  const previous=scenes[index-2],next=scenes[index-1];
+  if (!rendererEnabled() || session.kind!=="html" || !previous?.ready || !next || next.ready ||
+      [previous,next].some(s=>s.tour || s.replay || s.film || s.imageId || s.illustration || s.panels || s.layers?.some(layer=>!layer.hidden))) return null;
+  // Cuts belong to the incoming shot. Sample the final exported frame strictly
+  // before this cut, even when the narration ends between two frame ticks.
+  const time=(Math.ceil(next.start*FILM_FPS)-1)/FILM_FPS;
+  const duration=session.promptDuration;
+  if (!Number.isFinite(time) || time<previous.start || time>=next.start || time>duration) return null;
+  const saved=playbackFiles(files,scenes,previous);
+  const part=JSON.parse(saved.get(scenePath(previous.index)));
+  if (part.pieces || part.vector || part.visualFallback || part.needsVisualReview) return null;
+  checkScene(part,previous.duration);
+  const {html,css,tracks}=part;
+  const [width,height]=canvasSize(session.promptRatio);
+  const shot={html,css,tracks,index:previous.index,ready:false,start:previous.start,duration:previous.duration,
+    transition:previous.transition,paper:previous.paper,camera:previous.camera};
+  const content=sceneDocument([shot],width,height,duration,"off");
+  const preview=previewDocument("html",content,false,"",duration,null,{review:true});
+  const [image]=await sendRender({preview,width,height,duration,times:[time],audio:[],tracks:[]},{frameTimeout:3000,frameLimit:160000});
+  // Only a small, complete JPEG may enter the drawing request.
+  const bytes=Buffer.from(image,"base64");
+  return bytes.at(-2)===0xff && bytes.at(-1)===0xd9 ? image : null;
+}
+
+async function sendRender(inputs,{userId,signal,jobId,plates,frameTimeout=22000,frameLimit=1000000}) {
+  const {times}=inputs;
+  const timeout = AbortSignal.timeout(times ? frameTimeout : renderTimeoutMs(inputs.duration));
   const body = JSON.stringify(inputs);
   if (Buffer.byteLength(body)>renderRequestBytes(inputs.duration)) throw new AppError("ANIMATION_MEDIA_LIMIT", 413);
   const url = new URL(times ? "/frames" : "/mp4", process.env.ANIMATION_RENDER_URL);
@@ -238,7 +272,7 @@ export async function renderProject(userId, session, files, times, signal, jobId
     await response.body?.cancel();
     throw new AppError("ANIMATION_RENDER_UNAVAILABLE", 503);
   }
-  const { frames } = JSON.parse((await readBytes(response, times.length * 1000000 + 1024)).toString("utf8"));
-  if (!Array.isArray(frames) || frames.length !== times.length || !frames.every(frame => typeof frame === "string" && frame.startsWith("/9j/") && frame.length < 1000000)) throw new AppError("ANIMATION_INVALID_FILE", 422);
+  const { frames } = JSON.parse((await readBytes(response, times.length * frameLimit + 1024)).toString("utf8"));
+  if (!Array.isArray(frames) || frames.length !== times.length || !frames.every(frame => typeof frame === "string" && frame.startsWith("/9j/") && frame.length < frameLimit)) throw new AppError("ANIMATION_INVALID_FILE", 422);
   return frames;
 }

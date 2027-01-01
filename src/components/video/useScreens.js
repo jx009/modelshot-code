@@ -127,9 +127,11 @@ export function useScreens({account, active = true}) {
 
   // —— 收东西 —— 返回要当作文稿的内容：{document} 是非 Markdown 的文档，{text, name} 是 Markdown 去掉图片后的正文。
   const receive = useCallback(async (source, origin = "file") => {
-    const {images, documents, clips: recordings, skipped} = await collect(source);
+    // 粘贴时已在输入框校验过完整原稿，直接复用解析结果，不再读文件。
+    const article = origin === "article" ? source : null;
+    const {images = NONE, documents = NONE, clips: recordings = NONE, skipped = 0} = article ? {} : await collect(source);
     const first = documents[0]?.file;
-    const parsed = first && markdownFile(first.name) ? await importDocument(first) : null;
+    const parsed = article || (first && markdownFile(first.name) ? await importDocument(first) : null);
     const files = images.map(item => ({key: newKey(), name: item.file.name, path: item.path, file: item.file}));
     const pictures = (parsed?.images || []).map((image, i) => {
       const file = image.kind === "data" ? embeddedImage(image.ref, `image-${i + 1}`) : null;
@@ -147,11 +149,10 @@ export function useScreens({account, active = true}) {
       for (const entry of entries) readRecording(entry.key, entry.file);
     }
     const report = {refused, skipped: skipped + (parsed?.skipped || 0), dropped: parsed?.dropped || 0, clipPhone: phone,
-      documents: Math.max(0, documents.length - 1), document: parsed && parsed.text && pictures.length ? first.name : ""};
+      documents: Math.max(0, documents.length - 1), document: first && parsed?.text && pictures.length ? first.name : "",
+      pasted: article?.text ? pictures.length - refused : 0};
     setNote(Object.values(report).some(Boolean) ? report : null);
-    // added：这次有没有交来截图或录屏。输入框据此决定要不要把写稿方式换成能配图的那种。
-    const added = files.length + pictures.length + (phone ? 0 : recordings.length) > 0;
-    return {added, ...(parsed ? {text: parsed.text, name: first.name} : first ? {document: first} : {})};
+    return parsed ? {text: parsed.text, name: first?.name || ""} : first ? {document: first} : {};
   }, [change, setNote]);
 
   // 移除一张。一段录屏的画面全移除了，这段录屏也跟着从清单上拿掉。
@@ -161,7 +162,8 @@ export function useScreens({account, active = true}) {
     release(item);
     const screens = trayRemove(list, key);
     const gone = item.clip && !screens.some(entry => entry.clip === item.clip);
-    return {...current, screens, ...(gone ? {clips: (current.clips || NONE).filter(clip => clip.key !== item.clip)} : {})};
+    return {...current, screens, ...(!screens.length && current.screenNote?.pasted ? {screenNote: null} : {}),
+      ...(gone ? {clips: (current.clips || NONE).filter(clip => clip.key !== item.clip)} : {})};
   }), []);
   // 取消正在读的录屏，或者把读完的录屏连同它的画面一起移除。
   const removeClip = useCallback(key => {

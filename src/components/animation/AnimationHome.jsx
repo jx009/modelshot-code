@@ -27,7 +27,7 @@ import { useLocale } from "next-intl";
 import { ArrowUp, ArrowUpRight, FileUp, LoaderCircle, Mic, Palette, SlidersHorizontal, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import {importManuscript,importError,manuscriptTypes} from "@/lib/video/manuscript-import";
-import ManuscriptInput,{ManuscriptParameter} from "@/components/video/ManuscriptInput";
+import ManuscriptInput from "@/components/video/ManuscriptInput";
 import VideoModes from "@/components/video/VideoModes";
 import {useVideoDrafts} from "@/components/video/VideoDrafts";
 import VideoTemplates, {focusComposer, TemplateDialog} from "@/components/video/VideoTemplates";
@@ -145,7 +145,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         const flexible=automatic && intent.requested==null && sound.voice.mode!=="upload";
         const details=[flexible?`${ratio} · ${t(`按内容和录音确定时长，当前渲染容量为 ${MAX_FILM_SECONDS} 秒。`,`Timing follows the story and voice. Render capacity is ${MAX_FILM_SECONDS}s.`)}`:`${ratio} · ${seconds}s`,
           draft.illustration && t("插画按实际生成张数另计。先审稿并确认生图积分上限，再开始绘制。","Images are billed separately. Review the script and confirm the image cap before drawing."),
-          brief.writing && t("AI 通读输入、写稿和审稿，再设计分镜。长稿可分批处理，按实际用量计费。","AI reads, writes and reviews before storyboarding. Long scripts may be billed in batches."),
+          brief.writing && (manuscript?.mode==="exact"?t("按原文匹配演示画面，确认后再设计分镜。","Match the demo to your exact words before storyboarding.")
+            :t("AI 通读输入、写稿和审稿，再设计分镜。长稿可分批处理，按实际用量计费。","AI reads, writes and reviews before storyboarding. Long scripts may be billed in batches.")),
           !storyPass && longScript && t("长稿可能分批编写，每次调用按用量计费。","Long scripts may take several metered calls."),
           clips>narrationCapacity(sound) && t(`当前混音可容纳 ${narrationCapacity(sound)} 段独立配音。可在一镜中连续演示多个动作，或上传整段旁白。`,`This mix can hold ${narrationCapacity(sound)} voice clips. Group actions within shots or use a single uploaded narration.`),
           libraryVoice && clips && `${rateLabel(sound.voice,zh)} · ${t("文稿将发送至平台配置的语音服务。","Copy goes to the studio’s voice service.")}`,
@@ -288,7 +289,8 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
         }} />
         <form className="an-composer sc-host" ref={node=>{composer.current=node;screens.setRoot(node);}} onSubmit={create} {...screens.drop}>
         {screens.dragging && <div className="sc-drop" aria-hidden="true"><span>{t("松手添加","Drop to add")}<small>{t("截图、操作录屏、带截图的文档、文件夹或压缩包都可以","Screenshots, screen recordings, documents with screenshots, folders or archives")}</small></span></div>}
-        <ManuscriptInput key={kind} {...{brief,zh,draftError}} reading={uploading} setReading={setUploading} edit={update} screens={svg?undefined:screens} disabled={busy || processing}>
+        <ManuscriptInput key={kind} {...{brief,zh,draftError}} originalPrompt={typed.prompt} onSignIn={guest?()=>auth.open():undefined}
+          reading={uploading} setReading={setUploading} edit={update} screens={svg?undefined:screens} disabled={busy || processing}>
           <textarea onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("创作需求", "What to make")} ref={editor} onKeyDown={sendOnEnter} rows={4} maxLength={svg?4000:MIXED_INPUT_LIMIT} required={!guest && !shots} value={typed.prompt} disabled={busy || uploading} onChange={event=>update({prompt:event.target.value})}
             placeholder={svg ? t("描述图形、运动方式和循环节奏…", "Describe the artwork, motion and loop…")
               : art ? t("写下想讲的故事，描述人物和场景，也可以直接粘贴原稿…", "Describe your story, characters and setting, or paste your script…")
@@ -298,7 +300,6 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
           onlyScreens={()=>update(withoutManuscript(typed,manuscript))}/>}
           <div className="vs-pills">
             <button type="button" aria-label={t("素材","Media")} onClick={()=>setPanel("assets")}><FileUp size={15}/>{[material,reference,svg && upload].filter(Boolean).length || ""}</button>
-            <ManuscriptParameter {...{brief,zh}} edit={update} disabled={busy || processing || uploading}/>
             <FrameParameters {...{zh,ratio,seconds,automatic,svg}} disabled={busy} edit={update}/>
             {!svg && <button type="button" onClick={()=>setPanel("voice")}><Mic size={15}/><span>{label}</span></button>}
             {svg && <SoundParameter {...{zh,autoSound}} disabled={busy} edit={update}/>}
@@ -306,7 +307,7 @@ export default function AnimationHome({ kind, modes, onMode, guest }) {
               aria-expanded={panel==="style"} onClick={()=>setPanel("style")}><Palette size={15}/><span>{art?artName(art.style,zh):styleName(style,styles,zh) || (direction?t("自定义","Custom"):t("风格","Style"))}</span></button>
             <button type="button" data-parameter="settings" onClick={()=>setPanel("settings")}><SlidersHorizontal size={15}/><span>{art?t("高级设置","Settings"):selected?.label || t("高级","Settings")}</span></button>
             <span className="an-submit">
-          <button disabled={processing || uploading || busy || (!guest && (!selected || !prompt.trim() || (!svg && screens.busy)))} type="submit">{busy ? <LoaderCircle size={15} className="animate-spin"/> : <ArrowUp size={16}/>}{guest ? t("登录后创作", "Sign in to create") : t("开始创作", "Create")}</button>
+          <button disabled={processing || uploading || busy || (!guest && (!selected || !prompt.trim() || (!svg && screens.busy)))} type="submit">{busy ? <LoaderCircle size={15} className="animate-spin"/> : <ArrowUp size={16}/>}{guest ? t("登录后创作", "Sign in to create") : t(manuscript?.mode==="exact"?"按此稿创作":"开始创作", "Create")}</button>
             </span>
           </div>
         </form>

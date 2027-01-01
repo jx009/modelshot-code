@@ -27,6 +27,25 @@ it("denies non-admin access before looking up inputs and keeps list responses me
   expect((await list.json()).originalInput).toBeUndefined();
   expect(mock.read).toHaveBeenCalledTimes(1);
 });
+it("reports only saved shots for this version and leaves copied shots pending until the redraw is saved",async()=>{
+  const board={count:5,saved:[1,2,3,5],lines:4,spoken:3,whole:false,music:null};
+  mock.read.mockResolvedValueOnce([
+    {...item,board:{...board,onlyScene:[2,3],revised:[2],deferredVisuals:[5]}},
+    {...item,id:"single",board:{...board,operation:"shot",onlyScene:1,written:false}},
+    {...item,id:"redrawn",board:{...board,operation:"shot",onlyScene:1,written:true}},
+    {...item,id:"none",board:{...board,saved:null}},
+    {...item,id:"draft",board:null},
+  ]);
+  const {items}=await (await GET(request(""))).json();
+  expect(items.map(row=>row.summary?.visuals)).toEqual([2,3,4,0,undefined]);
+  expect(items[0].summary).toEqual({count:5,visuals:2,lines:4,spoken:3,whole:false,music:null});
+  expect(JSON.stringify(items)).not.toMatch(/"board"|"saved"|"onlyScene"|"deferredVisuals"/);
+  expect(mock.read).toHaveBeenCalledTimes(1);
+  const query=mock.read.mock.calls[0].find(part=>part?.values?.includes?.("spec.json"));
+  expect(query.values).toContain("timeline.json");
+  expect(query.text).toContain("WITH ORDINALITY");
+  expect(query.text).not.toContain("z.content ~");
+});
 it("reads the first owner-scoped draft for an admin without leaking private fields, caches or model context",async()=>{
   const raw="  请逐字保留：\n一篇文章。  ";
   const production={writing:{input:{raw,flexible:true,seconds:600,manual:["music"]},meta:{brief:"edited"}},secret:"private"};

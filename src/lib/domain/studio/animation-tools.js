@@ -44,6 +44,9 @@ const shared = [
 ];
 const duration = tool("set_duration", "Set the total duration in whole seconds.", { duration: number });
 const edit = tool("edit_file", "Replace a unique exact substring in the current file, keeping unrelated content unchanged.", { before: string, after: string });
+export const repairSvgTool = tool("repair_svg", "Fix only the unsaved SVG draft. Replace one to eight unique exact fragments in order. Preserve all other geometry, animation and sound.", {
+  edits:{type:"array",minItems:1,maxItems:8,items:object({before:string,after:string})}
+});
 const frame = object({ x: number, y: number, scale: number, rotate: number, opacity: number, strokeDashoffset: number }, []);
 const track = object({ target: string, start: number, duration: number, from: frame, to: frame,
   ease: { type: "string", enum: ["linear", "inOut", "out", "in"] },
@@ -137,7 +140,9 @@ const storyboard=tool("stage_narration","Illustrate approved paragraphs in order
     focusPhrase:string,acceptance:drawing.acceptance,handoff:string,imagePlan:drawing.imagePlan},["number","visualSummary","animation","handoff"]))
 },["scenes"]);
 export function writingTools(stage,focus,timed=false,settled=false) {
-  const planner=timed?storyboardPlanning(settled):planning;
+  const planner=timed?storyboardPlanning(settled):settled && stage==="plan"?
+    tool("plan_narration",planning.function.description,{...planning.function.parameters.properties,
+      treatment:{type:"string",enum:["verbatim"]}},planning.function.parameters.required):planning;
   // For repairs the server knows the destination. Don't ask the model to
   // reconstruct stable fields, paragraph offsets or continuation flags.
   if (focus && stage==="plan") {

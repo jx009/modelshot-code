@@ -174,9 +174,12 @@ export function reuseDrawings(files,html,carryStage=false,{index,pieceIndex,css,
 
 // Repair earlier versions in a read-only projection. Resolve before selecting
 // a thumbnail or frame window so seeking doesn't depend on playing prior shots.
-export function playbackFiles(files,scenes) {
-  let result=files,stage=null,pending=null;
-  for (const scene of scenes) {
+export function playbackFiles(files,scenes,only=null) {
+  // A single unmerged still can look up its own backdrop by walking backwards.
+  // Avoid reparsing and repairing the entire prefix of a film at every cut.
+  const single=only && !only.panels ? only : null;
+  let result=files,stage=null,pending=single?{index:single.index,piece:0}:null;
+  for (const scene of single?[single]:scenes) {
     const path="scenes/"+scene.index+".json",source=files.get(path);
     if (!source || (!stage && !pending && !source.includes("#cast-stage"))) continue;
     const part=JSON.parse(source);

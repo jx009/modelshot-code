@@ -68,6 +68,7 @@ async function open(mode = "Verbatim", enabled = true) {
     <AnimationLauncher account="a" mode="html" modes={["html"]} visible setBusy={vi.fn()} />
   </VideoDraftProvider>);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(mode) }));
+  if (mode==="Write from brief") fireEvent.click(screen.getByRole("button",{name:"Add script"}));
   const editor = screen.getByLabelText("Manuscript");
   fireEvent.change(editor, { target: { value: "你好，欢迎来到来塔绘梦。" } });
   const share = await screen.findByRole("checkbox", { name: /Share Manuscript with Director/ });
@@ -75,7 +76,7 @@ async function open(mode = "Verbatim", enabled = true) {
   return { editor, share, background, start: screen.getByRole("button", { name: "Start creating" }) };
 }
 
-it.each(["Verbatim", "Adapt"])("shares by default for %s, always runs on the server and only submits on explicit start", async mode => {
+it.each(["Verbatim", "Write from brief"])("shares by default for %s, always runs on the server and only submits on explicit start", async mode => {
   const { share, background, start } = await open(mode);
   expect(share.checked).toBe(true);
   // Server production is not a choice.
@@ -157,17 +158,18 @@ it("keeps visible labels attached to the right fields and matches the hints to t
   expect(editor.getAttribute("aria-required")).toBe("true");
   expect(notes.placeholder).not.toMatch(/summary/i);
   expect(editor.placeholder).toMatch(/exact narration/i);
-  fireEvent.click(screen.getByRole("button", {name:/Summarize/}));
-  expect(notes.placeholder).toMatch(/summary/i);
+  expect(screen.getByRole("button",{name:"Edit script"})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name:"Write from brief"}));
+  expect(screen.queryByRole("button",{name:"Edit script"})).toBeNull();
+  expect(notes.placeholder).toMatch(/friendly/i);
   expect(editor.placeholder).toMatch(/article/i);
-  fireEvent.click(screen.getByRole("button", {name:/Expand outline/}));
   expect(editor.placeholder).toMatch(/outline/i);
   expect(editor.value).toBe("你好，欢迎来到来塔绘梦。");
   expect(api).toHaveBeenCalledOnce();
 });
 
 it("preserves explicitly separate fields even when the source sounds like an instruction",async()=>{
-  const {editor,start}=await open("Summarize");
+  const {editor,start}=await open("Write from brief");
   const notes=screen.getByLabelText("Production notes");
   const text="帮我总结这篇文章：\n\n我学画画时犯过一个错误。";
   fireEvent.change(notes,{target:{value:"面向初学者"}});
@@ -177,7 +179,36 @@ it("preserves explicitly separate fields even when the source sounds like an ins
   expect(editor.value).toBe(text);
   fireEvent.click(start);
   await waitFor(()=>expect(push).toHaveBeenCalledOnce());
-  expect(api.mock.calls[1][1].body).toMatchObject({prompt:"面向初学者",writing:{consent:true},manuscript:{level:"summary",text}});
+  expect(api.mock.calls[1][1].body).toMatchObject({prompt:"面向初学者",writing:{consent:true},manuscript:{level:"auto",text}});
+});
+
+it.each(["Verbatim","Write from brief"])("handles pasted screenshots in %s without losing production notes",async mode=>{
+  const {editor}=await open(mode);
+  const notes=screen.getByLabelText("Production notes");
+  fireEvent.change(notes,{target:{value:"面向初学者"}});
+  editor.select();
+  const article="第一步，打开画板。\n![面板](./board.png)";
+  expect(fireEvent.paste(editor,{clipboardData:{getData:()=>article}})).toBe(false);
+  expect(await screen.findByText("1 screenshot")).toBeTruthy();
+  expect(editor.value).toBe("第一步，打开画板。");
+  expect(notes.value).toBe("面向初学者");
+  expect(screen.getByRole("button",{name:mode,pressed:true})).toBeTruthy();
+  expect(api).toHaveBeenCalledOnce();
+});
+
+it("does not overwrite locked passages or fetch pasted pictures before unlocking",async()=>{
+  const {editor}=await open();
+  editor.setSelectionRange(0,2);
+  fireEvent.select(editor);
+  fireEvent.click(screen.getByRole("button",{name:"Lock selection"}));
+  editor.select();
+  const text="另一份稿子。\n![](https://cdn.example.com/board.png)";
+  expect(fireEvent.paste(editor,{clipboardData:{getData:()=>text}})).toBe(false);
+  expect(screen.getByRole("alert").textContent).toContain("Unlock passages");
+  expect(editor.value).toBe("你好，欢迎来到来塔绘梦。");
+  expect(screen.getByRole("button",{name:"Unlock passage 1"}).textContent).toBe("你好");
+  expect(screen.queryByRole("region",{name:"Screenshots"})).toBeNull();
+  expect(api).toHaveBeenCalledOnce();
 });
 
 it("keeps a typed brief in one field through submission",async()=>{

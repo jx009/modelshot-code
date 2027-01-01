@@ -22,7 +22,7 @@ import AnimationStyles from "@/components/animation/AnimationStyles";
 import { animationExample } from "@/lib/video/animation-examples";
 import { useVideoDrafts, useVideoMode } from "./VideoDrafts";
 import VideoModes from "./VideoModes";
-import ManuscriptInput,{ManuscriptParameter} from "./ManuscriptInput";
+import ManuscriptInput from "./ManuscriptInput";
 
 export default function AnimationLauncher({ mode, modes, onMode, zh, account, visible, busy, setBusy, onStyles }) {
   const t = (cn, en) => zh ? cn : en, svg = mode === "svg";
@@ -126,7 +126,8 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
   return <div className="vx-launch sc-host" ref={node=>screens.setRoot(node)} {...screens.drop}>
     {screens.dragging && <div className="sc-drop" aria-hidden="true"><span>{t("松手添加","Drop to add")}<small>{t("截图、操作录屏、带截图的文档、文件夹或压缩包都可以","Screenshots, screen recordings, documents with screenshots, folders or archives")}</small></span></div>}
     <VideoModes {...{ mode, modes, zh }} disabled={busy || reading} onMode={next => { setError(""); if (next !== mode) onMode(next); }} />
-    <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading,draftError}} screens={svg?undefined:screens} disabled={busy}>
+    <ManuscriptInput key={mode} {...{brief,zh,edit,reading,setReading,draftError,shareSources}} originalPrompt={prompt}
+      onSignIn={!account?()=>auth.open():undefined} screens={svg?undefined:screens} disabled={busy}>
       <textarea className="lh-prompt" onPaste={svg?undefined:event=>pasteLongManuscript(event,setError,zh)} aria-label={t("视频创意", "Video prompt")} ref={editor} maxLength={svg?4000:MIXED_INPUT_LIMIT} value={prompt} disabled={busy}
       placeholder={svg ? t("描述图形和运动，例如：一颗卫星沿着星环飞行，首尾无缝循环…", "Describe the shapes and motion, e.g. a satellite circling a ringed planet in a seamless loop…")
         : draft.illustration ? t("写下想讲的故事，描述人物和场景，也可以直接粘贴原稿…", "Describe your story, characters and setting, or paste your script…")
@@ -136,7 +137,6 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
     {!svg && <ScreenTray screens={screens} zh={zh} disabled={busy || reading} guest={!account} manuscript={manuscript}
       onlyScreens={()=>edit(withoutManuscript(typed,manuscript))}/>}
     <div className="vx-tools">
-      <ManuscriptParameter {...{brief,zh,edit}} disabled={busy || reading}/>
       <FrameParameters {...{zh,ratio,seconds,automatic,svg,edit}} disabled={busy}/>
       {!svg && draft.illustration?<FilmParameter key="illustration" disabled={busy} icon={Palette} variant="styles" title={t("插画设置","Illustration settings")} highlighted label={artName(draft.illustration.style,zh)} width={556}>
         {close=><ArtSettings value={draft.illustration} {...{zh,edit}} disabled={busy} done={close}/>}
@@ -154,7 +154,7 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
         edit({ prompt: animationExample(mode, draft.illustration ? "illustration" : subject, zh) }); editor.current?.focus();
       }}><WandSparkles size={15}/><span>{t("试试示例", "Try example")}</span></button>}
       <button type="button" className="vx-open" onClick={create} disabled={blocked}>
-        {busy ? <><LoaderCircle size={16} className="animate-spin"/>{t("创建中…","Creating…")}</> : <>{t("开始创作","Start creating")}<ArrowUpRight size={16} strokeWidth={2.4}/></>}
+        {busy ? <><LoaderCircle size={16} className="animate-spin"/>{t("创建中…","Creating…")}</> : <>{t(manuscript?.mode==="exact"?"按此稿创作":"开始创作","Start creating")}<ArrowUpRight size={16} strokeWidth={2.4}/></>}
       </button>
     </div>
     <div className="vx-launch-info">
@@ -171,7 +171,8 @@ export default function AnimationLauncher({ mode, modes, onMode, zh, account, vi
           <summary>{t(`预计 ${quote.costs.join("–")} 积分 · 按实际用量结算`, `Est. ${quote.costs.join("–")} credits · Billed by usage`)}
             {!svg && t(" · 先审脚本"," · Review script first")}</summary>
           <p>{model.label} · {background?t("服务器制作，等待确认时暂停。","Runs on the server until review."):t("仅本页制作，请保持页面可见。","Keep this tab visible during production.")}</p>
-          {brief.writing && <p>{t("AI 通读输入、写稿和审稿，确认后再设计分镜。长稿可分批计费。","AI reads, writes and reviews the script. Storyboarding follows approval. Long scripts may be billed in batches.")}</p>}
+          {brief.writing && <p>{manuscript?.mode==="exact"?t("按原文匹配演示画面，确认后再设计分镜。","Match the demo to your exact words before storyboarding.")
+            :t("AI 通读输入、写稿和审稿，确认后再设计分镜。长稿可分批计费。","AI reads, writes and reviews the script. Storyboarding follows approval. Long scripts may be billed in batches.")}</p>}
           {quote.libraryVoice && !svg && <p>{t("文稿将发送至配音服务。","The script goes to the voice service.")} {rateLabel(brief.sound.voice, zh)}</p>}
         </details>}
       <button type="button" disabled={busy || reading} onClick={settings}>{t("高级设置","More settings")}</button>

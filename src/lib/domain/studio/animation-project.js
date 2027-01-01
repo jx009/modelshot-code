@@ -28,6 +28,7 @@ import { authoredSize, checkLegacyHtml, checkScene, checkSvg } from "./animation
 import { ANIMATION_MAIN_FILE,canvasSize } from "./animation-templates.js";
 import { animationTools, searchIcons } from "./animation-tools.js";
 import { fitDrawingTracks,patchDrawing,preferredDrawing,rejectedDrawing,tidyTracks } from "./animation-visual-turn.js";
+import {normalizeGeneratedSvg,patchSvg,rejectedSvg} from "./animation-svg-turn.js";
 import {intactManuscript,MANUSCRIPT_LIMIT,narrationLength} from "../../video/manuscript.js";
 import {bindManuscript,attachManuscript,planAdaptation} from "./manuscript-plan.js";
 import {writingIssue} from "./animation-agent-trace.js";
@@ -310,10 +311,10 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
   let error = false;
   for (const call of calls) {
     const requested = call.function?.name;
-    const name=requested==="repair_scene"?"write_scene":requested;
+    const name=requested==="repair_scene"?"write_scene":mode==="svg" && requested==="repair_svg"?"write_svg":requested;
     let args = parseArgs(call.function?.arguments);
     const reply = result => out.results.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
-    if (turn && error || out.partialStage) {
+    if ((turn || mode==="svg") && error || out.partialStage) {
       reply({ok:false,skipped:true});
       continue;
     }
@@ -330,6 +331,12 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
         if (name==="write_scene") requireValue(expected && args?.index===expected,"Write the next selected shot in order");
       }
       if (requested==="repair_scene") args=patchDrawing(turn?.draft,args);
+      if (session.svgTurn) {
+        requireValue(session.svgTurn.tools.includes(requested),"No SVG submitted. Use the available repair or write tool.");
+        if (requested==="complete") requireValue(out.changes.has(path),"No SVG submitted. Repair the animation first.");
+        else requireValue(!out.changes.has(path),"Submit only one SVG correction");
+      }
+      if (mode==="svg" && requested==="repair_svg") args=patchSvg(session.svgTurn?.draft,args);
       if (name === "search_photos" && photos?.callId === call.id) {
         reply(photos.items ? { ok: true, items: photos.items } : { ok: false, error: "Photo search unavailable. Continue without photos." });
         continue;
@@ -511,8 +518,14 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
           content = old.replace(args.before, () => args.after);
         }
         requireValue(typeof content === "string" && content.trim() && content.length <= 300000, "Expected 1–300000 characters");
-        requireValue(hasBrandColor(content,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
-        if (mode === "svg") checkSvg(content); else checkLegacyHtml(content);
+        if (mode==="svg") content=normalizeGeneratedSvg(content);
+        try {
+          requireValue(hasBrandColor(content,session.design?.color),`Use the locked brand color ${session.design?.color} in the artwork`);
+          if (mode === "svg") checkSvg(content); else checkLegacyHtml(content);
+        } catch (failure) {
+          if (mode==="svg") out.svgDraft=rejectedSvg(content,args,failure.svgOffset,out.duration || session.promptDuration,session.autoSound && name==="write_svg");
+          throw failure;
+        }
         if (mode === "svg" && session.autoSound && name === "edit_file") requireValue(current.has(SVG_SCORE), "Use write_svg with the initial score first");
         if (mode === "svg" && session.autoSound && !session.frameRef && name === "write_svg") {
           const duration=out.duration || session.promptDuration;
@@ -520,7 +533,7 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
               (!session.sound || session.sound.music==="original")) {
             const settings=arrangement({style:args.musicStyle},"motion",1,{identity:session.id,subject:session.name});
             write(SVG_SCORE,JSON.stringify(filmMusic([{duration}],settings)));
-          } else if (!current.has(SVG_SCORE) || args.score?.length) {
+          } else if (!current.has(SVG_SCORE) || !session.svgTurn && args.score?.length) {
             write(SVG_SCORE,JSON.stringify(cleanScore(args.score,duration)));
           }
         }
@@ -528,7 +541,7 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
       } else if (name === "set_duration") {
         requireValue(!onlyScene, "A visual edit cannot change project duration");
         requireValue(Number.isInteger(args.duration) && args.duration >= 1 && args.duration <= (mode==="svg"?MAX_SVG_SECONDS:MAX_FILM_SECONDS), "Invalid duration");
-        if (mode === "svg" && current.has(SVG_SCORE)) {
+        if (mode === "svg" && current.has(SVG_SCORE) && args.duration!==(out.duration || session.promptDuration)) {
           const cues=JSON.parse(current.get(SVG_SCORE));
           const timed=cues.some(c=>sampledSound(c.sound))?vectorScore(cues,out.duration || session.promptDuration,args.duration):
             cues.filter(c=>c.start<args.duration).map(c=>({...c,duration:Math.min(c.duration,args.duration-c.start)}));
@@ -674,7 +687,11 @@ function applyCheckedCalls(session,message,files,truncated,alreadyWritten,onlySc
     out.errorCode=null;
     delete out.question;
     out.names=out.names.filter(name=>name!=="complete");
-  } else if ((session.fillOnly || session.frameRef || (turn?.final && turn.indices.every(i=>out.changes.has(scenePath(i)))) ||
+  } else if ((session.fillOnly || session.frameRef ||
+      // A full SVG is ready to validate immediately. Allow incremental edits
+      // but don't keep paying for writes to the same file without completion.
+      mode==="svg" && (out.names.includes("write_svg") || session.visualAttempts>=STALL_THRESHOLD-1) ||
+      (turn?.final && turn.indices.every(i=>out.changes.has(scenePath(i)))) ||
       (out.names.includes("write_film") && timeline(current).every(scene=>scene.ready))) &&
       out.status==="running" && !error && out.changes.size && !remaining().length) {
     // A lone, valid visual write needs no second paid call just to say complete;

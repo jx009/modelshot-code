@@ -3,6 +3,7 @@ import { describe, afterEach, beforeEach, expect, it, vi } from "vitest";
 import {advanceDrawings,illustrationChannels} from "../../src/lib/domain/studio/illustration-jobs.js";
 import {studioRequestId} from "../../src/lib/domain/studio/jobs.js";
 import {readPlan} from "../../src/lib/domain/studio/animation-project.js";
+import {starterFile} from "../../src/lib/domain/studio/animation-templates.js";
 import { editIllustration, animationCatalog, animationSnapshot, auditionVoice, controlAnimation, postAnimationMessage, recoverForOwner, stepAnimationSession, testAnimationChannel } from "../../src/lib/domain/studio/animation-agent.js";
 import { advanceAnimationQueue } from "../../src/lib/domain/studio/animation-queue.js";
 import { assertCreationAccess } from "../../src/lib/creation/access.js";
@@ -17,7 +18,7 @@ import { rateLimit } from "../../src/lib/domain/identity/rate-limit.js";
 
 vi.mock("../../src/lib/require-user.js",()=>({requireUser:async()=>({id:"owner"})}));
 vi.mock("../../src/lib/domain/identity/rate-limit.js",()=>({rateLimit:vi.fn()}));
-const doubles = vi.hoisted(() => ({ db: {}, provider: vi.fn(), reserve: vi.fn(), config: vi.fn(), speech:vi.fn(),render:vi.fn(),vision:false }));
+const doubles = vi.hoisted(() => ({ db: {}, provider: vi.fn(), reserve: vi.fn(), config: vi.fn(), speech:vi.fn(),render:vi.fn(),handoff:vi.fn(async()=>null),vision:false }));
 vi.mock("../../src/lib/domain/studio/animation-sound.js",()=>({
   speak:doubles.speech,validateSound:vi.fn(),preflightSpeech:vi.fn(),animationVoiceLibrary:vi.fn()
 }));
@@ -25,13 +26,14 @@ vi.mock("../../src/lib/domain/studio/speech-review.js",()=>({reviewSpeech:vi.fn(
 vi.mock("../../src/lib/prisma.js", () => ({ prisma: doubles.db }));
 vi.mock("../../src/lib/domain/studio/providers.js", () => ({
   capabilities:async()=>({tools:[{id:"generate",cost:3,available:true},{id:"edit",cost:4,available:true}]}),
-  studioConfig: doubles.config, imageClient: () => ({ chat: { completions: { create: doubles.provider } } }),
+  studioConfig: doubles.config, imageClient: () => ({ chat: { completions: { create: doubles.provider } },
+    post:(path,{body},options)=>doubles.provider(body,options,path) }),
 }));
 vi.mock("../../src/lib/domain/billing/ledger.js", () => ({
   lockUser: async () => ({ id: "owner" }), usageSummary: async () => ({ credits: 100 }), reserveCreditLots: doubles.reserve,
 }));
 vi.mock("../../src/lib/domain/studio/animation-render.js", () => ({
-  rendererEnabled: () => doubles.vision, animationEngine: vi.fn(), sharedDocument: vi.fn(), renderProject:doubles.render,
+  rendererEnabled: () => doubles.vision, animationEngine: vi.fn(), sharedDocument: vi.fn(), renderProject:doubles.render, renderHandoffFrame:doubles.handoff,
 }));
 vi.mock("../../src/lib/domain/studio/animation-stock.js", () => ({ searchPhotos: vi.fn() }));
 vi.mock("../../src/lib/domain/assets/preview.js", () => ({ imagePreview: vi.fn() }));
@@ -511,9 +513,9 @@ function answerWith(...calls) {
     tool_calls:calls.map(([name,args],i)=>({id:"tool"+i,type:"function",function:{name,arguments:JSON.stringify(args)}}))
   }}]});
 }
-async function visualWorker(limit=2000,animationReviewFrames=0) {
+async function visualWorker(limit=2000,animationReviewFrames=0,settings={}) {
   backgroundRun();
-  const director={...channel,animationMaxOutputTokens:limit,animationReviewFrames};
+  const director={...channel,animationMaxOutputTokens:limit,animationReviewFrames,...settings};
   db.modelProvider.findMany=async()=>[{name:director.name,config:JSON.stringify(director)}];
   const [{terms}]=await animationCatalog("owner");
   config.mockResolvedValue({animationChannel:director});
@@ -526,6 +528,274 @@ async function visualWorker(limit=2000,animationReviewFrames=0) {
   db.animationRun.update.mockImplementation(async({data})=>{run={...run,...data,updatedAt:new Date()};});
   return files;
 }
+
+describe("standalone SVG recovery",()=>{
+  const start=starterFile("svg","16:9",4);
+  const good=start.replace("</svg>",'<circle cx="5" cy="3" r="2"><animate attributeName="cx" from="5" to="40" dur="4s"/></circle></svg>');
+  const invalid=good.replace('dur="4s"','dur="0s"');
+  const fix={edits:[{before:'dur="0s"',after:'dur="4s"'}]};
+  async function svgWorker(frames=0) {
+    const files=await visualWorker(2000,frames);
+    files.clear();
+    files.set("animation.svg",start);
+    run.session={...session,kind:"svg",messages:[...session.messages]};
+    db.animationSession.findFirst=async()=>run.session;
+    db.animationSession.update.mockImplementation(async({data})=>Object.assign(run.session,data));
+    delete run.tokenUsage.operation;
+    delete run.tokenUsage.onlyScene;
+    return files;
+  }
+  const lastStep=()=>db.videoOperation.update.mock.calls.at(-1)[0].data;
+  const act=action=>controlAnimation("owner",{...cursor,steps:run.eventSequence,revision:+run.updatedAt,background:true},action);
+
+  it("counts one initial read as context, then patches the real rejected source and settles only useful work",async()=>{
+    const files=await svgWorker();
+    const secret="private-unpublished-graphic";
+    const large=invalid.replace("<circle",'<desc>'+secret+"x".repeat(48000)+"</desc><circle");
+    run.tokenUsage.autoSound=true;
+    answerWith(["read_svg",{}]);
+    await advanceAnimationQueue();
+    expect(run.tokenUsage).toMatchObject({stepAttempts:0,stalled:0,svgRead:true});
+    answerWith(["write_svg",{content:large,score:[{sound:"tick",start:0,duration:.2}]}],["complete",{}]);
+    await advanceAnimationQueue();
+    expect(run).toMatchObject({status:"running",errorCode:null,tokenUsage:{background:true,stepAttempts:1,svgRecovery:{draft:{content:large}}}});
+    expect(lastStep()).toMatchObject({status:"failed",saved:false,credits:0,agentTrace:{retry:0,noCharge:true,
+      issue:"svg_duration",next:"svg_patch",calls:[{name:"write_svg",issue:"svg_duration"},{name:"complete",skipped:true}]}});
+    expect(files.get("animation.svg")).toBe(start);
+    expect(files.has("score.json")).toBe(false);
+    expect(JSON.stringify([publicUsage(run.tokenUsage),run.transcript,run.session.messages,lastStep()])).not.toContain(secret);
+    answerWith(["repair_svg",fix]);
+    await advanceAnimationQueue();
+    const request=provider.mock.calls[2][0];
+    expect(request.tools.map(t=>t.function.name).sort()).toEqual(["complete","repair_svg","write_svg"]);
+    const excerpt=JSON.parse(request.messages.at(-1).content);
+    expect(excerpt.partial).toBe(true);
+    expect(excerpt.fragment).toContain('dur="0s"');
+    expect(excerpt.fragment.length).toBeLessThanOrEqual(16000);
+    expect(JSON.stringify(request)).not.toContain(secret);
+    expect(run).toMatchObject({status:"completed",tokenUsage:{svgRecovery:null,stepAttempts:0,outputTokens:600}});
+    expect(lastStep()).toMatchObject({saved:true,agentTrace:{strategy:"svg_patch",retry:1,calls:[{name:"repair_svg"}]}});
+    expect(files.get("animation.svg")).toBe(large.replace('dur="0s"','dur="4s"'));
+    expect(JSON.parse(files.get("score.json"))).toMatchObject([{sound:"tick",duration:.2}]);
+    expect(JSON.stringify(run.transcript)).not.toContain("dur=");
+    expect(db.animationCharge.create.mock.calls.map(([{data}])=>data.creditsCharged)).toEqual([2,0,2]);
+    expect(db.creditTransaction.create).toHaveBeenCalledTimes(2);
+    expect(speech).not.toHaveBeenCalled();
+  });
+
+  it("normalizes generated Markdown, XML comments and a missing namespace without a second call",async()=>{
+    const files=await svgWorker();
+    const wrapped="```svg\n"+good.replace(' xmlns="http://www.w3.org/2000/svg"',"").replace("<circle","<!-- detail --><circle").trim()+"\n```";
+    answerWith(["write_svg",{content:wrapped}],["complete",{}]);
+    await advanceAnimationQueue();
+    expect(files.get("animation.svg")).toBe(good.trim());
+    expect(run.status).toBe("completed");
+    expect(lastStep().agentTrace).not.toHaveProperty("issue");
+    expect(provider).toHaveBeenCalledOnce();
+  });
+
+  it("uses a separate bounded budget, rejects read/check loops, then resumes explicitly with the draft",async()=>{
+    const files=await svgWorker();
+    for (const [i,call] of [["write_svg",{content:invalid}],["read_svg",{}],["contract_check",{}],["complete",{}]].entries()) {
+      answerWith(call);
+      await advanceAnimationQueue();
+      expect(run.status).toBe(i===3?"paused":"running");
+      expect(run.tokenUsage.svgRecovery.failures).toBe(i+1);
+      expect(lastStep()).toMatchObject({saved:false,credits:0,agentTrace:{retry:i,noCharge:true}});
+    }
+    expect(run).toMatchObject({errorCode:"ANIMATION_SVG_REVIEW",tokenUsage:{background:false}});
+    expect(run.tokenUsage.autoResume).toBeUndefined();
+    expect(db.videoOperation.create.mock.calls.map(([{data}])=>data.agentTrace.strategy)).toEqual(["svg_draw","svg_patch","svg_redraw","svg_simple"]);
+    expect(provider.mock.calls.slice(1).map(([request])=>request.tools.map(t=>t.function.name).sort()))
+      .toEqual([["complete","repair_svg","write_svg"],["complete","write_svg"],["complete","write_svg"]]);
+    expect(JSON.stringify(provider.mock.calls[2][0])).not.toContain('dur=');
+    expect(files.get("animation.svg")).toBe(start);
+    await advanceAnimationQueue();
+    expect(provider).toHaveBeenCalledTimes(4);
+    expect(reserve).not.toHaveBeenCalled();
+    await act("resume");
+    answerWith(["repair_svg",fix]);
+    await advanceAnimationQueue();
+    expect(files.get("animation.svg")).toBe(good);
+    expect(run.status).toBe("completed");
+    expect(db.creditTransaction.create).toHaveBeenCalledOnce();
+  });
+
+  it("recognizes the starter as missing animation, not a shot-order failure, and repairs without a saved draft",async()=>{
+    const files=await svgWorker();
+    answerWith(["contract_check",{}]);
+    await advanceAnimationQueue();
+    expect(lastStep().agentTrace).toMatchObject({issue:"svg_motion",next:"svg_retry"});
+    answerWith(["write_svg",{content:good}]);
+    await advanceAnimationQueue();
+    expect(run.status).toBe("completed");
+    expect(files.get("animation.svg")).toBe(good);
+  });
+
+  it("keeps the last accepted version on an invalid edit and rejects unsafe patch results",async()=>{
+    const files=await svgWorker();
+    files.set("animation.svg",good);
+    files.set("score.json","[]");
+    answerWith(["edit_file",{before:'dur="4s"',after:'dur="0s"'}]);
+    await advanceAnimationQueue();
+    answerWith(["repair_svg",{edits:[{before:'dur="0s"',after:'dur="2s" onload="invalid"'}]}],["complete",{}]);
+    await advanceAnimationQueue();
+    expect(run.status).toBe("running");
+    expect(lastStep().agentTrace).toMatchObject({issue:"svg_attribute",next:"svg_redraw",noCharge:true});
+    expect(files.get("animation.svg")).toBe(good);
+    expect(files.get("score.json")).toBe("[]");
+    expect(db.animationFile.createMany).not.toHaveBeenCalled();
+    await act("pause");
+    await advanceAnimationQueue();
+    expect(provider).toHaveBeenCalledTimes(2);
+    await act("cancel");
+    expect(run.status).toBe("cancelled");
+    expect(run.tokenUsage.svgRecovery).toBeNull();
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it("discards incomplete commands, skips a repeated lookup and revalidates the simpler drawing",async()=>{
+    const files=await svgWorker();
+    provider.mockResolvedValueOnce({...response,choices:[{finish_reason:"length",message:{
+      tool_calls:[{id:"bad",function:{name:"write_svg",arguments:JSON.stringify({content:good})}}]}}]});
+    await advanceAnimationQueue();
+    expect(lastStep()).toMatchObject({saved:false,credits:0,agentTrace:{issue:"truncated",next:"svg_retry"}});
+    expect(run.tokenUsage.svgRecovery.draft).toBeUndefined();
+    answerWith(["read_svg",{}]);
+    await advanceAnimationQueue();
+    expect(lastStep()).toMatchObject({saved:false,credits:0,agentTrace:{issue:"svg_missing",next:"svg_redraw"}});
+    answerWith(["write_svg",{content:good}]);
+    await advanceAnimationQueue();
+    expect(files.get("animation.svg")).toBe(good);
+    expect(run.status).toBe("completed");
+    expect(db.creditTransaction.create).toHaveBeenCalledOnce();
+  });
+
+  it("retains the repair budget across a 429 and only renders approved content for review",async()=>{
+    doubles.vision=true;
+    const files=await svgWorker(1);
+    doubles.render.mockResolvedValueOnce(["sample"]);
+    answerWith(["write_svg",{content:invalid}]);
+    await advanceAnimationQueue();
+    provider.mockRejectedValueOnce(Object.assign(new Error("limited"),{status:429}));
+    await advanceAnimationQueue();
+    expect(run.tokenUsage).toMatchObject({lostAttempts:1,svgRecovery:{failures:1,draft:{content:invalid}}});
+    expect(run.tokenUsage.retryAt).toBeGreaterThan(Date.now());
+    expect(doubles.render).not.toHaveBeenCalled();
+    delete run.tokenUsage.retryAt;
+    answerWith(["repair_svg",fix]);
+    await advanceAnimationQueue();
+    expect(run).toMatchObject({status:"running",tokenUsage:{reviewPending:true,svgRecovery:null,lostAttempts:0}});
+    expect(files.get("animation.svg")).toBe(good);
+    answerWith(["complete",{}]);
+    await advanceAnimationQueue();
+    expect(doubles.render).toHaveBeenCalledOnce();
+    expect(run.status).toBe("completed");
+  });
+
+  it("uses a direct write when an older two-strike SVG stop is resumed",async()=>{
+    await svgWorker();
+    Object.assign(run,{status:"paused",pausedAt:new Date(),errorCode:"ANIMATION_ART_REVIEW"});
+    Object.assign(run.tokenUsage,{background:false,stalled:2,rejections:1});
+    await act("resume");
+    answerWith(["write_svg",{content:good}]);
+    await advanceAnimationQueue();
+    expect(provider.mock.calls[0][0].tools.map(t=>t.function.name).sort()).toEqual(["complete","write_svg"]);
+    expect(run.status).toBe("completed");
+  });
+
+  it("rolls back a retime in a rejected batch and redraws from the saved artwork without changing its score",async()=>{
+    const files=await svgWorker();
+    const saved=good.replace("<circle","<title>Saved identity</title><circle");
+    files.set("animation.svg",saved);
+    const score=JSON.stringify([{sound:"tick",duration:.25,start:3}]);
+    files.set("score.json",score);
+    run.tokenUsage.autoSound=true;
+    answerWith(["set_duration",{duration:1}],["write_svg",{content:invalid,score:[]}]);
+    await advanceAnimationQueue();
+    expect(lastStep()).toMatchObject({saved:false,credits:0,agentTrace:{issue:"svg_duration",next:"svg_patch"}});
+    expect(run.session.promptDuration).toBe(4);
+    expect(files.get("score.json")).toBe(score);
+    answerWith(["repair_svg",{edits:[{before:"not-in-draft",after:""}]}]);
+    await advanceAnimationQueue();
+    expect(lastStep().agentTrace).toMatchObject({issue:"patch",next:"svg_redraw"});
+    expect(JSON.stringify(provider.mock.calls.at(-1)[0])).not.toContain("Saved identity");
+    answerWith(["write_svg",{content:saved.replace('to="40"','to="70"'),score:[{sound:"tick",start:0,duration:.1}]}]);
+    await advanceAnimationQueue();
+    expect(JSON.stringify(provider.mock.calls.at(-1)[0])).toContain("Saved identity");
+    expect(run.status).toBe("completed");
+    expect(files.get("score.json")).toBe(score);
+    expect(db.creditTransaction.create).toHaveBeenCalledOnce();
+  });
+
+  it("rejects unsafe generated markup, never accepts a stale patch and keeps only the latest private draft",async()=>{
+    const files=await svgWorker();
+    answerWith(["write_svg",{content:good.replace("<circle",'<!--comment--><script>bad()</script><circle')}]);
+    await advanceAnimationQueue();
+    expect(lastStep().agentTrace).toMatchObject({issue:"svg_element",noCharge:true});
+    answerWith(["repair_svg",{edits:[{before:"<script>bad()</script>",after:'<use href="https://example.invalid/file"/>'}]}]);
+    await advanceAnimationQueue();
+    expect(lastStep().agentTrace).toMatchObject({issue:"svg_resource",noCharge:true});
+    expect(run.tokenUsage.svgRecovery.draft.content).not.toContain("<script>");
+    answerWith(["repair_svg",{edits:[{before:'<use href="https://example.invalid/file"/>',after:""}]}]);
+    await advanceAnimationQueue();
+    expect(lastStep().agentTrace).toMatchObject({issue:"svg_missing",next:"svg_simple"});
+    expect(files.get("animation.svg")).toBe(start);
+    expect(reserve).not.toHaveBeenCalled();
+    answerWith(["write_svg",{content:good}]);
+    await advanceAnimationQueue();
+    expect(run.status).toBe("completed");
+    expect(files.get("animation.svg")).toBe(good);
+  });
+
+  it("keeps a successful read and a normal write separate from a failed attempt",async()=>{
+    const files=await svgWorker();
+    answerWith(["read_svg",{}]);
+    await advanceAnimationQueue();
+    answerWith(["write_svg",{content:good}]);
+    await advanceAnimationQueue();
+    expect(run.status).toBe("completed");
+    expect(lastStep()).toMatchObject({saved:true,agentTrace:{strategy:"svg_draw",retry:0}});
+    expect(files.get("animation.svg")).toBe(good);
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
+  it("still waits for an explicit question, without a repair loop",async()=>{
+    await svgWorker();
+    answerWith(["ask_user_question",{question:"Which direction?"}]);
+    await advanceAnimationQueue();
+    expect(run).toMatchObject({status:"waiting_input",tokenUsage:{svgRecovery:null}});
+    expect(provider).toHaveBeenCalledOnce();
+  });
+
+  it("does not keep paying for repeated partial edits without a completion tool",async()=>{
+    const files=await svgWorker();
+    files.set("animation.svg",good);
+    for (let i=0;i<=STALL_THRESHOLD;i++) {
+      answerWith(["edit_file",{before:'to="'+(40+i)+'"',after:'to="'+(41+i)+'"'}]);
+      await advanceAnimationQueue();
+    }
+    expect(run.status).toBe("completed");
+    expect(files.get("animation.svg")).toContain('to="'+(41+STALL_THRESHOLD)+'"');
+  });
+
+  it("holds a valid repair across insufficient credits and settles it without repeating either model request",async()=>{
+    const files=await svgWorker();
+    answerWith(["write_svg",{content:invalid}]);
+    await advanceAnimationQueue();
+    reserve.mockRejectedValueOnce(Object.assign(new Error("Insufficient"),{code:"INSUFFICIENT_CREDITS"}));
+    answerWith(["repair_svg",fix]);
+    await advanceAnimationQueue();
+    expect(run).toMatchObject({status:"paused",errorCode:"INSUFFICIENT_CREDITS",tokenUsage:{pendingSettlement:{cost:2}}});
+    expect(files.get("animation.svg")).toBe(start);
+    expect(db.creditTransaction.create).not.toHaveBeenCalled();
+    await act("settle");
+    expect(run).toMatchObject({status:"completed",tokenUsage:{svgRecovery:null}});
+    expect(files.get("animation.svg")).toBe(good);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(db.creditTransaction.create).toHaveBeenCalledOnce();
+  });
+});
 
 it("reads a prior shot once, then writes from context without another lookup or a new version",async()=>{
   const files=await visualWorker();
@@ -599,10 +869,14 @@ it("retains an approved shared stage and carries its pose into the next chapter"
   files.set("spec.json",JSON.stringify(filmSpec(plan)));
   delete run.tokenUsage.onlyScene;
   delete run.tokenUsage.operation;
+  run.transcript.push({role:"user",content:"obsolete script notes"});
   const chapter=index=>({index,moves:[{target:"#actor1",start:0,duration:1,to:{x:24*index}}]});
   answerWith(["write_film",{html:drawing(1).html,css:"",chapters:[chapter(1)]}]);
   await advanceAnimationQueue();
   expect(db.videoOperation.update.mock.calls.at(-1)[0].data.agentTrace.strategy).toBe("shared");
+  const prompt=JSON.stringify(provider.mock.calls[0][0].messages);
+  for (const title of ["Shot 1","Shot 2","Shot 3"]) expect(prompt).toContain(title);
+  expect(prompt).not.toContain("obsolete script notes");
   answerWith(["write_film",{chapters:[chapter(2),chapter(3)]}],["complete",{message:"done"}]);
   await advanceAnimationQueue();
   expect(run.status).toBe("completed");
@@ -1147,6 +1421,400 @@ async function loseDrawing(delay) {
   expect(run).toMatchObject({status:"running",lockedUntil:null,tokenUsage:{retryAt:Date.now()+delay}});
   await vi.advanceTimersByTimeAsync(delay);
 }
+
+const gatewayFailure=(status=524)=>Object.assign(new Error("upstream response"),{status});
+function respondWith(name,args,slow=false) {
+  provider.mockResolvedValueOnce((async function*(){
+    if (slow) await vi.advanceTimersByTimeAsync(130000);
+    yield {type:"response.created",response:{status:"in_progress"}};
+    if (slow) await vi.advanceTimersByTimeAsync(256000);
+    yield {type:"response.completed",response:{status:"completed",usage:{input_tokens:1000,output_tokens:200},
+      output:[{type:"function_call",name,call_id:"call-"+name,arguments:JSON.stringify(args)}]}};
+  })());
+}
+
+async function readBeforeDrawing() {
+  vi.useFakeTimers();
+  const files=await visualWorker(2000,0,{animationApiFormat:"responses",animationStreaming:true});
+  delete run.tokenUsage.onlyScene;
+  delete run.tokenUsage.operation;
+  run.tokenUsage.boardApproved=true;
+  run.transcript.push({role:"user",content:"old writing conversation".repeat(400)},
+    {role:"assistant",tool_calls:[{id:"old",function:{name:"read_scene",arguments:'{"index":1}'}}]},
+    {role:"tool",tool_call_id:"old",content:"old lookup"});
+  const plan=JSON.parse(files.get("timeline.json"));
+  Object.assign(plan,{style:"Cut paper",title:"Bridge"});
+  Object.assign(plan.scenes[0],{description:"distant courtyard",handoff:"lowered gate"});
+  Object.assign(plan.scenes[1],{description:"winch and cable",layout:"left foreground",animation:"wind up the cable",
+    narration:"吊桥升起",voiceDuration:1,voiceTiming:{marks:[[0,1]]},handoff:"gate at the top",acceptance:["visible counterweight"]});
+  plan.scenes[2].description="boats entering";
+  files.set("timeline.json",JSON.stringify(plan));
+  const prior=drawing(1);
+  prior.html=prior.html.replace("</svg>",'<path d="M0 0'+" L10 20 L25 5".repeat(1400)+'"/></svg>');
+  files.set("scenes/1.json",JSON.stringify({...prior,css:".source-detail{fill:#123456}".repeat(250)}));
+  respondWith("read_scene",{index:1});
+  await advanceAnimationQueue();
+  expect(run.tokenUsage.visualRecovery).toMatchObject({context:true,index:2,turns:1});
+  return files;
+}
+const drawingTraces=()=>db.videoOperation.create.mock.calls.map(([{data}])=>data.agentTrace);
+const failureTrace=()=>db.videoOperation.updateMany.mock.calls.findLast(([{data}])=>data.agentTrace?.failure)?.[0].data.agentTrace.failure;
+
+describe("the outgoing frame of an unfinished HTML film",()=>{
+  const jpeg=Buffer.from([255,216,255,224,0,4,23,42,255,217]).toString("base64");
+  const imageUrl="data:image/jpeg;base64,"+jpeg;
+  const frames=(image=jpeg)=>Response.json({frames:[image]});
+  let renderer,realRender;
+  beforeEach(async()=>{
+    doubles.vision=true;
+    vi.stubEnv("ANIMATION_RENDER_URL","https://renderer.invalid");
+    vi.stubEnv("ANIMATION_RENDER_KEY","fixture-".repeat(4));
+    renderer=vi.fn(async()=>frames());
+    vi.stubGlobal("fetch",renderer);
+    realRender=await vi.importActual("../../src/lib/domain/studio/animation-render.js");
+    doubles.handoff.mockImplementation(realRender.renderHandoffFrame);
+  });
+  afterEach(()=>{
+    doubles.handoff.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it("uses one low-detail still in Responses, never in a read result, 524 recovery, transcript or receipt",async()=>{
+    const files=await readBeforeDrawing();
+    const [request]=provider.mock.calls[0];
+    expect(request.input.at(-1).content).toMatchObject([
+      {type:"input_text",text:expect.stringContaining("saved shot 1")},
+      {type:"input_image",image_url:imageUrl,detail:"low"},
+    ]);
+    expect(JSON.stringify(request)).not.toMatch(/source-detail|old writing conversation/);
+    expect(drawingTraces()[0]).toMatchObject({handoffFrame:true,strategy:"draw"});
+    expect(renderer).toHaveBeenCalledOnce();
+    const [url,options]=renderer.mock.calls[0];
+    expect(url.pathname).toBe("/frames");
+    expect(JSON.parse(options.body)).toMatchObject({times:[47/24],width:1280,height:720,audio:[],tracks:[]});
+    expect(options.body).toContain("source-detail");
+    expect(options.body).not.toMatch(/saved1|吊桥升起|old writing conversation/);
+    // A still must never make an unfinished project eligible for review or export.
+    await expect(realRender.renderProject("owner",session,files,[.5])).rejects.toMatchObject({code:"ANIMATION_INVALID_FILE"});
+    await expect(realRender.renderProject("owner",session,files,null)).rejects.toMatchObject({code:"ANIMATION_INVALID_FILE"});
+    provider.mockRejectedValueOnce(gatewayFailure());
+    await advanceAnimationQueue();
+    await vi.advanceTimersByTimeAsync(5000);
+    respondWith("write_scene",drawing(2));
+    await advanceAnimationQueue();
+    expect(drawingTraces().map(t=>t.strategy)).toEqual(["draw","focus","rebuild"]);
+    expect(renderer).toHaveBeenCalledOnce();
+    expect(JSON.stringify(provider.mock.calls[1][0])).toContain("source-detail");
+    expect(JSON.stringify(provider.mock.calls[2][0])).not.toContain("source-detail");
+    expect(JSON.stringify(provider.mock.calls.slice(1))).not.toContain(imageUrl);
+    expect(JSON.stringify([run,db.animationRun.update.mock.calls,db.videoOperation.create.mock.calls,db.animationCharge.create.mock.calls])).not.toContain(jpeg);
+    expect(db.animationCharge.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses one frame for a whole batch without including captions, music or other shots",async()=>{
+    const files=await visualWorker(16000);
+    const plan=JSON.parse(files.get("timeline.json"));
+    Object.assign(plan,{captions:"bottom",visualDirection:{colors:{background:"#dbf1ff"}}});
+    Object.assign(plan.scenes[0],{duration:2.017,narration:"PRIVATE-CAPTION"});
+    plan.scenes[1].duration=.983;
+    files.set("timeline.json",JSON.stringify(plan));
+    const original=files.get("scenes/1.json");
+    answerWith(["write_scene",drawing(2)],["write_scene",drawing(3)]);
+    await advanceAnimationQueue();
+    expect(run.status).toBe("completed");
+    expect(renderer).toHaveBeenCalledOnce();
+    const body=JSON.parse(renderer.mock.calls[0][1].body);
+    expect(body.times).toEqual([2]);
+    expect(body.preview).toContain("#dbf1ff");
+    expect(body.preview).not.toMatch(/PRIVATE-CAPTION|actor2|actor3/);
+    expect(provider).toHaveBeenCalledOnce();
+    const request=provider.mock.calls[0][0];
+    expect(request.messages.at(-1).content[1]).toEqual({type:"image_url",image_url:{url:imageUrl,detail:"low"}});
+    expect(JSON.stringify(request.messages)).toContain("previousEndTracks");
+    expect(files.get("scenes/1.json")).toBe(original);
+    expect(db.creditTransaction.create).toHaveBeenCalledOnce();
+    expect(doubles.render).not.toHaveBeenCalled();
+  });
+
+  it("shows only the immediate predecessor with its inherited backdrop, exactly as in the finished player",async()=>{
+    const files=await visualWorker();
+    const first=drawing(1);
+    first.html=first.html.replace("<g ",`<defs><symbol id="cast-stage" viewBox="0 0 100 100">
+      <path fill="#cf932a" d="M0 0H100V100H0Z"/></symbol></defs>
+      <use href="#cast-stage"/><text>Earlier title</text><g `);
+    files.set("scenes/1.json",JSON.stringify(first));
+    files.set("scenes/2.json",JSON.stringify(drawing(2)));
+    run.tokenUsage.revised=[2];
+    answerWith(["write_scene",drawing(3)]);
+    await advanceAnimationQueue();
+    expect(run.status).toBe("completed");
+    expect(renderer).toHaveBeenCalledOnce();
+    const {times,preview}=JSON.parse(renderer.mock.calls[0][1].body);
+    expect(times).toEqual([71/24]);
+    expect(preview).toContain("#cf932a");
+    expect(preview).toContain("actor2");
+    expect(preview).not.toMatch(/Earlier title|actor1|actor3/);
+    expect(files.get("scenes/2.json")).toBe(JSON.stringify(drawing(2)));
+    await realRender.renderProject("owner",session,files,times);
+    expect(JSON.parse(renderer.mock.calls[1][1].body).preview).toBe(preview);
+  });
+
+  it.each(["busy","timeout","truncated","oversize"])("keeps the text and pose data on a %s renderer response",async problem=>{
+    const deadline=vi.spyOn(AbortSignal,"timeout");
+    await visualWorker();
+    if (problem==="busy") renderer.mockResolvedValueOnce(new Response(null,{status:503}));
+    if (problem==="timeout") renderer.mockRejectedValueOnce(new DOMException("Timeout","TimeoutError"));
+    if (problem==="truncated") renderer.mockResolvedValueOnce(frames("/9j/AAAA"));
+    if (problem==="oversize") renderer.mockResolvedValueOnce(frames("/9j/"+"a".repeat(160000)+"/9k="));
+    answerWith(["write_scene",drawing(2)]);
+    await advanceAnimationQueue();
+    expect(deadline).toHaveBeenCalledWith(3000);
+    expect(renderer).toHaveBeenCalledOnce();
+    expect(provider).toHaveBeenCalledOnce();
+    const body=JSON.stringify(provider.mock.calls[0][0]);
+    expect(body).toContain("previousEndTracks");
+    expect(body).not.toMatch(/image_url|Last visible frame/);
+    expect(run.tokenUsage).toMatchObject({revised:[2],lostAttempts:0,stepAttempts:0});
+    expect(drawingTraces()[0]).toMatchObject({handoffFrame:false});
+  });
+
+  it.each(["text only","first shot","style change","replay","upload","stand-in","invalid drawing"])("skips rendering for %s",async reason=>{
+    const files=await visualWorker(2000,0,{animationSupportsVision:reason!=="text only"});
+    const plan=JSON.parse(files.get("timeline.json"));
+    if (reason==="first shot") {
+      files.delete("scenes/1.json");
+      run.tokenUsage.onlyScene=[1,2,3];
+    }
+    if (reason==="style change") plan.scenes[1].styleTemplate=null;
+    if (reason==="replay") plan.scenes[0].replay={images:[]};
+    if (reason==="upload") plan.scenes[0].imageId="private";
+    if (reason==="stand-in") files.set("scenes/1.json",JSON.stringify({...drawing(1),visualFallback:true}));
+    if (reason==="invalid drawing") files.set("scenes/1.json",JSON.stringify({...drawing(1),tracks:[]}));
+    files.set("timeline.json",JSON.stringify(plan));
+    answerWith(["write_scene",drawing(reason==="first shot"?1:2)]);
+    await advanceAnimationQueue();
+    expect(renderer).not.toHaveBeenCalled();
+    expect(provider).toHaveBeenCalledOnce();
+    expect(JSON.stringify(provider.mock.calls[0][0])).not.toContain("image_url");
+  });
+
+  it.each([429,400])("drops the optional image on a retry or automatic resume after HTTP %i",async status=>{
+    vi.useFakeTimers();
+    const files=await visualWorker();
+    provider.mockRejectedValueOnce(gatewayFailure(status));
+    await advanceAnimationQueue();
+    expect(JSON.stringify(provider.mock.calls[0][0])).toContain(imageUrl);
+    expect(run.tokenUsage.retryAt).toBeGreaterThan(Date.now());
+    await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+    answerWith(["write_scene",drawing(2)]);
+    await advanceAnimationQueue();
+    expect(renderer).toHaveBeenCalledOnce();
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(provider.mock.calls[1][0])).not.toContain(imageUrl);
+    expect(files.has("scenes/2.json")).toBe(true);
+    expect(db.animationCharge.create).toHaveBeenCalledOnce();
+  });
+
+  it.each(["pause","cancel"])("rechecks the lease after %s during the render",async action=>{
+    await visualWorker();
+    renderer.mockImplementationOnce(async()=>{
+      await controlAnimation("owner",{...cursor,revision:run.updatedAt.getTime()},action);
+      db.animationRun.findFirst=async()=>null;
+      return frames();
+    });
+    await advanceAnimationQueue();
+    expect(run.status).toBe(action==="pause"?"paused":"cancelled");
+    expect(provider).not.toHaveBeenCalled();
+    expect(db.videoOperation.create).not.toHaveBeenCalled();
+    expect(db.animationCharge.create).not.toHaveBeenCalled();
+  });
+});
+
+it("builds a drawing from the approved shot only, replays just its lookup, then discards that lookup",async()=>{
+  const files=await readBeforeDrawing();
+  const [request,,path]=provider.mock.calls[0];
+  expect(path).toBe("/responses");
+  expect(request.stream).toBe(true);
+  expect(request.tools.map(t=>t.name)).toContain("read_scene");
+  for (const value of ["Cut paper","lowered gate","winch and cable","left foreground","wind up the cable","visible counterweight",
+    "吊桥升起","gate at the top","sentenceEnds","previousEndTracks","#123456"]) expect(JSON.stringify(request)).toContain(value);
+  expect(JSON.stringify(request)).not.toMatch(/old writing conversation|old lookup|distant courtyard|boats entering|source-detail/);
+  respondWith("write_scene",drawing(2));
+  await advanceAnimationQueue();
+  const focus=provider.mock.calls[1][0];
+  expect(focus.input.filter(item=>item.type)).toMatchObject([
+    {type:"function_call",name:"read_scene",call_id:"call-read_scene"},
+    {type:"function_call_output",call_id:"call-read_scene",output:expect.stringContaining("source-detail")}]);
+  expect(JSON.stringify(focus)).not.toMatch(/old writing conversation|old lookup|boats entering/);
+  expect(files.has("scenes/2.json")).toBe(true);
+  respondWith("write_scene",drawing(3));
+  await advanceAnimationQueue();
+  const next=JSON.stringify(provider.mock.calls[2][0]);
+  expect(next).toContain("gate at the top");
+  expect(next).toContain("boats entering");
+  expect(next).not.toMatch(/source-detail|old writing conversation|winch and cable/);
+  expect(drawingTraces().map(t=>t.strategy)).toEqual(["draw","focus","draw"]);
+  expect(run.status).toBe("completed");
+});
+
+it("isolates the first HTTP 524 after a read, saves a 386s stream, and resets the next shot without extra charges",async()=>{
+  const files=await readBeforeDrawing();
+  const before=new Map(files);
+  provider.mockRejectedValueOnce(gatewayFailure());
+  await advanceAnimationQueue();
+  expect(failureTrace()).toMatchObject({status:524,streamed:true,aborted:false,streamOpened:false,receivedEvent:false});
+  expect(run.tokenUsage).toMatchObject({stepAttempts:1,lostAttempts:1,retryAttempts:1,retryAt:Date.now()+5000});
+  expect(files).toEqual(before);
+  expect(db.animationCharge.create).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(5000);
+  respondWith("write_scene",drawing(2),true);
+  await advanceAnimationQueue();
+  const rebuilt=provider.mock.calls[2][0];
+  expect(rebuilt.tools.map(t=>t.name)).toEqual(["write_scene"]);
+  expect(JSON.stringify(rebuilt).length).toBeLessThan(JSON.stringify(provider.mock.calls[1][0]).length);
+  expect(JSON.stringify(rebuilt)).not.toMatch(/source-detail|old lookup|old writing conversation|function_call_output/);
+  for (const value of ["lowered gate","wind up the cable","boats entering","previousEndTracks","sentenceEnds"]) expect(JSON.stringify(rebuilt)).toContain(value);
+  expect(files.has("scenes/2.json")).toBe(true);
+  for (const [key,value] of before) expect(files.get(key)).toBe(value);
+  expect(run.tokenUsage).toMatchObject({stepAttempts:0,lostAttempts:0,visualRecovery:null});
+  respondWith("write_scene",drawing(3));
+  await advanceAnimationQueue();
+  expect(drawingTraces().map(t=>[t.strategy,t.retry])).toEqual([["draw",0],["focus",0],["rebuild",1],["draw",0]]);
+  expect(run.status).toBe("completed");
+  expect(db.animationCharge.create.mock.calls.map(([{data}])=>data.idempotencyKey)).toEqual(["run:0","run:1","run:2"]);
+  expect(speech).not.toHaveBeenCalled();
+});
+
+it("keeps five distinct drawing attempts after the early rebuild and resumes without resending the source",async()=>{
+  const files=await readBeforeDrawing();
+  for (const [i,delay] of [5000,15000,30000,60000].entries()) {
+    provider.mockRejectedValueOnce(gatewayFailure());
+    await advanceAnimationQueue();
+    expect(run.tokenUsage).toMatchObject({stepAttempts:1,lostAttempts:i+1,retryAt:Date.now()+delay});
+    await vi.advanceTimersByTimeAsync(delay);
+  }
+  provider.mockRejectedValueOnce(gatewayFailure());
+  await advanceAnimationQueue();
+  expect(drawingTraces().slice(1).map(t=>[t.strategy,t.retry])).toEqual([
+    ["focus",0],["rebuild",1],["compact",2],["restage",3],["minimal",4]]);
+  const attempts=provider.mock.calls.slice(1).map(([request])=>JSON.stringify(request));
+  expect(new Set(attempts).size).toBe(5);
+  expect(attempts.slice(1).join("")).not.toMatch(/source-detail|old writing conversation/);
+  expect(attempts.slice(2).join("")).not.toMatch(/boats entering|distant courtyard/);
+  expect(attempts[3]).toContain("another viewpoint");
+  expect(attempts[4]).toContain("last attempt");
+  expect(files.has("scenes/2.json")).toBe(false);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  expect(run.tokenUsage.autoResume).toMatchObject({count:1,code:"ANIMATION_RETRIES_EXHAUSTED"});
+  await vi.advanceTimersByTimeAsync(run.tokenUsage.retryAt-Date.now());
+  respondWith("write_scene",drawing(2));
+  await advanceAnimationQueue();
+  expect(JSON.stringify(provider.mock.calls.at(-1)[0])).not.toContain("source-detail");
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(run.tokenUsage.visualRecovery).toBeNull();
+});
+
+it("carries a rejected write into compact after a 524 without restoring the old source or charging for the rejection",async()=>{
+  const files=await readBeforeDrawing();
+  provider.mockRejectedValueOnce(gatewayFailure());
+  await advanceAnimationQueue();
+  await vi.advanceTimersByTimeAsync(5000);
+  respondWith("write_scene",{...drawing(2),css:".rejected{fill:#334455}",tracks:[]});
+  await advanceAnimationQueue();
+  const problem=run.tokenUsage.visualRecovery.problem;
+  expect(problem).toBeTruthy();
+  expect(run.tokenUsage).toMatchObject({lostAttempts:1,stepAttempts:2});
+  expect(files.has("scenes/2.json")).toBe(false);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+  respondWith("write_scene",drawing(2));
+  await advanceAnimationQueue();
+  const compact=provider.mock.calls.at(-1)[0];
+  expect(drawingTraces().at(-1)).toMatchObject({strategy:"compact",retry:2});
+  expect(compact.input.some(item=>item.content.includes(problem))).toBe(true);
+  expect(JSON.stringify(compact)).not.toMatch(/source-detail|\.rejected\{|old writing conversation/);
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(2);
+});
+
+it("retires an expired restage lease without losing or duplicating the fifth drawing after a 524",async()=>{
+  const files=await readBeforeDrawing();
+  for (const delay of [5000,15000,30000]) {
+    provider.mockRejectedValueOnce(gatewayFailure());
+    await advanceAnimationQueue();
+    await vi.advanceTimersByTimeAsync(delay);
+  }
+  run.lockedUntil=new Date(Date.now()-1);
+  run.tokenUsage.leaseLane="visual";
+  db.videoOperation.findFirst=vi.fn().mockResolvedValue({agentTrace:{strategy:"restage",targets:[2]}});
+  await advanceAnimationQueue();
+  expect(run.tokenUsage).toMatchObject({lostAttempts:4,retryAt:Date.now()+60000});
+  expect(provider).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(60000);
+  respondWith("write_scene",drawing(2));
+  await advanceAnimationQueue();
+  expect(drawingTraces().at(-1)).toMatchObject({strategy:"minimal",targets:[2],retry:4});
+  expect(files.has("scenes/2.json")).toBe(true);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(2);
+});
+
+it("does not skip to rebuild when a 524 follows an ordinary rejected tool call without a read",async()=>{
+  const files=await visualWorker();
+  vi.useFakeTimers();
+  answerWith(["write_scene",{index:9}]);
+  await advanceAnimationQueue();
+  expect(run.tokenUsage.visualRecovery.context).toBe(false);
+  provider.mockRejectedValueOnce(gatewayFailure());
+  await advanceAnimationQueue();
+  await vi.advanceTimersByTimeAsync(5000);
+  answerWith(["write_scene",drawing(2)]);
+  await advanceAnimationQueue();
+  expect(drawingTraces().map(t=>t.strategy)).toEqual(["draw","focus","focus"]);
+  expect(files.has("scenes/2.json")).toBe(true);
+});
+
+it.each(["429","late 524","ping only","126s reset"])("does not shortcut focus on %s",async scenario=>{
+  const files=await readBeforeDrawing();
+  if (scenario==="late 524" || scenario==="ping only") provider.mockResolvedValueOnce((async function*(){
+    yield {type:"ping"};
+    await vi.advanceTimersByTimeAsync(3000);
+    if (scenario==="late 524") {
+      yield {type:"response.created",response:{status:"in_progress"}};
+      yield {type:"response.function_call_arguments.delta",delta:'{"index":2'};
+    }
+    throw gatewayFailure();
+  })());
+  else if (scenario==="126s reset") provider.mockImplementationOnce(async()=>{
+    await vi.advanceTimersByTimeAsync(126000);
+    throw new TypeError("connection reset");
+  });
+  else provider.mockRejectedValueOnce(gatewayFailure(429));
+  await advanceAnimationQueue();
+  expect(failureTrace()).toMatchObject({streamOpened:["ping only","late 524"].includes(scenario),receivedEvent:scenario==="late 524"});
+  if (scenario==="late 524") expect(failureTrace().firstEventMs).toBe(3000);
+  else expect(failureTrace()).not.toHaveProperty("firstEventMs");
+  expect(run.tokenUsage).toMatchObject({retryAt:Date.now()+5000,lostAttempts:1});
+  await vi.advanceTimersByTimeAsync(5000);
+  respondWith("write_scene",drawing(2));
+  await advanceAnimationQueue();
+  expect(provider.mock.calls[2][0]).toEqual(provider.mock.calls[1][0]);
+  expect(drawingTraces().at(-1)).toMatchObject({strategy:"focus",retry:1});
+  expect(files.has("scenes/2.json")).toBe(true);
+});
+
+it.each(["pause","cancel"])("honors %s while a focus request returns HTTP 524",async action=>{
+  await readBeforeDrawing();
+  provider.mockImplementationOnce(async()=>{
+    await controlAnimation("owner",{...cursor,steps:run.eventSequence,revision:run.updatedAt.getTime()},action);
+    throw gatewayFailure();
+  });
+  await advanceAnimationQueue();
+  await vi.advanceTimersByTimeAsync(60000);
+  await advanceAnimationQueue();
+  expect(run.status).toBe(action==="pause"?"paused":"cancelled");
+  expect(run.tokenUsage).not.toHaveProperty("retryAt");
+  expect(provider).toHaveBeenCalledTimes(2);
+  expect(db.creditTransaction.create).toHaveBeenCalledTimes(1);
+});
 
 it("rebuilds then narrows a lost last shot after reading a large scene, without another version or recording",async()=>{
   vi.useFakeTimers();

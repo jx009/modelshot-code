@@ -48,7 +48,7 @@ function responsesBody(channel, messages, tools, stream) {
       // Without an item ID a call does not ask for the reasoning item that preceded it.
       for (const call of item.tool_calls || []) input.push({ type: "function_call", call_id: call.id, name: call.function.name, arguments: call.function.arguments });
     } else input.push({ role: item.role, content: typeof item.content === "string" ? item.content : parts(item.content).map(part =>
-      part.type === "image_url" ? { type: "input_image", image_url: part.image_url.url, detail: "auto" } : { type: "input_text", text: part.text }) });
+      part.type === "image_url" ? { type: "input_image", image_url: part.image_url.url, detail: part.image_url.detail==="low" ? "low" : "auto" } : { type: "input_text", text: part.text }) });
   }
   return { model: channel.model, ...(cap ? { max_output_tokens: cap } : {}), store: false, ...(instructions ? { instructions } : {}), input,
     ...(stream ? { stream: true } : {}),
@@ -87,7 +87,9 @@ async function collectResponses(stream, progress) {
   const items = [];
   let final, size = 0, events = 0;
   for await (const event of stream) {
-    progress?.();
+    // Preserve the idle watchdog's existing cadence. A proxy keepalive
+    // does not establish that the model has returned a Responses event.
+    progress?.(typeof event?.type==="string" && event.type.startsWith("response."));
     count(++events);
     if (typeof event?.delta === "string") measure(size += event.delta.length);
     if (event?.type === "response.output_item.done" && Number.isInteger(event.output_index)) items[event.output_index] = event.item;
@@ -158,7 +160,7 @@ async function collectMessages(stream, progress) {
   const blocks = [];
   let message, done = false, size = 0, events = 0;
   for await (const event of stream) {
-    progress?.();
+    progress?.(event?.type!=="ping");
     count(++events);
     if (event?.type === "error") throw new Error("Model response failed");
     if (event?.type === "message_start") { message = { ...event.message, usage: { ...event.message?.usage } }; continue; }

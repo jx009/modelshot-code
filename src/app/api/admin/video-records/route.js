@@ -8,6 +8,7 @@ import {auditVideoAction} from "@/lib/domain/studio/video-admin";
 import { AppError, errorResponse,readJson } from "@/lib/http";
 import { rateLimit } from "@/lib/domain/identity/rate-limit";
 import {originalVideoInput} from "./original-input";
+import {boardQuery,boardSummary} from "./record-progress";
 
 const text=z.string().trim().max(160).optional();
 const filters=z.object({failureChannel:text,since:z.string().datetime().optional(),until:z.string().datetime().optional(),samples:z.literal("1").optional(),metrics:z.literal("1").optional(),shortage:text,q:text,project:text,account:text,model:text,voice:text,status:text,stage:text,
@@ -135,7 +136,7 @@ async function records(db,f) {
   if (f.metrics) return metrics(db,f);
   const order=f.order==="asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
   const list=await db.$queryRaw`WITH page AS (${base(f)} ORDER BY created ${order},kind,id LIMIT ${take+1} OFFSET ${f.detail?0:(f.page-1)*take})
-    SELECT p.*,stat.calls,stat.credits,media.charges,media."heldCredits",shots.summary,expense."recordedCost",expense.dispatched,expense.untimed,expense.exports,expense."exportCredits"
+    SELECT p.*,stat.calls,stat.credits,media.charges,media."heldCredits",shots.board,expense."recordedCost",expense.dispatched,expense.untimed,expense.exports,expense."exportCredits"
     FROM page p
     LEFT JOIN LATERAL (SELECT sum(e."costUsd") AS "recordedCost",
       count(e."submittedAt") FILTER (WHERE e.stage NOT IN ('export','reuse'))::int AS dispatched,
@@ -147,15 +148,9 @@ async function records(db,f) {
         sum(CASE WHEN b.state='held' AND b.channel='credits' THEN b.amount ELSE 0 END)::int AS "heldCredits"
       FROM "TryOn" j LEFT JOIN "CreditReservation" b ON b."tryOnId"=j.id AND j."userId"=b."userId" WHERE j."userId"=p.owner AND
         ((p.kind='video' AND j.id=p.id) OR (p.kind<>'video' AND j.snapshot ? 'animationRunId' AND j.snapshot->>'animationRunId'=p.id))) media ON true
-    LEFT JOIN LATERAL (SELECT json_build_object('count',jsonb_array_length(a.doc->'scenes'),
-      'spoken',(SELECT count(*) FROM jsonb_array_elements(a.doc->'scenes') s WHERE s->>'voiceId' IS NOT NULL),
-      'lines',(SELECT count(*) FROM jsonb_array_elements(a.doc->'scenes') s WHERE length(s->>'narration')>0),
-      'whole',a.doc->>'speechAsset' IS NOT NULL,
-      'music',((a.doc->>'music' IS NOT NULL OR a.doc->>'musicAsset' IS NOT NULL) AND a.doc->>'volume' IS DISTINCT FROM '0') OR (a.doc->>'scoreVolume' IS DISTINCT FROM '0' AND a.doc->>'originalMusic' IS DISTINCT FROM 'false' AND EXISTS(SELECT 1 FROM (SELECT DISTINCT ON (f.path) f.content FROM "AnimationFile" f WHERE f."runId"=p.id AND f.path LIKE 'scenes/%' ORDER BY f.path,f."createdAt" DESC,f.id DESC) z WHERE z.content ~ '"sound"[[:space:]]*:[[:space:]]*"(keys|bell|pad|bass|kick|piano|harp|strings|cello|flute|pizz|electric|kalimba|zither)"')),
-      'visuals',(SELECT count(*) FROM (SELECT DISTINCT ON (x.path) x.path,length(x.content) AS bytes FROM "AnimationFile" x WHERE x."runId"=p.id AND x.path LIKE 'scenes/%' ORDER BY x.path,x."createdAt" DESC,x.id DESC) v WHERE v.bytes>0)) summary
-      FROM (SELECT content::jsonb doc FROM "AnimationFile" WHERE "runId"=p.id AND path='timeline.json' ORDER BY "createdAt" DESC,id DESC LIMIT 1) a) shots ON true
+    LEFT JOIN LATERAL (${boardQuery(!!f.detail)}) shots ON true
     ORDER BY p.created ${order},p.kind,p.id`;
-  const items=list.slice(0,take).map(({request,calls,credits,charges,...row})=>({...row,request:cleanId(request),error:cleanId(row.error),
+  const items=list.slice(0,take).map(({request,calls,credits,charges,board,...row})=>({...row,summary:boardSummary(board),request:cleanId(request),error:cleanId(row.error),
     calls:row.kind==="video"?null:calls,credits:row.kind==="video"?charges:(credits||0)+(charges||0)+(row.exportCredits||0),mediaCredits:charges}));
   if (!f.detail) return {items,more:list.length>take};
   const item=items[0];

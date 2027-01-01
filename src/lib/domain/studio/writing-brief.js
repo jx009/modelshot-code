@@ -1,9 +1,10 @@
-import {divide,MANUSCRIPT_LIMIT,prepareManuscript} from "../../video/manuscript.js";
+import {divide,MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,prepareManuscript} from "../../video/manuscript.js";
 import {readingTime,requestedSeconds} from "../../video/film-pacing.js";
 import {directBrief} from "../../video/animation-director.js";
 import {MAX_FILM_SECONDS,TIMELINE_SLOTS,validFilmSeconds} from "../../video/shot-plan.js";
 import {storyPlan} from "../../video/film-story.js";
 import {outsideScript,readTimedScript} from "../../video/timed-script.js";
+import {productionBrief} from "../../video/writing-brief.js";
 import {alignCues,beatCues,cueParts,wholeFilm} from "../../video/script-cues.js";
 import {compactPhrase} from "./manuscript-plan.js";
 import {indexFigures,missingFigures,supportedFigures,unmatchedFigures} from "./narration-figures.js";
@@ -28,7 +29,11 @@ export function copyField(value,max,key) {
 // A storyboard in the requirements describes pictures for the separate
 // manuscript. Otherwise look for one among the directions and copy.
 export function storyboardIn(input) {
-  const script=readTimedScript(input.source?.text ?? input.raw);
+  // The verbatim editor separates production notes. Even timestamps inside
+  // the spoken field are literal, only the notes can contain picture cues.
+  const text=input.source?.text ?? input.raw;
+  const parsed=input.source?.mode==="exact"?null:readTimedScript(text);
+  const script=parsed && !parsed.timed && productionBrief(text)?null:parsed;
   const notes=input.source && !script?.scripted?readTimedScript(input.raw):null;
   return notes?{script:notes,separate:true}:script?{script}:null;
 }
@@ -77,6 +82,10 @@ export function resolveWritingInput(input,{kind,instructions=[],storyboard,treat
   const raw=input.source?.text ?? input.raw;
   const blocks=writingInput(input);
   const found=storyboardIn(input),script=found?.script;
+  if (input.source?.mode==="exact") {
+    return {source:input.source,mapping:blocks.map(b=>b.id),typed:input.raw,
+      ...(script?{brief:outsideScript(input.raw,script),script}:{brief:input.raw})};
+  }
   requireWriting(Array.isArray(instructions) && ["topic","source","mixed"].includes(kind),"Classify the complete input.");
   // The planner judges what the marked lines are. Requirements are never read
   // aloud, whatever it answers.
@@ -89,7 +98,10 @@ export function resolveWritingInput(input,{kind,instructions=[],storyboard,treat
       ...(use==="visual"?{brief:outsideScript(input.raw,script),script}:{brief:input.raw})};
   }
   if (kind==="topic" && use==="none") {
-    requireWriting(raw.length<=4000,"A topic is at most 4000 characters. Identify the manuscript or ask the author.");
+    // A mistaken topic classification must not discard a long manuscript.
+    // Only an explicitly titled production brief can use the full prompt.
+    requireWriting(raw.length<=MIXED_INPUT_LIMIT,"A production brief is at most "+MIXED_INPUT_LIMIT+" characters.");
+    requireWriting(raw.length<=4000 || productionBrief(raw),"A topic is at most 4000 characters. Identify the manuscript or ask the author.");
     return {brief:raw,mapping:[]};
   }
   // Labelled narration is the whole spoken text. Everything around it, like a
@@ -177,7 +189,8 @@ function plannedStarts(rows,cues,source,mapping) {
 
 // The author was asked for these words so that they could be read out. That
 // is settled until they say something else.
-export const readAsWritten=(input,followups=[])=>!!input?.final && !!input.source && !followups.length;
+export const readAsWritten=(input,followups=[])=>input?.source?.mode==="exact" ||
+  (!!input?.final && !!input.source && !followups.length);
 
 const copyName="(?:原稿|原文|文稿|稿子|稿件|口播稿|讲稿|台词|文案|稿)";
 const aloud="(?:配音|朗读|念|读|播报|口播|旁白)";

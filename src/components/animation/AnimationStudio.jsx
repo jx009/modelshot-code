@@ -85,6 +85,7 @@ const TOOL_LABELS = {
   plan_illustrations:["设计插画和运镜","Plan illustrations and camera moves"],
   write_story: ["策划内容与案例", "Plan story and examples"], confirm_script: ["规划全片脚本", "Plan film"], write_film: ["编排连续画面", "Animate shared stage"], read_scene: ["读取分镜", "Read scene"], write_scene: ["制作分镜", "Compose scene"],
   edit_file: ["局部编辑", "Edit"], contract_check: ["结构检查", "Check structure"],
+  repair_svg: ["修复 SVG 草稿", "Repair SVG draft"],
   write_file: ["写入文件", "Wrote file"], write_svg: ["写入 SVG", "Wrote SVG"], read_file: ["读取文件", "Read file"], read_svg: ["读取 SVG", "Read SVG"],
   set_duration: ["调整时长", "Set duration"], ask_user_question: ["提问", "Question"], complete: ["完成", "Done"], report_error: ["报告错误", "Reported an error"],
 };
@@ -124,7 +125,7 @@ function OpeningStyles({question,history,zh,value,choose,disabled}) {
   </fieldset>;
 }
 
-function ScriptApproval({ ratio,catalog,refreshCatalog,onPicks,panel,openPanel,openBoard,host,summaryRef,sessionId,run,question, channel, send, sending, zh, narration, intent, revision }) {
+function ScriptApproval({ ratio,catalog,refreshCatalog,onPicks,panel,openPanel,openBoard,host,summaryRef,sessionId,run,question, channel, send, sending, checkingApproval, zh, narration, intent, revision }) {
   const [processing,setProcessing] = useState(false);
   const [preferredSound,setSound] = useState(() => question.sound || { ...soundDefaults(""), voice:{ mode:question.voiceSteps ? "auto" : "off" }, captions:question.plan.captions || "outline" });
   const model = catalog?.models.find(item => item.id === channel);
@@ -249,7 +250,7 @@ function ScriptApproval({ ratio,catalog,refreshCatalog,onPicks,panel,openPanel,o
         if (!await askReuse(`${prior}\n${charge}`,label)) return;
       }
       send(text, { approve:true, ...(artApproval?{artApproval}:{}), sound, script:rows, ...(library?{voiceAmount:amount}:{}),...(reused.length?{reuse:reused}:{}), revision, direction:direction.trim() || undefined, style:chosen?.id });
-    }}>{label}</button>
+    }}>{checkingApproval?(zh?"正在核对制作状态…":"Checking production status…"):sending?(zh?"正在处理…":"Working…"):label}</button>
     </section>
   </div>;
 }
@@ -598,13 +599,15 @@ export default function AnimationStudio({ sessionId }) {
             setConflict(next);setHold({code:"ANIMATION_EDIT_CONFLICT",wait:false});return;
           }
           setSnapshot(next);observe(next.run?.id);if (next.run?.steps!==steps) setRetries(0);
-          setHold(next.run?.busy && !workerOwnsRun(next.run)?{...hold,wait:true,reads:0}:null);
+          if (next.run?.busy && !workerOwnsRun(next.run)) setHold({...hold,wait:true,reads:0});
+          else if (hold?.approval && next.run?.status==="waiting_input") setHold({code:"ANIMATION_APPROVAL_PENDING",wait:false});
+          else setHold(null);
         })
         .catch(failure=>{
           if (controller.signal.aborted) return;
           const reads=(hold?.reads || 0)+1;
           const wait=reconnectable(failure) && reads<=MAX_AUTO_RETRIES;
-          setHold({code:failure.code || "REQUEST_FAILED",wait,reads:wait?reads:0,refresh:true,checkEdits:hold?.checkEdits});
+          setHold({...hold,code:failure.code || "REQUEST_FAILED",wait,reads:wait?reads:0,refresh:true});
         });
     },Math.min(15000,3000*2**(hold?.reads || 0)));
     return ()=>{clearTimeout(timer);controller.abort();};
@@ -664,6 +667,7 @@ export default function AnimationStudio({ sessionId }) {
     }
     if (inFlight.current) return;
     inFlight.current = true; observe(null);setSending(true);
+    if (args.approve) setHold(null);
     try {
       if (action==="fillShots") {
         if (!director) throw Object.assign(new Error(),{code:"ANIMATION_NOT_CONFIGURED"});
@@ -710,7 +714,7 @@ export default function AnimationStudio({ sessionId }) {
         args={...args,artApproval:{terms:offer.terms,max},background:serverProduction(catalog)};
       } else if (action==="resume" && !skipFrameReview && (!args.skipVoice || run.usage.voiceLead) && !args.revisionApproved) {
         const refresh=["ANIMATION_TERMS_CHANGED","ANIMATION_STEP_LIMIT","ANIMATION_VOICE_LIMIT"].includes(run.errorCode);
-        const review=["ANIMATION_PLAN_REVIEW","ANIMATION_ART_REVIEW","ANIMATION_NO_PROGRESS"].includes(run.errorCode);
+        const review=["ANIMATION_PLAN_REVIEW","ANIMATION_ART_REVIEW","ANIMATION_SVG_REVIEW","ANIMATION_NO_PROGRESS"].includes(run.errorCode);
         const options=refresh || !catalog ? await api("/api/animation/agent?catalog=1") : catalog;
         const model=run.channel?options.models.find(item=>item.id===run.channel):options.models[0];
         if ((refresh || review) && !model) throw Object.assign(new Error(),{code:"ANIMATION_NOT_CONFIGURED"});
@@ -803,6 +807,10 @@ export default function AnimationStudio({ sessionId }) {
         }
         if (next) setConflict(next);
         setHold({code:next?"ANIMATION_EDIT_CONFLICT":failure.code || "REQUEST_FAILED",wait:false});return;
+      }
+      // 确认可能已提交成功，只回查进度，不自动重发制作请求。
+      if (args.approve && transient(failure)) {
+        setHold({code:failure.code || "REQUEST_FAILED",wait:true,checkEdits:true,approval:true});return;
       }
       if (["ANIMATION_RUN_BUSY","ANIMATION_EDIT_CONFLICT"].includes(failure.code) && action!=="pause") {
         const next=await api(snapshotUrl(sessionId)).catch(()=>null);
@@ -1203,7 +1211,8 @@ export default function AnimationStudio({ sessionId }) {
       {id:"canvas",title:t("画布","Canvas"),disabled:pendingScript || !file?.preview,open:()=>switchView(false)},
       ...(session.kind==="html"?[{id:"board",title:t("分镜","Board"),open:()=>switchView(true)}]:[]),
     ]};
-  const saveState=sending?t("正在处理…","Working…"):hold?.code?t("请检查最新操作","Check last action"):run?.pendingEdit?t("修订待确认","Revision pending"):dirty || unsavedShots?null:t("已保存","Saved");
+  const checkingApproval=hold?.approval && hold.wait;
+  const saveState=sending || checkingApproval?t("正在处理…","Working…"):hold?.code?t("请检查最新操作","Check last action"):run?.pendingEdit?t("修订待确认","Revision pending"):dirty || unsavedShots?null:t("已保存","Saved");
   const actions=<div className="an-header-actions">
     {saveState && <span>{saveState}</span>}
     {pendingScript && editable && <button type="button" className="an-header-export" disabled={sending} onClick={reviewPrice}>{t("核价与确认","Review & approve")}</button>}
@@ -1420,7 +1429,7 @@ export default function AnimationStudio({ sessionId }) {
         {run && <ProductionSpend run={run} summary={creditSummary} zh={zh} active={showingUsage}
           open={()=>setTab(showingUsage?"preview":"usage")}/>}
         {run?.pendingEdit && <PendingRevision {...{run,file,zh}} busy={sending} resolve={apply=>command("resolveEdit",{nonce:run.pendingEdit.nonce,revision:run.revision,apply})}/>}
-        {!run?.pendingEdit && pendingScript && <ScriptApproval ratio={session.ratio} {...{catalog,refreshCatalog}} onPicks={setApprovalPicks} openBoard={()=>{switchView(true);setMobilePreview(true);}} panel={activeTool} openPanel={openTool} host={reviewHost} summaryRef={approvalSummary} key={last.id} {...{sessionId,run}} question={{...last,plan:{...last.plan,scenes}}} revision={run.revision} intent={directBrief(session.messages[0]?.text)} channel={run.channel} narration={narration} send={send} sending={sending || suggesting} zh={zh} />}
+        {!run?.pendingEdit && pendingScript && <ScriptApproval ratio={session.ratio} {...{catalog,refreshCatalog,checkingApproval}} onPicks={setApprovalPicks} openBoard={()=>{switchView(true);setMobilePreview(true);}} panel={activeTool} openPanel={openTool} host={reviewHost} summaryRef={approvalSummary} key={last.id} {...{sessionId,run}} question={{...last,plan:{...last.plan,scenes}}} revision={run.revision} intent={directBrief(session.messages[0]?.text)} channel={run.channel} narration={narration} send={send} sending={sending || suggesting || checkingApproval} zh={zh} />}
         {canMix && !run.usage.speech && missing > 0 && <div className="an-script-note">
           <p>{t(`本版含 ${missing} 段未配音文稿，可按需增加旁白`, `${missing} unvoiced lines. Add speech if desired`)}</p>
           {file.voiceSuggestion && file.voiceSuggestion.label!==file.voiceSuggestion.id && <p>{t(`已保留建议音色「${file.voiceSuggestion.label}」，尚未授权录制。`,`Suggested voice: ${file.voiceSuggestion.label}. No recording authorized.`)}</p>}

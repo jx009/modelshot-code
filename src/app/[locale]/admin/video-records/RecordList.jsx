@@ -163,24 +163,33 @@ function Status({value}) {
 
 function progressNotes(r) {
   const info = r.summary;
-  return [
+  const notices = [
     r.error && animationMessage(r.error,true)?.split(/[，。]/)[0],
     r.revision && "制作修订待确认",
     r.timing && ("第 " + r.timing + " 镜录音待对齐"),
     r.waived && "已放弃剩余录音",
-    r.speech && ("本轮配音已对齐 " + r.speech.ready + "/" + r.speech.requested + " 段"),
-    info && ("画面 " + info.visuals + "/" + info.count + " 镜"),
-    info && (info.whole ? "整轨旁白" : "全片配音 " + info.spoken + "/" + info.lines + " 段"),
-    info && (info.music ? "有曲目或乐谱" : "无配乐记录"),
+  ].filter(Boolean);
+  const shots = info?.count > 0 && `分镜 ${info.visuals}/${info.count}`;
+  const speech = r.speech?.requested > 0 && `${r.speech.ready}/${r.speech.requested}`;
+  const full = info?.lines > 0 && `${info.spoken}/${info.lines}`;
+  const counts = shots ? [shots] : [];
+  if (speech) counts.push("配音 " + speech);
+  else if (info?.whole) counts.push("整轨旁白");
+  else if (full && info.spoken > 0) counts.push("配音 " + full);
+  const notes = [
+    ...notices, shots,
+    speech && "本轮配音已对齐 " + speech + " 段",
+    info?.whole ? "整轨旁白" : full && "全片配音 " + full + " 段",
+    info?.music != null && (info.music ? "有曲目或乐谱" : "无配乐记录"),
     r.origin && ("来自 V" + r.origin + " · " + (operations[r.operation] || r.operation || missing)),
   ].filter(Boolean);
+  return {notes, counts, notice:notices[0] || (!counts.length && notes[0])};
 }
 
 function RecordRow({record:r, project, account, open, play}) {
   const Icon = r.kind === "video" ? Film : r.kind === "svg" ? PenTool : Clapperboard;
   const name = r.name || (r.project ? "项目 " + shortId(r.project) : "未命名视频");
-  const progress = progressNotes(r);
-  const showSpeech = r.speech && !r.error && !r.revision && !r.timing && !r.waived;
+  const {notes,counts,notice} = progressNotes(r);
   const time = r.created && r.ended ? runtime(Math.max(0, (new Date(r.ended) - new Date(r.created)) / 1000)) : null;
   const balance = [Number(r.pending) > 0 && "待结算 " + r.pending, Number(r.heldCredits) > 0 && "预留 " + r.heldCredits].filter(Boolean);
   return <tr>
@@ -199,11 +208,10 @@ function RecordRow({record:r, project, account, open, play}) {
         </div>
       </div>
     </td>
-    <td className="vr-progress">
+    <td className="vr-progress" title={[r.error,...notes].filter(Boolean).join(" · ")}>
       <Status value={r.status}/>
-      {progress.length > 0 && <small title={[r.error,...progress].filter(Boolean).join(" · ")}>
-        {showSpeech ? "配音 " + r.speech.ready + "/" + r.speech.requested : progress[0]}
-      </small>}
+      {counts.length > 0 && <small className="vr-counts">{counts.map(text => <span key={text}>{text}</span>)}</small>}
+      {notice && <small>{notice}</small>}
     </td>
     <td className="vr-created" title={"发起 " + date(r.created) + " · 更新 " + date(r.updated)}>
       <time dateTime={r.created}>{timestamp(r.created)}</time>
@@ -293,7 +301,7 @@ export function RecordOverview({record:r, project}) {
       <Status value={r.status}/>
     </div>
     <div className="vr-notes">
-      {progressNotes(r).map((note,i) => <span key={i}>{note}</span>)}
+      {progressNotes(r).notes.map((note,i) => <span key={i}>{note}</span>)}
       {r.error && <code>{r.error}</code>}
     </div>
     {r.email && <dl className="vr-email"><Identifier label="用户邮箱" value={r.email}/></dl>}

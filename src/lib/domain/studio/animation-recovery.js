@@ -30,9 +30,26 @@ export function drawingFailures(usage) {
   return lostAttempts(usage)+Math.max(0,stepAttempts(usage)-(read?1:0));
 }
 
+// Only an actual upstream 524 on the first attempt after reading an earlier
+// drawing qualifies. A stream error, even one labelled 524, is not an HTTP 524.
+export function rebuildAfterRead(usage,dispatch,error) {
+  const read=usage?.visualRecovery, failure=error?.detail;
+  return dispatch.strategy==="focus" && read?.context===true && read.turns===1 && !read.omitReference &&
+    read.index===dispatch.targets?.[0] && drawingFailures(usage)===0 &&
+    error.code==="ANIMATION_MODEL_FAILED" && failure?.status===524 && failure.aborted===false &&
+    !failure.streamOpened && !failure.receivedEvent;
+}
+
+// A new round resets turns. The marker belongs to this shot and round only.
+const earlyRebuild=usage=>usage?.visualRecovery?.earlyRebuild && usage.visualRecovery.turns>0;
+
 export function isolatedDrawingStrategy(usage) {
   if (!lostAttempts(usage)) return null;
   const failures=drawingFailures(usage);
+  if (earlyRebuild(usage)) {
+    if (failures>=STALL_THRESHOLD-1) return "minimal";
+    return ["rebuild","compact","restage"][failures-1];
+  }
   if (failures<LOST_LIMIT) return null;
   return failures===LOST_LIMIT?"rebuild":"compact";
 }
@@ -59,7 +76,10 @@ export function retryUsage(usage, now=Date.now(), strategy) {
   if (artPlanAttempts(usage)+1>=ART_PLAN_LIMIT) return null;
   if ((strategy || usage.visualRecovery) && drawingFailures(usage)+1>=STALL_THRESHOLD) return null;
   const lost=lostAttempts(usage)+1;
-  const limit=strategy==="rebuild" ? VISUAL_LOST_LIMIT : LOST_LIMIT;
+  // A fourth lost submission can only be the penultimate drawing, including
+  // when a worker's lease expired during that exact turn.
+  const penultimate=strategy==="rebuild" || (strategy==="restage" && earlyRebuild(usage));
+  const limit=penultimate ? VISUAL_LOST_LIMIT : LOST_LIMIT;
   if (lost>limit) return null;
   return retryLocal({...usage,lostAttempts:lost},now,limit);
 }

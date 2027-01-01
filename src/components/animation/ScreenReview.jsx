@@ -2,6 +2,7 @@
 
 import {useRef, useState} from "react";
 import {MousePointerClick} from "lucide-react";
+import {Choice} from "./DirectorControls";
 import "../video/screens.css";
 
 // 确认页上的“操作演示”：哪几段旁白会播放作者交来的真实截图、鼠标点在哪里。
@@ -61,28 +62,38 @@ function Target({box, label, disabled, onChange, zh}) {
 
 const minute = seconds => Math.floor(Math.round(seconds) / 60) + ":" + String(Math.round(seconds) % 60).padStart(2, "0");
 
+function StepChoice({label, value, options, disabled, onChange, zh}) {
+  const selected = options.get(value) ?? value;
+  // 重选当前项不算编辑，否则会清掉这一步的待核对提示。
+  function choose(event) {
+    if (event.target.value !== value) onChange(event.target.value);
+  }
+  return <Choice zh={zh} aria-label={label} value={value} disabled={disabled} onChange={choose}
+    displayValue={<><small>{label}</small><span title={selected}>{selected}</span></>}>
+    {Array.from(options, ([key, text]) => <option key={key} value={key}>{text}</option>)}
+  </Choice>;
+}
+
 function Step({step, number, size, choices, disabled, editable, onEdit, zh, doubt, anchor}) {
   const t = (cn, en) => zh ? cn : en;
-  // 缩略图按截图的真实比例缩小，位置才对得上。
-  const scale = Math.min(340 / size.w, 230 / size.h);
+  // 只限制最大预览高度，缩窄时让截图和点击框按同一比例缩放。
+  const previewWidth = Math.round(230 * size.w / size.h);
   const verb = verbs[step.action]?.[zh ? 0 : 1];
   const said = step.box ? <>{verb}{step.label ? (zh ? `「${step.label}」` : ` “${step.label}”`) : zh ? "这里" : " here"}{step.text ? (zh ? `，输入“${step.text}”` : `, enter “${step.text}”`) : ""}</>
     : t("展示这个画面", "Show this screen");
   return <li id={anchor} data-doubt={doubt || undefined}>
-    <div className="sr-shot" style={{width: Math.round(size.w * scale), height: Math.round(size.h * scale), backgroundImage: `url("${preview(step.image, 640)}")`}}>
-      {step.box && <Target box={step.box} label={step.label} disabled={disabled} onChange={box => onEdit({box})} zh={zh}/>}
+    <div className="sr-preview">
+      <div className="sr-shot" style={{width: previewWidth, aspectRatio: `${size.w} / ${size.h}`, backgroundImage: `url("${preview(step.image, 640)}")`}}>
+        {step.box && <Target box={step.box} label={step.label} disabled={disabled} onChange={box => onEdit({box})} zh={zh}/>}
+      </div>
     </div>
-    <p><b>{number}</b><span>{said}</span></p>
-    {doubt && <em className="sr-doubt">{t("这一步系统拿不准，请看一眼：位置或动作不对就改一下。", "The system is not sure about this step. Check the position and the action.")}</em>}
-    {editable && <div className="sr-edit">
-      <label><span>{t("截图", "Screenshot")}</span>
-        <select value={step.image} disabled={disabled} onChange={event => onEdit({image: event.target.value})}>
-          {choices.map(item => <option key={item.id} value={item.id}>{t(`第 ${item.image} 张`, `No. ${item.image}`)}{item.clip ? t(` · 录屏 ${minute(item.at)}`, ` · recording ${minute(item.at)}`) : ""}{item.page ? ` · ${item.page}` : item.name ? ` · ${item.name}` : ""}</option>)}
-        </select></label>
-      <label><span>{t("这一步", "This step")}</span>
-        <select value={step.action} disabled={disabled} onChange={event => onEdit({action: event.target.value})}>
-          {actions.map(([value, cn, en]) => <option key={value} value={value}>{t(cn, en)}</option>)}
-        </select></label>
+    <div className="sr-caption">
+      <p><b>{number}</b><span>{said}</span></p>
+      {doubt && <em className="sr-doubt">{t("这一步系统拿不准，请看一眼：位置或动作不对就改一下。", "The system is not sure about this step. Check the position and the action.")}</em>}
+    </div>
+    {editable && <div className="sr-edit" role="group" aria-label={t(`第 ${number} 步`, `Step ${number}`)}>
+      <StepChoice zh={zh} label={t("截图", "Screenshot")} value={step.image} options={choices.images} disabled={disabled} onChange={image => onEdit({image})}/>
+      <StepChoice zh={zh} label={t("动作", "Action")} value={step.action} options={choices.actions} disabled={disabled} onChange={action => onEdit({action})}/>
       {step.action === "type" && <label className="sr-text"><span>{t("输入的内容", "Text to type")}</span>
         <input type="text" value={step.text} maxLength={120} disabled={disabled} placeholder={t("成片里会一个字一个字打出来", "Typed out letter by letter in the film")}
           onChange={event => onEdit({text: event.target.value})}/></label>}
@@ -100,7 +111,15 @@ export default function ScreenReview({plan, scenes, edits, zh}) {
   const disabled = !editable || edits.disabled;
   const off = shot => shot.row.replay?.off ?? !!shot.replay.off;
   // 能换上去的只有作者这次交来的界面截图，照片不算。
-  const choices = list.filter(item => item.kind !== "picture" && item.w > 0 && item.h > 0);
+  const images = new Map();
+  for (const item of list) {
+    if (item.kind === "picture" || !(item.w > 0 && item.h > 0)) continue;
+    const parts = [t(`第 ${item.image} 张`, `No. ${item.image}`)];
+    if (item.clip) parts.push(t(`录屏 ${minute(item.at)}`, `recording ${minute(item.at)}`));
+    if (item.page || item.name) parts.push(item.page || item.name);
+    images.set(item.id, parts.join(" · "));
+  }
+  const choices = {images, actions: new Map(actions.map(([value, cn, en]) => [value, t(cn, en)]))};
   // 作者改过的和原方案合在一起，就是这一步现在的样子。
   function stepOf(shot, i) {
     const base = shot.replay.steps[i], edit = shot.row.replay || {};
@@ -158,9 +177,9 @@ export default function ScreenReview({plan, scenes, edits, zh}) {
       {shot.row.narration && <blockquote>{shot.row.narration}</blockquote>}
       {!off(shot) && <ol>{shot.replay.steps.map((_, i) => {
         const step = stepOf(shot, i);
-        return <Step key={i} step={step} number={i + 1} size={sizeOf(shot, step.image)} choices={choices.some(item => item.id === step.image) ? choices : []}
+        return <Step key={i} step={step} number={i + 1} size={sizeOf(shot, step.image)} choices={choices}
           anchor={anchorOf(shot, i)} doubt={editable && doubts.some(entry => entry.shot === shot && entry.i === i)}
-          disabled={disabled} editable={editable && choices.some(item => item.id === step.image)} onEdit={patch => editStep(shot, i, patch)} zh={zh}/>;
+          disabled={disabled} editable={editable && images.has(step.image)} onEdit={patch => editStep(shot, i, patch)} zh={zh}/>;
       })}</ol>}
     </section>)}
     {idle.length > 0 && <div className="sr-idle">

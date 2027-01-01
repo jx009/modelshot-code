@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 450" width="800" height="450">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#65afbf"/>
+      <stop offset=".35" stop-color="#ffa284"/>
+      <stop offset=".78" stop-color="#ffbd76"/>
+      <stop offset="1" stop-color="#ffe699"/>
+    </linearGradient>
+    <radialGradient id="haze">
+      <stop stop-color="#ffe699"/>
+      <stop offset="1" stop-color="#ffcb79" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ocean" x2=".12" y2="1">
+      <stop stop-color="#83cdc5"/>
+      <stop offset=".48" stop-color="#2292a0"/>
+      <stop offset="1" stop-color="#155375"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-5 22 2-1-6 13 3-1-6 15 4-2-7 15 13-3v9h4v-9l12 3-6-14 4 1-7-16 4 2-6-15 2 2z"/>
+    <path id="bird" d="M0 0q10-2 16 6Q20-5 33-6Q22-1 17 12Q11 4 0 0"/>
+  </defs>
+  <!-- Evening sky and banks of cloud -->
+  <path fill="url(#sky)" d="M0 0h800v272H0z"/>
+  <ellipse fill="url(#haze)" cx="265" cy="194" rx="237" ry="209"/>
+  <circle cx="265" cy="179" r="80" fill="#fff6c3"/>
+  <g fill="#fff0c7">
+    <path opacity=".8" d="M0 58l66 13 23 12 41 5 35 12 47 5-110-3-69-13L0 88zM0 109l102 8 24 5-126-3z"/>
+    <path opacity=".72" d="M800 29l-81 14-28 11-83 10-80 15-79 5 102 2 96-10 60-1 44-5 49-4z"/>
+    <path d="M800 92l-59 5-37 12-73 6 51 1 56-4 62 1zM62 166l125-10 63 2-58 4-21 5zM312 194l104-5 49 4-117 6z"/>
+  </g>
+  <g fill="#243652">
+    <use xlink:href="#bird" transform="translate(376 102) rotate(-8) scale(1.12)"/>
+    <use xlink:href="#bird" transform="translate(430 71) rotate(13) scale(.69)"/>
+    <use xlink:href="#bird" transform="translate(413 129) rotate(16) scale(.48)"/>
+    <use xlink:href="#bird" transform="translate(145 61) rotate(5) scale(.57)"/>
+  </g>
+  <!-- Successive headlands recede into the light -->
+  <path fill="#ed9571" d="M0 144l28 13 28 1 48 36 41 6 25 19 53 8 52 41H0zM300 267l55-27 70-15 26-21 24-8 41-19 34 4 50-9 92-23 108-38v165z"/>
+  <path fill="#b46b6a" d="M0 177l63 28 32-1 49 31 41 7 34 25H0zM358 266l45-25 60-8 55-30 75-3 72-34 32 6 103-36v139z"/>
+  <path fill="#645978" d="M0 195l58 28 33 5 14 14 49 12 27 16H0zM414 270l44-26 17 1 30-15 40-16 71 8 184-67v124z"/>
+  <!-- Water and the broken reflection -->
+  <path fill="url(#ocean)" d="M0 263h800v187H0z"/>
+  <path fill="#ffe3a1" d="M0 263h500l-35 3-111 3-47 3 25 4-71 2-65-2 31-5-123-3z"/>
+  <path fill="#ffb16c" d="M209 280h97l-19 6 37 3-19 4-101-1 25-5zM196 298l121-1-34 8-83-1 23-3zM223 309l114 2-33 4-87 1-37-3zM202 325l96-3 31 4-84 5-56-2zM167 354l119-6-31 7-85 2zM200 372l68-5 22 5-80 6z"/>
+  <path fill="#fff6bf" d="M224 270l71 1-30 7-35-2zM234 282l52 1-6 5-40-1zM211 292l84-2-23 5zM240 300h40l-6 3-39 1zM209 311l87-1-65 5zM225 327l36-2 16 3-43 2zM203 338h85l-47 4zM226 360l32-2 19 2-51 4zM178 391l55-5 23 4-59 5z"/>
+  <path fill="#b8eee0" d="M0 282l106-4-41 5zM59 293l110-5-27 5zM317 284l154-6-9 6zM340 299l176-9-80 10zM0 315l78-5-27 5zM8 335l120-3-61 5zM289 347l130-12-45 9zM101 367l64-3-32 6zM22 390l143-10-49 9zM162 422l142-21-82 16z"/>
+  <!-- Sailboat -->
+  <path fill="#fff4d6" d="M148 267l-2 54-35 1zM152 278l23 39-23 3z"/>
+  <path fill="#ef9563" d="M111 322l23-3 14-52-2 54z"/>
+  <path fill="#19374b" d="M149 261h2v66h-2zM102 325h82l-13 10h-54z"/>
+  <path fill="#14526a" d="M115 341l60-3-9 6-34 1 18 5-13 3-25-8z"/>
+  <!-- Clifftop trees and keeper's cottage -->
+  <g fill="#174752">
+    <use xlink:href="#pine" transform="translate(469 202) scale(.75)"/>
+    <use xlink:href="#pine" transform="translate(496 180) scale(.95)"/>
+    <use xlink:href="#pine" transform="translate(515 206) scale(.56)"/>
+    <use xlink:href="#pine" transform="translate(698 166) scale(1.15)"/>
+    <use xlink:href="#pine" transform="translate(720 136) scale(1.56)"/>
+    <use xlink:href="#pine" transform="translate(748 162) scale(1.22)"/>
+    <use xlink:href="#pine" transform="translate(790 101) scale(2.1)"/>
+  </g>
+  <path fill="#fff1c8" d="M595 192l29-22 29 22v48h-58z"/>
+  <path fill="#c6a49a" d="M650 192h37v48h-37z"/>
+  <path fill="#bf4133" d="M614 168h66l18 28h-48z"/>
+  <path fill="#ee5331" d="M586 195l34-31 37 31h-9l-27-21-25 21z"/>
+  <path fill="#1a3a50" d="M614 209h13v30h-13zM658 203h10v14h-10zM674 203h9v14h-9zM664 157h8v18h-8z"/>
+  <!-- Lighthouse -->
+  <path fill="#fff5cf" d="M551 104h34l18 133h-69z"/>
+  <path fill="#c7c0b4" d="M575 104h10l18 133h-24z"/>
+  <path fill="#f05536" d="M547 133h42l4 27h-50zM540 185h56l4 30h-64z"/>
+  <path fill="#ad3935" d="M576 133h13l4 27h-16zM578 185h18l4 30h-21z"/>
+  <g fill="#173348">
+    <path d="M565 42h5v19h-5zM548 71h40v30h-40zM538 98h60l-10 13h-40zM563 116h7v11h-7zM563 166h8v13h-8zM559 242v-17a9 9 0 0 1 18 0v17z"/>
+    <path fill="none" stroke="#173348" stroke-width="3" d="M537 100V88h62v12m-52-11v12m42-12v12"/>
+  </g>
+  <path fill="#f5552d" d="M540 71l27-20 29 20z"/>
+  <path fill="#b03732" d="M567 51l29 20h-20z"/>
+  <path fill="#ffb235" d="M553 75h29v19h-29z"/>
+  <path fill="#fff5c2" d="M560 75h14v19h-14z"/>
+  <!-- Golden grass, sheer rock faces and surf -->
+  <path fill="#eba348" d="M403 279l61-32 51-8 18-12 64-2 18 7 46-9 35 1 30-22 74-12v136z"/>
+  <path fill="#44624a" d="M431 274l89-34 37-3 45 1 41-12 30 4 72-25 55-11v92z"/>
+  <path fill="#19364c" d="M800 214l-74 12-46 19-50-6-42 12-61-4-54 14-43-1-42 24-8 29-49 37 71 3 89-13 65 5-46 23-5 26-92 56h387z"/>
+  <path fill="#b25845" d="M331 350l49-37 8-29 42-24 43 1-48 11-13 12-7 25-39 24zM427 318l39-44 62-27-31 30-15 22zM517 375l44-55 36-18 16-32 47-26-21 36-18 41-35 5-18 31z"/>
+  <path fill="#773f42" d="M376 350l44-38 22-32-1 25-19 18-9 27zM464 335l22-26 13-22 10 2 23-28-7 35-29 34zM438 445l92-56 60-16-44 37z"/>
+  <path fill="#d8f1d7" d="M288 357l65-14-10 7 35-4-16 5 96-8-56 12-37-1zM330 373l72-10-19 6zM399 410l63-15 14-14 22-1-20 12 24-3-46 17z"/>
+  <path fill="#0f283b" d="M800 310l-73-1-94 34-35 44-67 6-36 30-44 10-34 17h383zM0 350l52 23 16 30 36 17 28 30H0z"/>
+  <g fill="#0f283b">
+    <use xlink:href="#pine" transform="translate(717 215) scale(1.78)"/>
+    <use xlink:href="#pine" transform="translate(673 272) scale(1.2)"/>
+    <use xlink:href="#pine" transform="translate(776 164) scale(2.75)"/>
+    <use xlink:href="#pine" transform="translate(25 313) scale(1.35)"/>
+  </g>
+</svg>

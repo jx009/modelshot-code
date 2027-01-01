@@ -102,7 +102,12 @@ export function checkSvg(content, requireMotion = true) {
     if (/^(path|rect|circle|ellipse|line|polygon|polyline|text|use)$/.test(tag.name)) visible = true;
   });
   parser.on("closetag", () => { depth--; });
-  parser.write(content).close();
+  try { parser.write(content).close(); }
+  catch (error) {
+    // Keep the failing element in view even for a very large private draft.
+    error.svgOffset=parser.position;
+    throw error;
+  }
   if (!visible || (requireMotion && !animated)) fail("Add visible artwork and SMIL animation before finishing");
   inspectMarkup(content);
 }

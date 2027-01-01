@@ -48,6 +48,59 @@ beforeEach(() => {
 });
 afterEach(() => {cleanup();vi.unstubAllGlobals();vi.clearAllMocks();});
 
+it("keeps both counters visible through a pause and refreshes the saved shots independently of speech", async () => {
+  const summary = {count:18, visuals:7, spoken:14, lines:16, whole:false};
+  const paused = {...record, status:"paused", error:"ANIMATION_RETRIES_EXHAUSTED", summary};
+  mock.api.mockResolvedValueOnce({items:[paused]});
+  render(<VideoRecords/>);
+  const list = within(await loaded());
+  expect(list.getByText("已暂停")).toBeTruthy();
+  expect(list.getByText("这一步暂时没有成功")).toBeTruthy();
+  expect(list.getByText("分镜 7/18")).toBeTruthy();
+  expect(list.getByText("配音 10/12")).toBeTruthy();
+
+  mock.api.mockResolvedValueOnce({items:[{...record,status:"running",summary:{...summary,visuals:8}}]});
+  click("刷新记录");
+  const next = within(await loaded());
+  expect(next.getByText("分镜 8/18")).toBeTruthy();
+  expect(next.getByText("配音 10/12")).toBeTruthy();
+  expect(next.queryByText("这一步暂时没有成功")).toBeNull();
+  expect(mock.api.mock.calls).toHaveLength(2);
+});
+
+it("shows zero saved shots, full tracks and silent films without inventing a storyboard for drafts", async () => {
+  const film = {...record,speech:null};
+  mock.api.mockResolvedValueOnce({items:[
+    {...record,id:"art",kind:"illustration",status:"running",summary:{count:15,visuals:0,lines:12,spoken:10}},
+    {...film,id:"whole",summary:{count:25,visuals:25,whole:true}},
+    {...film,id:"silent",summary:{count:9,visuals:9,lines:0,spoken:0}},
+    {...film,id:"draft",status:"waiting_input",summary:null},
+  ]});
+  render(<VideoRecords/>);
+  const [,art,whole,silent,draft] = within(await loaded()).getAllByRole("row");
+  expect(art.textContent).toContain("分镜 0/15");
+  expect(art.textContent).toContain("配音 10/12");
+  expect(whole.textContent).toContain("分镜 25/25");
+  expect(whole.textContent).toContain("整轨旁白");
+  expect(silent.textContent).toContain("分镜 9/9");
+  expect(silent.textContent).not.toContain("配音");
+  expect(draft.textContent).not.toContain("分镜");
+});
+
+it("shows the same shot count in the list and detail with legacy narration totals", async () => {
+  const item = {...record,speech:null,summary:{count:20,visuals:20,lines:16,spoken:16,music:true}};
+  mock.api.mockResolvedValueOnce({items:[item]}).mockResolvedValueOnce({...detail,item});
+  render(<VideoRecords/>);
+  const list = within(await loaded());
+  expect(list.getByText("分镜 20/20")).toBeTruthy();
+  expect(list.getByText("配音 16/16")).toBeTruthy();
+  click(/查看明细/);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText("分镜 20/20")).toBeTruthy();
+  expect(dialog.getByText("全片配音 16/16 段")).toBeTruthy();
+  expect(dialog.getByText("有曲目或乐谱")).toBeTruthy();
+});
+
 it("shows live occupancy to administrators without allowing changes",async()=>{
   render(<VideoRecords/>);
   await loaded();
@@ -200,6 +253,32 @@ it("filters illustrated films and shows the actual planning range and failure wi
   expect(operations.getByText("插画规划")).toBeTruthy();
   expect(operations.getByText("第 7–9 张")).toBeTruthy();
   expect(operations.getByText("ANIMATION_MODEL_TIMEOUT")).toBeTruthy();
+});
+
+it("distinguishes standalone SVG checks from shot order errors, including historical rows",async()=>{
+  render(<VideoRecords/>);
+  await loaded();
+  const item={...record,kind:"svg"};
+  const events=["scope","svg_motion","svg_duration"].map((issue,index)=>({
+    id:"svg-"+index,stage:"visual",status:"failed",submittedAt:record.created,
+    agentTrace:{source:"worker",issue,waitMs:10,retry:index,strategy:index?"svg_patch":undefined,
+      calls:[{name:index?"repair_svg":"contract_check",issue}],noCharge:true},
+  }));
+  mock.api.mockResolvedValueOnce({...detail,item,events});
+  click(/查看明细/);
+  const dialog=within(await screen.findByRole("dialog"));
+  await dialog.findByText("¥1.50");
+  const operations=within(dialog.getByRole("columnheader",{name:"用量"}).closest("table"));
+  expect(operations.getByText("SVG 未通过完成检查")).toBeTruthy();
+  expect(operations.getByText("SVG 缺少可见图形或 SMIL 动画")).toBeTruthy();
+  expect(operations.getByText("SVG 动画时长无效")).toBeTruthy();
+  const rows=operations.getAllByRole("button",{name:"展开"});
+  fireEvent.click(rows[0]);
+  expect(dialog.queryByText(/超出分镜范围/)).toBeNull();
+  fireEvent.click(rows[1]);
+  expect(dialog.getByText(/第 1 次重试.*局部修复 SVG 草稿/)).toBeTruthy();
+  expect(dialog.getByText("repair_svg")).toBeTruthy();
+  expect(dialog.getAllByText("本次未扣用户积分").length).toBeGreaterThan(0);
 });
 
 it("identifies the two isolated drawing attempts in the operation details",async()=>{

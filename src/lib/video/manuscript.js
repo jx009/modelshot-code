@@ -5,6 +5,10 @@ export const MANUSCRIPT_LIMIT = 7000;
 export const MIXED_INPUT_LIMIT = MANUSCRIPT_LIMIT + 4000;
 export const narrationLength = rows => rows.reduce((total,row)=>total+(row.narration?.length || 0),0);
 export const usesEditorialPlan = source => source?.level==="auto" || source?.level==="summary";
+// Exact scripts with demonstrations only use the workflow to inspect and match screens.
+// They retain the same strict source/approval rules as a script without screens.
+export const usesNarrationWorkflow = (source,hasScreens) => usesEditorialPlan(source) ||
+  (!!hasScreens && source?.mode==="exact" && source.level==="rewrite");
 export const sourceText = (source, part) => source.text.slice(part.start, part.end);
 export const lockedPart = (source, number) => source.mode === "exact" || source.locks.includes(number);
 

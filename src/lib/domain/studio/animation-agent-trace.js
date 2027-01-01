@@ -1,10 +1,11 @@
 import {drawingFailures,isolatedDrawingStrategy,lostAttempts,stepAttempts} from "./animation-recovery.js";
+import {svgStrategy} from "./animation-svg-turn.js";
 
 // Tool arguments, generated source, provider errors and user text must never
 // flow into the admin trace. Persist only known names and fixed categories.
 const tools=new Set(["read_scene","write_scene","repair_scene","write_film","confirm_script","write_story",
   "plan_narration","write_narration","review_narration","stage_narration","suggest_copy",
-  "read_svg","read_file","write_file","write_svg","write_score","edit_file","contract_check","complete",
+  "read_svg","read_file","write_file","write_svg","repair_svg","write_score","edit_file","contract_check","complete",
   "set_duration","search_icon","search_photos","report_error","ask_user_question","web_research"]);
 
 // Historical runs stored a short private explanation in writingProblem.
@@ -49,6 +50,19 @@ const issues=[
   [/cast-|shared stage|symbol/i,"continuity"],[/CSS|element|attribute|reference|HTML|SVG/i,"markup"],
   [/script|beat|narration|outline/i,"script"],
 ];
+// A standalone SVG has no shot range. In particular the SMIL check also
+// ends in "before finishing", which used to hide the actual failure.
+const svgIssues=[
+  [/^Add visible artwork and SMIL/,"svg_motion"],
+  [/^No SVG submitted|^Resolve errors and write/,"svg_missing"],
+  [/^Unsupported SVG element|^Unsupported element/,"svg_element"],
+  [/^Unsupported (animated )?attribute|^Missing attributeName/,"svg_attribute"],
+  [/^Only local #id|^External resources/,"svg_resource"],
+  [/^The SVG root/,"svg_viewbox"],[/SMIL duration/,"svg_duration"],
+  [/^SVG is too complex|^Too many nodes|^Expected 1–300000/,"svg_size"],
+  [/^Expected a standalone SVG|^\d+:\d+:/,"svg_xml"],
+  [/sound cues|known sound|sound layers/,"audio"],
+];
 const issueCode=value=>writingIssue(value) || issues.find(([pattern])=>pattern.test(value))?.[1] || "validation";
 
 // What a rejected drawing was made of, as sizes and counts only. Without it
@@ -77,6 +91,9 @@ export function dispatchTrace(run,worker) {
 
 export function resultTrace(dispatch,reply,outcome,usage) {
   const trace={...dispatch};
+  const svg=dispatch.strategy?.startsWith("svg_") || outcome.names.some(name=>name.endsWith("_svg")) ||
+    outcome.problem?.startsWith("Add visible artwork and SMIL");
+  const classify=svg ? value=>svgIssues.find(([pattern])=>pattern.test(value))?.[1] || issueCode(value) : issueCode;
   trace.calls=(reply.message.tool_calls || []).slice(0,32).map((call,i)=>{
     const name=call.function?.name;
     const result=outcome.results[i]?.content;
@@ -92,14 +109,14 @@ export function resultTrace(dispatch,reply,outcome,usage) {
       try {
         const info=JSON.parse(result);
         if (info?.skipped) item.skipped=true;
-        else if (info?.ok===false) item.issue=issueCode(info.error);
+        else if (info?.ok===false) item.issue=classify(info.error);
       } catch { /* non-JSON tool output */ }
     }
     if (item.issue && ["write_scene","repair_scene"].includes(name)) item.drawing=drawingCounts(call.function?.arguments);
     return item;
   });
   if (outcome.names.includes("web_research")) trace.calls.push({name:"web_research"});
-  if (outcome.problem) trace.issue=issueCode(outcome.problem);
+  if (outcome.problem) trace.issue=classify(outcome.problem);
   const parts=writingParts(outcome.problem);
   if (parts.length>1) trace.issues=parts;
   if (faults.has(outcome.fault)) trace.fault=outcome.fault;
@@ -115,5 +132,6 @@ export function resultTrace(dispatch,reply,outcome,usage) {
   if (outcome.status==="running" && usage.visualRecovery) {
     trace.next=isolatedDrawingStrategy(usage) || (usage.visualRecovery.draft?"repair":"focus");
   }
+  if (outcome.status==="running" && usage.svgRecovery) trace.next=svgStrategy(usage.svgRecovery);
   return trace;
 }

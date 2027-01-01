@@ -72,6 +72,13 @@ it("uses only valid, dispatched targets, including batches, retakes and shared-s
   expect(studioProgress({ ...run, status:"paused" }, "html", board, null).targets).toEqual([]);
 });
 
+it("shows a private SVG correction without exposing the draft or inventing a scene number",()=>{
+  const tokenUsage={background:true,svgRecovery:{failures:1,draft:{content:"private"}}};
+  const progress=studioProgress({...run,tokenUsage},"svg",null,{id:"svg",stage:"visual"});
+  expect(progress).toEqual({phase:"repair",targets:[],operation:"svg"});
+  expect(studioProgress({...run,tokenUsage,status:"paused"},"svg",null,null).phase).toBe("paused");
+});
+
 it("distinguishes queued jobs, local channel waits and real retries while retaining saved progress",()=>{
   const board=savedBoard(row,{});
   const progress=tokenUsage=>studioProgress({...run,lockedUntil:null,tokenUsage},"html",board,null);

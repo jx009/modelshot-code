@@ -68,7 +68,7 @@ export function studioProgress(run, kind, board, op) {
         ["look","plan","write","review","match","board","rebuild"].includes(usage.writingStage) ? "script" : usage.voicePending || usage.voiceLead ? "voice" :
         usage.reviewPending ? "review" : kind === "svg" ? "visual" :
           !board ? (run.eventSequence ? "syncing" : "script") : board.ready === board.total ? "check" : "preparing");
-    if (phase === "visual" && op?.agentTrace?.strategy === "repair") phase = "repair";
+    if (phase === "visual" && (op?.agentTrace?.strategy === "repair" || kind === "svg" && usage.svgRecovery)) phase = "repair";
   }
   const batch = op?.agentTrace?.targets;
   const indices = phase === "visual" && Array.isArray(batch) ? batch : [op?.shot];

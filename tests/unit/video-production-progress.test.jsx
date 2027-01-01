@@ -147,6 +147,43 @@ it("does not infer a shot from the draft, missing targets, or a pending redraw",
   expect(phase({ phase:"voice", targets:[5] })).toBe("正在为第 5 镜配音");
 });
 
+it("checks an interrupted script approval once and keeps a retry visible until the author confirms",async()=>{
+  const image="asset_calendar_00001";
+  const replay={screens:{[image]:{w:1280,h:720}},steps:[{image,action:"click",box:[.2,.3,.1,.06]}]};
+  const question={id:"plan",role:"assistant",kind:"script",tools:["assign_screens"],options:[],
+    sound:{voice:{mode:"off"},effects:true,captions:"outline",music:"original",tone:"auto"},
+    plan:{title:"日历",scenes:[{shotId:"one",title:"开场",description:"日历",narration:"点击记录。",duration:5,replay}],
+      writing:{stage:"approval",meta:{},screens:[{image:1,id:image,w:1280,h:720,used:true}]}}};
+  const saved={...initial,fileId:null,session:{...initial.session,messages:[initial.session.messages[0],question]},
+    run:{...initial.run,channel:"editor",busy:false,status:"waiting_input",progress:null}};
+  const submit=vi.fn().mockRejectedValueOnce({code:"ANIMATION_RUN_BUSY",status:409}).mockResolvedValue(initial);
+  const check=vi.fn().mockResolvedValue(saved);
+  api.mockImplementation(async (url,options)=>{
+    if (url.includes("open=1")) return saved;
+    if (url.includes("catalog=1")) return {models:[{id:"editor",label:"导演",pricing:{estimatePerCall:[1,2]}}],voices:[]};
+    if (url.includes("action=message")) return submit(options.body);
+    if (url==="/api/animation/agent?sessionId=s") return check();
+    if (url.includes("watch=")) return watch();
+    return new Promise(()=>{});
+  });
+  const {container}=render(<AnimationStudio sessionId="s"/>);
+  await advance(1);
+  const button=screen.getByRole("button",{name:"确认脚本，开始制作"});
+  await act(async()=>button.click());
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({approve:true,revision:123}));
+  expect(button.disabled).toBe(true);
+  expect(button.textContent).toContain("核对");
+  await advance(6000);
+  expect(check).toHaveBeenCalledOnce();
+  expect(submit).toHaveBeenCalledOnce();
+  expect(container.querySelector(".an-chat [role=alert]").textContent).toContain("脚本仍待确认");
+  expect(button.disabled).toBe(false);
+  await act(async()=>button.click());
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/脚本仍待确认/)).toBeNull();
+  expect(screen.queryByRole("button",{name:"确认脚本，开始制作"})).toBeNull();
+});
+
 it("distinguishes illustration planning from narration, retries and paid image production",()=>{
   const usage={artPlanning:{planned:0,count:21,directed:false}};
   const phase=name=>productionPhase({status:"running",usage,progress:{phase:name}},initial.session,true);

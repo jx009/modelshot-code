@@ -131,11 +131,22 @@ export async function importDocument(file) {
   return {...parsed,text:checked(parsed.text)};
 }
 
+// 只有确实带图的文章才接管粘贴。先校验去掉链接后、替换选区后的整份原稿，再让截图清单取图。
+export function importPastedArticle(raw, before="", after="") {
+  if (!raw || !/!\[|<img\b/i.test(raw)) return null;
+  if (raw.length>24*1024*1024) fail("size");
+  const parsed=readDocumentImages(raw,{clipboard:true,before,after});
+  if (!parsed.images.length) return null;
+  if (parsed.text) parsed.text=checked(before+parsed.text+after);
+  return parsed;
+}
+
 export function importError(error,zh) {
   const messages={
     size:["文档最多 10 MB，文本与字幕最多 512 KB。","Documents up to 10 MB, text and subtitles up to 512 KB."],
     expanded:["文档解压后的正文过大，请拆分或另存为 TXT。","The expanded document is too large. Split it or save as TXT."],
     length:[`正文超过 ${MANUSCRIPT_LIMIT} 字符，请分段导入。`,`Split the text into parts of up to ${MANUSCRIPT_LIMIT} characters.`],
+    locked:["请先解除原句锁定，再粘贴图文。","Unlock passages before pasting an illustrated article."],
     scan:["PDF 含无文字页，请先做文字识别或移除空白页。","Run OCR or remove blank PDF pages first."],
     pages:["PDF 最多 100 页，请拆分文件。","Split the PDF into files of up to 100 pages."],
     password:["请先解除 PDF 密码保护。","Please unlock the PDF first."],

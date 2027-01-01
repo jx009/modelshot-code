@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 // 锚定在触发按钮旁的弹出面板：自动选择上方或下方、随滚动与缩放重新定位，
 // 点击外部、焦点离开或按 Esc 关闭。面板挂到最近的 <dialog> 或 body，避免被裁切。
-export default function useAnchoredPanel({ width = 296, maxHeight = 600, closeOnScroll = false, disabled = false, center = false } = {}) {
+export default function useAnchoredPanel({ width = 296, maxHeight = 600, closeOnScroll = false, disabled = false, center = false, alignEnd = false } = {}) {
   const [open, setOpen] = useState(false), [position, setPosition] = useState(null), [host, setHost] = useState(null);
   const trigger = useRef(null), panel = useRef(null);
   const expanded = open && !disabled;
@@ -20,8 +20,8 @@ export default function useAnchoredPanel({ width = 296, maxHeight = 600, closeOn
       const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0;
       const vw = viewport?.width || innerWidth, vh = viewport?.height || innerHeight;
       const panelWidth = Math.min(width, vw - 24);
-      const start = center ? rect.left + (rect.width - panelWidth) / 2 : rect.left;
-      const above = rect.top - y - 20, below = y + vh - rect.bottom - 20, up = above > below;
+      const start = alignEnd ? rect.right - panelWidth : center ? rect.left + (rect.width - panelWidth) / 2 : rect.left;
+      const above = rect.top - y - 20, below = y + vh - rect.bottom - 20, up = above > below && (!alignEnd || below < maxHeight);
       const left = Math.max(x + 12, Math.min(start, x + vw - panelWidth - 12));
       const bottomEdge = Math.min(y + vh - 12, rect.top - 8);
       const topEdge = Math.max(y + 12, rect.bottom + 8);
@@ -40,7 +40,7 @@ export default function useAnchoredPanel({ width = 296, maxHeight = 600, closeOn
       window.visualViewport?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true);
     };
-  }, [expanded, width, maxHeight,closeOnScroll,center]);
+  }, [expanded, width, maxHeight,closeOnScroll,center,alignEnd]);
   useEffect(() => {
     if (!expanded) return;
     const dismiss = event => { if (!panel.current?.contains(event.target) && !trigger.current?.contains(event.target)) setOpen(false); };
@@ -52,7 +52,7 @@ export default function useAnchoredPanel({ width = 296, maxHeight = 600, closeOn
   useEffect(() => {
     if (!expanded || !positioned || !panel.current) return;
     const el = panel.current;
-    const selected = el.querySelector('[data-panel-focus], [role="radio"][aria-checked="true"], [aria-pressed="true"]')
+    const selected = el.hasAttribute("data-panel-focus") ? el : el.querySelector('[data-panel-focus], [role="radio"][aria-checked="true"], [aria-pressed="true"]')
       || el.querySelector('button[role="radio"]:not(:disabled)');
     if (!selected) return;
     selected.focus({ preventScroll: true });

@@ -1,4 +1,4 @@
-import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,prepareManuscript,sourceText,sameRanges,lockedRanges,usesEditorialPlan} from "@/lib/video/manuscript";
+import {MANUSCRIPT_LIMIT,MIXED_INPUT_LIMIT,prepareManuscript,sourceText,sameRanges,lockedRanges,usesEditorialPlan,usesNarrationWorkflow} from "@/lib/video/manuscript";
 import { api, requestKey } from "@/lib/client-api";
 import { invalidateProjectLists } from "@/lib/studio/project-list";
 import { directBrief, generatedSpeech, narrationCapacity, plannedShots, soundDefaults } from "@/lib/video/animation-director";
@@ -9,7 +9,7 @@ import { filmSeconds, MAX_FILM_SECONDS, MAX_SVG_SECONDS } from "@/lib/video/shot
 import { chooseSpeech, speechReady, speechTotal } from "@/lib/video/speech-selection";
 
 import {readingTime} from "@/lib/video/film-pacing";
-import {trayRequest} from "@/lib/video/screens";
+import {trayReady,trayRequest} from "@/lib/video/screens";
 export {pasteBrief as pasteLongManuscript} from "@/lib/video/writing-brief";
 
 // 只交了截图、一个字没写：按截图顺序做一部操作教程。这句话会如实显示在项目的第一条消息里。
@@ -37,8 +37,8 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
       : (zh?"沿原稿主线优化并制作视频":"Adapt my manuscript in order")) : draft.prompt;
   const pace=html && ({calm:zh?"舒缓讲述，给重点和画面留白":"Calm pacing with space around key ideas",
     brisk:zh?"紧凑明快，减少铺垫，保持自然语速":"Brisk pacing, concise setup, natural speech rate"})[draft.pace];
-  const writing=html && (!manuscript || usesEditorialPlan(manuscript));
-  const prompt=!writing && pace && goal.trim()?goal.trim()+"\n"+pace:goal;
+  const writing=html && (!manuscript || usesNarrationWorkflow(manuscript,trayReady(draft.screens || []).length));
+  const prompt=!writing && pace && manuscript?.mode!=="exact" && goal.trim()?goal.trim()+"\n"+pace:goal;
   // The estimate is a quote only. The source can describe time and sound
   // without asking for any changes to the production settings.
   const intent = directBrief(writing?"":prompt);
@@ -47,7 +47,12 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
   if (writing && automatic && !manuscript) seconds=filmSeconds(Math.max(60,readingTime(prompt)));
   const storyPass = writing && (manuscript ? true : storyChoice!==false);
   const preferredSound = { ...soundDefaults(writing?"":prompt, autoSound), ...audio };
-  const sound = { ...preferredSound, voice: chooseSpeech(preferredSound.voice, library, manuscript?.text || prompt, zh) };
+  let voice=chooseSpeech(preferredSound.voice, library, manuscript?.text || prompt, zh);
+  const canPaceVoice=voice.mode==="library" && !!library?.find(item=>item.provider===voice.provider)?.speed;
+  if (manuscript?.mode==="exact" && canPaceVoice && voice.speed==null && pace) {
+    voice={...voice,speed:draft.pace==="calm" ? 0.9 : 1.1};
+  }
+  const sound = { ...preferredSound, voice };
   const prepared=manuscript && prepareManuscript(manuscript,{
     duration:manualDuration || intent.requested!=null ? seconds : undefined,
     capacity:generatedSpeech(sound) ? narrationCapacity(sound) : undefined,
@@ -68,7 +73,7 @@ export function animationBrief(kind, draft, model, library, zh, storyChoice) {
   const direction = !html && selected ? vectorDirection(selected)
     : style ? "" : custom || (film?templateDirection(film):fallback?styleBrief(fallback).slice(0,360):"");
   return {
-    kind, draft, model, intent, automatic, seconds, storyPass, writing, prompt, manuscript, prepared, preferredSound, sound, styles, style, direction,
+    kind, draft, model, intent, automatic, seconds, storyPass, writing, prompt, manuscript, prepared, preferredSound, sound, styles, style, direction,canPaceVoice,
     tooLong: automatic && intent.requested > MAX_FILM_SECONDS,
     voiceUnavailable: html && !!model && !speechReady(sound.voice, model, library),
   };
@@ -99,6 +104,7 @@ export function animationQuote({ kind, draft, seconds, model, sound, storyPass, 
 }
 
 export function animationDraftError({ tooLong, draft, model, prepared, manuscript, prompt, writing }, zh) {
+  if (manuscript && draft.needsWritingChoice) return zh?"这段内容要怎么用？请选择「按要求写稿」或「逐字照稿」。":"Choose Write from brief or Verbatim for this text.";
   if (writing && !manuscript && prompt?.length>MIXED_INPUT_LIMIT) return zh?`要求和原稿合计最多 ${MIXED_INPUT_LIMIT} 字符，请分篇提交。`:`Split your input into parts of up to ${MIXED_INPUT_LIMIT} characters.`;
   if ((manuscript || !writing) && prompt?.length>4000) return zh?"创作要求最多 4000 字符，请精简要求或把正文放入视频原稿。":"Keep production notes within 4000 characters. Move the article into Manuscript.";
   if (prepared?.error) {
@@ -116,9 +122,7 @@ export function animationDraftError({ tooLong, draft, model, prepared, manuscrip
   if (draft.material && !draft.material.text.trim()) return zh ? "资料内容为空，请补充或移除。" : "Add content to your notes or remove the empty file.";
   if (draft.reference && model && !model.vision) return zh ? "当前导演模型不支持参考图，请更换模型或移除参考图。" : "Choose a visual director or remove the reference.";
   if (draft.screens?.length && model && !model.vision) return zh ? "当前导演模型看不了图片，请更换模型，或移除操作演示的截图和录屏画面。" : "Choose a visual director, or remove the screenshots and recording pictures.";
-  // 看图和配图在智能写稿里做。照念原稿、润色、扩写这几种写法没有这两步。
-  if (draft.screens?.length && !writing) return zh ? "带操作演示的视频需要用“智能创作”或“总结改编”来写稿。请把创作方式改成其中一种，或移除操作演示的截图和录屏画面。"
-    : "A film with a demonstration needs Automatic or Summarize. Switch the writing mode, or remove the screenshots and recording pictures.";
+  if (trayReady(draft.screens || []).length && !writing) return zh ? "请选择按要求写稿或逐字照稿。" : "Choose Write from brief or Verbatim.";
   return "";
 }
 
@@ -144,12 +148,12 @@ export async function startAnimation(brief, request, account, options = {}) {
   const html = kind === "html";
   const screens = html ? trayRequest(draft.screens || []) : [];
   if ((brief.writing || material || manuscript || reference || svg || screens.length) && !shareSources) throw new Error("INVALID_INPUT");
-  if (manuscript && (!brief.prepared?.source || brief.prepared.error)) throw new Error("ANIMATION_MANUSCRIPT_INVALID");
+  if (manuscript && (draft.needsWritingChoice || !brief.prepared?.source || brief.prepared.error)) throw new Error("ANIMATION_MANUSCRIPT_INVALID");
   const body = {
     kind, ratio, design, storyPass, svg,
     writing: brief.writing ? {
       consent:true,manual:["voice","music","effects","captions"].filter(key=>Object.hasOwn(draft.audio || {},key)),
-      ...(draft.pace==="calm" || draft.pace==="brisk"?{pace:draft.pace}:{})
+      ...(manuscript?.mode!=="exact" && (draft.pace==="calm" || draft.pace==="brisk")?{pace:draft.pace}:{})
     } : undefined,
     manuscript: manuscript ? {...manuscript,ranges:lockedRanges(brief.prepared.source),consent:true} : undefined,
     material: material ? { ...material, consent: true } : undefined,

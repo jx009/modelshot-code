@@ -14,6 +14,44 @@ const hidden = path => path.split("/").some(part => part.startsWith(".") || part
 
 export const isScreen = file => SCREEN_TYPES.includes(file.type) || (!file.type && !!types[extension(file.name)]);
 
+// Markdown 优先。有些编辑器只把图放在剪贴板的 HTML 中。用不挂到页面上的 template
+// 读取文字和图片地址，绝不渲染原 HTML。两份正文不一致时仍走浏览器的纯文本粘贴。
+export function pastedArticleText(clipboard) {
+  const plain = clipboard?.getData("text/plain") || "";
+  if (!plain.trim() || /!\[|<img\b/i.test(plain)) return plain;
+  const html = clipboard.getData("text/html");
+  if (!html || html.length > 2 * 1024 * 1024 || !/<img\b/i.test(html)) return plain;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const article = template.content;
+  article.querySelectorAll('script,style,noscript,iframe,object,svg,[hidden],[aria-hidden="true"]').forEach(node => node.remove());
+  for (const node of article.querySelectorAll("[style]")) {
+    if (node.style.display === "none" || node.style.visibility === "hidden" || node.style.opacity === "0") node.remove();
+  }
+  const compact = text => text.replace(/\s/g, "");
+  if (compact(article.textContent) !== compact(plain)) return plain;
+  let count = 0;
+  for (const image of article.querySelectorAll("img")) {
+    if (image.closest("pre,code,table,button,nav") || image.getAttribute("role") === "presentation") continue;
+    const small = ["width", "height"].some(key => {
+      const value = image.getAttribute(key) || image.style[key];
+      return /^\d+(?:px)?$/.test(value) && parseInt(value, 10) < 32;
+    });
+    const src = image.getAttribute("src")?.trim();
+    if (small || !/^(?:https?:)?\/\/[^\s<>"']+$/i.test(src || "")) continue;
+    const alt = (image.getAttribute("alt") || "").replace(/[[\]\r\n]/g, " ").slice(0, 80);
+    image.replaceWith("\n![" + alt + "](<" + src + ">)\n");
+    count++;
+  }
+  if (!count) return plain;
+  for (const node of article.querySelectorAll("p,div,br,li,section,blockquote,figcaption,h1,h2,h3,h4,h5,h6")) {
+    const heading = /^h[1-6]$/.test(node.localName) ? "#".repeat(Number(node.localName[1])) + " " : "";
+    node.before("\n" + heading);
+    node.after("\n");
+  }
+  return article.textContent;
+}
+
 function readEntries(reader) {
   return new Promise((resolve, reject) => reader.readEntries(resolve, reject));
 }

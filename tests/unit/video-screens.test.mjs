@@ -1,4 +1,5 @@
 import {expect, it} from "vitest";
+import {importPastedArticle} from "../../src/lib/video/manuscript-import.js";
 import {readDocumentImages, matchFiles, screenPath, trayAdd, trayMove, trayFill, trayRequest, trayBusy, SCREEN_LIMIT} from "../../src/lib/video/screens.js";
 
 const article = `# 新建合同教程
@@ -45,6 +46,38 @@ it("takes images out of a markdown article and keeps where each one sat", () => 
   expect(images[1].before.endsWith("在弹出的表单里填写合同名称。")).toBe(true);
   expect(images[1].after.startsWith("然后选择合同类型。")).toBe(true);
   expect(images[2].alt).toBe("类型下拉");
+});
+
+it("understands escaped article links, titles and multiple screenshots per step", () => {
+  const article = [
+    "大家好。\\", "\\", "参考[帮助中心]\\(https\\://docs\\.example\\.com/start?ref=help\\)。\\",
+    "\\## 导出教程\\", "\\### 第一步 打开页面\\", "点击\\*\\*导出\\*\\*。\\",
+    "![image-123]\\(https\\://cdn\\.example\\.com/img/a.png\\)\\",
+    "\\### 第二步 下载\\", "![面板]\\(https\\://cdn.example.com/b.jpg?x=1&y=2)",
+    "选择格式。", "![结果](https://cdn.example.com/c.webp)",
+    "![重复](https://cdn.example.com/c.webp)", "完成。"
+  ].join("\r\n");
+  const {text, images} = importPastedArticle(article);
+  expect(text).toBe("大家好。\n\n参考帮助中心。\n## 导出教程\n### 第一步 打开页面\n点击**导出**。\n\n### 第二步 下载\n\n选择格式。\n\n完成。");
+  expect(images.map(item => [item.heading, item.ref])).toEqual([
+    ["第一步 打开页面", "https://cdn.example.com/img/a.png"],
+    ["第二步 下载", "https://cdn.example.com/b.jpg?x=1&y=2"],
+    ["第二步 下载", "https://cdn.example.com/c.webp"],
+  ]);
+  expect(images[1].suffix.startsWith("选择格式。")).toBe(true);
+  expect(images[2].prefix.endsWith("选择格式。")).toBe(true);
+  expect(images[0].before).not.toContain("example.com");
+});
+
+it("keeps ordinary paste and code examples native and imports only real image references", () => {
+  const example = "![example](https://cdn.example.com/not-real.png)";
+  const code = ["`" + example + "`", "~~~md", example, "~~~"].join("\n");
+  expect(importPastedArticle(code)).toBeNull();
+  expect(importPastedArticle("请参考[文档](https://example.com/picture.png)")).toBeNull();
+  const parsed = importPastedArticle(code + "\n[![截图](https://cdn.example.com/file(1).png)](https://example.com)\n[帮助](https://example.com/help)");
+  expect(parsed.text).toBe(code + "\n\n帮助");
+  expect(parsed.images.map(item => item.ref)).toEqual(["https://cdn.example.com/file(1).png"]);
+  expect(importPastedArticle("![](https://cdn.example.com/a.png)").text).toBe("");
 });
 
 it("reads embedded data images, skips unsupported ones and removes repeats", () => {

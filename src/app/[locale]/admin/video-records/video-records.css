@@ -221,6 +221,12 @@
 .vr-status[data-tone="danger"] { --vr-tone: var(--danger); }
 .vr-status[data-tone="waiting"] { --vr-tone: var(--warning); }
 .vr-status[data-tone="active"] { --vr-tone: color-mix(in srgb, var(--accent-cool) 72%, var(--primary-text)); }
+.vr-list .vr-counts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  color: var(--secondary-text);
+}
 .vr-created, .vr-duration { white-space: nowrap; }
 .vr-credits { overflow-wrap: anywhere; }
 .vr-credits strong { font-size: 14px; font-weight: 600; }
@@ -387,6 +393,7 @@
   .vr-list tr td:nth-child(n) { padding: 0; border: none; min-width: 0; font-size: 12px; }
   .vr-project { grid-column: 1 / 4; }
   .vr-progress { text-align: right; }
+  .vr-counts { justify-content: flex-end; }
   .vr-duration span::before { content: "片长 "; color: var(--tertiary-text); }
   .vr-list .vr-duration small { display: inline; margin-left: 8px; }
   .vr-list .vr-created { color: var(--secondary-text); }

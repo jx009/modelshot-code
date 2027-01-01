@@ -35,7 +35,7 @@ describe("storyboard notes while writing the request",()=>{
   it("warns before a verbatim mode reads the pictures aloud, and offers the automatic one",()=>{
     const edit=input(sourceDraft({prompt:""},timed,"暖色调","稿件.txt","exact"));
     expect(note()).toContain("当前方式会把画面说明和时间也念出来。");
-    fireEvent.click(screen.getByRole("button",{name:"改用智能创作"}));
+    fireEvent.click(screen.getByRole("button",{name:"切换到「按要求写稿」"}));
     expect(edit).toHaveBeenCalledWith(expect.objectContaining({writing:"auto",prompt:"暖色调\n旁白逐字照原稿念，不改字。",
       manuscript:expect.objectContaining({mode:"guided",level:"auto",text:timed,name:"稿件.txt"})}));
   });

@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
-import {afterEach, expect, it, vi} from "vitest";
+import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {cleanup, fireEvent, render, screen} from "@testing-library/react";
 import ScreenReview from "../../src/components/animation/ScreenReview.jsx";
 
-afterEach(cleanup);
+beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); });
+afterEach(() => {
+  cleanup();
+  delete HTMLElement.prototype.scrollIntoView;
+});
 // 测试环境没有指针事件，用鼠标事件代替，坐标照常带上。
 if (!window.PointerEvent) window.PointerEvent = class extends MouseEvent {
   constructor(type, init = {}) { super(type, init); this.pointerId = init.pointerId; }
@@ -32,6 +36,8 @@ it("lists the shots that play screenshots, the steps and the unused screenshots"
   const target = screen.getByRole("button", {name: /点击位置：合同类型/});
   expect(target.parentElement.style.left).toBe("50%");
   expect(target.parentElement.style.top).toBe("25%");
+  expect(target.closest(".sr-shot").style.aspectRatio).toBe("1280 / 800");
+  expect(target.closest(".sr-shot").style.height).toBe("");
 });
 
 it("nudges the target with the keyboard and reports only what changed", () => {
@@ -75,6 +81,9 @@ it("is read-only once the script is approved, and stays out of the way without s
   const {container, rerender} = render(<ScreenReview plan={plan} scenes={rows} edits={edits(vi.fn(), {disabled: true})} zh/>);
   expect(screen.getByRole("button", {name: /点击位置/}).disabled).toBe(true);
   expect(screen.getByLabelText("播放真实截图").disabled).toBe(true);
+  expect(screen.getAllByRole("button", {name: /^(截图|动作)$/}).map(button => button.disabled)).toEqual([true, true, true, true]);
+  rerender(<ScreenReview plan={plan} scenes={rows} edits={edits(vi.fn(), {finished: true})} zh/>);
+  expect(container.querySelector(".sr-edit")).toBeNull();
   rerender(<ScreenReview plan={{writing: {stage: "approval"}, scenes: [{shotId: "s2"}]}} scenes={[rows[1]]} edits={edits(vi.fn())} zh/>);
   expect(container.innerHTML).toBe("");
 });
@@ -102,15 +111,20 @@ it("resizes the target from its corner, by dragging or with the arrow keys", () 
 it("swaps a step to another screenshot, changes what the step does and what is typed", () => {
   const update = vi.fn();
   const view = render(<ScreenReview plan={plan} scenes={rows} edits={edits(update)} zh/>);
-  const [firstShot, secondShot] = screen.getAllByLabelText("截图");
-  expect([...firstShot.options].map(option => option.textContent)).toEqual(["第 1 张 · 新建合同", "第 2 张 · 新建合同", "第 3 张 · 列表"]);
-  expect(secondShot.value).toBe(B);
-  fireEvent.change(firstShot, {target: {value: C}});
+  const [firstShot, secondShot] = screen.getAllByRole("button", {name: "截图"});
+  expect(secondShot.textContent).toContain("第 2 张 · 新建合同");
+  fireEvent.click(firstShot);
+  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["第 1 张 · 新建合同", "第 2 张 · 新建合同", "第 3 张 · 列表"]);
+  expect(screen.getByRole("option", {selected: true}).textContent).toBe("第 1 张 · 新建合同");
+  fireEvent.click(screen.getByRole("option", {name: "第 3 张 · 列表"}));
+  expect(screen.queryByRole("listbox")).toBeNull();
   expect(update).toHaveBeenLastCalledWith([expect.objectContaining({replay: {images: [C, null]}}), rows[1]]);
-  const [firstAction, secondAction] = screen.getAllByLabelText("这一步");
-  expect([firstAction.value, secondAction.value]).toEqual(["click", "show"]);
+  const [firstAction, secondAction] = screen.getAllByRole("button", {name: "动作"});
+  expect(firstAction.textContent).toContain("点击");
+  expect(secondAction.textContent).toContain("只展示画面");
   // 给只展示的画面加上指示：框先放在中间。
-  fireEvent.change(secondAction, {target: {value: "point"}});
+  fireEvent.click(secondAction);
+  fireEvent.click(screen.getByRole("option", {name: "指给观众看"}));
   expect(update).toHaveBeenLastCalledWith([expect.objectContaining({replay: {actions: [null, "point"], boxes: [null, [.4, .44, .2, .12]]}}), rows[1]]);
   // 改过的内容显示出来：换上去的截图按它自己的比例画，改成输入就多一个填字的框。
   const edited = [{...rows[0], replay: {images: [C, null], actions: ["type", null], texts: ["年度合同", null]}}, rows[1]];
@@ -119,13 +133,61 @@ it("swaps a step to another screenshot, changes what the step does and what is t
   const shot = screen.getByRole("button", {name: /点击位置：合同类型/}).closest(".sr-shot");
   expect(shot.style.backgroundImage).toContain(C);
   expect(shot.style.width).toBe("106px");
+  expect(shot.style.aspectRatio).toBe("390 / 844");
+  expect(shot.style.height).toBe("");
   // 第 3 张用上了，换下来的第 1 张变成没用上的。
   expect(screen.getByTitle("01.png")).toBeTruthy();
   expect(screen.queryByTitle("03.png")).toBeNull();
   fireEvent.change(screen.getByLabelText("输入的内容"), {target: {value: "年度设计合同"}});
   expect(update).toHaveBeenLastCalledWith([expect.objectContaining({replay: {images: [C, null], actions: ["type", null], texts: ["年度设计合同", null]}}), rows[1]]);
-  fireEvent.change(screen.getAllByLabelText("这一步")[0], {target: {value: "show"}});
+  fireEvent.click(screen.getAllByRole("button", {name: "动作"})[0]);
+  fireEvent.click(screen.getByRole("option", {name: "只展示画面"}));
   expect(update).toHaveBeenLastCalledWith([expect.objectContaining({replay: expect.objectContaining({actions: ["show", null]})}), rows[1]]);
+});
+
+it("keeps the full edited script and step text when filtering long screenshot names by keyboard", () => {
+  const url = "https://example.com/" + "unbroken".repeat(24);
+  const narration = "开场介绍\n" + "中文旁白".repeat(50) + "\n" + url + "\n结束";
+  const page = "账户明细 " + url;
+  const screens = [{...plan.writing.screens[0], page}, ...plan.writing.screens.slice(1),
+    ...Array.from({length: 6}, (_, i) => ({...plan.writing.screens[1], image: 4 + i, id: "extra" + i, page: "账户设置 " + i}))];
+  const typed = "a".repeat(120);
+  const edited = [{...rows[0], narration, replay: {actions: ["type", null], texts: [typed, null]}}, rows[1]];
+  const update = vi.fn();
+  const {container} = render(<ScreenReview plan={{...plan, writing: {...plan.writing, screens}}} scenes={edited} edits={edits(update, {history: {rows: edited}})} zh/>);
+  expect(container.querySelector("blockquote").textContent).toBe(narration);
+  expect(screen.getByLabelText("输入的内容").value).toBe(typed);
+  expect(container.querySelector(".sr-caption").textContent).toContain(typed);
+  const trigger = screen.getAllByRole("button", {name: "截图"})[0];
+  expect(trigger.querySelector("[title]").title).toBe("第 1 张 · " + page);
+  fireEvent.keyDown(trigger, {key: "ArrowDown"});
+  expect(screen.getByRole("option", {selected: true}).textContent).toBe("第 1 张 · " + page);
+  const search = screen.getByRole("searchbox", {name: "搜索选项"});
+  fireEvent.change(search, {target: {value: "账户设置 5"}});
+  expect(screen.getByRole("option").textContent).toBe("第 9 张 · 账户设置 5");
+  fireEvent.keyDown(search, {key: "Enter"});
+  expect(document.activeElement).toBe(trigger);
+  expect(update).toHaveBeenCalledWith([{...edited[0], replay: {...edited[0].replay, images: ["extra5", null]}}, rows[1]]);
+});
+
+it("keeps a recording flagged for review when the current option is picked again or the menu is dismissed", () => {
+  const shot = plan.scenes[0];
+  const recorded = {
+    writing: {screens: [{...plan.writing.screens[0], clip: 1, at: 8, doubt: true}]},
+    scenes: [{...shot, replay: {...shot.replay, steps: [shot.replay.steps[0]]}}],
+  };
+  const update = vi.fn();
+  render(<ScreenReview plan={recorded} scenes={rows} edits={edits(update)} zh={false}/>);
+  fireEvent.click(screen.getByRole("button", {name: "Screenshot"}));
+  fireEvent.click(screen.getByRole("option", {selected: true}));
+  expect(screen.queryByRole("listbox")).toBeNull();
+  const action = screen.getByRole("button", {name: "Action"});
+  fireEvent.click(action);
+  fireEvent.keyDown(screen.getByRole("listbox"), {key: "Escape"});
+  expect(document.activeElement).toBe(action);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toContain("1 step needs a look");
 });
 
 it("points out the steps of a recording the system was unsure about, until the author touches them", () => {
@@ -137,6 +199,7 @@ it("points out the steps of a recording the system was unsure about, until the a
   expect(screen.getByRole("button", {name: "第 1 镜第 1 步"})).toBeTruthy();
   expect(screen.getByText(/这一步系统拿不准，请看一眼/)).toBeTruthy();
   expect(screen.getByText("1 个画面没有用上")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", {name: "截图"})[0]);
   expect(screen.getAllByRole("option", {name: /录屏 1:11/}).length).toBeGreaterThan(0);
   view.unmount();
   // 作者拖过这一步的框以后，就不再提醒。

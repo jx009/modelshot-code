@@ -97,20 +97,24 @@ function Writing({rewrite,t}) {
   </div>;
 }
 
+// React Compiler 会在渲染时提前读取编辑回调依赖的 text 和 locks。
+// 等待和失败时也提供安全的字段，只有请求成功后才允许编辑或采用。
+const EMPTY_REVISION={text:"",locks:[]};
 function Comparison({original,job,close,retry,apply,trigger,t}) {
   const [full,setFull]=useState(false),[editing,setEditing]=useState(false);
   const [manual,setManual]=useState(null),[warning,setWarning]=useState("");
   const pane=useRef(null),scroll=useRef(0);
-  const revision=manual || job.result;
+  const ready=!!job.result;
+  const revision=manual ?? job.result ?? EMPTY_REVISION;
   const rewrite=job.method==="rewrite";
   const Icon=rewrite?PenLine:AlignLeft, Expand=full?Minimize2:Maximize2;
   const title=rewrite?t("润色优化","Polish"):t("总结改编","Summarize");
   const rightTitle=rewrite?t("润色稿","Polished script"):t("改编稿","Adapted script");
   const expandTitle=full?t("退出全屏","Exit full screen"):t("全屏","Full screen");
-  const loading=!revision && !job.error;
-  const changes=useMemo(()=>!revision || editing?[[],[]]:changedRanges(original,revision.text),[original,revision,editing]);
+  const loading=!ready && !job.error;
+  const changes=useMemo(()=>!ready || editing?[[],[]]:changedRanges(original,revision.text),[original,revision.text,ready,editing]);
   const count=text=>text.length.toLocaleString("en-US")+t(" 字"," chars");
-  const over=revision?.text.length>MANUSCRIPT_LIMIT;
+  const over=revision.text.length>MANUSCRIPT_LIMIT;
   const changeView=()=>{
     scroll.current=pane.current.scrollTop;
     setEditing(!editing);
@@ -140,7 +144,7 @@ function Comparison({original,job,close,retry,apply,trigger,t}) {
         <div className="mt-copy" tabIndex={0}><MarkedText text={original} locks={job.locks} changes={changes[0]} kind="del"/></div>
       </section>
       <section className="mt-revised" aria-busy={loading}>
-        <div className="mt-heading"><h3>{rightTitle}</h3>{revision && <>
+        <div className="mt-heading"><h3>{rightTitle}</h3>{ready && <>
           <span>{count(revision.text)}</span>
           <button type="button" onClick={changeView}>{editing?<><Check size={15}/>{t("完成编辑","Done")}</>:<><PenLine size={15}/>{t("编辑","Edit")}</>}</button></>}
         </div>
@@ -155,13 +159,13 @@ function Comparison({original,job,close,retry,apply,trigger,t}) {
       <div className="mt-info">
         {warning || over?<span role="alert">{warning || t("请将文稿缩短至 "+MANUSCRIPT_LIMIT+" 字以内。","Shorten the script to "+MANUSCRIPT_LIMIT+" characters.")}</span>:<>
           {!!job.locks.length && <span><LockKeyhole size={14}/>{t("已锁定 "+job.locks.length+" 处",job.locks.length+" locked")}</span>}
-          {revision && !editing && (revision.text===original?<span>{t("与原稿相同","No changes")}</span>:
+          {ready && !editing && (revision.text===original?<span>{t("与原稿相同","No changes")}</span>:
             <><span className="mt-deleted">{t("删除","Removed")}</span><span className="mt-added">{t("新增","Added")}</span></>)}
-          <span>{!revision?t("生成成功扣 "+job.cost+" 积分","Success costs "+job.cost+" credits"):t("采用后按新稿逐字创作","Use the new script verbatim on apply")}</span>
+          <span>{!ready?t("生成成功扣 "+job.cost+" 积分","Success costs "+job.cost+" credits"):t("采用后按新稿逐字创作","Use the new script verbatim on apply")}</span>
         </>}
       </div>
       <button type="button" onClick={close}>{loading?t("取消生成","Cancel generation"):t("保留原稿","Keep original")}</button>
-      {revision && <button type="button" className="mt-apply" disabled={over || !revision.text.trim() || revision.text===original}
+      {ready && <button type="button" className="mt-apply" disabled={over || !revision.text.trim() || revision.text===original}
         onClick={()=>apply(revision)}>{rewrite?t("采用润色稿","Use polished script"):t("采用改编稿","Use adapted script")}</button>}
     </footer>
   </Modal>;

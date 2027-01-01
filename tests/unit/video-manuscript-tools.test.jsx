@@ -99,6 +99,23 @@ it("cancels a long script and ignores a response that arrives after closing",asy
   expect(document.activeElement).toBe(screen.getByRole("button",{name:"Edit script"}));
 });
 
+it.each([/Polish/,/Summarize/])("keeps the original visible and disables revision actions while %s is pending or failed",async action=>{
+  render(<Editor/>);
+  const response=Promise.withResolvers();
+  const dialog=await launch(action,response.promise);
+  const comparison=within(dialog);
+  expect(comparison.getByRole("status")).toBeTruthy();
+  expect(comparison.queryByRole("button",{name:/^Edit$|^Use /})).toBeNull();
+  expect(api.mock.calls[1][1].signal.aborted).toBe(false);
+  await act(async()=>response.reject(Object.assign(new Error(),{code:"INVALID_MANUSCRIPT_EDIT",status:502})));
+  expect(comparison.getByRole("alert").textContent).toContain("incomplete");
+  expect(comparison.queryByRole("button",{name:/^Edit$|^Use /})).toBeNull();
+  expect(dialog.querySelector(".mt-copy").textContent).toBe(original);
+  click("Keep original");
+  expect(source().value).toBe(original);
+  expect(screen.getByLabelText("Production notes").value).toBe(notes);
+});
+
 it("retries a lost response with the original billing key and discards a successful summary on request",async()=>{
   render(<Editor/>);
   const response=Promise.withResolvers();

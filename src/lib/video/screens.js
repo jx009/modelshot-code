@@ -162,7 +162,7 @@ export function trayReceive(items, {files = [], images = [], origin = "file"}) {
   const free = files.slice();
   const take = entry => { free.splice(free.indexOf(entry), 1); return entry; };
   let next = items;
-  for (const [entry, key] of trayFill(items, free)) next = trayPatch(next, key, {status: "queued", file: take(entry).file});
+  for (const [entry, key] of trayFill(items, free)) next = trayPatch(next, key, {status: "queued", file: take(entry).file, remoteError: null});
   const matched = matchFiles(images, free);
   const additions = images.map((image, i) => {
     const base = {key: image.key, origin: "doc", name: image.name || image.alt || "", alt: image.alt, heading: image.heading,

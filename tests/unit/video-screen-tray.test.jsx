@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AnimationLauncher from "../../src/components/video/AnimationLauncher.jsx";
 import { VideoDraftProvider } from "../../src/components/video/VideoDrafts.jsx";
@@ -42,9 +42,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
-function mount(account = "a") {
+function mount(account = "a", zh = false) {
   return render(<VideoDraftProvider userId={account}>
-    <AnimationLauncher account={account} mode="html" modes={["html"]} visible setBusy={vi.fn()} />
+    <AnimationLauncher account={account} mode="html" modes={["html"]} zh={zh} visible setBusy={vi.fn()} />
   </VideoDraftProvider>);
 }
 
@@ -289,6 +289,84 @@ it("replaces the manuscript selection and lets the author supply an unavailable 
   expect(await screen.findByRole("button", {name: "View screenshot 1"})).toBeTruthy();
   expect(uploadImage).toHaveBeenCalledOnce();
   expect(screen.getByText("1 screenshot")).toBeTruthy();
+});
+
+it("limits simultaneous article requests and retries only missing URLs without disturbing the edited manuscript or screenshot order", async () => {
+  mount();
+  await waitFor(() => expect(api).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Verbatim" }));
+  const field = screen.getByLabelText("Manuscript");
+  const urls = [1, 2, 3, 4, 5].map(n => "https://screens-1234567890.cos.ap-guangzhou.myqcloud.com/img/" + n + ".png");
+  const article = urls.map((url, i) => "第 " + (i + 1) + " 步。\n![image-" + i + "](" + url + ")").join("\n");
+  const ids = urls.map((_, i) => "asset_remote_0000000" + i);
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  const requests = () => api.mock.calls.filter(([url]) => url === "/api/upload/remote").map(([, options]) => options.body.url);
+  api.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce({assetId: ids[2]}).mockResolvedValueOnce({}).mockResolvedValueOnce({assetId: ids[4]});
+  pasteArticle(field, article);
+  await waitFor(() => expect(requests()).toEqual(urls.slice(0, 2)));
+  const edited = field.value + "\n最后保存。";
+  fireEvent.change(field, { target: { value: edited } });
+  await act(async () => {
+    first.reject(Object.assign(new Error(), {code: "IMAGE_DNS_FAILED", status: 502}));
+    second.resolve({assetId: ids[1]});
+  });
+  expect(await screen.findByText("DNS failed")).toBeTruthy();
+  expect(await screen.findByText("Bad response")).toBeTruthy();
+  expect(requests()).toEqual(urls);
+  api.mockResolvedValueOnce({assetId: ids[0]}).mockResolvedValueOnce({assetId: ids[3]});
+  fireEvent.click(screen.getByRole("button", {name: /Retry fetching 2 images/}));
+  await screen.findByRole("button", {name: "View screenshot 4"});
+  expect(requests()).toEqual([...urls, urls[0], urls[3]]);
+  expect(screen.queryByText(/Retry fetching/)).toBeNull();
+  expect(field.value).toBe(edited);
+  fireEvent.click(screen.getByRole("button", {name: "Start creating"}));
+  await waitFor(() => expect(push).toHaveBeenCalledOnce());
+  const {body} = api.mock.calls.find(([url]) => url.includes("action=create"))[1];
+  expect(body.screens.items.map(item => item.id)).toEqual(ids);
+  expect(body.manuscript.text).toBe(edited);
+  expect(JSON.stringify(body)).not.toMatch(/myqcloud|IMAGE_DNS_FAILED/);
+});
+
+it("retries all five unavailable pictures in a pasted Chinese article in one click", async () => {
+  mount("a", true);
+  await waitFor(() => expect(api).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "逐字照稿" }));
+  const editor = screen.getByLabelText("视频原稿");
+  const urls = [120, 2040, 3767, 5133, 8492].map(n => "https://screens-1234567890.cos.ap-guangzhou.myqcloud.com/img/" + n + ".png");
+  const article = urls.map((url, i) => "步骤 " + (i + 1) + "。\n![image-" + i + "]\\(" + url.replace(":", "\\:") + ")").join("\n");
+  for (const _url of urls) api.mockRejectedValueOnce(Object.assign(new Error(), { code: "IMAGE_ACCESS_DENIED", status: 400 }));
+  pasteArticle(editor, article);
+  const retry = await screen.findByRole("button", { name: "重试取图（5 张）" });
+  expect(screen.getAllByText("图床拒绝访问")).toHaveLength(5);
+  expect(screen.getAllByTitle("IMAGE_ACCESS_DENIED · HTTP 400")).toHaveLength(5);
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /查看第 \d 张截图/ })).toHaveLength(5));
+  expect(api.mock.calls.filter(([url]) => url === "/api/upload/remote").map(([, options]) => options.body.url)).toEqual([...urls, ...urls]);
+  expect(editor.value).not.toMatch(/http|image-/);
+  expect(uploadImage).not.toHaveBeenCalled();
+});
+
+it.each(["success", "failure"])("ignores a late remote %s after manually replacing a screenshot", async outcome => {
+  const {container} = mount();
+  await waitFor(() => expect(api).toHaveBeenCalled());
+  const pending = Promise.withResolvers();
+  api.mockReturnValueOnce(pending.promise);
+  pasteArticle(screen.getByLabelText("Video prompt"), "打开画板。\n![画板](https://cdn.example.test/step.png)");
+  await screen.findByText("Fetching");
+  fireEvent.click(screen.getByRole("button", {name: "Add the file for screenshot 1: step.png"}));
+  fireEvent.change(container.querySelector('.sc-tray input[type="file"]'), {target: {files: [png("manual.png")]}});
+  await screen.findByRole("button", { name: "View screenshot 1" });
+  await act(async () => {
+    if (outcome === "success") pending.resolve({assetId: "asset_remote_00000001"});
+    else pending.reject(new Error("failed"));
+  });
+  expect(screen.queryByText(/Retry fetching/)).toBeNull();
+  expect(screen.getByRole("button", {name: "View screenshot 1"}).style.backgroundImage).toContain("manual.png");
+  fireEvent.click(screen.getByRole("button", {name: "Start creating"}));
+  await waitFor(() => expect(push).toHaveBeenCalledOnce());
+  const {body} = api.mock.calls.find(([url]) => url.includes("action=create"))[1];
+  expect(body.screens.items.map(item => item.id)).toEqual(["asset_0000000000000001"]);
 });
 
 it("checks the final manuscript before fetching pictures and never counts link length as narration", async () => {

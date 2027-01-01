@@ -13,6 +13,30 @@ const names = (list, zh) => {
   return list.length > 3 ? shown + (zh ? ` 等 ${list.length} 张` : ` and ${list.length - 3} more`) : shown;
 };
 
+function remoteProblem({code, status}, zh) {
+  const t = (cn, en) => zh ? cn : en;
+  switch (code) {
+    case "UNAUTHORIZED": return t("登录已失效", "Sign in again");
+    case "CROSS_ORIGIN_REQUEST": return t("站点来源受限", "Origin blocked");
+    case "RATE_LIMITED": return t("请求太频繁", "Too many tries");
+    case "INVALID_INPUT":
+    case "UNSAFE_IMAGE_URL": return t("图片地址受限", "URL blocked");
+    case "IMAGE_DNS_FAILED": return t("域名解析失败", "DNS failed");
+    case "IMAGE_REDIRECT": return t("需要图片直链", "Use direct link");
+    case "IMAGE_ACCESS_DENIED": return t("图床拒绝访问", "Access denied");
+    case "IMAGE_NOT_FOUND": return t("原图不存在", "File not found");
+    case "IMAGE_SOURCE_BUSY": return t("图床暂不可用", "Host busy");
+    case "IMAGE_CONNECTION_FAILED": return t("图床连接失败", "Cannot connect");
+    case "REQUEST_TIMEOUT":
+    case "IMAGE_DOWNLOAD_TIMEOUT": return t("取图超时", "Timed out");
+    case "INVALID_IMAGE_SIZE": return t("图片大小超限", "Too large");
+    case "INVALID_IMAGE":
+    case "INVALID_IMAGE_TYPE": return t("图片无法解码", "Invalid image");
+    case "INVALID_IMAGE_RESPONSE": return t("取图响应异常", "Bad response");
+    default: return status ? t(`取图失败 · ${status}`, `Error ${status}`) : t("网络图片取不到", "Could not fetch");
+  }
+}
+
 const minutes = (seconds, zh) => {
   const whole = Math.round(seconds), m = Math.floor(whole / 60), s = whole % 60;
   return zh ? (m ? m + " 分 " : "") + s + " 秒" : (m ? m + " min " : "") + s + " s";
@@ -122,6 +146,7 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
   const dialog = useRef(null), slot = useRef(null), picker = useRef(null), recovery = useRef(null);
   if (!items.length && !clips.length && !note) return null;
   const waiting = items.filter(item => ["queued", "uploading", "fetching"].includes(item.status)).length;
+  const remoteMissing = missing.filter(item => item.remoteError).length;
   const viewed = items.find(item => item.key === open);
   const recovered = clips.find(clip => clip.key === recover && clip.status === "done");
   function view(item) {
@@ -133,7 +158,7 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
     requestAnimationFrame(() => recovery.current?.showModal?.());
   }
   function label(item) {
-    return item.status === "missing" ? (item.remote ? t("网络图片取不到", "Could not fetch") : t("缺图", "Missing"))
+    return item.status === "missing" ? (item.remoteError ? remoteProblem(item.remoteError, zh) : t("缺图", "Missing"))
       : item.status === "failed" ? t("没传上去", "Upload failed")
       : item.status === "fetching" ? guest ? t("登录后取图", "Fetches after sign-in") : t("正在取图", "Fetching")
       : item.status === "ready" ? "" : guest ? t("登录后上传", "Uploads after sign-in") : t("上传中", "Uploading");
@@ -151,6 +176,8 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
       {items.map((item, index) => {
         const url = screenPreview(item);
         const state = label(item);
+        const error = item.remoteError;
+        const detail = error && [error.code, error.status && `HTTP ${error.status}`, error.traceId].filter(Boolean).join(" · ");
         return <li key={item.key} draggable={!disabled} data-status={item.status} data-over={over === item.key || undefined}
           onDragStart={event => { event.dataTransfer.setData("application/x-screen", item.key); event.dataTransfer.effectAllowed = "move"; }}
           onDragOver={event => { if ([...event.dataTransfer.types].includes("application/x-screen")) { event.preventDefault(); setOver(item.key); } }}
@@ -171,7 +198,7 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
               <ImagePlus size={16}/><span>{item.name}</span></button>}
           <b aria-hidden="true">{index + 1}</b>
           {item.clip && <i title={t("来自录屏，这是它在录屏里的时间", "From a recording, at this time")}><Film size={10} aria-hidden="true"/>{clock(item.at)}</i>}
-          {state && <em role="status">{["queued", "uploading", "fetching"].includes(item.status) && !guest && <LoaderCircle size={12} className="animate-spin"/>}{state}
+          {state && <em role="status" title={detail}>{["queued", "uploading", "fetching"].includes(item.status) && !guest && <LoaderCircle size={12} className="animate-spin"/>}{state}
             {item.status === "failed" && <button type="button" disabled={disabled} onClick={() => screens.retry(item.key)}><RotateCw size={12}/>{t("重试", "Retry")}</button>}</em>}
           <span className="sc-actions">
             <button type="button" disabled={disabled || !index} onClick={() => screens.move(item.key, index - 1)} aria-label={t(`第 ${index + 1} 张前移`, `Move screenshot ${index + 1} earlier`)}><ChevronLeft size={13}/></button>
@@ -196,8 +223,14 @@ export default function ScreenTray({screens, zh, disabled, guest, manuscript, on
         `Extracted ${note.pasted} screenshot${note.pasted === 1 ? "" : "s"} in article order and removed the image links from the manuscript.`)}</p>}
       {!!waiting && !guest && <p>{t(`正在上传 ${waiting} 张截图，传完才能开始创作。`, `Uploading ${waiting} screenshot${waiting > 1 ? "s" : ""}. Start becomes available when they finish.`)}</p>}
       {!!failed.length && <p className="sc-warn">{t(`有 ${failed.length} 张截图没传上去，请点「重试」或移除后再开始。`, `${failed.length} screenshot${failed.length > 1 ? "s" : ""} failed to upload. Retry or remove before starting.`)}</p>}
-      {!!missing.length && <p className="sc-warn">{t(`文档里还有 ${missing.length} 张图没拿到：${names(missing, true)}。把图片、图片所在的文件夹或压缩包拖进来，会自动按文件名对上。不补也能开始，这几处会用普通画面代替。`,
-        `${missing.length} image${missing.length > 1 ? "s" : ""} from the document ${missing.length > 1 ? "are" : "is"} still missing: ${names(missing, false)}. Drop the files, their folder or an archive here to match them by name. You can also start without them.`)}</p>}
+      {!!missing.length && <p className="sc-warn">
+        {!!remoteMissing && !guest && <button type="button" disabled={disabled} onClick={screens.retryRemote}>
+          {t(`重试取图（${remoteMissing} 张）`, `Retry fetching ${remoteMissing} image${remoteMissing > 1 ? "s" : ""}`)}</button>}
+        {remoteMissing === missing.length
+          ? t("也可以点缺图的位置手动补图。跳过的截图会用普通画面代替。", "You can also click a missing screenshot to add its file. Skipped screenshots use ordinary scenes.")
+          : t(`文档里还有 ${missing.length} 张图没拿到：${names(missing, true)}。把图片、图片所在的文件夹或压缩包拖进来，会自动按文件名对上。不补也能开始，这几处会用普通画面代替。`,
+            `${missing.length} image${missing.length > 1 ? "s" : ""} from the document ${missing.length > 1 ? "are" : "is"} still missing: ${names(missing, false)}. Drop the files, their folder or an archive here to match them by name. You can also start without them.`)}
+      </p>}
       {note?.document && manuscript && onlyScreens && <p>{t(`「${note.document}」的正文已放进视频原稿。`, `The text of “${note.document}” is now the manuscript.`)}
         <button type="button" disabled={disabled} onClick={() => { onlyScreens(); screens.setNote({...note, document: ""}); }}>{t("只要截图，不用它的正文", "Keep only its screenshots")}</button></p>}
       {!!note?.refused && <p className="sc-warn">{t(`一部视频最多 ${SCREEN_LIMIT} 张截图，多出的 ${note.refused} 张没有加入。`, `A film takes up to ${SCREEN_LIMIT} screenshots. ${note.refused} were not added.`)}</p>}

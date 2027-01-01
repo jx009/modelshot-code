@@ -14,6 +14,20 @@ const NONE = [];
 let serial = 0;
 const newKey = () => `s${Date.now().toString(36)}${(serial++).toString(36)}`;
 const previews = new WeakMap();
+const fetching = new WeakSet();
+const REMOTE_LIMIT = 2;
+
+async function fetchScreenshot(url) {
+  try {
+    const image = await api("/api/upload/remote", {method: "POST", body: {url}, timeoutMs: 90000});
+    if (image?.assetId) return {status: "ready", id: image.assetId};
+    return {status: "missing", remoteError: {code: "INVALID_IMAGE_RESPONSE"}};
+  } catch (error) {
+    // 草稿只保留排查所需的错误标识，不存第三方返回的内容。
+    const {code, status, traceId} = error || {};
+    return {status: "missing", remoteError: {code, status, traceId}};
+  }
+}
 
 // 截图在上传完成前就要能看到，所以缩略图优先用本机文件。
 export function screenPreview(item, large) {
@@ -109,6 +123,8 @@ export function useScreens({account, active = true}) {
   const started = useRef(new Set());
   useEffect(() => {
     if (!account) return;
+    // 首页和高级创作页共享清单。按清单项去重，防止切换页面时重复取图。
+    let slots = REMOTE_LIMIT - items.filter(item => fetching.has(item)).length;
     for (const item of items) {
       if (started.current.has(item.key)) continue;
       if (item.status === "queued" && item.file) {
@@ -116,11 +132,12 @@ export function useScreens({account, active = true}) {
         change(current => trayPatch(current, item.key, {status: "uploading"}));
         uploadImage(item.file).then(image => change(current => trayPatch(current, item.key, {status: "ready", id: image.assetId})),
           () => { started.current.delete(item.key); change(current => trayPatch(current, item.key, {status: "failed"})); });
-      } else if (item.status === "fetching") {
-        started.current.add(item.key);
-        api("/api/upload/remote", {method: "POST", body: {url: item.ref}, timeoutMs: 90000})
-          .then(image => change(current => trayPatch(current, item.key, {status: "ready", id: image.assetId})),
-            () => { started.current.delete(item.key); change(current => trayPatch(current, item.key, {status: "missing", remote: true})); });
+      } else if (item.status === "fetching" && slots > 0 && !fetching.has(item)) {
+        slots--;
+        fetching.add(item);
+        // 拖动排序保留对象，补图或移除会替换它。晚到的结果只能更新原来的那一项。
+        fetchScreenshot(item.ref).then(result => change(current =>
+          current.includes(item) ? trayPatch(current, item.key, result) : current));
       }
     }
   }, [items, account, change]);
@@ -179,11 +196,14 @@ export function useScreens({account, active = true}) {
   const addFrame = useCallback((clip, file, at) => change(current => trayInsertFrame(current, clip, {key: newKey(), file, at})), [change]);
   const move = useCallback((key, to) => change(current => trayMove(current, key, to)), [change]);
   const retry = useCallback(key => change(current => trayPatch(current, key, {status: "queued"})), [change]);
+  const retryRemote = useCallback(() => change(current => current.map(item =>
+    item.status === "missing" && item.remoteError && item.ref
+      ? {...item, status: "fetching", remoteError: null} : item)), [change]);
   // 给缺图的位置单独指定一张图。
   const fill = useCallback((key, file) => {
     if (!file || !SCREEN_TYPES.includes(file.type)) return;
     started.current.delete(key);
-    change(current => trayPatch(current, key, {status: "queued", file, remote: false}));
+    change(current => trayPatch(current, key, {status: "queued", file, remoteError: null}));
   }, [change]);
   const clear = useCallback(() => {
     latest.current.change("html", current => {
@@ -232,6 +252,6 @@ export function useScreens({account, active = true}) {
     },
   } : {}, [active, send]);
 
-  return {items, clips, note, setNote, receive, remove, removeClip, addFrame, move, retry, fill, clear, register, send, setRoot, drop, dragging,
+  return {items, clips, note, setNote, receive, remove, removeClip, addFrame, move, retry, retryRemote, fill, clear, register, send, setRoot, drop, dragging,
     ready: trayReady(items), busy: (!!account && trayBusy(items)) || clips.some(clipBusy), failed: trayFailed(items), missing: trayMissing(items)};
 }

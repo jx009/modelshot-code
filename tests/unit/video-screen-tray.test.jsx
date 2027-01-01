@@ -328,22 +328,28 @@ it("limits simultaneous article requests and retries only missing URLs without d
   expect(JSON.stringify(body)).not.toMatch(/myqcloud|IMAGE_DNS_FAILED/);
 });
 
-it("retries all five unavailable pictures in a pasted Chinese article in one click", async () => {
+it.each([
+  ["IMAGE_ACCESS_DENIED", "图床拒绝访问"],
+  ["UNSAFE_IMAGE_URL", "图片地址受限"],
+])("retries all five unavailable pictures in a pasted Chinese article in one click after %s", async (code, message) => {
   mount("a", true);
   await waitFor(() => expect(api).toHaveBeenCalled());
   fireEvent.click(screen.getByRole("button", { name: "逐字照稿" }));
   const editor = screen.getByLabelText("视频原稿");
   const urls = [120, 2040, 3767, 5133, 8492].map(n => "https://screens-1234567890.cos.ap-guangzhou.myqcloud.com/img/" + n + ".png");
   const article = urls.map((url, i) => "步骤 " + (i + 1) + "。\n![image-" + i + "]\\(" + url.replace(":", "\\:") + ")").join("\n");
-  for (const _url of urls) api.mockRejectedValueOnce(Object.assign(new Error(), { code: "IMAGE_ACCESS_DENIED", status: 400 }));
+  for (const _url of urls) api.mockRejectedValueOnce(Object.assign(new Error(), { code, status: 400 }));
   pasteArticle(editor, article);
   const retry = await screen.findByRole("button", { name: "重试取图（5 张）" });
-  expect(screen.getAllByText("图床拒绝访问")).toHaveLength(5);
-  expect(screen.getAllByTitle("IMAGE_ACCESS_DENIED · HTTP 400")).toHaveLength(5);
+  expect(screen.getAllByText(message)).toHaveLength(5);
+  expect(screen.getAllByTitle(code + " · HTTP 400")).toHaveLength(5);
+  const edited = editor.value + "\n保留这句修改。";
+  fireEvent.change(editor, { target: { value: edited } });
   fireEvent.click(retry);
   await waitFor(() => expect(screen.getAllByRole("button", { name: /查看第 \d 张截图/ })).toHaveLength(5));
   expect(api.mock.calls.filter(([url]) => url === "/api/upload/remote").map(([, options]) => options.body.url)).toEqual([...urls, ...urls]);
   expect(editor.value).not.toMatch(/http|image-/);
+  expect(editor.value).toBe(edited);
   expect(uploadImage).not.toHaveBeenCalled();
 });
 

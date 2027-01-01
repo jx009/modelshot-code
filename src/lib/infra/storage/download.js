@@ -17,24 +17,40 @@ export async function downloadProviderVideo(value, resolver = lookup) {
   return downloadMedia(value, resolver, 100 * 1024 * 1024, 90_000);
 }
 
-// 同地域的云主机可能只拿到 COS 的内网地址。仅对官方区域桶域名向腾讯公共 DNS
-// 再查一次公网记录，不发送对象路径或签名。两次查询的结果都不能直接用于连接。
-const regionalBucket = /^(?=[^.]{1,63}\.)[a-z0-9][a-z0-9-]*-\d{5,20}\.cos\.[a-z]{2}-[a-z]+(?:-[a-z]+)?(?:-\d)?\.myqcloud\.com$/;
+// 公网回查只发送域名，不发送对象路径或签名。排除 IP、单标签主机和本地/保留后缀。
+const localSuffix = /\.(?:localhost|local|localdomain|internal|lan|home|corp|private|arpa|test|invalid|example|onion|alt)$/;
+function canQueryPublicDns(name) {
+  return name.length <= 253 && name.includes(".") && !ipaddr.isValid(name) && !localSuffix.test(name)
+    && name.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+// 同地域的 COS（含自定义域名）可解析到 169.254.0.x。这里只决定是否重新解析，
+// 绝不连接内网地址。新记录仍由 downloadMedia 整批校验并固定到 HTTPS 请求。
+const cloudLinkLocal = ipaddr.parseCIDR("169.254.0.0/24");
 function cloudAddress({ address }) {
-  try { return ["private", "carrierGradeNat", "uniqueLocal"].includes(ipaddr.process(address).range()); }
-  catch { return false; }
+  try {
+    const ip = ipaddr.process(address);
+    return ["private", "carrierGradeNat", "uniqueLocal"].includes(ip.range())
+      || (ip.kind() === "ipv4" && ip.match(cloudLinkLocal));
+  } catch { return false; }
 }
 async function articleAddresses(hostname, options) {
   try {
-    const cos = regionalBucket.test(hostname);
+    const name = hostname.replace(/\.$/, "");
+    const fallback = canQueryPublicDns(name);
     const records = await lookup(hostname, options).catch(error => {
-      if (cos && error.code === "EAI_AGAIN") return [];
+      if (fallback && error.code === "EAI_AGAIN") return [];
       throw error;
     });
-    if (!cos || !records.every(cloudAddress)) return records;
+    if (!fallback || !records.every(cloudAddress)) return records;
     const dns = new Resolver({ timeout: 2500, tries: 1 });
     dns.setServers(["119.29.29.29"]);
-    return (await dns.resolve4(hostname)).map(address => ({ address, family: 4 }));
+    const ipv4 = await dns.resolve4(name).catch(error => {
+      if (error.code === "ENODATA") return [];
+      throw error;
+    });
+    if (ipv4.length) return ipv4.map(address => ({ address, family: 4 }));
+    return (await dns.resolve6(name)).map(address => ({ address, family: 6 }));
   } catch { throw new AppError("IMAGE_DNS_FAILED", 502, true); }
 }
 

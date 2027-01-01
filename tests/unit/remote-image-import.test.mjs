@@ -6,12 +6,12 @@ import { importPastedArticle } from "../../src/lib/video/manuscript-import.js";
 import { downloadProviderImage } from "../../src/lib/infra/storage/download.js";
 
 const mocks = vi.hoisted(() => ({
-  lookup: vi.fn(), resolve4: vi.fn(), setServers: vi.fn(), get: vi.fn(),
+  lookup: vi.fn(), resolve4: vi.fn(), resolve6: vi.fn(), setServers: vi.fn(), get: vi.fn(),
   createImage: vi.fn(), rateLimit: vi.fn(),
 }));
 vi.mock("node:dns/promises", () => ({
   lookup: mocks.lookup,
-  Resolver: class { setServers = mocks.setServers; resolve4 = mocks.resolve4; },
+  Resolver: class { setServers = mocks.setServers; resolve4 = mocks.resolve4; resolve6 = mocks.resolve6; },
 }));
 vi.mock("node:https", () => ({ default: { get: mocks.get } }));
 vi.mock("@/lib/require-user", () => ({ requireUser: async () => ({ id: "author" }) }));
@@ -20,9 +20,10 @@ vi.mock("@/lib/domain/assets/service", () => ({
   IMAGE_LIMITS: { bytes: 128 }, createImage: mocks.createImage, assetUrl: id => "/api/assets/" + id,
 }));
 
-const host = "screens-1234567890.cos.ap-guangzhou.myqcloud.com";
+const host = "article-screens-1234567890.cos.ap-guangzhou.myqcloud.com";
 const url = "https://" + host + "/img/202612251240120.png";
 const local = { address: "10.2.3.4", family: 4 };
+const cosInternal = { address: "169.254.0.47", family: 4 };
 const publicIp = { address: "8.8.8.8", family: 4 };
 const bytes = Buffer.from([137, 80, 78, 71]);
 function post(source = url) {
@@ -40,6 +41,7 @@ function response(statusCode = 200, headers = {}) {
 beforeEach(() => {
   mocks.lookup.mockResolvedValue([publicIp]);
   mocks.resolve4.mockResolvedValue([publicIp.address]);
+  mocks.resolve6.mockResolvedValue([]);
   mocks.get.mockImplementation(response());
   mocks.createImage.mockResolvedValue({ id: "asset_000000000000001", width: 16, height: 8 });
 });
@@ -64,6 +66,52 @@ it("imports an escaped COS article image through verified public DNS when the cl
   expect(mocks.createImage).toHaveBeenCalledWith("author", bytes);
 });
 
+it("re-resolves a same-region COS 169.254.0.x endpoint and pins only the public answers", async () => {
+  const external = [publicIp, { address: "1.1.1.1", family: 4 }];
+  mocks.lookup.mockResolvedValue([cosInternal]);
+  mocks.resolve4.mockResolvedValue(external.map(record => record.address));
+  const result = await post();
+  expect(await result.json()).toMatchObject({ assetId: "asset_000000000000001" });
+  expect(mocks.resolve4).toHaveBeenCalledExactlyOnceWith(host);
+  expect(mocks.get).toHaveBeenCalledOnce();
+  const [target, options] = mocks.get.mock.calls[0];
+  expect(target.href).toBe(url);
+  const callback = vi.fn();
+  options.lookup(host, { all: true }, callback);
+  expect(callback).toHaveBeenCalledWith(null, external);
+  options.lookup(host, {}, callback);
+  expect(callback).toHaveBeenLastCalledWith(null, external[0].address, 4);
+});
+
+it.each([
+  ["other-9876543210.cos.ap-shanghai.myqcloud.com", { address: "169.254.0.65", family: 4 }],
+  ["pictures.example.org", cosInternal],
+  ["public-assets.oss-cn-hangzhou.aliyuncs.com", local],
+  ["photos.example.net", { address: "fc00::1", family: 6 }],
+])("uses a public answer for %s without sending the object path or query to DNS", async (name, record) => {
+  mocks.lookup.mockResolvedValue([record]);
+  const source = "https://" + name + "/path/photo.png?sign=example";
+  expect((await post(source)).status).toBe(200);
+  expect(mocks.resolve4).toHaveBeenCalledExactlyOnceWith(name);
+  expect(mocks.resolve6).not.toHaveBeenCalled();
+  const [target, options] = mocks.get.mock.calls[0];
+  expect(target.href).toBe(source);
+  const callback = vi.fn();
+  options.lookup(name, { all: true }, callback);
+  expect(callback).toHaveBeenCalledWith(null, [publicIp]);
+});
+
+it("accepts a public IPv6-only image host when the public resolver has no A record", async () => {
+  mocks.lookup.mockResolvedValue([local]);
+  mocks.resolve4.mockRejectedValueOnce(Object.assign(new Error(), { code: "ENODATA" }));
+  mocks.resolve6.mockResolvedValue(["2606:4700:4700::1111"]);
+  expect((await post("https://cdn.example.org/picture.png")).status).toBe(200);
+  expect(mocks.resolve6).toHaveBeenCalledExactlyOnceWith("cdn.example.org");
+  const callback = vi.fn();
+  mocks.get.mock.calls[0][1].lookup("cdn.example.org", {}, callback);
+  expect(callback).toHaveBeenCalledWith(null, "2606:4700:4700::1111", 6);
+});
+
 it("bounds connection attempts and keeps an alternate address family without resolving again", async () => {
   const ipv6 = { address: "2606:4700:4700::1111", family: 6 };
   const other = { address: "2606:4700:4700::1001", family: 6 };
@@ -80,8 +128,17 @@ it("bounds connection attempts and keeps an alternate address family without res
 
 it.each([
   ["https://images.example.test/a.png", [local]],
+  ["https://images.example.test/a.png", [cosInternal]],
+  ["https://images.local./a.png", [local]],
+  ["https://assets.svc.cluster.local/a.png", [local]],
+  ["https://images.internal/a.png", [local]],
+  ["https://storage/a.png", [local]],
+  ["https://169.254.0.47/a.png", [cosInternal]],
+  ["https://[fc00::1]/a.png", [{ address: "fc00::1", family: 6 }]],
   ["https://" + host + ".example.test/a.png", [local]],
   [url, [publicIp, local]],
+  [url, [publicIp, cosInternal]],
+  [url, [{ address: "169.254.1.1", family: 4 }]],
   [url, [{ address: "127.0.0.1", family: 4 }]],
   [url, [{ address: "169.254.169.254", family: 4 }]],
   ["https://author@" + host + "/img.png", [publicIp]],
@@ -90,7 +147,18 @@ it.each([
   mocks.lookup.mockResolvedValue(records);
   expect(await (await post(source)).json()).toMatchObject({ code: "UNSAFE_IMAGE_URL" });
   expect(mocks.resolve4).not.toHaveBeenCalled();
+  expect(mocks.resolve6).not.toHaveBeenCalled();
   expect(mocks.get).not.toHaveBeenCalled();
+});
+
+it("never connects to the COS internal endpoint even if the public resolver returns it too", async () => {
+  mocks.lookup.mockResolvedValue([cosInternal]);
+  mocks.resolve4.mockResolvedValue([cosInternal.address]);
+  expect(await (await post()).json()).toMatchObject({ code: "UNSAFE_IMAGE_URL" });
+  await expect(downloadProviderImage(url)).rejects.toThrow("UNSAFE_IMAGE_URL");
+  expect(mocks.resolve4).toHaveBeenCalledOnce();
+  expect(mocks.get).not.toHaveBeenCalled();
+  expect(mocks.createImage).not.toHaveBeenCalled();
 });
 
 it("rejects mixed addresses even on the second lookup and keeps provider downloads isolated", async () => {
@@ -100,6 +168,16 @@ it("rejects mixed addresses even on the second lookup and keeps provider downloa
   await expect(downloadProviderImage(url)).rejects.toThrow("UNSAFE_IMAGE_URL");
   expect(mocks.resolve4).toHaveBeenCalledOnce();
   expect(mocks.get).not.toHaveBeenCalled();
+});
+
+it("does not use a private IPv6 fallback or save the image", async () => {
+  mocks.lookup.mockResolvedValue([local]);
+  mocks.resolve4.mockResolvedValue([]);
+  mocks.resolve6.mockResolvedValue(["fc00::1"]);
+  const result = await post("https://cdn.example.org/photo.png");
+  expect(await result.json()).toMatchObject({ code: "UNSAFE_IMAGE_URL" });
+  expect(mocks.get).not.toHaveBeenCalled();
+  expect(mocks.createImage).not.toHaveBeenCalled();
 });
 
 it.each([

@@ -3,6 +3,7 @@
 import {useRef, useState} from "react";
 import {MousePointerClick} from "lucide-react";
 import {Choice} from "./DirectorControls";
+import BoardSection from "./BoardSection";
 import "../video/screens.css";
 
 // 确认页上的“操作演示”：哪几段旁白会播放作者交来的真实截图、鼠标点在哪里。
@@ -154,11 +155,11 @@ export default function ScreenReview({plan, scenes, edits, zh}) {
   const doubts = live.flatMap(shot => shot.replay.steps.map((_, i) => doubtful.has(stepOf(shot, i).image) && !!shot.replay.steps[i].box && !touched(shot, i) ? {shot, i} : null).filter(Boolean));
   const anchorOf = (shot, i) => `sr-${shot.row.shotId}-${i}`;
   const noInterface = recorded.length > 0 && recorded.every(item => item.kind === "picture");
-  return <details className="sr-review" open={editable}>
-    <summary><MousePointerClick size={14} aria-hidden/>{t("操作演示", "Screen demos")} · {live.length
+  return <BoardSection icon={MousePointerClick} className="sr-review" open={editable} title={t("操作演示", "Screen demos")}
+    meta={live.length
       ? recorded.length ? t(`${live.length} 段旁白会演示你录屏里的操作`, `${live.length} ${live.length === 1 ? "shot demonstrates" : "shots demonstrate"} the steps from your recording`)
       : t(`${live.length} 段旁白会播放你的真实截图`, `${live.length} ${live.length === 1 ? "shot plays" : "shots play"} your real screenshots`)
-      : t("这一版没有播放截图的段落", "No shot plays a screenshot in this version")}</summary>
+      : t("这一版没有播放截图的段落", "No shot plays a screenshot in this version")}>
     {editable && shots.length > 0 && <p className="sr-hint">{t("橙色框是鼠标会点的位置：不对就直接拖过去，拖右下角可以改大小。每一步用哪张截图、做什么动作都可以在下面改；不想演示的段落可以改回普通画面。",
       "The orange frame is where the pointer goes: drag it into place, or drag its corner to resize. Each step's screenshot and action can be changed below, and a shot can be switched back to a drawn picture.")}</p>}
     {editable && recorded.length > 0 && shots.length > 0 && <p className="sr-hint">{t("这些步骤是从你的录屏里按先后顺序认出来的。录屏里只是挪窗口、悬停这类和教程无关的画面没有用上，列在最下面。",
@@ -189,5 +190,5 @@ export default function ScreenReview({plan, scenes, edits, zh}) {
         "The script never talks about these screens, so they were left out. To use one, switch a step above to it, or add a line about it and regenerate the script.")}</span>
       <ul>{idle.map(item => <li key={item.id} title={item.name || item.page} style={{backgroundImage: `url("${preview(item.id, 320)}")`}}><i>{item.image}</i></li>)}</ul>
     </div>}
-  </details>;
+  </BoardSection>;
 }

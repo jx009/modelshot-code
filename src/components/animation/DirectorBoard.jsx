@@ -1,6 +1,8 @@
 "use client";
 
 import ManuscriptReview from "./ManuscriptReview";
+import BoardSection, {BoardField} from "./BoardSection";
+import StoryOutline from "./StoryOutline";
 import ScreenReview from "./ScreenReview";
 import ScriptEditor from "./ScriptEditor";
 import {lockedPart,usesEditorialPlan} from "@/lib/video/manuscript";
@@ -13,7 +15,7 @@ import { planProblem } from "@/lib/video/shot-plan";
 import { useMemo, useState } from "react";
 import { downloadBlob } from "@/lib/video/export";
 import { editorPlan, filmSpec, SPEC_FILE } from "@/lib/video/film-spec";
-import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Mic, Sparkles, Play, FileText, MessageSquareText, LockKeyhole } from "lucide-react";
+import { ListChecks, ChevronDown, AudioLines, Check, Clapperboard, Clock3, Download, Mic, Palette, SlidersHorizontal, Sparkles, Play, FileText, MessageSquareText, LockKeyhole } from "lucide-react";
 import { directBrief } from "@/lib/video/animation-director";
 import { Poster } from "./AnimationTimeline";
 import { LogTime } from "./ProductionTime";
@@ -93,14 +95,16 @@ function ShotNotes({scene,references,zh,story}) {
   if (!scene.intent && !scene.handoff && !scene.beat && !scene.focusPhrase && !refs.length && !timing && !scene.animation && !scene.acceptance?.length) return null;
   return <details className="an-shot-guidance">
     <summary>{t("导演说明与节奏","Direction & timing")}</summary>
-    {story?.beats[scene.beat-1] && <p>{t("画面要说明","Show")} · {story.beats[scene.beat-1].proof}</p>}
-    {scene.focusPhrase && <p>{t("关键短语","Cue")} · {scene.focusPhrase}</p>}
-    {scene.intent && <p>{scene.intent}</p>}
-    {scene.layout && scene.layout!==scene.composition && <p>{scene.layout}</p>}
-    {scene.animation && scene.animation!==scene.description && <p>{scene.animation}</p>}
-    {scene.acceptance?.map((check,i)=><p key={i}>{t("验收","Check")} · {check}</p>)}
-    {scene.handoff && <p>{t("衔接：","Handoff: ")}{scene.handoff}</p>}
-    {timing && <p>{t("建议动作点（镜内秒）","Suggested action beats (local seconds)")} · {[...timing.beats,timing.settle].join(' / ')}</p>}
+    <dl className="an-facts">
+      <BoardField label={t("画面要说明","Show")}>{story?.beats[scene.beat-1]?.proof}</BoardField>
+      <BoardField label={t("关键短语","Cue")}>{scene.focusPhrase}</BoardField>
+      <BoardField label={t("镜头意图","Intent")}>{scene.intent}</BoardField>
+      <BoardField label={t("构图","Layout")}>{scene.layout!==scene.composition && scene.layout}</BoardField>
+      <BoardField label={t("动画","Motion")}>{scene.animation!==scene.description && scene.animation}</BoardField>
+      {!!scene.acceptance?.length && <BoardField label={t("验收","Checks")}><ul>{scene.acceptance.map((check,i)=><li key={i}>{check}</li>)}</ul></BoardField>}
+      <BoardField label={t("衔接","Handoff")}>{scene.handoff}</BoardField>
+      {timing && <BoardField label={t("建议动作点（镜内秒）","Suggested action beats (local seconds)")}>{[...timing.beats,timing.settle].join(' / ')}</BoardField>}
+    </dl>
     {refs.map(i=><a key={i} href={references[i-1].url} rel="noreferrer" target="_blank">{t("待核资料","Reference")} {i} · {references[i-1].title} ↗</a>)}
   </details>;
 }
@@ -145,43 +149,52 @@ export default function DirectorBoard({ session, plan, scenes, file, status, run
   const active = new Set(running ? progress?.targets : []);
   const recording = progress?.phase==="voice";
   const start = scenes.reduce((list, scene) => [...list, list.at(-1) + scene.duration], [0]);
+  const duration = progress?.duration ?? session.duration;
+  const review = drafting && brief.writing?.review;
+  // A session without a title is named after the first 24 characters of the prompt.
+  const prompt = session.messages[0]?.text || "";
+  const autoName = prompt.length > 24 && session.name === prompt.slice(0, 24);
+  const title = file?.title || brief?.title || (autoName && (brief?.writing?.meta?.title || brief?.story?.question)) || plan?.title || session.name;
   return <div className="an-board">
-    <header><div className="an-kicker"><Clapperboard size={15}/>{drafting?t("口播稿","Narration"):t("分镜手稿", "Storyboard")} <span>{session.ratio}　/　{progress?.duration ?? session.duration}s</span></div>
-      <h2>{file?.title || plan?.title || session.name}</h2>
-      {brief?.premise && <p className="an-premise">{brief.premise}</p>}
-      {drafting && brief.writing?.review && <details className="an-board-style">
-        <summary>{t("初稿审校","Editorial review")}{brief.writing.review.checked>0 && t(" · 对照 "+brief.writing.review.checked+" 条原文要点"," · "+brief.writing.review.checked+" source points")}</summary>
-        <p>{brief.writing.review.note}</p>
-        {brief.writing.review.changes.map(item=><p key={item.beat}>{brief.story?.beats[item.beat-1]?.point} · {item.reason}</p>)}
+    <header><div className="an-kicker an-board-heading"><Clapperboard size={16}/>{drafting?t("口播稿","Narration"):t("分镜手稿", "Storyboard")}
+        <span>{session.ratio}{Number.isFinite(duration) && <time title={duration+"s"}><Clock3 size={13} aria-hidden/>{clock(duration)}</time>}</span>
+      </div>
+      <h2>{title}</h2>
+      {brief?.premise && brief.premise !== title && <p className="an-premise">{brief.premise}</p>}
+      {review && <BoardSection icon={ListChecks} title={t("初稿审校","Editorial review")}
+        meta={review.checked>0 && t("对照 "+review.checked+" 条原文要点",review.checked+" source points")}>
+        <p>{review.note}</p>
+        <ol className="an-review-changes">{review.changes.map(item=><li key={item.beat}>
+          <strong>{brief.story?.beats[item.beat-1]?.point}</strong>
+          <p>{item.reason}</p>
+        </li>)}</ol>
         <small>{t("审校针对初稿，个人经历和数字请对照原文确认。","Review applies to the initial draft. Check personal accounts and figures against the source.")}</small>
-      </details>}
+      </BoardSection>}
       {source && <ManuscriptReview plan={brief} {...{scenes,edits,zh}}/>}
       {writing && (brief?.writing?.screens || brief?.scenes.some(scene=>scene.replay)) && <ScreenReview plan={brief} {...{scenes,edits,zh}}/>}
-      {brief?.story && <details className="an-board-style" open={!ready && !transcript}>
-        <summary>{t("内容编排","Story")} · {brief.story.question}</summary>
-        {brief.partial && <p role="status">{t(`已保存 ${brief.scenes.length} 镜草稿`,`${brief.scenes.length} draft shots saved`)}</p>}
-        {brief.story.coverage?.length>0 && <p>{t("覆盖范围","Coverage")} · {brief.story.coverage.join(zh?"、":" · ")}</p>}
-        <p>{t("叙事主线","Throughline")} · {brief.story.thread}</p>
-        <ol className="my-2 list-decimal space-y-1 pl-5">
-          {brief.story.beats.map(({point,proof,line},i)=><li key={i}>{point}{line && <p>{line}</p>}<p>{proof}</p></li>)}
-        </ol>
-        <p>{t("核心结论","Takeaway")} · {brief.story.takeaway}</p>
-      </details>}
-      {!drafting && direction && scenes.length>0 && <details className="an-board-style">
-        <summary>{t("全片规格","Film spec")} · {direction.styleName || brief.genre} · {Number(start.at(-1).toFixed(3))}s</summary>
-        {brief.purpose && <p>{brief.purpose}</p>}
-        {direction.layout && <p>{direction.layout}</p>}
-        {direction.motion && <p>{direction.motion}</p>}
-        {brief.arrangement && brief.originalMusic && <p>{t("全片配乐","Film score")}
-          {brief.arrangement.style && <> · {scoreLabel(brief.arrangement.style,zh)}</>} · {brief.arrangement.bpm} BPM
-          {brief.arrangement.peakPhrase && <> · {t("重音","Accent")}「{brief.arrangement.peakPhrase}」</>}</p>}
-        {!!brief.acceptanceChecklist?.length && <div className="my-2">
-          <strong>{t("验收清单","Acceptance checklist")}</strong>
-          <ul className="list-disc pl-4">{brief.acceptanceChecklist.map((item,i)=><li key={i}>{item}</li>)}</ul>
-        </div>}
-        {(file || edits) && <button type="button" className="rounded-lg border border-divider px-3 py-2 text-xs text-primary-text" onClick={downloadSpec}>{t("下载","Download")} spec.json</button>}
-      </details>}
-      {style && <details className="an-board-style"><summary>{t("美术方向", "Art direction")}{brief?.audience && ` · ${brief.audience}`}</summary>{style}</details>}
+      {brief?.story && <StoryOutline key={run.id} brief={brief} open={!ready && !transcript} zh={zh} title={title}/>}
+      {!drafting && direction && scenes.length>0 && <BoardSection icon={SlidersHorizontal} title={t("全片规格","Film spec")}
+        meta={[direction.styleName || brief.genre, Number(start.at(-1).toFixed(3))+"s"].filter(Boolean).join(" · ")}>
+        <dl className="an-facts">
+          <BoardField label={t("创作目的","Purpose")}>{brief.purpose}</BoardField>
+          <BoardField label={t("画面布局","Layout")}>{direction.layout}</BoardField>
+          <BoardField label={t("运镜与动效","Motion")}>{direction.motion}</BoardField>
+          {brief.arrangement && brief.originalMusic && <BoardField label={t("全片配乐","Film score")}>
+            {brief.arrangement.style && <>{scoreLabel(brief.arrangement.style,zh)} · </>}{brief.arrangement.bpm} BPM
+            {brief.arrangement.peakPhrase && <> · {t("重音","Accent")}「{brief.arrangement.peakPhrase}」</>}
+          </BoardField>}
+          {!!brief.acceptanceChecklist?.length && <BoardField label={t("验收清单","Acceptance checklist")}>
+            <ul>{brief.acceptanceChecklist.map((item,i)=><li key={i}>{item}</li>)}</ul>
+          </BoardField>}
+        </dl>
+        {(file || edits) && <button type="button" className="an-sheet-download" onClick={downloadSpec}><Download size={14}/>{t("下载","Download")} spec.json</button>}
+      </BoardSection>}
+      {style && <BoardSection icon={Palette} title={t("美术方向", "Art direction")}>
+        <dl className="an-facts">
+          <BoardField label={t("目标观众","Audience")}>{brief?.audience}</BoardField>
+          <BoardField label={t("视觉风格","Visual style")}>{style}</BoardField>
+        </dl>
+      </BoardSection>}
       {scenes.length > 0 && <div className="an-milestones">
         {run.usage.sources?.length > 0 && <span>{run.usage.sources.length} {t("条来源", "sources")}</span>}
         <span>{t("脚本", "Script")} · {count} {t("字", "chars")}</span>

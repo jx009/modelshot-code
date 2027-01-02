@@ -178,9 +178,7 @@
 .sr-doubts button:is(:hover,:focus-visible) {border-color:var(--primary);color:var(--primary);}
 .sr-review ol>li[data-doubt] .sr-shot {outline:2px solid var(--primary);outline-offset:2px;}
 .sr-doubt {display:block;margin-top:4px;color:var(--primary);font-size:12px;font-style:normal;}
-.sr-review {min-width:0;max-width:100%;margin:10px 0;color:var(--primary-text);font-size:13px;line-height:1.6;overflow-wrap:anywhere;}
-.sr-review>summary {display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--secondary-text);font-size:12px;}
-.sr-review>summary svg {flex:none;color:var(--primary);}
+.sr-review {max-width:100%;font-size:13px;line-height:1.6;}
 .sr-hint {margin:8px 0 2px;color:var(--secondary-text);font-size:12px;}
 .sr-review section {container:sr-scene / inline-size;margin-top:12px;padding:12px 14px 16px;border:1px solid var(--divider);border-radius:12px;background:var(--bg-card);}
 .sr-review section[data-off] {opacity:.72;}

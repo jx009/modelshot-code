@@ -350,8 +350,6 @@
 
 /* Review and edit the same timeline as an illustrated board or a reading script. */
 .an-board header > .an-premise { color: var(--primary-text); font-size: 15px; max-width: 64ch; margin-bottom: 12px; }
-.an-board-style { color: var(--secondary-text); max-width: 78ch; font-size: 13px; line-height: 1.8; }
-.an-board-style summary { cursor: pointer; font-size: 12px; }
 .an-milestones, .an-board-tabs, .an-card-top button, .an-board-tabs button { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .an-milestones { margin: 20px 0 14px; gap: 5px 20px; font-size: 12px; color: var(--secondary-text); font-variant-numeric: tabular-nums; }
 .an-board-tabs { margin: 0 0 16px; }

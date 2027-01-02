@@ -1,5 +1,7 @@
 "use client";
 
+import {BookOpen, Download} from "lucide-react";
+import BoardSection from "./BoardSection";
 import {editableShots} from "@/lib/video/shot-plan";
 import {downloadBlob} from "@/lib/video/export";
 import {intactManuscript,lockedPart,manuscriptGroups,restorePart,usesEditorialPlan} from "@/lib/video/manuscript";
@@ -26,10 +28,17 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
       : scenes.reduce((n,s)=>n+(s.narration?.length || 0),0);
     const spoken=draft ? (chars?t("已保存初稿 "+chars+" 字符",chars+" draft chars saved"):t("待撰写口播稿","Awaiting draft"))
       : t("旁白 "+chars+" 字符",chars+" spoken chars");
-    return <details className="ms-review"><summary>{label} · {t("对照原文","Check sources")} · {t("原文 "+source.text.length+" 字符，",source.text.length+" source chars, ")}{spoken}</summary>
-      {plan.writing?.meta?.brief && <div className="ms-pair">
-        <b>{t("创作要求 · 不朗读","Instructions · excluded from narration")}</b>
-        <p className="ms-original">{plan.writing.meta.brief}</p>
+    return <BoardSection icon={BookOpen} title={t("对照原文","Check sources")} className="ms-review"
+      meta={<>{label} · {t("原文 "+source.text.length+" 字符",source.text.length+" source chars")} · {spoken}</>}>
+      {(plan.writing?.meta?.brief || source.editorial?.intent) && <div className="ms-brief">
+        {plan.writing?.meta?.brief && <div>
+          <b>{t("创作要求 · 不朗读","Instructions · excluded from narration")}</b>
+          <p className="ms-original">{plan.writing.meta.brief}</p>
+        </div>}
+        {source.editorial?.intent && <div>
+          <b>{t("改编思路","Approach")}</b>
+          <p>{source.editorial.intent}</p>
+        </div>}
       </div>}
       {plan.writing?.meta?.storyboard && <div className="ms-pair">
         <b>{t("分镜说明 · 只用于画面，不朗读","Storyboard · visuals only, never read aloud")}</b>
@@ -39,7 +48,6 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
           return tour && <p key={row.shotId} className="ms-original">{t(`第 ${i+1} 镜会播放本站的真实页面，鼠标按旁白依次点击：`,`Shot ${i+1} plays this site's real interface, clicking through: `)}{tourLabel(tour)}</p>;
         })}
       </div>}
-      {source.editorial?.intent && <p>{source.editorial.intent}</p>}
       {!!source.editorial?.omissions?.length && <details>
         <summary>{t("查看初稿省略的内容","Passages left out of the first draft")}</summary>
         <div className="ms-scroll">{source.editorial.omissions.map(({reason,parts})=><div key={parts[0]} className="ms-pair">
@@ -48,23 +56,24 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
         </div>)}</div>
       </details>}
       <div className="ms-line"><small>{t("可合并、删减和调整顺序。段落对应仅供核对，个人经验和数字请自行确认。","Review the source passages, including numbers and personal claims.")}</small>
-        <button type="button" onClick={()=>saved(source.text)}>{t("下载原文","Download article")}</button></div>
-      <div className="ms-scroll">{scenes.map((row,i)=>{
+        <button type="button" onClick={()=>saved(source.text)}><Download size={14} aria-hidden/>{t("下载原文","Download article")}</button></div>
+      {scenes.length > 0 && <div className="ms-scroll">{scenes.map((row,i)=>{
         const before=initial.get(row.shotId);
         const refs=row.narration===before?.narration?before?.sourceParts:null;
         return <div className="ms-pair" key={row.shotId}><b>{i+1} · {row.title}</b>
-          <div className="ms-compare"><div>{refs?.length?refs.map(n=><span key={n}>{t("原文","Source")} {n} · {groups[n-1]?.original}</span>):t("已编辑，请重新核对","Edited · check source again")}</div>
-            <div>{row.narration}</div></div></div>;
-      })}</div>
+          <div className="ms-compare"><div><small>{t("原文段落","Source passages")}</small>
+            {refs?.length?refs.map(n=><span key={n}>{t("原文","Source")} {n} · {groups[n-1]?.original}</span>):<span>{t("已编辑，请重新核对","Edited · check source again")}</span>}</div>
+            <div><small>{t("当前解说词","Current narration")}</small><span>{row.narration}</span></div></div></div>;
+      })}</div>}
       <details><summary>{t("查看完整原文","Full article")}</summary><div className="ms-scroll ms-original">{source.text}</div></details>
-    </details>;
+    </BoardSection>;
   }
-  return <section className="ms-review" aria-label={t("原稿核对","Manuscript review")}>
+  return <BoardSection icon={BookOpen} title={t("原稿核对","Manuscript review")} className="ms-review" open
+    meta={<>{exact?t("严格照稿","Verbatim"):t("沿主线优化","Adapted")} · {exact && original?t("已逐字核对","Text matched"):
+      t(`已对应 ${covered}/${groups.length} 段`,`${covered}/${groups.length} parts mapped`)}</>}>
     <div className="ms-line">
-      <b>{exact?t("严格照稿","Verbatim"):t("沿主线优化","Adapted")} · {exact && original?t("已逐字核对","Text matched"):
-        t(`已对应 ${covered}/${groups.length} 段`,`${covered}/${groups.length} parts mapped`)}</b>
-      {source.original && <button type="button" onClick={()=>saved(source.original)}>{t("下载初稿","Download first draft")}</button>}
-      <button type="button" onClick={()=>saved(source.text)}>{t("下载原稿","Download original")}</button>
+      {source.original && <button type="button" onClick={()=>saved(source.original)}><Download size={14} aria-hidden/>{t("下载初稿","Download first draft")}</button>}
+      <button type="button" onClick={()=>saved(source.text)}><Download size={14} aria-hidden/>{t("下载原稿","Download original")}</button>
     </div>
     {exact ? <details>
       <summary>{source.name || t("查看原稿","View original")} · {source.text.length} {t("字符","characters")}</summary>
@@ -93,5 +102,5 @@ export default function ManuscriptReview({plan,scenes,edits,zh}) {
         </div>;
       })}</div>
     </details>}
-  </section>;
+  </BoardSection>;
 }

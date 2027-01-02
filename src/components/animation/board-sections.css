@@ -1,0 +1,104 @@
+/* The preview pane also sits beside resizable tool panels. Use its own width. */
+.an-board-heading {flex-wrap:wrap;}
+.an-board-heading span,.an-board-heading time {display:inline-flex;align-items:center;gap:6px;}
+.an-board-heading time {margin-inline-start:6px;padding-inline-start:12px;border-inline-start:1px solid var(--divider-strong);}
+.an-work .an-board > header > h2 {line-height:1.42;letter-spacing:-.02em;text-wrap:balance;}
+.an-sheet {
+  container:board-sheet / inline-size;
+  margin-block:10px;min-width:0;border:1px solid var(--divider);border-radius:14px;
+  background:var(--bg-card);color:var(--primary-text);overflow-wrap:anywhere;
+}
+.an-sheet > summary {
+  display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;
+  padding:12px 18px;min-height:52px;border-radius:inherit;
+}
+.an-sheet > summary::-webkit-details-marker {display:none;}
+.an-sheet > summary:hover {background:var(--bg-card-hover);}
+.an-sheet > summary > svg:first-child {color:var(--primary);}
+.an-sheet-label {display:flex;align-items:baseline;flex:1;min-width:0;gap:3px 16px;flex-wrap:wrap;}
+.an-sheet-label strong,.an-outline-tools h3 {font-size:14px;font-weight:650;line-height:1.55;}
+.an-sheet-label > span {font-size:12px;line-height:1.6;color:var(--secondary-text);font-variant-numeric:tabular-nums;}
+.an-sheet-arrow,.an-outline li button svg {color:var(--tertiary-text);}
+.an-sheet[open] > summary {border-end-start-radius:0;border-end-end-radius:0;}
+.an-sheet[open] > summary .an-sheet-arrow,.an-outline li button[aria-expanded=true] svg {transform:rotate(180deg);}
+.an-sheet-body {
+  --sheet-pad:clamp(14px,2.3cqi,26px);
+  min-width:0;padding:18px var(--sheet-pad);border-top:1px solid var(--divider);font-size:14px;line-height:1.8;
+}
+.an-sheet-body > small,.an-review-changes p {color:var(--secondary-text);}
+.an-review-changes li {padding-block:12px;border-bottom:1px solid var(--divider);}
+.an-review-changes p {margin-top:4px;}
+.an-sheet-download,.an-outline-tools button {
+  display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:34px;padding:4px 10px;
+  color:var(--secondary-text);font-size:12px;font-weight:550;border-radius:8px;
+}
+.an-sheet-download {border:1px solid var(--divider-strong);margin-top:16px;color:var(--primary-text);}
+.an-sheet-download:hover,.an-outline-tools button:hover {background:var(--bg-card-hover);color:var(--primary);}
+
+/* Short labels stay separate from the paragraphs they describe. */
+.an-facts {display:grid;gap:16px;line-height:1.8;overflow-wrap:anywhere;}
+.an-facts > div {display:grid;gap:3px;min-width:0;}
+.an-facts dt {font-size:12px;font-weight:600;line-height:1.7;color:var(--secondary-text);}
+.an-facts dd {min-width:0;color:var(--primary-text);white-space:pre-wrap;}
+.an-facts dd p + p {margin-top:.65em;}
+.an-facts ul {list-style:disc;padding-inline-start:1.25em;}
+.an-facts li + li {margin-top:5px;}
+.an-facts li::marker {color:var(--tertiary-text);}
+.an-shot-guidance .an-facts {gap:10px;margin-top:10px;font-size:13px;}
+
+/* Outline and overview share one reading surface and one page scrollbar. */
+.an-story {display:grid;grid-template-columns:minmax(0,1fr);padding:0;}
+.an-story-overview {min-width:0;padding:var(--sheet-pad);background:color-mix(in srgb,var(--bg-page) 48%,var(--bg-card));}
+.an-story-overview [role=status] {font-size:12px;color:var(--primary);margin-bottom:12px;}
+.an-story-overview .an-facts {gap:20px;}
+.an-story-overview dt {margin-bottom:2px;}
+.an-story-overview dd,.an-outline .an-facts dd {color:color-mix(in srgb,var(--primary-text) 70%,var(--secondary-text));}
+.an-story-overview .an-facts > div + div:last-child {border-top:1px solid var(--divider);padding-top:16px;}
+.an-story-overview .an-facts > div:last-child dd {color:var(--primary-text);font-weight:550;}
+.an-outline {min-width:0;padding:0 var(--sheet-pad) 6px;border-top:1px solid var(--divider);}
+.an-outline-tools {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  position:sticky;top:0;z-index:1;min-height:52px;background:var(--bg-card);border-bottom:1px solid var(--divider);
+}
+.an-outline-tools button {color:var(--primary);margin-inline-end:-8px;}
+.an-outline > ol {list-style:none;padding:0;margin:0;}
+.an-outline > ol > li + li {border-top:1px solid var(--divider);}
+.an-outline > ol > li {--number-size:2.3rem;scroll-margin-top:60px;}
+.an-outline li > button {
+  display:grid;grid-template-columns:var(--number-size) minmax(0,1fr) 16px;width:100%;
+  align-items:start;min-height:48px;padding:13px 0;text-align:start;scroll-margin-top:60px;
+  font-size:14px;line-height:1.7;font-weight:550;color:var(--primary-text);overflow-wrap:anywhere;
+}
+.an-beat-number {font-size:12px;line-height:24px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--secondary-text);}
+.an-outline [aria-expanded=true] .an-beat-number {border-inline-start:2px solid var(--primary);margin-inline-start:-9px;padding-inline-start:7px;}
+.an-outline li > button > span:nth-child(2) {padding-inline-end:10px;white-space:pre-line;}
+.an-outline li button svg {margin-top:4px;}
+.an-outline li button:hover,.an-outline li button:hover svg,.an-outline [aria-expanded=true] .an-beat-number {color:var(--primary);}
+.an-outline .an-facts {gap:10px;padding:0 22px 16px var(--number-size);font-size:13px;}
+.an-outline .an-facts dt {line-height:1.9;}
+.an-outline .an-facts > div:first-child:not(:only-child) dd {color:var(--primary-text);}
+
+@container board-sheet (min-width:540px) {
+  .an-sheet-body > .an-facts > div {grid-template-columns:7.5em minmax(0,1fr);column-gap:18px;}
+  .an-sheet-body > .an-facts dt {padding-top:2px;}
+  .an-outline .an-facts > div {grid-template-columns:5.6em minmax(0,1fr);column-gap:12px;}
+}
+@container board-sheet (min-width:860px) {
+  .an-story {grid-template-columns:minmax(0,34%) minmax(0,1fr);}
+  .an-story-overview {border-inline-end:1px solid var(--divider);border-end-start-radius:14px;}
+  .an-outline {border-top:0;}
+  .an-outline li > button {font-size:15px;}
+  .an-outline .an-facts {font-size:14px;}
+}
+@container board-sheet (max-width:539px) {
+  .an-sheet > summary {padding:12px 14px;}
+  .an-sheet-label > span {flex-basis:100%;}
+  .an-outline > ol > li {--number-size:1.9rem;}
+  .an-outline .an-facts {padding-inline-end:0;}
+  .an-story-overview .an-facts {gap:12px;}
+  .an-story-overview .an-facts > div + div:last-child {padding-top:12px;}
+  .an-outline-tools button,.an-sheet-download {min-height:44px;}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .an-sheet-arrow,.an-outline li button svg {transition:transform .16s ease,color .16s ease;}
+}

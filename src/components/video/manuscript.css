@@ -50,16 +50,34 @@
 .ms-editor p,.ms-review small,.ms-storyboard {font-size:12px;color:var(--secondary-text);}
 .ms-storyboard {display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;text-align:left;line-height:1.55;}
 .ms-editor .ms-storyboard button {min-height:28px;padding-inline:6px;color:var(--primary);}
-.ms-review {margin:12px 0;border-block:1px solid var(--divider);padding-block:5px;container-type:inline-size;}
-.ms-review .ms-compare {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px;white-space:pre-wrap;overflow-wrap:anywhere;}
-.ms-review .ms-compare span {display:block;padding:4px 0;}
+.ms-review.an-sheet-body {container-type:inline-size;font-size:14px;line-height:1.8;}
+.ms-review .ms-brief,.ms-review .ms-compare {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 0;overflow-wrap:anywhere;}
+.ms-review .ms-brief {margin-bottom:14px;}
+.ms-review .ms-brief>div:only-child {grid-column:1/-1;}
+.ms-review .ms-brief b,.ms-review .ms-compare small {display:block;margin-bottom:5px;font-size:12px;font-weight:600;line-height:1.7;color:var(--secondary-text);}
+.ms-review .ms-compare {margin-top:10px;}
+.ms-review .ms-compare span {display:block;white-space:pre-wrap;}
+.ms-review .ms-compare span+span,.ms-review .ms-pair p {margin-top:7px;}
 .ms-review .ms-compare>div:first-child {color:var(--secondary-text);}
 .ms-review .ms-line b {color:var(--primary-text);}
 .ms-review .ms-line button {padding-inline:6px;color:var(--primary);}
-.ms-review .ms-pair {border-top:1px solid var(--divider);padding:10px 0;}
-.ms-review .ms-scroll {max-height:42dvh;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;}
+.ms-review>.ms-line {justify-content:flex-start;gap:6px 12px;}
+.ms-review>.ms-line small {flex:1 1 300px;}
+.ms-review>details {margin-top:8px;}
+.ms-review summary {font-size:13px;font-weight:550;}
+.ms-review summary:hover {color:var(--primary);}
+.ms-review .ms-pair {border-top:1px solid var(--divider);padding:15px 0;}
+.ms-review .ms-scroll {max-height:42dvh;margin-top:8px;overflow-y:auto;overscroll-behavior:contain;padding-inline-end:10px;}
 .ms-review .ms-original {white-space:pre-wrap;overflow-wrap:anywhere;}
-@container (max-width:520px) {.ms-review .ms-compare {grid-template-columns:minmax(0,1fr);}}
+.ms-review .ms-scroll.ms-original {max-width:66em;line-height:1.95;}
+@container (min-width:621px) {
+  .ms-review :is(.ms-brief,.ms-compare)>div:first-child:not(:only-child) {padding-inline-end:22px;}
+  .ms-review :is(.ms-brief,.ms-compare)>div+div {border-inline-start:1px solid var(--divider);padding-inline-start:22px;}
+}
+@container (max-width:620px) {
+  .ms-review .ms-brief,.ms-review .ms-compare {grid-template-columns:minmax(0,1fr);}
+  .ms-review button {min-height:44px;}
+}
 .vs-pills .vx-param span {min-width:0;overflow:hidden;text-overflow:ellipsis;}
 @media(max-width:600px) {
   .vs-pills .vx-param svg:last-child {display:none;}
